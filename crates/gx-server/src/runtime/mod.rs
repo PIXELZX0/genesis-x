@@ -3,7 +3,9 @@
 //! Every way of running an agent (chat, task, schedule, webhook, API) appends a user
 //! message to a session and enqueues a task; workers claim tasks with
 //! `FOR UPDATE SKIP LOCKED` and run the session until the model stops calling tools.
+pub mod history;
 pub mod mcp;
+pub mod memory;
 pub mod tools;
 
 use crate::{error::ApiResult, state::AppState};
@@ -283,6 +285,40 @@ fn error_results(ids: &[String], msg: &str) -> Message {
     }
 }
 
+/// Recall memories related to the user message that started this run. The recall is
+/// attached to that message in every request of the run but never stored.
+async fn recall_for(
+    st: &AppState,
+    session: Uuid,
+    agent: &tools::AgentRow,
+    history: &[Message],
+) -> Option<(usize, String)> {
+    let (idx, text) = history.iter().enumerate().rev().find_map(|(i, m)| {
+        let text: Vec<&str> = m
+            .content
+            .iter()
+            .filter_map(|b| match b {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        (m.role == Role::User && !text.is_empty()).then(|| (i, text.join("\n")))
+    })?;
+    let (block, names) = memory::recall(st, agent, &text).await?;
+    st.runtime.emit(session, json!({ "type": "memory_recall", "memories": names }));
+    Some((idx, block))
+}
+
+fn with_recall(history: &[Message], recall: &Option<(usize, String)>) -> Vec<Message> {
+    let mut h = history.to_vec();
+    if let Some((idx, text)) = recall {
+        if let Some(m) = h.get_mut(*idx) {
+            m.content.push(ContentBlock::Text { text: text.clone() });
+        }
+    }
+    h
+}
+
 /// Merge consecutive user messages (e.g. tool results followed by a new chat message)
 /// so the request alternates roles; tool results stay first in their message.
 fn normalize(history: Vec<Message>) -> Vec<Message> {
@@ -382,6 +418,7 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
     }
     let specs = ctx.specs().await;
     let system = ctx.system_prompt().await;
+    let recall = if ctx.agent.has("memory") { recall_for(st, session, &ctx.agent, &history).await } else { None };
 
     for _ in 0..MAX_TURNS {
         if cancel.is_cancelled() {
@@ -390,7 +427,7 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
         let req = ChatRequest {
             model: ctx.agent.model.clone(),
             system: system.clone(),
-            messages: normalize(history.clone()),
+            messages: normalize(with_recall(&history, &recall)),
             tools: specs.clone(),
             max_tokens: MAX_TOKENS,
             effort: ctx.agent.effort.clone(),

@@ -10,7 +10,7 @@ use tokio::sync::RwLock;
 use uuid::Uuid;
 
 /// Tool groups an agent can enable.
-pub const TOOL_GROUPS: &[&str] = &["shell", "files", "browser", "desktop", "mcp"];
+pub const TOOL_GROUPS: &[&str] = &["shell", "files", "browser", "desktop", "mcp", "memory"];
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 pub struct AgentRow {
@@ -189,6 +189,11 @@ impl AgentCtx {
                 input_schema: schema(json!({ "vm_id": {"type":"string","description":"VM name"} }), &["vm_id"]),
             });
         }
+        if self.agent.has("memory") {
+            v.push(super::memory::long_term_spec());
+            v.push(super::memory::spec());
+            v.push(super::history::spec());
+        }
         if !self.mcp.is_empty() {
             v.push(ToolSpec {
                 name: "mcp".into(),
@@ -243,6 +248,9 @@ impl AgentCtx {
             "Files persist on each VM between tool calls. Today is {}.",
             chrono::Utc::now().format("%Y-%m-%d")
         ));
+        if self.agent.has("memory") {
+            s.push_str(&super::memory::session_prompt(&self.st, &self.agent, self.session).await);
+        }
         s
     }
 
@@ -270,11 +278,14 @@ impl AgentCtx {
     pub async fn execute(&self, id: String, name: String, input: Value) -> ContentBlock {
         let started = Instant::now();
         let st = &self.st;
-        let vm_for_log = if ["mcp", "list_vms", "create_vm", "destroy_vm"].contains(&name.as_str()) {
-            None
-        } else {
-            self.pick_vm(&input).await.ok()
-        };
+        let vm_for_log =
+            if ["mcp", "memory", "long_term_memory", "session_history", "list_vms", "create_vm", "destroy_vm"]
+                .contains(&name.as_str())
+            {
+                None
+            } else {
+                self.pick_vm(&input).await.ok()
+            };
         st.runtime.emit(
             self.session,
             json!({ "type": "tool_call", "id": id, "name": name, "input": input, "vm": vm_for_log.as_ref().map(|v| v.name.clone()) }),
@@ -354,6 +365,15 @@ impl AgentCtx {
             "list_vms" if self.perms.vm_select || self.perms.vm_create => return Ok(self.list_vms().await),
             "create_vm" if self.perms.vm_create => return self.create_vm(&args).await,
             "destroy_vm" if self.perms.vm_destroy => return self.destroy_vm(&args).await,
+            "memory" if self.agent.has("memory") => {
+                return super::memory::run(&self.st, &self.agent, self.session, &args).await;
+            }
+            "long_term_memory" if self.agent.has("memory") => {
+                return super::memory::long_term_run(&self.st, &self.agent, &args).await;
+            }
+            "session_history" if self.agent.has("memory") => {
+                return super::history::run(&self.st, &self.agent, self.session, &args).await;
+            }
             "mcp" if self.agent.has("mcp") => {
                 // stdio servers always run on the default VM.
                 let vm = self.pick_vm(&json!({})).await?;

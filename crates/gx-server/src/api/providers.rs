@@ -42,6 +42,7 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid
         .map(|(id, name, kind, base_url, region, hint, models, at, agents)| json!({
             "id": id, "name": name, "kind": kind, "base_url": base_url, "region": region, "key_hint": hint,
             "models": models, "created_at": at, "agent_count": agents,
+            "embeds": ProviderKind::parse(&kind).is_some_and(|k| k.embeds()),
         }))
         .collect::<Vec<_>>())))
 }
@@ -321,4 +322,81 @@ pub async fn chatgpt_device_poll(
     };
     let id = insert(&st, &actor, org, new).await?;
     Ok(Json(json!({ "status": "done", "id": id })))
+}
+
+// ---- Embeddings ----
+
+pub async fn get_embedding(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid>) -> ApiResult<Json<Value>> {
+    org_access(&st.db, &actor, org).await?;
+    let row: Option<(Option<Uuid>, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT o.embedding_credential_id, o.embedding_model, p.name, p.kind FROM organizations o
+         LEFT JOIN provider_credentials p ON p.id = o.embedding_credential_id WHERE o.id = $1",
+    )
+    .bind(org)
+    .fetch_optional(&st.db)
+    .await?;
+    let (cred, model, name, kind) = row.ok_or_else(|| AppError::NotFound("organization".into()))?;
+    let defaults: serde_json::Map<String, Value> = ProviderKind::all()
+        .filter_map(ProviderKind::parse)
+        .filter(|k| k.embeds())
+        .map(|k| (k.as_str().to_string(), json!(k.default_embedding_model())))
+        .collect();
+    Ok(Json(json!({
+        "credential_id": cred,
+        "model": model,
+        "provider": cred.map(|id| json!({ "id": id, "name": name, "kind": kind })),
+        "defaults": defaults,
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct EmbeddingBody {
+    /// The provider to embed with; null turns embeddings off.
+    credential_id: Option<Uuid>,
+    model: Option<String>,
+}
+
+pub async fn set_embedding(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(org): Path<Uuid>,
+    Json(b): Json<EmbeddingBody>,
+) -> ApiResult<Json<Value>> {
+    org_access(&st.db, &actor, org).await?.require_admin()?;
+    let Some(cred) = b.credential_id else {
+        sqlx::query("UPDATE organizations SET embedding_credential_id = NULL, embedding_model = NULL WHERE id = $1")
+            .bind(org)
+            .execute(&st.db)
+            .await?;
+        audit::record(&st.db, Some(org), By::User(&actor), "org.embedding.off", "").await;
+        return Ok(Json(json!({ "ok": true })));
+    };
+    let (owner, name, kind) = org_of(&st, cred).await?;
+    if owner != org {
+        return Err(AppError::NotFound("provider".into()));
+    }
+    let kind = ProviderKind::parse(&kind).ok_or_else(|| bad("unknown provider kind"))?;
+    if !kind.embeds() {
+        return Err(bad(format!("{name} ({}) does not offer embeddings", kind.as_str())));
+    }
+    let model = trimmed(b.model.as_deref())
+        .or_else(|| kind.default_embedding_model().map(String::from))
+        .ok_or_else(|| bad("enter an embedding model id"))?;
+    // Embed a sample so a wrong model or key fails here, not on the agent's first search.
+    let provider = crate::runtime::provider_for(&st, Some(cred)).await.map_err(|e| bad(e.to_string()))?;
+    let v = tokio::time::timeout(
+        Duration::from_secs(30),
+        provider.embed(&model, gx_llm::EmbedTask::Document, &["Genesis X embedding check".into()]),
+    )
+    .await
+    .map_err(|_| bad("the embedding request timed out"))?
+    .map_err(|e| bad(format!("{model}: {e}")))?;
+    sqlx::query("UPDATE organizations SET embedding_credential_id = $2, embedding_model = $3 WHERE id = $1")
+        .bind(org)
+        .bind(cred)
+        .bind(&model)
+        .execute(&st.db)
+        .await?;
+    audit::record(&st.db, Some(org), By::User(&actor), "org.embedding.set", &format!("{name} · {model}")).await;
+    Ok(Json(json!({ "ok": true, "model": model, "dimensions": v.first().map(Vec::len).unwrap_or(0) })))
 }

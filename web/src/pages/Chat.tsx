@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, Check, ChevronDown, ChevronUp, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, X, Wrench } from 'lucide-react'
+import { ArrowUp, Brain, Check, History, ChevronDown, ChevronUp, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, X, Wrench } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api, post, wsUrl, type Agent, type Block, type ChatMessage, type SessionDetail, type SessionListItem, type ToolResultPart } from '../api'
@@ -277,12 +277,15 @@ function MessageView({ m, results, live }: { m: ChatMessage; results: Record<str
 }
 
 const toolIcon = (name: string) =>
-  name === 'bash' ? <SquareTerminal size={15} /> : ['read_file', 'write_file', 'edit_file', 'glob', 'grep'].includes(name) ? <FileText size={15} /> : name === 'browser' ? <Globe size={15} /> : name === 'computer' ? <Monitor size={15} /> : name === 'mcp' || name.startsWith('mcp__') ? <Plug size={15} /> : name.includes('vm') ? <Server size={15} /> : <Wrench size={15} />
+  name === 'bash' ? <SquareTerminal size={15} /> : ['read_file', 'write_file', 'edit_file', 'glob', 'grep'].includes(name) ? <FileText size={15} /> : name === 'browser' ? <Globe size={15} /> : name === 'computer' ? <Monitor size={15} /> : name === 'mcp' || name.startsWith('mcp__') ? <Plug size={15} /> : name === 'memory' || name === 'long_term_memory' ? <Brain size={15} /> : name === 'session_history' ? <History size={15} /> : name.includes('vm') ? <Server size={15} /> : <Wrench size={15} />
 
 function summary(name: string, input: Record<string, unknown>): string {
   const s = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : '')
   if (name === 'bash') return s('command')
   if (name === 'mcp') return [s('command'), input.args ? JSON.stringify(input.args) : ''].filter(Boolean).join(' ')
+  if (name === 'memory') return [s('action'), s('name') || s('query')].filter(Boolean).join(' ')
+  if (name === 'long_term_memory') return s('action')
+  if (name === 'session_history') return [s('action'), s('query') || s('session_id')].filter(Boolean).join(' ')
   if (['read_file', 'write_file', 'edit_file'].includes(name)) return s('path')
   if (name === 'glob' || name === 'grep') return s('pattern')
   if (name === 'browser' || name === 'computer') return [s('action'), s('url') || s('selector') || s('text') || s('keys') || (input.x != null ? `${input.x},${input.y}` : '')].filter(Boolean).join(' ')

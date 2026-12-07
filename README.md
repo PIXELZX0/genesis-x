@@ -28,7 +28,11 @@ Browser (React panel) ──HTTP/WS──► gx-server ─ PostgreSQL
   - `vm_create`: creates new VMs within the team quota and attaches them to itself.
   - `vm_destroy`: deletes only VMs it created.
   - Without these permissions the `vm_id` parameter is hidden and every tool runs on the default VM.
-- Tool groups: `shell` (bash), `files` (read/write/edit/glob/grep), `browser`, `desktop` (computer), `mcp`.
+- Tool groups: `shell` (bash), `files` (read/write/edit/glob/grep), `browser`, `desktop` (computer), `mcp`, `memory`.
+- Memory (the `memory` tool group) gives an agent three things that last across sessions:
+  - **Long-term memory**: one document of at most 10,000 characters, placed whole in the system prompt. The agent edits it with `long_term_memory` (`view`, `write`, `edit`, `append`); people edit it in the agent's **Memory** tab. The memory section of the system prompt is built when a session's first run starts and kept for the whole session, so changes apply from the next session.
+  - **Memos**: named notes with no limit on how many (`memory`: `search`, `list`, `read`, `write`, `delete`). The system prompt names the 30 most recently updated. When the organization has an embedding model (**Providers › Embeddings**), memos are embedded into pgvector, `search` is semantic, and up to 3 memos related to each new user message are attached to it automatically. Without one, `search` matches keywords. People browse, search and delete memos in the **Memory** tab.
+  - **Past sessions**: sessions are kept until someone deletes them. `session_history` (`search`, `list`, `read`) finds earlier sessions by keyword (pg_trgm) and reads their conversation; people search them in the agent's **Runs** tab.
 - MCP tools are not loaded into the model's context. The agent gets one `mcp` tool that takes a command line (`list`, `list <server>`, `search <words>`, `info <server> <tool>`, `call <server> <tool> {json}`), and a server's tool list is fetched only when the agent asks for it. stdio servers run in the agent's default VM; HTTP servers are called from the control plane, so their headers never reach a VM.
 - Ways to run an agent: web chat, Task, cron schedule, webhook, external API (API key). All of them go through the same "session + task queue" path.
 - Roles:
@@ -78,7 +82,7 @@ A custom image must run `gx-vm` on `0.0.0.0:7070` (the node provides `GX_VM_TOKE
 ## Development
 
 ```bash
-# Needs PostgreSQL (default: local socket postgres:///genesis_x)
+# Needs PostgreSQL 17 with pgvector (default: local socket postgres:///genesis_x)
 cargo run -p gx-server                       # :8080, runs migrations on start
 cd web && npm install && npm run dev         # :5173, proxies /api to :8080
 # Machines without Docker: run VMs as unisolated local processes (development only)
@@ -86,7 +90,7 @@ cargo build -p gx-vm
 cargo run -p gx-node -- --server http://127.0.0.1:8080 --token gxn_… --provider local --data-dir ./data/node
 ```
 
-The `Echo` provider exercises the whole path without a model: a message like `run: uname -a` becomes a bash tool call that runs on the VM, and `mcp: list` becomes an `mcp` tool call.
+The `Echo` provider exercises the whole path without a model: a message like `run: uname -a` becomes a bash tool call that runs on the VM, and `mcp: list` becomes an `mcp` tool call. `memory: {"action":"search","query":"…"}` calls the memory tool, `tool: <name> {json}` calls any tool, `system?` returns the system prompt, and the `echo` embedding model is a deterministic bag-of-words vector.
 
 Tests and lints:
 ```bash
@@ -132,6 +136,8 @@ Pick one under **Providers › Add provider**; keys and credentials are stored e
 | Echo | `echo` | none | Offline testing |
 
 Gateways and Anthropic can point at another address with **Custom endpoint** (for example a self-hosted OrcaRouter Lite).
+
+**Embeddings** (agent memory) use one provider and model per organization. Supported: Gemini and Vertex AI (default `gemini-embedding-001`), Bedrock (`amazon.titan-embed-text-v2:0`, or `cohere.*`), and the OpenAI-compatible `/embeddings` endpoint of gateways and `openai_compat` (OpenRouter default `openai/text-embedding-3-small`). Anthropic and ChatGPT (Codex) have no embeddings API. Changing the model re-embeds memories as agents next use them.
 
 ## External API
 

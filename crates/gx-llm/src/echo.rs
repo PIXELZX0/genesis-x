@@ -1,6 +1,9 @@
 //! Offline development provider. Deterministic, no network:
 //! * user text `run: <command>` -> a `bash` tool call with that command
 //! * user text `mcp: <command>` -> an `mcp` tool call with that command line
+//! * user text `memory: {json}` -> a `memory` tool call with that input
+//! * user text `tool: <name> {json}` -> a call of any offered tool with that input
+//! * user text `system?` -> the system prompt
 //! * after tool results -> summarises the tool output as text
 //! * anything else -> echoes the text back
 use crate::*;
@@ -27,12 +30,61 @@ pub(crate) fn stream(req: ChatRequest) -> EventStream {
                     _ => None,
                 })
                 .collect();
-            let text = m.text();
+            // Commands come from the first text block; later blocks (such as recalled
+            // memories) only show up in the echo.
+            let full = m.text();
+            let text = m
+                .content
+                .iter()
+                .find_map(|b| match b {
+                    ContentBlock::Text { text } => Some(text.clone()),
+                    _ => None,
+                })
+                .unwrap_or_default();
             if !results.is_empty() {
                 (
                     vec![ContentBlock::Text { text: format!("Tool output:\n{}", results.join("\n")) }],
                     StopReason::EndTurn,
                 )
+            } else if text.trim() == "system?" {
+                (vec![ContentBlock::Text { text: req.system.clone() }], StopReason::EndTurn)
+            } else if let Some(rest) = text.trim().strip_prefix("tool:") {
+                let (name, args) = rest.trim().split_once(char::is_whitespace).unwrap_or((rest.trim(), "{}"));
+                match (req.tools.iter().any(|t| t.name == name), serde_json::from_str::<serde_json::Value>(args)) {
+                    (false, _) => (
+                        vec![ContentBlock::Text { text: format!("No tool named {name} is offered.") }],
+                        StopReason::EndTurn,
+                    ),
+                    (true, Err(e)) => {
+                        (vec![ContentBlock::Text { text: format!("Invalid JSON: {e}") }], StopReason::EndTurn)
+                    }
+                    (true, Ok(input)) => (
+                        vec![ContentBlock::ToolUse {
+                            id: format!("echo_{}", req.messages.len()),
+                            name: name.into(),
+                            input,
+                        }],
+                        StopReason::ToolUse,
+                    ),
+                }
+            } else if let Some(args) = text.trim().strip_prefix("memory:") {
+                match (req.tools.iter().any(|t| t.name == "memory"), serde_json::from_str::<serde_json::Value>(args)) {
+                    (false, _) => (
+                        vec![ContentBlock::Text { text: "The memory tool is not enabled for this agent.".into() }],
+                        StopReason::EndTurn,
+                    ),
+                    (true, Err(e)) => {
+                        (vec![ContentBlock::Text { text: format!("Invalid JSON: {e}") }], StopReason::EndTurn)
+                    }
+                    (true, Ok(input)) => (
+                        vec![ContentBlock::ToolUse {
+                            id: format!("echo_{}", req.messages.len()),
+                            name: "memory".into(),
+                            input,
+                        }],
+                        StopReason::ToolUse,
+                    ),
+                }
             } else if let Some(cmd) = text.trim().strip_prefix("mcp:") {
                 if req.tools.iter().any(|t| t.name == "mcp") {
                     (
@@ -67,7 +119,7 @@ pub(crate) fn stream(req: ChatRequest) -> EventStream {
                     )
                 }
             } else {
-                (vec![ContentBlock::Text { text: format!("Echo: {text}") }], StopReason::EndTurn)
+                (vec![ContentBlock::Text { text: format!("Echo: {full}") }], StopReason::EndTurn)
             }
         }
         _ => (vec![ContentBlock::Text { text: "Echo: (nothing to answer)".into() }], StopReason::EndTurn),

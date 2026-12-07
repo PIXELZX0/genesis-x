@@ -9,6 +9,7 @@ mod anthropic;
 mod bedrock;
 pub mod codex;
 mod echo;
+mod embed;
 mod gemini;
 mod google_auth;
 mod openai;
@@ -16,6 +17,7 @@ mod responses;
 mod types;
 mod vertex;
 
+pub use embed::{echo_embedding, EmbedTask, ECHO_DIMS};
 pub use types::*;
 
 use futures::stream::BoxStream;

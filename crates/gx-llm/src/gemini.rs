@@ -26,7 +26,7 @@ pub(crate) fn ai_studio(p: &Provider, model: &str) -> Result<Endpoint, LlmError>
     Ok(Endpoint::new(format!("{}/models/{model}:streamGenerateContent?alt=sse", base(p))).header("x-goog-api-key", key))
 }
 
-fn base(p: &Provider) -> String {
+pub(crate) fn base(p: &Provider) -> String {
     p.base_url
         .as_deref()
         .map(str::trim)

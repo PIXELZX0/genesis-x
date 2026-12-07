@@ -1,4 +1,4 @@
-import { Globe, FileText, Monitor, Plug, SquareTerminal } from 'lucide-react'
+import { Brain, Globe, FileText, Monitor, Plug, SquareTerminal } from 'lucide-react'
 import { t } from '../i18n'
 
 const meta = (label: () => string, icon: React.ReactNode, sub: () => string) => ({
@@ -17,6 +17,7 @@ export const TOOL_META: Record<string, { label: string; icon: React.ReactNode; s
   browser: meta(() => t('tools.browser'), <Globe size={15} />, () => 'Chromium'),
   desktop: meta(() => t('tools.desktop'), <Monitor size={15} />, () => t('tools.desktop.sub')),
   mcp: meta(() => t('tools.mcp'), <Plug size={15} />, () => t('tools.mcp.sub')),
+  memory: meta(() => t('tools.memory'), <Brain size={15} />, () => t('tools.memory.sub')),
 }
 
 export function ToolIcons({ tools }: { tools: string[] }) {

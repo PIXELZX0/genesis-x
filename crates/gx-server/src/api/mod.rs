@@ -37,6 +37,7 @@ pub fn router() -> Router<AppState> {
         )
         // Providers
         .route("/api/orgs/{org}/providers", get(providers::list).post(providers::create))
+        .route("/api/orgs/{org}/embedding", get(providers::get_embedding).put(providers::set_embedding))
         .route("/api/orgs/{org}/providers/chatgpt/device", post(providers::chatgpt_device_start))
         .route("/api/orgs/{org}/providers/chatgpt/device/poll", post(providers::chatgpt_device_poll))
         .route("/api/providers/{id}", axum::routing::patch(providers::update).delete(providers::delete))
@@ -58,6 +59,9 @@ pub fn router() -> Router<AppState> {
         .route("/api/agents/{id}/vms", put(agents::set_vms))
         .route("/api/agents/{id}/mcp", get(agents::list_mcp).post(agents::add_mcp))
         .route("/api/agents/{id}/mcp/{mid}", delete(agents::delete_mcp))
+        .route("/api/agents/{id}/memories", get(agents::list_memories))
+        .route("/api/agents/{id}/long-term-memory", get(agents::get_long_term_memory).put(agents::set_long_term_memory))
+        .route("/api/agents/{id}/memories/{name}", delete(agents::delete_memory))
         .route("/api/agents/{id}/sessions", get(agents::list_sessions).post(agents::create_session))
         .route("/api/agents/{id}/tasks", post(agents::create_task))
         .route("/api/agents/{id}/schedules", post(automation::create_schedule))

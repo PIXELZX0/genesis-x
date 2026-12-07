@@ -10,7 +10,8 @@
 
 services:
   postgres:
-    image: postgres:17
+    # pgvector for agent memory embeddings (same data format as postgres:17).
+    image: pgvector/pgvector:pg17
     environment:
       POSTGRES_USER: genesis
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-genesis}

@@ -7,16 +7,16 @@
 use crate::google_auth::{access_token, Credentials};
 use crate::*;
 
-enum Auth {
+pub(crate) enum Auth {
     Cloud { token: String, project: String },
     ApiKey(String),
 }
 
-fn region(p: &Provider) -> String {
+pub(crate) fn region(p: &Provider) -> String {
     p.region.as_deref().map(str::trim).filter(|r| !r.is_empty()).unwrap_or("global").to_string()
 }
 
-fn host(p: &Provider, region: &str) -> String {
+pub(crate) fn host(p: &Provider, region: &str) -> String {
     if let Some(b) = p.base_url.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
         return b.trim_end_matches('/').to_string();
     }
@@ -27,7 +27,7 @@ fn host(p: &Provider, region: &str) -> String {
     }
 }
 
-async fn auth(http: &reqwest::Client, p: &Provider) -> Result<Auth, LlmError> {
+pub(crate) async fn auth(http: &reqwest::Client, p: &Provider) -> Result<Auth, LlmError> {
     let secret = p.key().ok_or_else(|| LlmError::Config("Vertex AI credentials missing".into()))?;
     if !secret.starts_with('{') {
         return Ok(Auth::ApiKey(secret.to_string()));

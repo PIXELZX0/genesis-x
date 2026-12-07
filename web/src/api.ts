@@ -100,6 +100,36 @@ export interface Provider {
   models: string[]
   created_at: string
   agent_count: number
+  embeds: boolean
+}
+
+export interface Memory {
+  name: string
+  description: string
+  content: string
+  session_id: string | null
+  updated_at: string
+  /** Embedded by the organization's current embedding model. */
+  indexed: boolean
+  /** Similarity (semantic) or share of query words found (keyword); search results only. */
+  score: number | null
+}
+
+export interface MemoryList {
+  total: number
+  items: Memory[]
+  search: 'semantic' | 'keyword' | null
+  note: string | null
+  /** "<provider kind>:<model>" of the organization's embedding model, if any. */
+  embedding: string | null
+}
+
+export interface EmbeddingConfig {
+  credential_id: string | null
+  model: string | null
+  provider: { id: string; name: string; kind: string } | null
+  /** Default embedding model per provider kind (null: none suggested). */
+  defaults: Record<string, string | null>
 }
 
 export interface Team {
@@ -132,6 +162,15 @@ export interface SessionSummary {
   output_tokens: number
   created_at: string
   updated_at: string
+  /** Search results only: matching messages and where they matched. */
+  matches?: number
+  snippets?: { message_id: number; role: string; text: string }[]
+}
+
+export interface LongTermMemory {
+  content: string
+  updated_at: string | null
+  max: number
 }
 
 export type ToolResultPart = { type: 'text'; text: string } | { type: 'image'; media_type: string; data: string }

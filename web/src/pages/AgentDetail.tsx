@@ -1,8 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { MessageCircle, MoreHorizontal, Play, Plus, Trash2 } from 'lucide-react'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Brain, ChevronDown, ChevronRight, MessageCircle, MoreHorizontal, Play, Plus, Search, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { api, del, patch, post, put, type Agent, type McpServer, type Perms, type Provider, type SessionSummary, type Vm, type Automation } from '../api'
+import { api, del, patch, post, put, type Agent, type LongTermMemory, type McpServer, type MemoryList, type Perms, type Provider, type SessionSummary, type Vm, type Automation } from '../api'
 import { ModelSelect } from '../components/NewAgent'
 import { kindInfo } from '../providers'
 import { NewVmModal, TeamSelect } from '../components/NewVm'
@@ -10,10 +10,10 @@ import { Page } from '../components/Page'
 import { TOOL_META } from '../components/ToolIcons'
 import { Button, Checkbox, Copyable, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Segmented, Select, Status, Tabs, Tag, Td, Textarea, Th, Toggle, cx } from '../components/ui'
 import { useOrg } from '../ctx'
-import { ago, clock, compact, mem, until } from '../format'
+import { ago, clock, compact, dateTime, mem, until } from '../format'
 import { t, tr } from '../i18n'
 
-type Tab = 'settings' | 'runs' | 'mcp' | 'schedules' | 'webhooks'
+type Tab = 'settings' | 'runs' | 'mcp' | 'memory' | 'schedules' | 'webhooks'
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 
 export default function AgentDetail() {
@@ -63,6 +63,7 @@ export default function AgentDetail() {
             { id: 'settings', label: t('agent.tab.settings') },
             { id: 'runs', label: t('agent.tab.runs') },
             { id: 'mcp', label: t('agent.tab.mcp') },
+            { id: 'memory', label: t('agent.tab.memory') },
             { id: 'schedules', label: t('agent.tab.schedules') },
             { id: 'webhooks', label: t('agent.tab.webhooks') },
           ]}
@@ -72,6 +73,7 @@ export default function AgentDetail() {
         {tab === 'settings' && <Settings agent={a} onSaved={() => qc.invalidateQueries({ queryKey: ['agent', id] })} />}
         {tab === 'runs' && <Runs agentId={a.id} />}
         {tab === 'mcp' && <Mcp agent={a} />}
+        {tab === 'memory' && <Memories agent={a} />}
         {tab === 'schedules' && <Schedules agent={a} />}
         {tab === 'webhooks' && <Webhooks agent={a} />}
       </div>
@@ -194,7 +196,7 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
           </Field>
           <div className="flex flex-col gap-2">
             <span className="text-[13px] text-fg-2">{t('agent.tools')}</span>
-            <div className="grid grid-cols-5 gap-3">
+            <div className="grid grid-cols-3 gap-3">
               {Object.entries(TOOL_META).map(([k, m]) => (
                 <div key={k} className={cx('flex min-h-[96px] flex-col rounded-ui border p-3', f.tools.includes(k) ? 'border-line-strong' : 'border-line opacity-60')}>
                   <div className="flex items-start justify-between text-fg-2">
@@ -345,44 +347,244 @@ function AgentVms({ agent }: { agent: Agent }) {
 
 function Runs({ agentId }: { agentId: string }) {
   const nav = useNavigate()
-  const s = useQuery({ queryKey: ['sessions', agentId], queryFn: () => api<SessionSummary[]>(`/api/agents/${agentId}/sessions?limit=100`), refetchInterval: 5000 })
+  const [q, setQ] = useState('')
+  const [query, setQuery] = useState('')
+  useEffect(() => {
+    const h = setTimeout(() => setQuery(q.trim()), 300)
+    return () => clearTimeout(h)
+  }, [q])
+  const s = useQuery({
+    queryKey: ['sessions', agentId, query],
+    queryFn: () => api<SessionSummary[]>(`/api/agents/${agentId}/sessions?` + new URLSearchParams(query ? { q: query, limit: '50' } : { limit: '100' })),
+    refetchInterval: query ? false : 5000,
+    placeholderData: keepPreviousData,
+  })
+  const searching = !!query
   return (
-    <Panel>
-      {s.data?.length === 0 ? (
-        <Empty title={t('overview.noRuns')}>{t('agent.noRunsBody')}</Empty>
-      ) : (
-        <table className="w-full table-fixed">
-          <thead>
-            <tr>
-              <Th>{t('col.title')}</Th>
-              <Th className="w-[100px]">{t('col.trigger')}</Th>
-              <Th className="w-[110px]">{t('col.status')}</Th>
-              <Th className="w-[130px]">{t('col.tokens')}</Th>
-              <Th className="w-[120px]">{t('col.by')}</Th>
-              <Th className="w-[110px]">{t('col.updated')}</Th>
-            </tr>
-          </thead>
-          <tbody>
-            {s.data?.map((r) => (
-              <tr key={r.id} className="cursor-pointer hover:bg-surface/50" onClick={() => nav(`/chat/${r.id}`)}>
-                <Td className="truncate">{r.title || t('common.untitled')}</Td>
-                <Td>
-                  <Tag>{tr('trigger', r.kind)}</Tag>
-                </Td>
-                <Td>
-                  <Status status={r.status === 'running' || r.status === 'queued' ? 'active' : r.status} label={tr('status', r.status)} />
-                </Td>
-                <Td className="font-mono text-[12px] text-fg-2">
-                  {t('chat.tokensInOut', { in: compact(r.input_tokens), out: compact(r.output_tokens) })}
-                </Td>
-                <Td className="truncate text-fg-2">{r.created_by ?? tr('trigger', r.kind)}</Td>
-                <Td className="font-mono text-[12px] text-fg-3">{clock(r.updated_at)}</Td>
+    <div className="flex flex-col gap-4">
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center gap-4">
+          <div className="relative w-[360px]">
+            <Search size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-fg-3" />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('runs.search')} className="pl-9" />
+          </div>
+          {searching && s.data && <span className="font-mono text-[11.5px] text-fg-3">{t('runs.keyword', { n: s.data.length })}</span>}
+        </div>
+        {q && (
+          <button className="cursor-pointer font-mono text-[12px] text-fg-3 hover:text-fg-2" onClick={() => setQ('')}>
+            {t('runs.clear')}
+          </button>
+        )}
+      </div>
+      <ErrorText error={s.error} />
+      <Panel>
+        {s.data?.length === 0 ? (
+          searching ? <Empty title={t('runs.noMatch')} /> : <Empty title={t('overview.noRuns')}>{t('agent.noRunsBody')}</Empty>
+        ) : (
+          <table className="w-full table-fixed">
+            <thead>
+              <tr>
+                <Th>{t('col.title')}</Th>
+                <Th className="w-[100px]">{t('col.trigger')}</Th>
+                {searching ? <Th className="w-[90px]">{t('col.matches')}</Th> : <Th className="w-[110px]">{t('col.status')}</Th>}
+                {!searching && <Th className="w-[130px]">{t('col.tokens')}</Th>}
+                {!searching && <Th className="w-[120px]">{t('col.by')}</Th>}
+                <Th className="w-[120px]">{t('col.updated')}</Th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+            </thead>
+            <tbody>
+              {s.data?.map((r) => (
+                <tr key={r.id} className="cursor-pointer align-top hover:bg-surface/50" onClick={() => nav(`/chat/${r.id}`)}>
+                  <Td className={searching ? 'py-3' : undefined}>
+                    <div className="truncate">{r.title || t('common.untitled')}</div>
+                    {r.snippets?.map((x) => (
+                      <div key={x.message_id} className="mt-1 flex gap-2 text-[12px]">
+                        <span className="w-[64px] shrink-0 font-mono text-[11px] text-fg-3">{x.role}</span>
+                        <span className="truncate text-fg-3">{x.text}</span>
+                      </div>
+                    ))}
+                  </Td>
+                  <Td className={searching ? 'py-3' : undefined}>
+                    <Tag>{tr('trigger', r.kind)}</Tag>
+                  </Td>
+                  {searching ? (
+                    <Td className="py-3 font-mono text-[12.5px] text-fg-2">{r.matches ?? 0}</Td>
+                  ) : (
+                    <Td>
+                      <Status status={r.status === 'running' || r.status === 'queued' ? 'active' : r.status} label={tr('status', r.status)} />
+                    </Td>
+                  )}
+                  {!searching && (
+                    <Td className="font-mono text-[12px] text-fg-2">
+                      {t('chat.tokensInOut', { in: compact(r.input_tokens), out: compact(r.output_tokens) })}
+                    </Td>
+                  )}
+                  {!searching && <Td className="truncate text-fg-2">{r.created_by ?? tr('trigger', r.kind)}</Td>}
+                  <Td className={cx('font-mono text-[12px] text-fg-3', searching && 'py-3')}>{clock(r.updated_at)}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Panel>
+    </div>
+  )
+}
+
+function LongTermMemoryPanel({ agent }: { agent: Agent }) {
+  const qc = useQueryClient()
+  const doc = useQuery({ queryKey: ['long-term-memory', agent.id], queryFn: () => api<LongTermMemory>(`/api/agents/${agent.id}/long-term-memory`) })
+  const [text, setText] = useState<string | null>(null)
+  const save = useMutation({
+    mutationFn: () => put<LongTermMemory>(`/api/agents/${agent.id}/long-term-memory`, { content: text ?? '' }),
+    onSuccess: (d) => {
+      qc.setQueryData(['long-term-memory', agent.id], d)
+      setText(null)
+    },
+  })
+  const d = doc.data
+  if (!d) return <ErrorText error={doc.error} />
+  const value = text ?? d.content
+  const n = [...value].length
+  const dirty = text !== null && text !== d.content
+
+  return (
+    <Panel title={t('ltm.title')} action={<span className="font-mono text-[11px] text-fg-3">{t('ltm.meta')}</span>} bodyClass="flex flex-col gap-3 p-4">
+      <Textarea
+        value={value}
+        readOnly={!agent.can_manage}
+        onChange={(e) => setText(e.target.value)}
+        placeholder={t('ltm.placeholder')}
+        className="min-h-[132px] font-mono text-[12.5px]"
+      />
+      <ErrorText error={save.error} />
+      <div className="flex items-center justify-between gap-4">
+        <span className={cx('font-mono text-[11.5px]', n > d.max ? 'text-err' : 'text-fg-3')}>
+          {n > d.max ? t('ltm.over', { n: n - d.max }) : t('ltm.count', { n: n.toLocaleString(), max: d.max.toLocaleString() })}
+          {' · '}
+          {save.isSuccess && !dirty ? t('ltm.saved') : t('ltm.applies')}
+          {d.updated_at && ` · ${t('ltm.updated', { ago: ago(d.updated_at) })}`}
+        </span>
+        {agent.can_manage && (
+          <Button variant="primary" disabled={!dirty || n > d.max || save.isPending} onClick={() => save.mutate()}>
+            {t('common.save')}
+          </Button>
+        )}
+      </div>
     </Panel>
+  )
+}
+
+function Memories({ agent }: { agent: Agent }) {
+  const qc = useQueryClient()
+  const nav = useNavigate()
+  const [q, setQ] = useState('')
+  const [query, setQuery] = useState('')
+  const [limit, setLimit] = useState(100)
+  const [open, setOpen] = useState<string | null>(null)
+  useEffect(() => {
+    const h = setTimeout(() => setQuery(q.trim()), 300)
+    return () => clearTimeout(h)
+  }, [q])
+  const list = useQuery({
+    queryKey: ['memories', agent.id, query, limit],
+    queryFn: () => api<MemoryList>(`/api/agents/${agent.id}/memories?` + new URLSearchParams(query ? { q: query } : { limit: String(limit) })),
+    placeholderData: keepPreviousData,
+  })
+  const remove = useMutation({
+    mutationFn: (name: string) => del(`/api/agents/${agent.id}/memories/${encodeURIComponent(name)}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['memories', agent.id] }),
+  })
+  const d = list.data
+  const model = d?.embedding?.slice(d.embedding.indexOf(':') + 1)
+  const searching = !!query
+
+  return (
+    <div className="flex flex-col gap-4">
+      <LongTermMemoryPanel agent={agent} />
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center gap-4">
+          <div className="relative w-[360px]">
+            <Search size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-fg-3" />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={d?.embedding ? t('memory.search') : t('memory.searchKeywords')} className="pl-9" />
+          </div>
+          {d && (
+            <span className="inline-flex items-center gap-2 font-mono text-[11.5px] text-fg-3">
+              <Dot status={d.embedding && d.search !== 'keyword' ? 'online' : 'idle'} />
+              {!d.embedding ? t('memory.keyword') : searching && d.search === 'keyword' ? t('memory.keywordFallback') : t('memory.semantic', { model: model ?? '' })}
+            </span>
+          )}
+        </div>
+        {d && <span className="font-mono text-[12px] text-fg-3">{t('memory.count', { n: d.total })}</span>}
+      </div>
+      {d?.note && <p className="font-mono text-[12px] text-warn">{d.note}</p>}
+      <ErrorText error={list.error ?? remove.error} />
+      <Panel title={t('memory.title')} action={<span className="label-caps">{searching ? t('memory.score') : t('memory.updated')}</span>}>
+        {d && d.total === 0 ? (
+          <Empty icon={<Brain size={26} />} title={t('memory.none')}>
+            {agent.tools.includes('memory') ? t('memory.noneBody') : t('memory.toolOff')}
+          </Empty>
+        ) : d && d.items.length === 0 ? (
+          <Empty title={t('memory.noMatch')} />
+        ) : (
+          d?.items.map((m) => {
+            const isOpen = open === m.name
+            return (
+              <div key={m.name} className="border-b border-line px-4 py-3 last:border-b-0">
+                <div className="flex cursor-pointer items-center gap-3" onClick={() => setOpen(isOpen ? null : m.name)}>
+                  <span className="text-fg-3">{isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate font-mono text-[13px]">{m.name}</span>
+                      {d.embedding && !searching && !m.indexed && <Tag>{t('memory.notIndexed')}</Tag>}
+                    </div>
+                    <div className="truncate text-[12px] text-fg-3">{m.description}</div>
+                  </div>
+                  <span className="shrink-0 font-mono text-[12px] text-fg-3">{searching ? (m.score ?? 0).toFixed(2) : ago(m.updated_at)}</span>
+                  {agent.can_manage && (
+                    <button
+                      className="cursor-pointer text-fg-3 hover:text-err"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        if (confirm(t('memory.deleteConfirm', { name: m.name }))) remove.mutate(m.name)
+                      }}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
+                </div>
+                {isOpen && (
+                  <div className="mt-3 flex flex-col gap-2 rounded-ui bg-surface p-3">
+                    <p className="text-[12.5px] leading-relaxed whitespace-pre-wrap text-fg-2">{m.content}</p>
+                    <p className="font-mono text-[11px] text-fg-3">
+                      {m.session_id && (
+                        <>
+                          <button className="cursor-pointer hover:text-fg-2" onClick={() => nav(`/chat/${m.session_id}`)}>
+                            {t('memory.fromSession', { id: m.session_id.slice(0, 8) })}
+                          </button>
+                          {' · '}
+                        </>
+                      )}
+                      {t('memory.updatedAt', { at: dateTime(m.updated_at) })}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )
+          })
+        )}
+      </Panel>
+      {d && !searching && d.items.length < d.total && (
+        <div className="flex items-center justify-between">
+          <span className="text-[12.5px] text-fg-3">{t('memory.showing', { n: d.items.length, total: d.total })}</span>
+          {limit < 500 && (
+            <Button size="sm" onClick={() => setLimit(Math.min(500, limit + 100))}>
+              {t('memory.showMore')}
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
   )
 }
 

@@ -446,12 +446,130 @@ pub async fn delete_mcp(
     Ok(Json(json!({ "ok": true })))
 }
 
+// ---- Memory ----
+
+#[derive(Deserialize)]
+pub struct MemoryQuery {
+    /// Search instead of listing.
+    q: Option<String>,
+    offset: Option<i64>,
+    limit: Option<i64>,
+}
+
+type MemoryRow = (String, String, String, Option<Uuid>, chrono::DateTime<chrono::Utc>, Option<String>);
+
+pub async fn list_memories(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+    Query(q): Query<MemoryQuery>,
+) -> ApiResult<Json<Value>> {
+    let (a, _) = load(&st, &actor, id).await?;
+    let key: Option<String> = sqlx::query_scalar(
+        "SELECT p.kind || ':' || o.embedding_model FROM organizations o
+         JOIN provider_credentials p ON p.id = o.embedding_credential_id WHERE o.id = $1",
+    )
+    .bind(a.org_id)
+    .fetch_optional(&st.db)
+    .await?;
+    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_memories WHERE agent_id = $1")
+        .bind(id)
+        .fetch_one(&st.db)
+        .await?;
+    let item = |(name, desc, content, session, at, k): MemoryRow, score: Option<f64>| {
+        json!({
+            "name": name, "description": desc, "content": content, "session_id": session, "updated_at": at,
+            "indexed": key.is_some() && k == key, "score": score,
+        })
+    };
+    if let Some(query) = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let limit = q.limit.unwrap_or(20).clamp(1, 100);
+        let r = runtime::memory::search(&st, id, a.org_id, query, limit).await.map_err(anyhow::Error::msg)?;
+        let items: Vec<Value> = r
+            .hits
+            .into_iter()
+            .map(|h| {
+                let row = (h.name, h.description, h.content, None, h.updated_at, None);
+                let mut v = item(row, Some(h.score));
+                v["indexed"] = json!(r.semantic);
+                v
+            })
+            .collect();
+        return Ok(Json(json!({
+            "total": total, "items": items, "search": if r.semantic { "semantic" } else { "keyword" }, "note": r.note,
+            "embedding": key,
+        })));
+    }
+    let rows: Vec<MemoryRow> = sqlx::query_as(
+        "SELECT name, description, content, session_id, updated_at, embedding_key FROM agent_memories
+         WHERE agent_id = $1 ORDER BY updated_at DESC, name LIMIT $2 OFFSET $3",
+    )
+    .bind(id)
+    .bind(q.limit.unwrap_or(200).clamp(1, 500))
+    .bind(q.offset.unwrap_or(0).max(0))
+    .fetch_all(&st.db)
+    .await?;
+    let items: Vec<Value> = rows.into_iter().map(|r| item(r, None)).collect();
+    Ok(Json(json!({ "total": total, "items": items, "search": null, "note": null, "embedding": key })))
+}
+
+pub async fn get_long_term_memory(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Value>> {
+    load(&st, &actor, id).await?;
+    let (content, at) = runtime::memory::get_long_term(&st, id).await.map_err(anyhow::Error::msg)?;
+    Ok(Json(json!({ "content": content, "updated_at": at, "max": runtime::memory::MAX_LONG_TERM })))
+}
+
+#[derive(Deserialize)]
+pub struct LongTermBody {
+    content: String,
+}
+
+pub async fn set_long_term_memory(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+    Json(b): Json<LongTermBody>,
+) -> ApiResult<Json<Value>> {
+    let (a, acc) = load(&st, &actor, id).await?;
+    acc.require_manage(a.team_id, a.created_by)?;
+    runtime::memory::set_long_term(&st, id, None, &b.content).await.map_err(bad)?;
+    audit::record(&st.db, Some(a.org_id), By::User(&actor), "agent.long_term_memory.edit", &a.name).await;
+    let (content, at) = runtime::memory::get_long_term(&st, id).await.map_err(anyhow::Error::msg)?;
+    Ok(Json(json!({ "content": content, "updated_at": at, "max": runtime::memory::MAX_LONG_TERM })))
+}
+
+pub async fn delete_memory(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path((id, name)): Path<(Uuid, String)>,
+) -> ApiResult<Json<Value>> {
+    let (a, acc) = load(&st, &actor, id).await?;
+    acc.require_manage(a.team_id, a.created_by)?;
+    let r = sqlx::query("DELETE FROM agent_memories WHERE agent_id = $1 AND name = $2")
+        .bind(id)
+        .bind(&name)
+        .execute(&st.db)
+        .await?;
+    if r.rows_affected() == 0 {
+        return Err(AppError::NotFound("memory".into()));
+    }
+    audit::record(&st.db, Some(a.org_id), By::User(&actor), "agent.memory.delete", &format!("{} · {name}", a.name))
+        .await;
+    Ok(Json(json!({ "ok": true })))
+}
+
 // ---- Sessions / tasks ----
 
 #[derive(Deserialize)]
 pub struct SessionQuery {
     kind: Option<String>,
     limit: Option<i64>,
+    /// Keyword search over the sessions' messages.
+    q: Option<String>,
 }
 
 pub async fn list_sessions(
@@ -461,23 +579,53 @@ pub async fn list_sessions(
     Query(q): Query<SessionQuery>,
 ) -> ApiResult<Json<Value>> {
     load(&st, &actor, id).await?;
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    let search = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let hits = match search {
+        Some(query) => {
+            runtime::history::search(&st, id, query, None, limit as usize).await.map_err(anyhow::Error::msg)?
+        }
+        None => Vec::new(),
+    };
+    let ids: Vec<Uuid> = hits.iter().map(|h| h.id).collect();
     let rows: Vec<(Uuid, String, String, String, Option<String>, Option<String>, i64, i64, chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
         "SELECT s.id, s.kind, s.title, s.status, s.error, u.name, s.input_tokens, s.output_tokens, s.created_at, s.updated_at
          FROM sessions s LEFT JOIN users u ON u.id = s.created_by
-         WHERE s.agent_id = $1 AND ($2::text IS NULL OR s.kind = $2) ORDER BY s.updated_at DESC LIMIT $3",
+         WHERE s.agent_id = $1 AND ($2::text IS NULL OR s.kind = $2) AND (NOT $4 OR s.id = ANY($5))
+         ORDER BY s.updated_at DESC LIMIT $3",
     )
     .bind(id)
     .bind(q.kind)
-    .bind(q.limit.unwrap_or(50).clamp(1, 200))
+    .bind(limit)
+    .bind(search.is_some())
+    .bind(&ids)
     .fetch_all(&st.db)
     .await?;
-    Ok(Json(json!(rows
+    let mut out: Vec<Value> = rows
         .into_iter()
-        .map(|(id, kind, title, status, error, by, it, ot, c, u)| json!({
-            "id": id, "kind": kind, "title": title, "status": status, "error": error, "created_by": by,
-            "input_tokens": it, "output_tokens": ot, "created_at": c, "updated_at": u,
-        }))
-        .collect::<Vec<_>>())))
+        .map(|(id, kind, title, status, error, by, it, ot, c, u)| {
+            json!({
+                "id": id, "kind": kind, "title": title, "status": status, "error": error, "created_by": by,
+                "input_tokens": it, "output_tokens": ot, "created_at": c, "updated_at": u,
+            })
+        })
+        .collect();
+    if search.is_some() {
+        // Keep the search ranking and add where each session matched.
+        let rank = |v: &Value| ids.iter().position(|i| v["id"] == json!(i)).unwrap_or(usize::MAX);
+        out.sort_by_key(rank);
+        for v in &mut out {
+            if let Some(h) = hits.iter().find(|h| v["id"] == json!(h.id)) {
+                v["matches"] = json!(h.matches);
+                v["snippets"] = json!(h
+                    .snippets
+                    .iter()
+                    .map(|s| json!({ "message_id": s.message_id, "role": s.role, "text": s.text }))
+                    .collect::<Vec<_>>());
+            }
+        }
+    }
+    Ok(Json(json!(out)))
 }
 
 pub async fn create_session(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {

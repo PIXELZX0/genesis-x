@@ -46,12 +46,12 @@ pub(crate) fn hint(secret: &str) -> Option<String> {
     }
 }
 
-fn region(p: &Provider) -> String {
+pub(crate) fn region(p: &Provider) -> String {
     p.region.as_deref().map(str::trim).filter(|r| !r.is_empty()).unwrap_or("us-east-1").to_string()
 }
 
 /// RFC 3986 unreserved characters stay; everything else is %XX (uppercase).
-fn uri_encode(s: &str) -> String {
+pub(crate) fn uri_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
@@ -114,7 +114,7 @@ fn sign(
 }
 
 /// Build a signed (or bearer-authenticated) request with an exact body.
-fn request(
+pub(crate) fn request(
     http: &reqwest::Client,
     p: &Provider,
     method: reqwest::Method,

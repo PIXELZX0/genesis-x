@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Copy, Plus, Trash2, Wrench } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { api, del, post, type Provider } from '../api'
+import { api, del, post, put, type EmbeddingConfig, type Provider } from '../api'
 import { Choice } from '../components/Choice'
 import { Page } from '../components/Page'
-import { Button, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Tag, Td, Textarea, Th } from '../components/ui'
+import { Button, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Select, Tag, Td, Textarea, Th } from '../components/ui'
 import { useOrg } from '../ctx'
 import { kindInfo, kindLabel, kinds, type ProviderKind } from '../providers'
 import { t } from '../i18n'
@@ -103,8 +103,66 @@ export default function Providers() {
           </table>
         )}
       </Panel>
+      {list.data && list.data.length > 0 && <Embeddings providers={list.data} isAdmin={isAdmin} />}
       {adding && <AddProvider onClose={() => setAdding(false)} />}
     </Page>
+  )
+}
+
+function Embeddings({ providers, isAdmin }: { providers: Provider[]; isAdmin: boolean }) {
+  const { org } = useOrg()
+  const qc = useQueryClient()
+  const cfg = useQuery({ queryKey: ['embedding', org.id], queryFn: () => api<EmbeddingConfig>(`/api/orgs/${org.id}/embedding`) })
+  const [f, setF] = useState<{ credential_id: string; model: string } | null>(null)
+  useEffect(() => {
+    if (cfg.data && !f) setF({ credential_id: cfg.data.credential_id ?? '', model: cfg.data.model ?? '' })
+  }, [cfg.data, f])
+  const save = useMutation({
+    mutationFn: () => put<{ ok: boolean; dimensions?: number }>(`/api/orgs/${org.id}/embedding`, { credential_id: f?.credential_id || null, model: f?.model.trim() || null }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['embedding', org.id] }),
+  })
+  const eligible = providers.filter((p) => p.embeds)
+  const picked = providers.find((p) => p.id === f?.credential_id)
+  const placeholder = (picked && cfg.data?.defaults[picked.kind]) || t('embeddings.modelPh')
+  if (!f) return null
+
+  return (
+    <Panel className="mt-6" title={t('embeddings.title')} action={<span className="font-mono text-[11px] text-fg-3">{t('embeddings.meta')}</span>} bodyClass="flex flex-col gap-3 p-4">
+      {eligible.length === 0 && !f.credential_id ? (
+        <p className="text-[13px] text-fg-2">{t('embeddings.none')}</p>
+      ) : (
+        <form
+          className="grid grid-cols-[1fr_1fr_auto] items-end gap-3"
+          onSubmit={(e) => {
+            e.preventDefault()
+            save.mutate()
+          }}
+        >
+          <Field label={t('embeddings.provider')}>
+            <Select value={f.credential_id} disabled={!isAdmin} onChange={(e) => setF({ credential_id: e.target.value, model: '' })}>
+              <option value="">{t('embeddings.off')}</option>
+              {eligible.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} · {kindLabel(p.kind)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={t('embeddings.model')}>
+            <Input mono value={f.model} disabled={!isAdmin || !f.credential_id} onChange={(e) => setF({ ...f, model: e.target.value })} placeholder={f.credential_id ? placeholder : ''} />
+          </Field>
+          {isAdmin && (
+            <Button variant="primary" type="submit" disabled={save.isPending}>
+              {save.isPending ? t('embeddings.checking') : t('common.save')}
+            </Button>
+          )}
+        </form>
+      )}
+      <ErrorText error={save.error} />
+      <p className="text-[12.5px] leading-relaxed text-fg-3">
+        {save.data?.dimensions ? t('embeddings.saved', { dims: save.data.dimensions }) : t('embeddings.hint')}
+      </p>
+    </Panel>
   )
 }
 
