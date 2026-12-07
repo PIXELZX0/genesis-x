@@ -1,0 +1,518 @@
+use crate::{
+    api::vms::{create_vm, CreateVm},
+    audit::{self, By},
+    auth::Actor,
+    error::{bad, ApiResult, AppError},
+    rbac::{org_access, Access},
+    runtime::{
+        self,
+        tools::{AgentRow, Perms, AGENT_COLS, TOOL_GROUPS},
+    },
+    state::AppState,
+};
+use axum::{
+    extract::{Path, Query, State},
+    Json,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+pub const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+
+async fn agent_json(st: &AppState, a: &AgentRow) -> ApiResult<Value> {
+    let vms: Vec<(Uuid, String, String, bool, Option<String>)> = sqlx::query_as(
+        "SELECT v.id, v.name, v.status, av.is_default, n.name FROM agent_vms av JOIN vms v ON v.id = av.vm_id
+         LEFT JOIN nodes n ON n.id = v.node_id WHERE av.agent_id = $1 ORDER BY av.is_default DESC, v.name",
+    )
+    .bind(a.id)
+    .fetch_all(&st.db)
+    .await?;
+    let cred: Option<(String, String)> = match a.credential_id {
+        Some(c) => {
+            sqlx::query_as("SELECT name, kind FROM provider_credentials WHERE id = $1")
+                .bind(c)
+                .fetch_optional(&st.db)
+                .await?
+        }
+        None => None,
+    };
+    let last: Option<(chrono::DateTime<chrono::Utc>,)> =
+        sqlx::query_as("SELECT MAX(updated_at) FROM sessions WHERE agent_id = $1 HAVING COUNT(*) > 0")
+            .bind(a.id)
+            .fetch_optional(&st.db)
+            .await?;
+    let running: (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM sessions WHERE agent_id = $1 AND status IN ('running','queued')")
+            .bind(a.id)
+            .fetch_one(&st.db)
+            .await?;
+    let mut v = serde_json::to_value(a).map_err(anyhow::Error::from)?;
+    v["permissions"] = json!(a.perms());
+    v["vms"] = json!(vms.into_iter().map(|(id, name, status, d, node)| json!({ "id": id, "name": name, "status": status, "is_default": d, "node": node })).collect::<Vec<_>>());
+    v["provider"] = json!(cred.map(|(n, k)| json!({ "name": n, "kind": k })));
+    v["last_active"] = json!(last.map(|l| l.0));
+    v["status"] = json!(if running.0 > 0 { "running" } else { "idle" });
+    Ok(v)
+}
+
+pub async fn load(st: &AppState, actor: &Actor, id: Uuid) -> ApiResult<(AgentRow, Access)> {
+    let a: AgentRow = sqlx::query_as(&format!("SELECT {AGENT_COLS} FROM agents WHERE id = $1"))
+        .bind(id)
+        .fetch_optional(&st.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("agent".into()))?;
+    let acc = org_access(&st.db, actor, a.org_id).await?;
+    acc.require_view(a.team_id)?;
+    Ok((a, acc))
+}
+
+pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid>) -> ApiResult<Json<Value>> {
+    let acc = org_access(&st.db, &actor, org).await?;
+    let teams: Vec<Uuid> = acc.teams.keys().copied().collect();
+    let rows: Vec<AgentRow> = sqlx::query_as(&format!(
+        "SELECT {AGENT_COLS} FROM agents WHERE org_id = $1 AND ($2 OR team_id IS NULL OR team_id = ANY($3)) ORDER BY name"
+    ))
+    .bind(org)
+    .bind(acc.is_admin())
+    .bind(&teams)
+    .fetch_all(&st.db)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in &rows {
+        out.push(agent_json(&st, r).await?);
+    }
+    Ok(Json(json!(out)))
+}
+
+#[derive(Deserialize, Default)]
+pub struct AgentBody {
+    name: Option<String>,
+    description: Option<String>,
+    system_prompt: Option<String>,
+    #[serde(default, deserialize_with = "double")]
+    team_id: Option<Option<Uuid>>,
+    credential_id: Option<Uuid>,
+    model: Option<String>,
+    #[serde(default, deserialize_with = "double")]
+    effort: Option<Option<String>>,
+    tools: Option<Vec<String>>,
+    permissions: Option<Perms>,
+    /// On create: VMs to attach (the first is the default) …
+    vm_ids: Option<Vec<Uuid>>,
+    /// … or a new VM to create for the agent.
+    new_vm: Option<CreateVmBody>,
+}
+
+/// Distinguish a missing field (None) from an explicit null (Some(None)).
+fn double<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
+    Ok(Some(Option::deserialize(d)?))
+}
+
+#[derive(Deserialize)]
+pub struct CreateVmBody {
+    name: String,
+    image: Option<String>,
+    cpus: Option<f32>,
+    memory_mb: Option<i32>,
+}
+
+fn validate(b: &AgentBody) -> ApiResult<()> {
+    if let Some(n) = &b.name {
+        if n.trim().is_empty() || n.len() > 64 {
+            return Err(bad("name must be 1–64 characters"));
+        }
+    }
+    if let Some(Some(e)) = &b.effort {
+        if !EFFORTS.contains(&e.as_str()) {
+            return Err(bad("effort must be low, medium, high, xhigh or max"));
+        }
+    }
+    if let Some(t) = &b.tools {
+        if let Some(bad_t) = t.iter().find(|t| !TOOL_GROUPS.contains(&t.as_str())) {
+            return Err(bad(format!("unknown tool group {bad_t}")));
+        }
+    }
+    Ok(())
+}
+
+async fn check_credential(st: &AppState, org: Uuid, cred: Uuid) -> ApiResult<()> {
+    let (ok,): (bool,) =
+        sqlx::query_as("SELECT EXISTS (SELECT 1 FROM provider_credentials WHERE id = $1 AND org_id = $2)")
+            .bind(cred)
+            .bind(org)
+            .fetch_one(&st.db)
+            .await?;
+    if ok {
+        Ok(())
+    } else {
+        Err(bad("unknown provider"))
+    }
+}
+
+/// VMs an agent may be attached to: same org, visible to the user, and in the agent's team
+/// (or org-wide).
+async fn check_vms(st: &AppState, acc: &Access, team: Option<Uuid>, ids: &[Uuid]) -> ApiResult<()> {
+    let rows: Vec<(Uuid, Option<Uuid>)> =
+        sqlx::query_as("SELECT id, team_id FROM vms WHERE id = ANY($1) AND org_id = $2")
+            .bind(ids)
+            .bind(acc.org_id)
+            .fetch_all(&st.db)
+            .await?;
+    if rows.len() != ids.len() {
+        return Err(bad("unknown VM"));
+    }
+    for (_, vt) in rows {
+        if !acc.can_view(vt) || (vt.is_some() && vt != team) {
+            return Err(bad("a VM from another team cannot be attached to this agent"));
+        }
+    }
+    Ok(())
+}
+
+pub async fn create(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(org): Path<Uuid>,
+    Json(b): Json<AgentBody>,
+) -> ApiResult<Json<Value>> {
+    validate(&b)?;
+    let acc = org_access(&st.db, &actor, org).await?;
+    let team = b.team_id.flatten();
+    acc.require_create(team)?;
+    let name = b.name.as_deref().map(str::trim).ok_or_else(|| bad("name is required"))?.to_string();
+    let model = b
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .ok_or_else(|| bad("model is required"))?
+        .to_string();
+    let cred = b.credential_id.ok_or_else(|| bad("choose a provider"))?;
+    check_credential(&st, org, cred).await?;
+    if let Some(t) = team {
+        let q: (Option<i32>, i64) = sqlx::query_as("SELECT t.max_agents, (SELECT COUNT(*) FROM agents WHERE team_id = t.id) FROM teams t WHERE t.id = $1 AND t.org_id = $2")
+            .bind(t)
+            .bind(org)
+            .fetch_optional(&st.db)
+            .await?
+            .ok_or_else(|| bad("unknown team"))?;
+        if let Some(max) = q.0 {
+            if q.1 >= max as i64 {
+                return Err(AppError::Conflict(format!("team agent quota reached ({}/{max})", q.1)));
+            }
+        }
+    }
+    let mut vm_ids = b.vm_ids.clone().unwrap_or_default();
+    vm_ids.dedup();
+    if vm_ids.is_empty() && b.new_vm.is_none() {
+        return Err(bad("an agent needs at least one VM: attach an existing VM or create a new one"));
+    }
+    check_vms(&st, &acc, team, &vm_ids).await?;
+    let tools = b.tools.clone().unwrap_or_else(|| vec!["shell".into(), "files".into()]);
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO agents (id, org_id, team_id, name, description, system_prompt, credential_id, model, effort, tools, permissions, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+    )
+    .bind(id)
+    .bind(org)
+    .bind(team)
+    .bind(&name)
+    .bind(b.description.as_deref().unwrap_or(""))
+    .bind(b.system_prompt.as_deref().unwrap_or(""))
+    .bind(cred)
+    .bind(&model)
+    .bind(b.effort.clone().flatten())
+    .bind(&tools)
+    .bind(json!(b.permissions.unwrap_or_default()))
+    .bind(actor.user_id)
+    .execute(&st.db)
+    .await?;
+    if let Some(nv) = b.new_vm {
+        let created = create_vm(
+            &st,
+            &actor,
+            org,
+            CreateVm {
+                name: nv.name,
+                team_id: team,
+                image: nv.image,
+                cpus: nv.cpus,
+                memory_mb: nv.memory_mb,
+                node_id: None,
+            },
+        )
+        .await;
+        match created {
+            Ok(vm) => vm_ids.insert(0, vm.id),
+            Err(e) => {
+                sqlx::query("DELETE FROM agents WHERE id = $1").bind(id).execute(&st.db).await?;
+                return Err(e);
+            }
+        }
+    }
+    for (i, vm) in vm_ids.iter().enumerate() {
+        sqlx::query("INSERT INTO agent_vms (agent_id, vm_id, is_default) VALUES ($1,$2,$3)")
+            .bind(id)
+            .bind(vm)
+            .bind(i == 0)
+            .execute(&st.db)
+            .await?;
+    }
+    audit::record(&st.db, Some(org), By::User(&actor), "agent.create", &format!("{name} · {model}")).await;
+    let (a, _) = load(&st, &actor, id).await?;
+    Ok(Json(agent_json(&st, &a).await?))
+}
+
+pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    let (a, acc) = load(&st, &actor, id).await?;
+    let mut v = agent_json(&st, &a).await?;
+    v["can_manage"] = json!(acc.can_manage(a.team_id, a.created_by));
+    Ok(Json(v))
+}
+
+pub async fn update(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+    Json(b): Json<AgentBody>,
+) -> ApiResult<Json<Value>> {
+    validate(&b)?;
+    let (a, acc) = load(&st, &actor, id).await?;
+    acc.require_manage(a.team_id, a.created_by)?;
+    if let Some(c) = b.credential_id {
+        check_credential(&st, a.org_id, c).await?;
+    }
+    let team = match b.team_id {
+        Some(t) if t != a.team_id => {
+            acc.require_create(t)?;
+            Some(t)
+        }
+        _ => None,
+    };
+    let effort_set = b.effort.is_some();
+    sqlx::query(
+        "UPDATE agents SET name = COALESCE($2, name), description = COALESCE($3, description),
+            system_prompt = COALESCE($4, system_prompt), credential_id = COALESCE($5, credential_id),
+            model = COALESCE($6, model), effort = CASE WHEN $7 THEN $8 ELSE effort END,
+            tools = COALESCE($9, tools), permissions = COALESCE($10, permissions),
+            team_id = CASE WHEN $11 THEN $12 ELSE team_id END, updated_at = now()
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(b.name.as_deref().map(str::trim))
+    .bind(b.description.as_deref())
+    .bind(b.system_prompt.as_deref())
+    .bind(b.credential_id)
+    .bind(b.model.as_deref().map(str::trim).filter(|m| !m.is_empty()))
+    .bind(effort_set)
+    .bind(b.effort.flatten())
+    .bind(b.tools.as_ref())
+    .bind(b.permissions.map(|p| json!(p)))
+    .bind(team.is_some())
+    .bind(team.flatten())
+    .execute(&st.db)
+    .await?;
+    audit::record(&st.db, Some(a.org_id), By::User(&actor), "agent.update", &a.name).await;
+    let (a, _) = load(&st, &actor, id).await?;
+    Ok(Json(agent_json(&st, &a).await?))
+}
+
+pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    let (a, acc) = load(&st, &actor, id).await?;
+    acc.require_manage(a.team_id, a.created_by)?;
+    sqlx::query("DELETE FROM agents WHERE id = $1").bind(id).execute(&st.db).await?;
+    audit::record(&st.db, Some(a.org_id), By::User(&actor), "agent.delete", &a.name).await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct SetVms {
+    vm_ids: Vec<Uuid>,
+    default: Option<Uuid>,
+}
+
+pub async fn set_vms(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+    Json(b): Json<SetVms>,
+) -> ApiResult<Json<Value>> {
+    let (a, acc) = load(&st, &actor, id).await?;
+    acc.require_manage(a.team_id, a.created_by)?;
+    let mut ids = b.vm_ids;
+    ids.sort();
+    ids.dedup();
+    if ids.is_empty() {
+        return Err(bad("an agent needs at least one VM"));
+    }
+    check_vms(&st, &acc, a.team_id, &ids).await?;
+    let default = b.default.filter(|d| ids.contains(d)).unwrap_or(ids[0]);
+    let mut tx = st.db.begin().await?;
+    sqlx::query("DELETE FROM agent_vms WHERE agent_id = $1").bind(id).execute(&mut *tx).await?;
+    for vm in &ids {
+        sqlx::query("INSERT INTO agent_vms (agent_id, vm_id, is_default) VALUES ($1,$2,$3)")
+            .bind(id)
+            .bind(vm)
+            .bind(*vm == default)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    audit::record(&st.db, Some(a.org_id), By::User(&actor), "agent.vms", &format!("{} · {} VMs", a.name, ids.len()))
+        .await;
+    let (a, _) = load(&st, &actor, id).await?;
+    Ok(Json(agent_json(&st, &a).await?))
+}
+
+// ---- MCP servers ----
+
+pub async fn list_mcp(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    load(&st, &actor, id).await?;
+    let rows: Vec<(Uuid, String, String, Option<String>, Vec<String>, Option<String>, bool)> =
+        sqlx::query_as("SELECT id, name, transport, command, args, url, env_enc IS NOT NULL FROM mcp_servers WHERE agent_id = $1 ORDER BY name")
+            .bind(id)
+            .fetch_all(&st.db)
+            .await?;
+    Ok(Json(json!(rows
+        .into_iter()
+        .map(|(id, name, tr, cmd, args, url, has_env)| json!({ "id": id, "name": name, "transport": tr, "command": cmd, "args": args, "url": url, "has_env": has_env }))
+        .collect::<Vec<_>>())))
+}
+
+#[derive(Deserialize)]
+pub struct McpBody {
+    name: String,
+    transport: String,
+    command: Option<String>,
+    #[serde(default)]
+    args: Vec<String>,
+    url: Option<String>,
+    /// Environment variables (stdio) or HTTP headers (http). Stored encrypted.
+    #[serde(default)]
+    env: std::collections::HashMap<String, String>,
+}
+
+pub async fn add_mcp(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+    Json(b): Json<McpBody>,
+) -> ApiResult<Json<Value>> {
+    let (a, acc) = load(&st, &actor, id).await?;
+    acc.require_manage(a.team_id, a.created_by)?;
+    let name = b.name.trim();
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(bad("MCP server names use letters, digits, '-' or '_'"));
+    }
+    match b.transport.as_str() {
+        "stdio" if b.command.as_deref().is_some_and(|c| !c.trim().is_empty()) => {}
+        "http" if b.url.as_deref().is_some_and(|u| u.starts_with("http://") || u.starts_with("https://")) => {}
+        "stdio" => return Err(bad("stdio servers need a command")),
+        "http" => return Err(bad("http servers need an http(s) URL")),
+        _ => return Err(bad("transport must be stdio or http")),
+    }
+    let env = (!b.env.is_empty()).then(|| st.crypto.seal(&serde_json::to_vec(&b.env).unwrap_or_default()));
+    let mid = Uuid::new_v4();
+    sqlx::query("INSERT INTO mcp_servers (id, agent_id, name, transport, command, args, url, env_enc) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)")
+        .bind(mid)
+        .bind(id)
+        .bind(name)
+        .bind(&b.transport)
+        .bind(b.command.as_deref().map(str::trim))
+        .bind(&b.args)
+        .bind(&b.url)
+        .bind(env)
+        .execute(&st.db)
+        .await?;
+    // Make sure the agent can use MCP tools.
+    sqlx::query("UPDATE agents SET tools = array_append(tools, 'mcp') WHERE id = $1 AND NOT ('mcp' = ANY(tools))")
+        .bind(id)
+        .execute(&st.db)
+        .await?;
+    audit::record(&st.db, Some(a.org_id), By::User(&actor), "agent.mcp.add", &format!("{} · {name}", a.name)).await;
+    Ok(Json(json!({ "id": mid })))
+}
+
+pub async fn delete_mcp(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path((id, mid)): Path<(Uuid, Uuid)>,
+) -> ApiResult<Json<Value>> {
+    let (a, acc) = load(&st, &actor, id).await?;
+    acc.require_manage(a.team_id, a.created_by)?;
+    sqlx::query("DELETE FROM mcp_servers WHERE id = $1 AND agent_id = $2").bind(mid).bind(id).execute(&st.db).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+// ---- Sessions / tasks ----
+
+#[derive(Deserialize)]
+pub struct SessionQuery {
+    kind: Option<String>,
+    limit: Option<i64>,
+}
+
+pub async fn list_sessions(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+    Query(q): Query<SessionQuery>,
+) -> ApiResult<Json<Value>> {
+    load(&st, &actor, id).await?;
+    let rows: Vec<(Uuid, String, String, String, Option<String>, Option<String>, i64, i64, chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+        "SELECT s.id, s.kind, s.title, s.status, s.error, u.name, s.input_tokens, s.output_tokens, s.created_at, s.updated_at
+         FROM sessions s LEFT JOIN users u ON u.id = s.created_by
+         WHERE s.agent_id = $1 AND ($2::text IS NULL OR s.kind = $2) ORDER BY s.updated_at DESC LIMIT $3",
+    )
+    .bind(id)
+    .bind(q.kind)
+    .bind(q.limit.unwrap_or(50).clamp(1, 200))
+    .fetch_all(&st.db)
+    .await?;
+    Ok(Json(json!(rows
+        .into_iter()
+        .map(|(id, kind, title, status, error, by, it, ot, c, u)| json!({
+            "id": id, "kind": kind, "title": title, "status": status, "error": error, "created_by": by,
+            "input_tokens": it, "output_tokens": ot, "created_at": c, "updated_at": u,
+        }))
+        .collect::<Vec<_>>())))
+}
+
+pub async fn create_session(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    let (a, _) = load(&st, &actor, id).await?;
+    let sid = Uuid::new_v4();
+    let kind = if actor.key.is_some() { "api" } else { "chat" };
+    sqlx::query("INSERT INTO sessions (id, agent_id, org_id, kind, created_by) VALUES ($1,$2,$3,$4,$5)")
+        .bind(sid)
+        .bind(a.id)
+        .bind(a.org_id)
+        .bind(kind)
+        .bind(actor.user_id)
+        .execute(&st.db)
+        .await?;
+    Ok(Json(json!({ "id": sid, "kind": kind })))
+}
+
+#[derive(Deserialize)]
+pub struct TaskBody {
+    prompt: String,
+}
+
+/// Run a one-off task in the background. Poll GET /api/sessions/{id} for the result.
+pub async fn create_task(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+    Json(b): Json<TaskBody>,
+) -> ApiResult<Json<Value>> {
+    let (a, _) = load(&st, &actor, id).await?;
+    if b.prompt.trim().is_empty() {
+        return Err(bad("prompt is required"));
+    }
+    let kind = if actor.key.is_some() { "api" } else { "task" };
+    let sid = runtime::start_session(&st, a.id, a.org_id, kind, Some(actor.user_id), &b.prompt).await?;
+    audit::record(&st.db, Some(a.org_id), By::User(&actor), "agent.task", &a.name).await;
+    Ok(Json(json!({ "session_id": sid, "status": "queued" })))
+}

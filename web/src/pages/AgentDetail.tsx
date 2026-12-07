@@ -1,0 +1,662 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { MessageCircle, MoreHorizontal, Play, Plus, Trash2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { api, del, patch, post, put, type Agent, type McpServer, type Perms, type Provider, type SessionSummary, type Vm, type Automation } from '../api'
+import { ModelSelect } from '../components/NewAgent'
+import { NewVmModal, TeamSelect } from '../components/NewVm'
+import { Page } from '../components/Page'
+import { TOOL_META } from '../components/ToolIcons'
+import { Button, Checkbox, Copyable, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Segmented, Select, Status, Tabs, Tag, Td, Textarea, Th, Toggle, cx } from '../components/ui'
+import { useOrg } from '../ctx'
+import { ago, clock, compact, mem, until } from '../format'
+
+type Tab = 'settings' | 'runs' | 'mcp' | 'schedules' | 'webhooks'
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+
+export default function AgentDetail() {
+  const { id } = useParams()
+  const nav = useNavigate()
+  const qc = useQueryClient()
+  const [tab, setTab] = useState<Tab>('settings')
+  const [taskOpen, setTaskOpen] = useState(false)
+  const agent = useQuery({ queryKey: ['agent', id], queryFn: () => api<Agent>(`/api/agents/${id}`) })
+  const a = agent.data
+
+  const openChat = useMutation({
+    mutationFn: () => post<{ id: string }>(`/api/agents/${id}/sessions`),
+    onSuccess: (s) => nav(`/chat/${s.id}`),
+  })
+
+  if (agent.error) return <Page><ErrorText error={agent.error} /></Page>
+  if (!a) return <Page><p className="text-fg-3">Loading…</p></Page>
+
+  return (
+    <Page>
+      <PageHeader
+        crumbs={[{ label: 'Agents', onClick: () => nav('/agents') }, { label: a.name }]}
+        title={a.name}
+        status={<Status status={a.status === 'running' ? 'active' : 'idle'} label={a.status === 'running' ? 'active' : 'idle'} />}
+        actions={
+          <>
+            <Button icon={<Play size={15} />} onClick={() => setTaskOpen(true)}>
+              Run task
+            </Button>
+            <Button icon={<MessageCircle size={15} />} onClick={() => openChat.mutate()}>
+              Open chat
+            </Button>
+            {a.can_manage && tab === 'settings' && (
+              <Button variant="primary" type="submit" form="agent-settings">
+                Save
+              </Button>
+            )}
+          </>
+        }
+      />
+      <div className="mt-6">
+        <Tabs
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { id: 'settings', label: 'Settings' },
+            { id: 'runs', label: 'Runs' },
+            { id: 'mcp', label: 'MCP servers' },
+            { id: 'schedules', label: 'Schedules' },
+            { id: 'webhooks', label: 'Webhooks' },
+          ]}
+        />
+      </div>
+      <div className="mt-4">
+        {tab === 'settings' && <Settings agent={a} onSaved={() => qc.invalidateQueries({ queryKey: ['agent', id] })} />}
+        {tab === 'runs' && <Runs agentId={a.id} />}
+        {tab === 'mcp' && <Mcp agent={a} />}
+        {tab === 'schedules' && <Schedules agent={a} />}
+        {tab === 'webhooks' && <Webhooks agent={a} />}
+      </div>
+      {taskOpen && <RunTaskModal agent={a} onClose={() => setTaskOpen(false)} />}
+    </Page>
+  )
+}
+
+function RunTaskModal({ agent, onClose }: { agent: Agent; onClose: () => void }) {
+  const nav = useNavigate()
+  const [prompt, setPrompt] = useState('')
+  const run = useMutation({
+    mutationFn: () => post<{ session_id: string }>(`/api/agents/${agent.id}/tasks`, { prompt }),
+    onSuccess: (r) => nav(`/chat/${r.session_id}`),
+  })
+  return (
+    <Modal
+      title={`Run a task with ${agent.name}`}
+      subtitle="Runs in the background; follow it in Chat or poll the API."
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" disabled={!prompt.trim() || run.isPending} onClick={() => run.mutate()}>
+            Start task
+          </Button>
+        </>
+      }
+    >
+      <Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Describe the task" autoFocus className="min-h-[120px]" />
+      <ErrorText error={run.error} />
+    </Modal>
+  )
+}
+
+function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
+  const { org, isAdmin } = useOrg()
+  const qc = useQueryClient()
+  const nav = useNavigate()
+  const providers = useQuery({ queryKey: ['providers', org.id], queryFn: () => api<Provider[]>(`/api/orgs/${org.id}/providers`) })
+  const [f, setF] = useState(() => ({ ...agent }))
+  useEffect(() => setF({ ...agent }), [agent])
+  const ro = !agent.can_manage
+  const provider = providers.data?.find((p) => p.id === f.credential_id)
+
+  const save = useMutation({
+    mutationFn: () =>
+      patch(`/api/agents/${agent.id}`, {
+        name: f.name,
+        description: f.description,
+        team_id: f.team_id,
+        credential_id: f.credential_id,
+        model: f.model,
+        effort: f.effort,
+        system_prompt: f.system_prompt,
+        tools: f.tools,
+        permissions: f.permissions,
+      }),
+    onSuccess: () => {
+      onSaved()
+      qc.invalidateQueries({ queryKey: ['agents'] })
+    },
+  })
+  const remove = useMutation({
+    mutationFn: () => del(`/api/agents/${agent.id}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['agents'] })
+      nav('/agents')
+    },
+  })
+  const setPerm = (k: keyof Perms, v: boolean) => setF({ ...f, permissions: { ...f.permissions, [k]: v } })
+  const toggleTool = (t: string, on: boolean) => setF({ ...f, tools: on ? [...f.tools, t] : f.tools.filter((x) => x !== t) })
+
+  return (
+    <div className="grid grid-cols-[1fr_380px] gap-6">
+      <form
+        id="agent-settings"
+        className="flex flex-col gap-5"
+        onSubmit={(e) => {
+          e.preventDefault()
+          save.mutate()
+        }}
+      >
+        <fieldset disabled={ro} className="contents">
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="Name">
+              <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+            </Field>
+            <Field label="Team">
+              <TeamSelect value={f.team_id ?? ''} onChange={(t) => setF({ ...f, team_id: t || null })} allowNone={isAdmin} />
+            </Field>
+            <Field label="Provider">
+              <Select value={f.credential_id ?? ''} onChange={(e) => setF({ ...f, credential_id: e.target.value })}>
+                {providers.data?.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Model">
+              <ModelSelect provider={provider} value={f.model} onChange={(m) => setF({ ...f, model: m })} />
+            </Field>
+          </div>
+          <Field label="Description">
+            <Input value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="One line about what this agent does" />
+          </Field>
+          {provider?.kind !== 'echo' && (
+            <Field label="Effort" hint={provider?.kind === 'openai_compat' ? 'Only sent to Anthropic models.' : undefined}>
+              <Segmented
+                className="self-start"
+                value={f.effort ?? 'default'}
+                onChange={(v) => setF({ ...f, effort: v === 'default' ? null : v })}
+                options={[{ id: 'default', label: 'default' }, ...EFFORTS.map((e) => ({ id: e, label: e }))]}
+              />
+            </Field>
+          )}
+          <Field label="System prompt">
+            <Textarea value={f.system_prompt} onChange={(e) => setF({ ...f, system_prompt: e.target.value })} className="min-h-[120px]" placeholder="Who the agent is, what it works on, and any rules." />
+          </Field>
+          <div className="flex flex-col gap-2">
+            <span className="text-[13px] text-fg-2">Tools</span>
+            <div className="grid grid-cols-5 gap-3">
+              {Object.entries(TOOL_META).map(([k, m]) => (
+                <div key={k} className={cx('flex min-h-[96px] flex-col rounded-ui border p-3', f.tools.includes(k) ? 'border-line-strong' : 'border-line opacity-60')}>
+                  <div className="flex items-start justify-between text-fg-2">
+                    {m.icon}
+                    <Checkbox checked={f.tools.includes(k)} onChange={(v) => !ro && toggleTool(k, v)} />
+                  </div>
+                  <span className="mt-2 text-[14px]">{m.label}</span>
+                  <span className="mt-1 font-mono text-[11px] leading-tight text-fg-3">{m.sub}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </fieldset>
+        <ErrorText error={save.error} />
+        {save.isSuccess && !save.isPending && <p className="text-[13px] text-ok">Saved.</p>}
+        {agent.can_manage && (
+          <div className="mt-6 flex items-center justify-between rounded-ui border border-err/30 px-4 py-3">
+            <div>
+              <p className="text-[14px]">Delete agent</p>
+              <p className="text-[12.5px] text-fg-3">Its conversations, schedules and webhooks are deleted. VMs are kept.</p>
+            </div>
+            <Button type="button" variant="danger" onClick={() => confirm(`Delete ${agent.name}?`) && remove.mutate()}>
+              Delete
+            </Button>
+          </div>
+        )}
+      </form>
+      <div className="flex flex-col gap-6">
+        <AgentVms agent={agent} />
+        <Panel title="Agent permissions">
+          {(
+            [
+              ['vm_select', 'Choose where tools run', 'Pick any attached VM per tool call (vm_id)'],
+              ['vm_create', 'Create VMs', 'New VMs count against the team quota'],
+              ['vm_destroy', 'Destroy VMs it created', 'Only VMs this agent created'],
+            ] as const
+          ).map(([k, t, s]) => (
+            <div key={k} className="flex items-center justify-between gap-4 border-b border-line px-4 py-3 last:border-b-0">
+              <div>
+                <p className="text-[14px]">{t}</p>
+                <p className="text-[12.5px] text-fg-3">{s}</p>
+              </div>
+              <Toggle checked={f.permissions[k]} onChange={(v) => setPerm(k, v)} disabled={ro} />
+            </div>
+          ))}
+        </Panel>
+        {!ro && JSON.stringify(f.permissions) !== JSON.stringify(agent.permissions) && <p className="-mt-3 text-[12.5px] text-warn">Permission changes apply after Save.</p>}
+      </div>
+    </div>
+  )
+}
+
+function AgentVms({ agent }: { agent: Agent }) {
+  const { org } = useOrg()
+  const qc = useQueryClient()
+  const nav = useNavigate()
+  const [menu, setMenu] = useState<string | null>(null)
+  const [attach, setAttach] = useState(false)
+  const [newVm, setNewVm] = useState(false)
+  const vms = useQuery({ queryKey: ['vms', org.id], queryFn: () => api<Vm[]>(`/api/orgs/${org.id}/vms`) })
+  const full = (id: string) => vms.data?.find((v) => v.id === id)
+  const def = agent.vms.find((v) => v.is_default)?.id
+  const setVms = useMutation({
+    mutationFn: (b: { vm_ids: string[]; default?: string }) => put(`/api/agents/${agent.id}/vms`, b),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['agent', agent.id] })
+      qc.invalidateQueries({ queryKey: ['vms'] })
+      setMenu(null)
+      setAttach(false)
+    },
+  })
+  const ids = agent.vms.map((v) => v.id)
+  const candidates = (vms.data ?? []).filter((v) => !ids.includes(v.id) && (!v.team_id || v.team_id === agent.team_id))
+
+  return (
+    <Panel title="Execution VMs">
+      {agent.vms.length === 0 && <p className="px-4 py-3 text-[13px] text-warn">No VM attached. This agent cannot run until it has one.</p>}
+      {agent.vms.map((v) => {
+        const fv = full(v.id)
+        return (
+          <div key={v.id} className="relative flex items-center gap-3 border-b border-line px-4 py-3">
+            <Dot status={v.status} />
+            <button className="min-w-0 flex-1 cursor-pointer text-left" onClick={() => nav(`/vms/${v.id}`)}>
+              <span className="flex items-center gap-2 font-mono text-[13.5px]">
+                {v.name} {v.is_default && <Tag>default</Tag>}
+              </span>
+              <span className="block truncate text-[12px] text-fg-3">
+                {fv?.created_by_agent === agent.id ? 'created by agent · ' : ''}
+                {v.node ?? 'unplaced'}
+                {fv ? ` · ${fv.cpus} vCPU · ${mem(fv.memory_mb)}` : ''}
+              </span>
+            </button>
+            {agent.can_manage && (
+              <button className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => setMenu(menu === v.id ? null : v.id)}>
+                <MoreHorizontal size={16} />
+              </button>
+            )}
+            {menu === v.id && (
+              <div className="absolute top-10 right-4 z-10 w-[170px] rounded-ui border border-line-strong bg-surface p-1 shadow-xl">
+                <button disabled={v.is_default} className="w-full cursor-pointer rounded-[4px] px-3 py-2 text-left text-[13px] hover:bg-raised disabled:opacity-40" onClick={() => setVms.mutate({ vm_ids: ids, default: v.id })}>
+                  Make default
+                </button>
+                <button
+                  disabled={ids.length <= 1}
+                  title={ids.length <= 1 ? 'An agent needs at least one VM' : undefined}
+                  className="w-full cursor-pointer rounded-[4px] px-3 py-2 text-left text-[13px] text-err hover:bg-raised disabled:opacity-40"
+                  onClick={() => setVms.mutate({ vm_ids: ids.filter((x) => x !== v.id), default: def === v.id ? undefined : def })}
+                >
+                  Detach
+                </button>
+              </div>
+            )}
+          </div>
+        )
+      })}
+      {agent.can_manage && (
+        <div className="flex items-center justify-between px-4 py-3">
+          <div className="flex gap-1">
+            <Button size="sm" variant="ghost" icon={<Plus size={14} />} onClick={() => setAttach(!attach)}>
+              Attach VM
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setNewVm(true)}>
+              New VM
+            </Button>
+          </div>
+          <span className="font-mono text-[11.5px] text-fg-3">min 1 · no max</span>
+        </div>
+      )}
+      {attach && (
+        <div className="border-t border-line">
+          {candidates.length === 0 && <p className="px-4 py-3 text-[13px] text-fg-3">No other VMs available to this agent's team.</p>}
+          {candidates.map((v) => (
+            <button key={v.id} onClick={() => setVms.mutate({ vm_ids: [...ids, v.id], default: def })} className="flex w-full cursor-pointer items-center gap-3 px-4 py-2 text-left hover:bg-raised">
+              <Dot status={v.status} />
+              <span className="font-mono text-[13px]">{v.name}</span>
+              <span className="ml-auto font-mono text-[11.5px] text-fg-3">{v.node_name}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="px-4">
+        <ErrorText error={setVms.error} />
+      </div>
+      {newVm && <NewVmModal attachTo={agent.id} onClose={() => setNewVm(false)} />}
+    </Panel>
+  )
+}
+
+function Runs({ agentId }: { agentId: string }) {
+  const nav = useNavigate()
+  const s = useQuery({ queryKey: ['sessions', agentId], queryFn: () => api<SessionSummary[]>(`/api/agents/${agentId}/sessions?limit=100`), refetchInterval: 5000 })
+  return (
+    <Panel>
+      {s.data?.length === 0 ? (
+        <Empty title="No runs yet">Open a chat or run a task to get started.</Empty>
+      ) : (
+        <table className="w-full table-fixed">
+          <thead>
+            <tr>
+              <Th>Title</Th>
+              <Th className="w-[100px]">Trigger</Th>
+              <Th className="w-[110px]">Status</Th>
+              <Th className="w-[130px]">Tokens</Th>
+              <Th className="w-[120px]">By</Th>
+              <Th className="w-[110px]">Updated</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {s.data?.map((r) => (
+              <tr key={r.id} className="cursor-pointer hover:bg-surface/50" onClick={() => nav(`/chat/${r.id}`)}>
+                <Td className="truncate">{r.title || 'Untitled'}</Td>
+                <Td>
+                  <Tag>{r.kind}</Tag>
+                </Td>
+                <Td>
+                  <Status status={r.status === 'running' || r.status === 'queued' ? 'active' : r.status} label={r.status} />
+                </Td>
+                <Td className="font-mono text-[12px] text-fg-2">
+                  {compact(r.input_tokens)} in · {compact(r.output_tokens)} out
+                </Td>
+                <Td className="truncate text-fg-2">{r.created_by ?? r.kind}</Td>
+                <Td className="font-mono text-[12px] text-fg-3">{clock(r.updated_at)}</Td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </Panel>
+  )
+}
+
+function Mcp({ agent }: { agent: Agent }) {
+  const qc = useQueryClient()
+  const list = useQuery({ queryKey: ['mcp', agent.id], queryFn: () => api<McpServer[]>(`/api/agents/${agent.id}/mcp`) })
+  const [f, setF] = useState({ name: '', transport: 'stdio' as 'stdio' | 'http', command: '', args: '', url: '', env: '' })
+  const add = useMutation({
+    mutationFn: () => {
+      const env = Object.fromEntries(
+        f.env
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean)
+          .map((l) => {
+            const i = l.indexOf(f.transport === 'http' ? ':' : '=')
+            return [l.slice(0, i).trim(), l.slice(i + 1).trim()]
+          }),
+      )
+      return post(`/api/agents/${agent.id}/mcp`, {
+        name: f.name,
+        transport: f.transport,
+        command: f.command || null,
+        args: f.args.trim() ? f.args.trim().split(/\s+/) : [],
+        url: f.url || null,
+        env,
+      })
+    },
+    onSuccess: () => {
+      setF({ name: '', transport: 'stdio', command: '', args: '', url: '', env: '' })
+      qc.invalidateQueries({ queryKey: ['mcp', agent.id] })
+      qc.invalidateQueries({ queryKey: ['agent', agent.id] })
+    },
+  })
+  const remove = useMutation({ mutationFn: (mid: string) => del(`/api/agents/${agent.id}/mcp/${mid}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['mcp', agent.id] }) })
+
+  return (
+    <div className="grid grid-cols-[1fr_380px] gap-6">
+      <Panel>
+        {list.data?.length === 0 ? (
+          <Empty title="No MCP servers">stdio servers run inside the agent's default VM. HTTP servers are called from the control plane.</Empty>
+        ) : (
+          <table className="w-full table-fixed">
+            <thead>
+              <tr>
+                <Th className="w-[160px]">Name</Th>
+                <Th className="w-[90px]">Transport</Th>
+                <Th>Command / URL</Th>
+                <Th className="w-[60px]" />
+              </tr>
+            </thead>
+            <tbody>
+              {list.data?.map((m) => (
+                <tr key={m.id}>
+                  <Td className="font-mono text-[13px]">{m.name}</Td>
+                  <Td>
+                    <Tag>{m.transport}</Tag>
+                  </Td>
+                  <Td className="truncate font-mono text-[12.5px] text-fg-2">
+                    {m.transport === 'stdio' ? [m.command, ...m.args].join(' ') : m.url}
+                    {m.has_env && <span className="ml-2 text-fg-3">+ secrets</span>}
+                  </Td>
+                  <Td>
+                    {agent.can_manage && (
+                      <button className="cursor-pointer text-fg-3 hover:text-err" onClick={() => remove.mutate(m.id)}>
+                        <Trash2 size={15} />
+                      </button>
+                    )}
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Panel>
+      {agent.can_manage && (
+        <Panel title="Add MCP server" bodyClass="flex flex-col gap-4 p-4">
+          <Field label="Name">
+            <Input mono value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="github" />
+          </Field>
+          <Segmented value={f.transport} onChange={(t) => setF({ ...f, transport: t })} options={[{ id: 'stdio', label: 'stdio (in VM)' }, { id: 'http', label: 'HTTP' }]} className="self-start" />
+          {f.transport === 'stdio' ? (
+            <>
+              <Field label="Command">
+                <Input mono value={f.command} onChange={(e) => setF({ ...f, command: e.target.value })} placeholder="npx" />
+              </Field>
+              <Field label="Arguments">
+                <Input mono value={f.args} onChange={(e) => setF({ ...f, args: e.target.value })} placeholder="-y @modelcontextprotocol/server-github" />
+              </Field>
+            </>
+          ) : (
+            <Field label="URL">
+              <Input mono value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} placeholder="https://mcp.example.com/mcp" />
+            </Field>
+          )}
+          <Field label={f.transport === 'stdio' ? 'Environment (KEY=value per line)' : 'Headers (Name: value per line)'} hint="Stored encrypted.">
+            <Textarea value={f.env} onChange={(e) => setF({ ...f, env: e.target.value })} className="min-h-[64px] font-mono text-[12.5px]" />
+          </Field>
+          <ErrorText error={add.error} />
+          <Button variant="primary" disabled={!f.name || add.isPending} onClick={() => add.mutate()}>
+            Add server
+          </Button>
+        </Panel>
+      )}
+    </div>
+  )
+}
+
+function useAutomation() {
+  const { org } = useOrg()
+  return useQuery({ queryKey: ['automation', org.id], queryFn: () => api<Automation>(`/api/orgs/${org.id}/automation`) })
+}
+
+function Schedules({ agent }: { agent: Agent }) {
+  const qc = useQueryClient()
+  const nav = useNavigate()
+  const auto = useAutomation()
+  const [f, setF] = useState({ name: '', cron: '0 9 * * 1-5', prompt: '' })
+  const mine = auto.data?.schedules.filter((s) => s.agent_id === agent.id) ?? []
+  const add = useMutation({
+    mutationFn: () => post(`/api/agents/${agent.id}/schedules`, f),
+    onSuccess: () => {
+      setF({ name: '', cron: '0 9 * * 1-5', prompt: '' })
+      qc.invalidateQueries({ queryKey: ['automation'] })
+    },
+  })
+  const toggle = useMutation({ mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => patch(`/api/schedules/${id}`, { enabled }), onSuccess: () => qc.invalidateQueries({ queryKey: ['automation'] }) })
+  const remove = useMutation({ mutationFn: (id: string) => del(`/api/schedules/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['automation'] }) })
+  const runNow = useMutation({ mutationFn: (id: string) => post<{ session_id: string }>(`/api/schedules/${id}/run`), onSuccess: (r) => nav(`/chat/${r.session_id}`) })
+
+  return (
+    <div className="grid grid-cols-[1fr_380px] gap-6">
+      <Panel>
+        {mine.length === 0 ? (
+          <Empty title="No schedules">Run this agent on a cron schedule, e.g. every weekday at 09:00.</Empty>
+        ) : (
+          <table className="w-full table-fixed">
+            <thead>
+              <tr>
+                <Th>Name</Th>
+                <Th className="w-[130px]">Cron (UTC)</Th>
+                <Th className="w-[110px]">Next run</Th>
+                <Th className="w-[110px]">Last</Th>
+                <Th className="w-[60px]">On</Th>
+                <Th className="w-[120px]" />
+              </tr>
+            </thead>
+            <tbody>
+              {mine.map((s) => (
+                <tr key={s.id}>
+                  <Td>
+                    <div className="truncate">{s.name}</div>
+                    <div className="truncate text-[12px] text-fg-3">{s.prompt}</div>
+                  </Td>
+                  <Td className="font-mono text-[12.5px]">{s.cron}</Td>
+                  <Td className="font-mono text-[12px] text-fg-2">{s.enabled ? until(s.next_run_at) : 'paused'}</Td>
+                  <Td>{s.last_status ? <Status status={s.last_status} /> : <span className="text-fg-3">—</span>}</Td>
+                  <Td>
+                    <Toggle checked={s.enabled} onChange={(enabled) => toggle.mutate({ id: s.id, enabled })} disabled={!agent.can_manage} />
+                  </Td>
+                  <Td className="text-right">
+                    {agent.can_manage && (
+                      <span className="flex justify-end gap-1">
+                        <Button size="sm" variant="ghost" onClick={() => runNow.mutate(s.id)}>
+                          Run now
+                        </Button>
+                        <button className="cursor-pointer px-1 text-fg-3 hover:text-err" onClick={() => remove.mutate(s.id)}>
+                          <Trash2 size={15} />
+                        </button>
+                      </span>
+                    )}
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Panel>
+      {agent.can_manage && (
+        <Panel title="New schedule" bodyClass="flex flex-col gap-4 p-4">
+          <Field label="Name">
+            <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Nightly report" />
+          </Field>
+          <Field label="Cron" hint="minute hour day month weekday, in UTC">
+            <Input mono value={f.cron} onChange={(e) => setF({ ...f, cron: e.target.value })} />
+          </Field>
+          <Field label="Prompt">
+            <Textarea value={f.prompt} onChange={(e) => setF({ ...f, prompt: e.target.value })} />
+          </Field>
+          <ErrorText error={add.error} />
+          <Button variant="primary" disabled={!f.prompt.trim() || add.isPending} onClick={() => add.mutate()}>
+            Add schedule
+          </Button>
+        </Panel>
+      )}
+    </div>
+  )
+}
+
+function Webhooks({ agent }: { agent: Agent }) {
+  const qc = useQueryClient()
+  const auto = useAutomation()
+  const [f, setF] = useState({ name: '', prompt_template: 'A webhook was received with this payload:\n\n{{body}}' })
+  const [created, setCreated] = useState<{ url: string; secret: string } | null>(null)
+  const mine = auto.data?.webhooks.filter((w) => w.agent_id === agent.id) ?? []
+  const add = useMutation({
+    mutationFn: () => post<{ url: string; secret: string }>(`/api/agents/${agent.id}/webhooks`, f),
+    onSuccess: (r) => {
+      setCreated(r)
+      qc.invalidateQueries({ queryKey: ['automation'] })
+    },
+  })
+  const remove = useMutation({ mutationFn: (id: string) => del(`/api/webhooks/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['automation'] }) })
+
+  return (
+    <div className="grid grid-cols-[1fr_380px] gap-6">
+      <Panel>
+        {mine.length === 0 ? (
+          <Empty title="No webhooks">POST JSON to a webhook URL to start a run. Use {'{{body.field}}'} in the prompt template.</Empty>
+        ) : (
+          <table className="w-full table-fixed">
+            <thead>
+              <tr>
+                <Th className="w-[150px]">Name</Th>
+                <Th>URL</Th>
+                <Th className="w-[100px]">Created</Th>
+                <Th className="w-[50px]" />
+              </tr>
+            </thead>
+            <tbody>
+              {mine.map((w) => (
+                <tr key={w.id}>
+                  <Td className="truncate">{w.name}</Td>
+                  <Td className="truncate font-mono text-[12px] text-fg-2">{w.url}</Td>
+                  <Td className="font-mono text-[12px] text-fg-3">{ago(w.created_at)} ago</Td>
+                  <Td>
+                    {agent.can_manage && (
+                      <button className="cursor-pointer text-fg-3 hover:text-err" onClick={() => remove.mutate(w.id)}>
+                        <Trash2 size={15} />
+                      </button>
+                    )}
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Panel>
+      {agent.can_manage && (
+        <Panel title="New webhook" bodyClass="flex flex-col gap-4 p-4">
+          <Field label="Name">
+            <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="github-issues" />
+          </Field>
+          <Field label="Prompt template" hint="{{body}} is the raw payload; {{body.a.b}} picks a JSON field.">
+            <Textarea value={f.prompt_template} onChange={(e) => setF({ ...f, prompt_template: e.target.value })} className="font-mono text-[12.5px]" />
+          </Field>
+          <ErrorText error={add.error} />
+          <Button variant="primary" disabled={add.isPending} onClick={() => add.mutate()}>
+            Create webhook
+          </Button>
+        </Panel>
+      )}
+      {created && (
+        <Modal title="Webhook created" subtitle="Copy the secret now. It is not shown again." onClose={() => setCreated(null)} footer={<Button variant="primary" onClick={() => setCreated(null)}>Done</Button>}>
+          <Field label="URL">
+            <Copyable value={created.url} />
+          </Field>
+          <Field label="Secret (X-GX-Secret header)">
+            <Copyable value={created.secret} />
+          </Field>
+          <Field label="Example">
+            <Copyable value={`curl -X POST ${created.url} -H 'X-GX-Secret: ${created.secret}' -H 'content-type: application/json' -d '{"hello":"world"}'`} />
+          </Field>
+        </Modal>
+      )}
+    </div>
+  )
+}
+

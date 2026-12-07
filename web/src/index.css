@@ -1,0 +1,42 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist-mono';
+
+@theme {
+  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
+  --color-bg: #0a0a0a;
+  --color-surface: #161616;
+  --color-raised: #1c1c1c;
+  --color-line: #262626;
+  --color-line-strong: #404040;
+  --color-ink: #fafafa;
+  --color-on-ink: #0a0a0a;
+  --color-fg: #fafafa;
+  --color-fg-2: #a3a3a3;
+  --color-fg-3: #6b6b6b;
+  --color-ok: #22c55e;
+  --color-idle: #6b6b6b;
+  --color-err: #ef4444;
+  --color-warn: #f59e0b;
+  --color-run: #3b82f6;
+  --radius-ui: 6px;
+}
+
+@layer base {
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+}
+::selection { background: #3b82f655; }
+* { scrollbar-width: thin; scrollbar-color: #333 transparent; }
+input, textarea, select, button { font: inherit; color: inherit; }
+}
+.label-caps { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-fg-3); }
+.xterm { padding: 12px; height: 100%; }
+.xterm-viewport { background: transparent !important; }

@@ -1,0 +1,447 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowUp, Check, ChevronDown, ChevronUp, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, X, Wrench } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { api, post, wsUrl, type Agent, type Block, type ChatMessage, type SessionDetail, type SessionListItem, type ToolResultPart } from '../api'
+import { TerminalView } from '../components/TerminalView'
+import { Button, Dot, Empty, ErrorText, Modal, SearchBox, Segmented, Tag, cx } from '../components/ui'
+import { VncView } from '../components/VncView'
+import { useOrg } from '../ctx'
+import { clock, compact, duration } from '../format'
+
+export default function Chat() {
+  const { sessionId } = useParams()
+  const { org } = useOrg()
+  const nav = useNavigate()
+  const [q, setQ] = useState('')
+  const [picking, setPicking] = useState(false)
+  const list = useQuery({ queryKey: ['sessions-org', org.id], queryFn: () => api<SessionListItem[]>(`/api/orgs/${org.id}/sessions`), refetchInterval: 5000 })
+  const items = (list.data ?? []).filter((s) => (s.agent + s.title).toLowerCase().includes(q.toLowerCase()))
+
+  return (
+    <div className="flex h-full">
+      <div className="flex w-[250px] shrink-0 flex-col border-r border-line">
+        <div className="flex items-center justify-between px-4 pt-6 pb-3">
+          <h2 className="text-[17px] font-semibold">Conversations</h2>
+          <button title="New conversation" className="cursor-pointer text-fg-2 hover:text-fg" onClick={() => setPicking(true)}>
+            <SquarePen size={17} />
+          </button>
+        </div>
+        <SearchBox value={q} onChange={setQ} placeholder="Search" className="mx-4 mb-3" />
+        <div className="flex-1 overflow-y-auto border-t border-line">
+          {list.data && items.length === 0 && <p className="px-4 py-6 text-[13px] text-fg-3">No conversations yet.</p>}
+          {items.map((s) => (
+            <button key={s.id} onClick={() => nav(`/chat/${s.id}`)} className={cx('flex w-full cursor-pointer gap-3 border-b border-line px-4 py-3 text-left', s.id === sessionId ? 'bg-surface' : 'hover:bg-surface/50')}>
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-raised text-[12px] font-medium">{s.agent.slice(0, 1).toUpperCase()}</span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center justify-between gap-2">
+                  <span className="truncate text-[14px] font-medium">{s.agent}</span>
+                  <span className="shrink-0 font-mono text-[11px] text-fg-3">{clock(s.updated_at)}</span>
+                </span>
+                <span className="mt-0.5 flex items-center gap-1.5 text-[12.5px] text-fg-2">
+                  <Dot status={s.status === 'running' || s.status === 'queued' ? 'active' : s.status} />
+                  <span className="truncate">{s.title || 'New conversation'}</span>
+                </span>
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+      {sessionId ? (
+        <Conversation key={sessionId} id={sessionId} />
+      ) : (
+        <div className="flex flex-1 items-center justify-center">
+          <Empty title="Pick a conversation or start a new one">
+            <Button className="mt-3" variant="primary" onClick={() => setPicking(true)}>
+              New conversation
+            </Button>
+          </Empty>
+        </div>
+      )}
+      {picking && <PickAgent onClose={() => setPicking(false)} />}
+    </div>
+  )
+}
+
+function PickAgent({ onClose }: { onClose: () => void }) {
+  const { org } = useOrg()
+  const nav = useNavigate()
+  const agents = useQuery({ queryKey: ['agents', org.id], queryFn: () => api<Agent[]>(`/api/orgs/${org.id}/agents`) })
+  const start = useMutation({
+    mutationFn: (agent: string) => post<{ id: string }>(`/api/agents/${agent}/sessions`),
+    onSuccess: (s) => {
+      onClose()
+      nav(`/chat/${s.id}`)
+    },
+  })
+  return (
+    <Modal title="New conversation" subtitle="Choose an agent to talk to." onClose={onClose} width={440}>
+      {agents.data?.length === 0 && <p className="text-[13px] text-fg-2">No agents yet. Create one under Agents.</p>}
+      <div className="-mx-2 flex flex-col">
+        {agents.data?.map((a) => (
+          <button key={a.id} disabled={a.vms.length === 0} onClick={() => start.mutate(a.id)} className="flex cursor-pointer items-center gap-3 rounded-ui px-2 py-2 text-left hover:bg-raised disabled:opacity-40">
+            <span className="flex size-7 items-center justify-center rounded-full bg-raised text-[12px]">{a.name.slice(0, 1).toUpperCase()}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[14px]">{a.name}</span>
+              <span className="block truncate font-mono text-[11.5px] text-fg-3">
+                {a.model} · {a.vms.length ? a.vms.map((v) => v.name).join(', ') : 'no VM'}
+              </span>
+            </span>
+          </button>
+        ))}
+      </div>
+      <ErrorText error={start.error} />
+    </Modal>
+  )
+}
+
+interface LiveTool {
+  name: string
+  input?: Record<string, unknown>
+  vm?: string | null
+  result?: { text: string; images: { media_type: string; data: string }[]; is_error: boolean; duration_ms: number }
+}
+
+function Conversation({ id }: { id: string }) {
+  const qc = useQueryClient()
+  const s = useQuery({ queryKey: ['session', id], queryFn: () => api<SessionDetail>(`/api/sessions/${id}`) })
+  const agent = useQuery({ queryKey: ['agent', s.data?.agent.id], queryFn: () => api<Agent>(`/api/agents/${s.data!.agent.id}`), enabled: !!s.data })
+  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [status, setStatus] = useState('idle')
+  const [streaming, setStreaming] = useState('')
+  const [live, setLive] = useState<Record<string, LiveTool>>({})
+  const [error, setError] = useState<string | null>(null)
+  const scroller = useRef<HTMLDivElement>(null)
+  const stick = useRef(true)
+
+  useEffect(() => {
+    if (!s.data) return
+    setMessages(s.data.messages)
+    setStatus(s.data.status)
+    setError(s.data.error)
+    setLive((prev) => {
+      const next = { ...prev }
+      for (const t of s.data.tool_calls) next[t.id] = { ...(next[t.id] ?? { name: '' }), vm: t.vm ?? next[t.id]?.vm }
+      return next
+    })
+  }, [s.data])
+
+  useEffect(() => {
+    let ws: WebSocket | null = null
+    let closed = false
+    let retry: ReturnType<typeof setTimeout>
+    const connect = () => {
+      ws = new WebSocket(wsUrl(`/api/sessions/${id}/events`))
+      ws.onmessage = (e) => {
+        const ev = JSON.parse(e.data)
+        switch (ev.type) {
+          case 'status':
+            setStatus(ev.status)
+            if (ev.status === 'running' || ev.status === 'queued') setError(null)
+            break
+          case 'text_delta':
+            setStreaming((t) => t + ev.text)
+            break
+          case 'message':
+            setMessages((m) => (m.some((x) => x.id === ev.message.id) ? m : [...m, ev.message]))
+            if (ev.message.role === 'assistant') setStreaming('')
+            break
+          case 'tool_start':
+            setLive((l) => ({ ...l, [ev.id]: { ...(l[ev.id] ?? {}), name: ev.name } }))
+            break
+          case 'tool_call':
+            setLive((l) => ({ ...l, [ev.id]: { ...(l[ev.id] ?? {}), name: ev.name, input: ev.input, vm: ev.vm } }))
+            break
+          case 'tool_result':
+            setLive((l) => ({ ...l, [ev.id]: { ...(l[ev.id] ?? { name: '' }), result: { text: ev.text, images: ev.images, is_error: ev.is_error, duration_ms: ev.duration_ms } } }))
+            break
+          case 'error':
+            setError(ev.message)
+            break
+          case 'done':
+          case 'resync':
+            setStreaming('')
+            qc.invalidateQueries({ queryKey: ['session', id] })
+            qc.invalidateQueries({ queryKey: ['sessions-org'] })
+            break
+        }
+      }
+      ws.onclose = () => {
+        if (!closed) retry = setTimeout(connect, 2000)
+      }
+    }
+    connect()
+    return () => {
+      closed = true
+      clearTimeout(retry)
+      ws?.close()
+    }
+  }, [id, qc])
+
+  useEffect(() => {
+    const el = scroller.current
+    if (el && stick.current) el.scrollTop = el.scrollHeight
+  }, [messages, streaming, live])
+
+  const results = useMemo(() => {
+    const m: Record<string, Extract<Block, { type: 'tool_result' }>> = {}
+    for (const msg of messages) for (const b of msg.content) if (b.type === 'tool_result') m[b.tool_use_id] = b
+    return m
+  }, [messages])
+
+  const busy = status === 'running' || status === 'queued'
+  const cancel = useMutation({ mutationFn: () => post(`/api/sessions/${id}/cancel`) })
+  const d = s.data
+  const a = agent.data
+  const usedVms = [...new Set(Object.values(live).map((t) => t.vm).filter(Boolean) as string[])]
+  const defaultVm = a?.vms.find((v) => v.is_default) ?? a?.vms[0]
+
+  if (s.error) return <div className="flex-1 p-8"><ErrorText error={s.error} /></div>
+
+  return (
+    <>
+      <div className="flex min-w-0 flex-1 flex-col border-r border-line">
+        <div className="flex h-[60px] shrink-0 items-center justify-between border-b border-line px-6">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-[15px] font-semibold">
+              <Dot status={busy ? 'active' : status} />
+              {d?.agent.name}
+            </div>
+            <div className="truncate font-mono text-[11.5px] text-fg-3">
+              {d?.agent.model}
+              {d?.title ? ` · ${d.title}` : ''}
+            </div>
+          </div>
+          {busy && (
+            <Button icon={<Square size={14} />} onClick={() => cancel.mutate()} disabled={cancel.isPending}>
+              Stop
+            </Button>
+          )}
+        </div>
+        <div
+          ref={scroller}
+          onScroll={(e) => {
+            const el = e.currentTarget
+            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+          }}
+          className="flex-1 overflow-y-auto px-6 py-6"
+        >
+          <div className="mx-auto flex max-w-[760px] flex-col gap-4">
+            {messages.length === 0 && d && <p className="py-10 text-center text-[14px] text-fg-3">Send a message to start. {d.agent.name} works on its own VMs.</p>}
+            {messages.map((m) => (
+              <MessageView key={m.id} m={m} results={results} live={live} />
+            ))}
+            {streaming && <p className="text-[14px] leading-relaxed whitespace-pre-wrap">{streaming}</p>}
+            {Object.entries(live)
+              .filter(([tid, t]) => t.name && !messages.some((m) => m.content.some((b) => b.type === 'tool_use' && b.id === tid)))
+              .map(([tid, t]) => (
+                <ToolCard key={tid} name={t.name} input={t.input ?? {}} live={t} />
+              ))}
+            {busy && !streaming && <p className="animate-pulse font-mono text-[12px] text-fg-3">{status === 'queued' ? 'queued…' : 'working…'}</p>}
+            {error && !busy && <ErrorText error={error} />}
+          </div>
+        </div>
+        <Composer sessionId={id} agentName={d?.agent.name ?? ''} busy={busy} vmLabel={defaultVm?.name} />
+      </div>
+      <RunContext detail={d} agent={a} status={status} usedVms={usedVms} toolCount={Object.keys(live).length} />
+    </>
+  )
+}
+
+function MessageView({ m, results, live }: { m: ChatMessage; results: Record<string, Extract<Block, { type: 'tool_result' }>>; live: Record<string, LiveTool> }) {
+  if (m.role === 'user') {
+    const texts = m.content.filter((b) => b.type === 'text') as { text: string }[]
+    const imgs = m.content.filter((b) => b.type === 'image') as { media_type: string; data: string }[]
+    if (!texts.length && !imgs.length) return null
+    return (
+      <div className="flex justify-end">
+        <div className="max-w-[80%] rounded-[8px] bg-ink px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap text-on-ink">
+          {imgs.map((i, k) => (
+            <img key={k} src={`data:${i.media_type};base64,${i.data}`} className="mb-2 max-h-48 rounded" />
+          ))}
+          {texts.map((t) => t.text).join('\n')}
+        </div>
+      </div>
+    )
+  }
+  return (
+    <>
+      {m.content.map((b, i) => {
+        if (b.type === 'text') return b.text.trim() ? <p key={i} className="text-[14px] leading-relaxed whitespace-pre-wrap">{b.text}</p> : null
+        if (b.type === 'tool_use') return <ToolCard key={b.id} name={b.name} input={b.input} result={results[b.id]} live={live[b.id]} />
+        return null
+      })}
+    </>
+  )
+}
+
+const toolIcon = (name: string) =>
+  name === 'bash' ? <SquareTerminal size={15} /> : ['read_file', 'write_file', 'edit_file', 'glob', 'grep'].includes(name) ? <FileText size={15} /> : name === 'browser' ? <Globe size={15} /> : name === 'computer' ? <Monitor size={15} /> : name.startsWith('mcp__') ? <Plug size={15} /> : name.includes('vm') ? <Server size={15} /> : <Wrench size={15} />
+
+function summary(name: string, input: Record<string, unknown>): string {
+  const s = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : '')
+  if (name === 'bash') return s('command')
+  if (['read_file', 'write_file', 'edit_file'].includes(name)) return s('path')
+  if (name === 'glob' || name === 'grep') return s('pattern')
+  if (name === 'browser' || name === 'computer') return [s('action'), s('url') || s('selector') || s('text') || s('keys') || (input.x != null ? `${input.x},${input.y}` : '')].filter(Boolean).join(' ')
+  return ''
+}
+
+function ToolCard({ name, input, result, live }: { name: string; input: Record<string, unknown>; result?: Extract<Block, { type: 'tool_result' }>; live?: LiveTool }) {
+  const parts: ToolResultPart[] | undefined = result?.content ?? (live?.result ? [{ type: 'text', text: live.result.text }, ...live.result.images.map((i) => ({ type: 'image' as const, ...i }))] : undefined)
+  const isError = result?.is_error ?? live?.result?.is_error
+  const done = !!parts
+  const hasImage = parts?.some((p) => p.type === 'image')
+  const [open, setOpen] = useState<boolean | null>(null)
+  const expanded = open ?? (hasImage || name === 'bash' || !!isError)
+  const text = parts?.filter((p) => p.type === 'text').map((p) => (p as { text: string }).text).join('\n') ?? ''
+  const head = summary(name, input)
+
+  return (
+    <div className="overflow-hidden rounded-ui border border-line-strong">
+      <button onClick={() => setOpen(!expanded)} className="flex h-[38px] w-full cursor-pointer items-center gap-2.5 bg-surface/60 px-3 text-left">
+        <span className="text-fg-2">{toolIcon(name)}</span>
+        <span className="font-mono text-[13px]">{name.replace(/^mcp__/, '')}</span>
+        {live?.vm && <Tag className="h-[20px]">{live.vm}</Tag>}
+        {!expanded && head && <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-fg-3">{head}</span>}
+        <span className="ml-auto flex items-center gap-2 font-mono text-[12px] text-fg-3">
+          {live?.result && duration(live.result.duration_ms)}
+          {!done ? <span className="animate-pulse">running</span> : isError ? <X size={14} className="text-err" /> : <Check size={14} className="text-ok" />}
+          {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+        </span>
+      </button>
+      {expanded && (
+        <div className="flex flex-col gap-2 border-t border-line px-3 py-3 font-mono text-[12.5px] leading-relaxed">
+          {name === 'bash' ? (
+            <div className="whitespace-pre-wrap text-fg">$ {String(input.command ?? '')}</div>
+          ) : (
+            <div className="break-all whitespace-pre-wrap text-fg-2">{head || JSON.stringify(input, null, 1)}</div>
+          )}
+          {text && <div className={cx('max-h-[320px] overflow-y-auto whitespace-pre-wrap', isError ? 'text-err' : 'text-fg-2')}>{text}</div>}
+          {parts
+            ?.filter((p) => p.type === 'image')
+            .map((p, i) => {
+              const img = p as { media_type: string; data: string }
+              return <img key={i} src={`data:${img.media_type};base64,${img.data}`} className="max-h-[360px] w-fit rounded border border-line" />
+            })}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Composer({ sessionId, agentName, busy, vmLabel }: { sessionId: string; agentName: string; busy: boolean; vmLabel?: string }) {
+  const qc = useQueryClient()
+  const [text, setText] = useState('')
+  const [images, setImages] = useState<{ media_type: string; data: string; name: string }[]>([])
+  const fileRef = useRef<HTMLInputElement>(null)
+  const send = useMutation({
+    mutationFn: () => post(`/api/sessions/${sessionId}/messages`, { text, images: images.map(({ media_type, data }) => ({ media_type, data })) }),
+    onSuccess: () => {
+      setText('')
+      setImages([])
+      qc.invalidateQueries({ queryKey: ['sessions-org'] })
+    },
+  })
+  const canSend = (text.trim() || images.length) && !busy && !send.isPending
+  async function addFiles(files: FileList | null) {
+    for (const f of Array.from(files ?? [])) {
+      if (!f.type.startsWith('image/')) continue
+      const data = await new Promise<string>((res) => {
+        const r = new FileReader()
+        r.onload = () => res(String(r.result).split(',')[1])
+        r.readAsDataURL(f)
+      })
+      setImages((i) => [...i, { media_type: f.type, data, name: f.name }])
+    }
+  }
+  return (
+    <div className="px-6 pb-4">
+      <div className="mx-auto max-w-[760px] rounded-[8px] border border-line-strong bg-[#0e0e0e]">
+        {images.length > 0 && (
+          <div className="flex gap-2 px-3 pt-3">
+            {images.map((i, k) => (
+              <span key={k} className="flex items-center gap-1 rounded border border-line px-2 py-1 font-mono text-[11px] text-fg-2">
+                <ImageIcon size={12} /> {i.name}
+                <button className="cursor-pointer" onClick={() => setImages(images.filter((_, j) => j !== k))}>
+                  <X size={12} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              if (canSend) send.mutate()
+            }
+          }}
+          rows={2}
+          placeholder={busy ? `${agentName} is working…` : `Message ${agentName}…`}
+          className="block w-full resize-none bg-transparent px-3 pt-3 text-[14px] outline-none placeholder:text-fg-3"
+        />
+        <div className="flex items-center gap-2 px-3 pb-2.5">
+          {vmLabel && (
+            <span className="flex h-7 items-center gap-1.5 rounded-ui border border-line-strong px-2.5 font-mono text-[12px] text-fg-2">
+              <Server size={13} /> Runs on {vmLabel}
+            </span>
+          )}
+          <button className="cursor-pointer text-fg-3 hover:text-fg" title="Attach image" onClick={() => fileRef.current?.click()}>
+            <Paperclip size={15} />
+          </button>
+          <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => addFiles(e.target.files)} />
+          <button disabled={!canSend} onClick={() => send.mutate()} className="ml-auto flex size-[30px] cursor-pointer items-center justify-center rounded-ui bg-ink text-on-ink disabled:opacity-40">
+            <ArrowUp size={16} />
+          </button>
+        </div>
+      </div>
+      {send.error && (
+        <div className="mx-auto mt-2 max-w-[760px]">
+          <ErrorText error={send.error} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+function RunContext({ detail, agent, status, usedVms, toolCount }: { detail?: SessionDetail; agent?: Agent; status: string; usedVms: string[]; toolCount: number }) {
+  const [view, setView] = useState<'desktop' | 'terminal'>('desktop')
+  const vm = agent?.vms.find((v) => v.name === usedVms[usedVms.length - 1]) ?? agent?.vms.find((v) => v.is_default) ?? agent?.vms[0]
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [])
+  const elapsed = detail ? Math.max(0, now - new Date(detail.created_at).getTime()) : 0
+  const row = (k: string, v: React.ReactNode) => (
+    <div className="flex items-center justify-between gap-3 py-2 text-[13px]">
+      <span className="text-fg-2">{k}</span>
+      <span className="font-mono text-[12.5px]">{v}</span>
+    </div>
+  )
+  return (
+    <div className="flex w-[270px] shrink-0 flex-col gap-4 overflow-y-auto px-4 pt-4 pb-4">
+      <div className="flex items-center justify-between">
+        <span className="label-caps whitespace-nowrap">Run context</span>
+        <Segmented value={view} onChange={setView} options={[{ id: 'desktop', label: 'Desktop' }, { id: 'terminal', label: 'Terminal' }]} />
+      </div>
+      <div className="aspect-[16/10] overflow-hidden rounded-ui border border-line">
+        {vm && agent?.can_manage !== false ? view === 'desktop' ? <VncView vmId={vm.id} viewOnly label={vm.name} /> : <TerminalView vmId={vm.id} /> : <div className="flex h-full items-center justify-center font-mono text-[12px] text-fg-3">no VM</div>}
+      </div>
+      <div className="divide-y divide-line/0">
+        {row('Status', <span className="flex items-center gap-1.5"><Dot status={status === 'running' || status === 'queued' ? 'active' : status} />{status}</span>)}
+        <div className="flex items-start justify-between gap-3 py-2 text-[13px]">
+          <span className="text-fg-2">VMs used</span>
+          <span className="flex flex-wrap justify-end gap-1">{usedVms.length ? usedVms.map((v) => <Tag key={v}>{v}</Tag>) : <span className="font-mono text-[12.5px] text-fg-3">—</span>}</span>
+        </div>
+        {row('Tool calls', toolCount)}
+        {row('Tokens', detail ? `${compact(detail.input_tokens)} in · ${compact(detail.output_tokens)} out` : '—')}
+        {row('Elapsed', detail ? duration(elapsed) : '—')}
+        {row('Trigger', detail?.kind ?? '—')}
+      </div>
+    </div>
+  )
+}

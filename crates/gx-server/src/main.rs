@@ -1,0 +1,100 @@
+// sqlx row tuples are clearer inline than as one-off type aliases.
+#![allow(clippy::type_complexity)]
+
+mod api;
+mod audit;
+mod auth;
+mod crypto;
+mod error;
+mod hub;
+mod rbac;
+mod runtime;
+mod scheduler;
+mod state;
+mod vmops;
+mod web;
+
+use clap::Parser;
+use state::{AppState, Config, Inner};
+use std::{path::PathBuf, sync::Arc};
+use tracing_subscriber::EnvFilter;
+
+#[derive(Parser, Debug)]
+#[command(name = "gx-server", version, about = "Genesis X control plane")]
+struct Args {
+    /// PostgreSQL connection string.
+    #[arg(long, env = "GX_DATABASE_URL", default_value = "postgres:///genesis_x?host=/var/run/postgresql")]
+    database_url: String,
+    #[arg(long, env = "GX_BIND", default_value = "0.0.0.0:8080")]
+    bind: String,
+    /// Externally reachable URL (used for node commands, webhook URLs, origin checks).
+    #[arg(long, env = "GX_PUBLIC_URL", default_value = "http://localhost:8080")]
+    public_url: String,
+    /// 32-byte base64 key encrypting stored secrets. If unset, a key file in the data dir is used.
+    #[arg(long, env = "GX_MASTER_KEY", hide_env_values = true)]
+    master_key: Option<String>,
+    #[arg(long, env = "GX_DATA_DIR", default_value = "./data")]
+    data_dir: PathBuf,
+    /// Allow anyone to create an account (the first account always can, and becomes admin).
+    #[arg(long, env = "GX_ALLOW_SIGNUP", default_value_t = true, action = clap::ArgAction::Set)]
+    allow_signup: bool,
+    /// Image for new VMs when none is given (the headless "server" variant).
+    #[arg(long, env = "GX_DEFAULT_IMAGE", default_value = "ghcr.io/pixelzx0/genesis-x-guest:server")]
+    default_image: String,
+    /// Image for VMs with a graphical desktop.
+    #[arg(long, env = "GX_DESKTOP_IMAGE", default_value = "ghcr.io/pixelzx0/genesis-x-guest:desktop")]
+    desktop_image: String,
+    /// Image that contains gx-node, shown in the "Add node" command.
+    #[arg(long, env = "GX_NODE_IMAGE", default_value = "ghcr.io/pixelzx0/genesis-x:latest")]
+    node_image: String,
+    /// Agent runs executed concurrently by this server.
+    #[arg(long, env = "GX_WORKERS", default_value_t = 32)]
+    workers: usize,
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,sqlx=warn,tower_http=info".into()))
+        .init();
+    let args = Args::parse();
+
+    std::fs::create_dir_all(&args.data_dir)?;
+    let crypto = crypto::Crypto::load(args.master_key.as_deref(), &args.data_dir.join("master.key"))?;
+    let db = sqlx::postgres::PgPoolOptions::new().max_connections(32).connect(&args.database_url).await?;
+    sqlx::migrate!("../../migrations").run(&db).await?;
+    // Nothing is connected yet.
+    sqlx::query("UPDATE nodes SET status = 'offline' WHERE status = 'online'").execute(&db).await?;
+    // Sessions left running by a previous process are re-queued through their task leases.
+
+    let st = AppState(Arc::new(Inner {
+        db,
+        crypto,
+        hub: Default::default(),
+        runtime: Default::default(),
+        cfg: Config {
+            secure_cookies: args.public_url.starts_with("https://"),
+            public_url: args.public_url.clone(),
+            allow_signup: args.allow_signup,
+            default_image: args.default_image,
+            desktop_image: args.desktop_image,
+            node_image: args.node_image,
+        },
+    }));
+    runtime::spawn_workers(st.clone(), args.workers.max(1));
+    scheduler::spawn(st.clone());
+
+    let app = api::router()
+        .fallback(web::serve)
+        .layer(axum::extract::DefaultBodyLimit::max(32 << 20))
+        .layer(tower_http::trace::TraceLayer::new_for_http())
+        .with_state(st);
+    let listener = tokio::net::TcpListener::bind(&args.bind).await?;
+    tracing::info!("Genesis X listening on http://{} (public URL {})", args.bind, args.public_url);
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    Ok(())
+}

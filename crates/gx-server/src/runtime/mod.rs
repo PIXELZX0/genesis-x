@@ -1,0 +1,448 @@
+//! Agent runtime: a Postgres-backed task queue and the model <-> tool loop.
+//!
+//! Every way of running an agent (chat, task, schedule, webhook, API) appends a user
+//! message to a session and enqueues a task; workers claim tasks with
+//! `FOR UPDATE SKIP LOCKED` and run the session until the model stops calling tools.
+pub mod mcp;
+pub mod tools;
+
+use crate::{error::ApiResult, state::AppState};
+use futures::StreamExt;
+use gx_llm::{
+    ChatRequest, ContentBlock, Message, Provider, ProviderKind, Role, StopReason, StreamEvent, ToolResultPart,
+};
+use serde_json::{json, Value};
+use std::{collections::HashMap, sync::Mutex, time::Duration};
+use tokio::sync::{broadcast, Notify, Semaphore};
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+const MAX_TURNS: usize = 200;
+const MAX_TOKENS: u32 = 64_000;
+
+#[derive(Default)]
+pub struct Runtime {
+    events: Mutex<HashMap<Uuid, broadcast::Sender<Value>>>,
+    cancels: Mutex<HashMap<Uuid, CancellationToken>>,
+    wake: Notify,
+}
+
+impl Runtime {
+    pub fn subscribe(&self, session: Uuid) -> broadcast::Receiver<Value> {
+        self.events.lock().expect("lock").entry(session).or_insert_with(|| broadcast::channel(1024).0).subscribe()
+    }
+
+    pub fn emit(&self, session: Uuid, ev: Value) {
+        let mut g = self.events.lock().expect("lock");
+        if let Some(tx) = g.get(&session) {
+            if tx.send(ev).is_err() {
+                // Nobody listening any more.
+                g.remove(&session);
+            }
+        }
+    }
+
+    pub fn cancel(&self, session: Uuid) -> bool {
+        match self.cancels.lock().expect("lock").get(&session) {
+            Some(t) => {
+                t.cancel();
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct SessionRow {
+    pub id: Uuid,
+    pub agent_id: Uuid,
+    pub org_id: Uuid,
+    pub kind: String,
+    pub title: String,
+    pub status: String,
+}
+
+/// Append a user message and queue the session for a run.
+pub async fn submit(st: &AppState, session: Uuid, content: Vec<ContentBlock>) -> ApiResult<()> {
+    let text: String = content
+        .iter()
+        .filter_map(|c| match c {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut tx = st.db.begin().await?;
+    let msg_id: (i64,) =
+        sqlx::query_as("INSERT INTO messages (session_id, role, content) VALUES ($1, 'user', $2) RETURNING id")
+            .bind(session)
+            .bind(serde_json::to_value(&content).map_err(anyhow::Error::from)?)
+            .fetch_one(&mut *tx)
+            .await?;
+    let title: String = text.lines().next().unwrap_or("").chars().take(80).collect();
+    sqlx::query(
+        "UPDATE sessions SET status = 'queued', error = NULL, updated_at = now(),
+                title = CASE WHEN title = '' THEN $2 ELSE title END WHERE id = $1",
+    )
+    .bind(session)
+    .bind(title)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO tasks (id, session_id) VALUES ($1, $2)")
+        .bind(Uuid::new_v4())
+        .bind(session)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    st.runtime
+        .emit(session, json!({ "type": "message", "message": { "id": msg_id.0, "role": "user", "content": content } }));
+    st.runtime.emit(session, json!({ "type": "status", "status": "queued" }));
+    st.runtime.wake.notify_one();
+    Ok(())
+}
+
+/// Create a session for a non-chat trigger and submit its prompt.
+pub async fn start_session(
+    st: &AppState,
+    agent: Uuid,
+    org: Uuid,
+    kind: &str,
+    by: Option<Uuid>,
+    prompt: &str,
+) -> ApiResult<Uuid> {
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO sessions (id, agent_id, org_id, kind, created_by) VALUES ($1,$2,$3,$4,$5)")
+        .bind(id)
+        .bind(agent)
+        .bind(org)
+        .bind(kind)
+        .bind(by)
+        .execute(&st.db)
+        .await?;
+    submit(st, id, vec![ContentBlock::Text { text: prompt.to_string() }]).await?;
+    Ok(id)
+}
+
+pub fn spawn_workers(st: AppState, concurrency: usize) {
+    tokio::spawn(async move {
+        let sem = std::sync::Arc::new(Semaphore::new(concurrency));
+        loop {
+            let permit = sem.clone().acquire_owned().await.expect("semaphore");
+            match claim(&st).await {
+                Ok(Some((task, session))) => {
+                    let st = st.clone();
+                    tokio::spawn(async move {
+                        run_task(&st, task, session).await;
+                        drop(permit);
+                    });
+                }
+                Ok(None) => {
+                    drop(permit);
+                    tokio::select! {
+                        _ = st.runtime.wake.notified() => {}
+                        _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                    }
+                }
+                Err(e) => {
+                    drop(permit);
+                    tracing::error!("task queue error: {e:#}");
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                }
+            }
+        }
+    });
+}
+
+async fn claim(st: &AppState) -> anyhow::Result<Option<(Uuid, Uuid)>> {
+    // Tasks whose lease expired (crashed worker) are retried up to 3 times.
+    sqlx::query(
+        "UPDATE tasks SET status = 'failed' WHERE status = 'running' AND lease_until < now() AND attempts >= 3",
+    )
+    .execute(&st.db)
+    .await?;
+    let row: Option<(Uuid, Uuid)> = sqlx::query_as(
+        "UPDATE tasks SET status = 'running', lease_until = now() + interval '5 minutes', attempts = attempts + 1
+         WHERE id = (
+            SELECT t.id FROM tasks t
+            WHERE (t.status = 'queued' OR (t.status = 'running' AND t.lease_until < now()))
+              AND NOT EXISTS (SELECT 1 FROM tasks o WHERE o.session_id = t.session_id AND o.id <> t.id
+                              AND o.status = 'running' AND o.lease_until >= now())
+            ORDER BY t.created_at FOR UPDATE SKIP LOCKED LIMIT 1)
+         RETURNING id, session_id",
+    )
+    .fetch_optional(&st.db)
+    .await?;
+    Ok(row)
+}
+
+async fn run_task(st: &AppState, task: Uuid, session: Uuid) {
+    let cancel = CancellationToken::new();
+    st.runtime.cancels.lock().expect("lock").insert(session, cancel.clone());
+    // Keep the lease alive while running.
+    let lease_db = st.db.clone();
+    let lease = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let _ = sqlx::query("UPDATE tasks SET lease_until = now() + interval '5 minutes' WHERE id = $1")
+                .bind(task)
+                .execute(&lease_db)
+                .await;
+        }
+    });
+    let outcome = run_session(st, session, &cancel).await;
+    lease.abort();
+    st.runtime.cancels.lock().expect("lock").remove(&session);
+    let (task_status, sess_status, err) = match &outcome {
+        Ok(Outcome::Done) => ("done", "idle", None),
+        Ok(Outcome::Cancelled) => ("cancelled", "idle", None),
+        Err(e) => ("failed", "error", Some(e.to_string())),
+    };
+    let _ =
+        sqlx::query("UPDATE tasks SET status = $2 WHERE id = $1").bind(task).bind(task_status).execute(&st.db).await;
+    let _ = sqlx::query("UPDATE sessions SET status = $2, error = $3, updated_at = now() WHERE id = $1")
+        .bind(session)
+        .bind(sess_status)
+        .bind(&err)
+        .execute(&st.db)
+        .await;
+    if let Some(e) = &err {
+        tracing::warn!(%session, "run failed: {e}");
+        st.runtime.emit(session, json!({ "type": "error", "message": e }));
+    }
+    st.runtime.emit(session, json!({ "type": "status", "status": sess_status }));
+    st.runtime.emit(session, json!({ "type": "done" }));
+}
+
+enum Outcome {
+    Done,
+    Cancelled,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct RunError(String);
+
+fn re(e: impl std::fmt::Display) -> RunError {
+    RunError(e.to_string())
+}
+
+pub async fn load_history(st: &AppState, session: Uuid) -> anyhow::Result<Vec<(i64, Message)>> {
+    let rows: Vec<(i64, String, Value)> =
+        sqlx::query_as("SELECT id, role, content FROM messages WHERE session_id = $1 ORDER BY id")
+            .bind(session)
+            .fetch_all(&st.db)
+            .await?;
+    rows.into_iter()
+        .map(|(id, role, content)| {
+            Ok((
+                id,
+                Message {
+                    role: if role == "user" { Role::User } else { Role::Assistant },
+                    content: serde_json::from_value(content)?,
+                },
+            ))
+        })
+        .collect()
+}
+
+async fn save_message(st: &AppState, session: Uuid, m: &Message) -> anyhow::Result<i64> {
+    let (id,): (i64,) =
+        sqlx::query_as("INSERT INTO messages (session_id, role, content) VALUES ($1,$2,$3) RETURNING id")
+            .bind(session)
+            .bind(if m.role == Role::User { "user" } else { "assistant" })
+            .bind(serde_json::to_value(&m.content)?)
+            .fetch_one(&st.db)
+            .await?;
+    sqlx::query("UPDATE sessions SET updated_at = now() WHERE id = $1").bind(session).execute(&st.db).await?;
+    st.runtime
+        .emit(session, json!({ "type": "message", "message": { "id": id, "role": m.role, "content": m.content } }));
+    Ok(id)
+}
+
+fn pending_tool_uses(m: &Message) -> Vec<String> {
+    m.content
+        .iter()
+        .filter_map(|b| match b {
+            ContentBlock::ToolUse { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn error_results(ids: &[String], msg: &str) -> Message {
+    Message {
+        role: Role::User,
+        content: ids
+            .iter()
+            .map(|id| ContentBlock::ToolResult {
+                tool_use_id: id.clone(),
+                content: vec![ToolResultPart::Text { text: msg.into() }],
+                is_error: true,
+            })
+            .collect(),
+    }
+}
+
+/// Merge consecutive user messages (e.g. tool results followed by a new chat message)
+/// so the request alternates roles; tool results stay first in their message.
+fn normalize(history: Vec<Message>) -> Vec<Message> {
+    let mut out: Vec<Message> = Vec::new();
+    for m in history {
+        match out.last_mut() {
+            Some(last) if last.role == m.role => last.content.extend(m.content),
+            _ => out.push(m),
+        }
+    }
+    out
+}
+
+pub async fn provider_for(st: &AppState, credential: Option<Uuid>) -> Result<Provider, RunError> {
+    let cred = credential.ok_or_else(|| RunError("this agent has no provider; pick one in its settings".into()))?;
+    let row: Option<(String, Option<String>, Option<Vec<u8>>)> =
+        sqlx::query_as("SELECT kind, base_url, api_key_enc FROM provider_credentials WHERE id = $1")
+            .bind(cred)
+            .fetch_optional(&st.db)
+            .await
+            .map_err(re)?;
+    let (kind, base_url, key) = row.ok_or_else(|| RunError("the agent's provider was deleted".into()))?;
+    let api_key = match key {
+        Some(k) => Some(st.crypto.open_string(&k).map_err(re)?),
+        None => None,
+    };
+    Ok(Provider {
+        kind: ProviderKind::parse(&kind).ok_or_else(|| RunError(format!("unknown provider kind {kind}")))?,
+        base_url,
+        api_key,
+    })
+}
+
+async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -> Result<Outcome, RunError> {
+    let sess: SessionRow =
+        sqlx::query_as("SELECT id, agent_id, org_id, kind, title, status FROM sessions WHERE id = $1")
+            .bind(session)
+            .fetch_one(&st.db)
+            .await
+            .map_err(re)?;
+    sqlx::query("UPDATE sessions SET status = 'running', updated_at = now() WHERE id = $1")
+        .bind(session)
+        .execute(&st.db)
+        .await
+        .map_err(re)?;
+    st.runtime.emit(session, json!({ "type": "status", "status": "running" }));
+
+    let ctx = tools::AgentCtx::load(st, sess.agent_id, session).await?;
+    let provider = provider_for(st, ctx.agent.credential_id).await?;
+
+    let mut history: Vec<Message> = load_history(st, session).await.map_err(re)?.into_iter().map(|(_, m)| m).collect();
+    // Repair a run that died between a tool call and its result.
+    if let Some(last) = history.last() {
+        if last.role == Role::Assistant {
+            let ids = pending_tool_uses(last);
+            if ids.is_empty() {
+                return Ok(Outcome::Done);
+            }
+            let fix = error_results(&ids, "The run was interrupted before this tool finished.");
+            save_message(st, session, &fix).await.map_err(re)?;
+            history.push(fix);
+        }
+    }
+    let specs = ctx.specs().await;
+    let system = ctx.system_prompt().await;
+
+    for _ in 0..MAX_TURNS {
+        if cancel.is_cancelled() {
+            return Ok(Outcome::Cancelled);
+        }
+        let req = ChatRequest {
+            model: ctx.agent.model.clone(),
+            system: system.clone(),
+            messages: normalize(history.clone()),
+            tools: specs.clone(),
+            max_tokens: MAX_TOKENS,
+            effort: ctx.agent.effort.clone(),
+        };
+        let mut stream = tokio::select! {
+            s = provider.stream(req) => s.map_err(re)?,
+            _ = cancel.cancelled() => return Ok(Outcome::Cancelled),
+        };
+        let (content, stop, usage) = loop {
+            let ev = tokio::select! {
+                ev = stream.next() => ev,
+                _ = cancel.cancelled() => return Ok(Outcome::Cancelled),
+            };
+            match ev {
+                Some(Ok(StreamEvent::TextDelta(t))) => {
+                    st.runtime.emit(session, json!({ "type": "text_delta", "text": t }))
+                }
+                Some(Ok(StreamEvent::ToolUseStart { id, name })) => {
+                    st.runtime.emit(session, json!({ "type": "tool_start", "id": id, "name": name }))
+                }
+                Some(Ok(StreamEvent::Done { content, stop_reason, usage })) => break (content, stop_reason, usage),
+                Some(Err(e)) => return Err(re(e)),
+                None => return Err(RunError("model stream ended unexpectedly".into())),
+            }
+        };
+        let _ = sqlx::query(
+            "UPDATE sessions SET input_tokens = input_tokens + $2, output_tokens = output_tokens + $3 WHERE id = $1",
+        )
+        .bind(session)
+        .bind(usage.input_tokens as i64)
+        .bind(usage.output_tokens as i64)
+        .execute(&st.db)
+        .await;
+        let assistant = Message { role: Role::Assistant, content };
+        save_message(st, session, &assistant).await.map_err(re)?;
+        let calls: Vec<(String, String, Value)> = assistant
+            .content
+            .iter()
+            .filter_map(|b| match b {
+                ContentBlock::ToolUse { id, name, input } => Some((id.clone(), name.clone(), input.clone())),
+                _ => None,
+            })
+            .collect();
+        history.push(assistant);
+        match stop {
+            StopReason::PauseTurn => continue,
+            StopReason::Refusal => return Err(RunError("the model declined this request".into())),
+            StopReason::MaxTokens if calls.is_empty() => {
+                return Err(RunError("the reply hit the output token limit".into()));
+            }
+            _ if calls.is_empty() => return Ok(Outcome::Done),
+            _ => {}
+        }
+        // Run all tool calls of this turn in parallel; return every result in one message.
+        let ids: Vec<String> = calls.iter().map(|c| c.0.clone()).collect();
+        let exec = futures::future::join_all(calls.into_iter().map(|(id, name, input)| ctx.execute(id, name, input)));
+        let results = tokio::select! {
+            r = exec => r,
+            _ = cancel.cancelled() => {
+                let m = error_results(&ids, "Cancelled by the user.");
+                save_message(st, session, &m).await.map_err(re)?;
+                return Ok(Outcome::Cancelled);
+            }
+        };
+        let m = Message { role: Role::User, content: results };
+        save_message(st, session, &m).await.map_err(re)?;
+        history.push(m);
+    }
+    Err(RunError(format!("stopped after {MAX_TURNS} model turns")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_merges_consecutive_roles() {
+        let tr = ContentBlock::ToolResult { tool_use_id: "a".into(), content: vec![], is_error: false };
+        let h = vec![
+            Message::user_text("hi"),
+            Message { role: Role::Assistant, content: vec![] },
+            Message { role: Role::User, content: vec![tr.clone()] },
+            Message::user_text("also"),
+        ];
+        let n = normalize(h);
+        assert_eq!(n.len(), 3);
+        assert_eq!(n[2].content[0], tr);
+    }
+}

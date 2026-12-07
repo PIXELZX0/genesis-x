@@ -1,0 +1,64 @@
+# Genesis X on one host: PostgreSQL + control plane + one docker node.
+# Images come from GHCR (ghcr.io/pixelzx0/genesis-x, ghcr.io/pixelzx0/genesis-x-guest).
+#
+#   docker compose -f deploy/docker-compose.yml up -d postgres server
+#   # open http://localhost:8080, sign up (first account = admin), Admin > Nodes > Add node,
+#   # put the join token in deploy/.env as GX_NODE_TOKEN=..., then:
+#   docker compose -f deploy/docker-compose.yml up -d node
+#
+# To build from source instead of pulling, add: --build (uses deploy/Dockerfile).
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: genesis
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-genesis}
+      POSTGRES_DB: genesis_x
+    volumes: [pg:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "genesis"]
+      interval: 2s
+      retries: 30
+    restart: unless-stopped
+
+  server:
+    image: ghcr.io/pixelzx0/genesis-x:${GX_VERSION:-latest}
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    depends_on: { postgres: { condition: service_healthy } }
+    environment:
+      GX_DATABASE_URL: postgres://genesis:${POSTGRES_PASSWORD:-genesis}@postgres/genesis_x
+      GX_PUBLIC_URL: ${GX_PUBLIC_URL:-http://localhost:8080}
+      # Set a fixed key in production (32 random bytes, base64): openssl rand -base64 32
+      GX_MASTER_KEY: ${GX_MASTER_KEY:-}
+      RUST_LOG: info
+    ports: ["8080:8080"]
+    volumes: [data:/data]
+    restart: unless-stopped
+
+  node:
+    image: ghcr.io/pixelzx0/genesis-x:${GX_VERSION:-latest}
+    command: ["gx-node"]
+    depends_on: [server]
+    environment:
+      GX_SERVER: http://server:8080
+      GX_NODE_TOKEN: ${GX_NODE_TOKEN:-}
+      GX_NODE_NAME: ${GX_NODE_NAME:-local-docker}
+      GX_NODE_PROVIDER: docker
+      GX_NODE_NETWORK: gx-net
+      GX_NODE_DATA: /var/lib/genesis-x/node
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - node:/var/lib/genesis-x/node
+    # The node reaches VMs by their address on gx-net, so it joins that network too.
+    networks: [default, gx-net]
+    restart: unless-stopped
+
+networks:
+  gx-net:
+    name: gx-net
+
+volumes:
+  pg:
+  data:
+  node:

@@ -1,0 +1,474 @@
+//! The tools an agent sees, and their execution on the agent's VMs.
+use super::{mcp::McpSet, re, RunError};
+use crate::{audit, state::AppState, vmops};
+use gx_llm::{ContentBlock, ToolResultPart, ToolSpec, INVALID_JSON_KEY};
+use gx_proto::guest::{DesktopAction, GuestOutput, GuestRequest};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::time::{Duration, Instant};
+use tokio::sync::RwLock;
+use uuid::Uuid;
+
+/// Tool groups an agent can enable.
+pub const TOOL_GROUPS: &[&str] = &["shell", "files", "browser", "desktop", "mcp"];
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct AgentRow {
+    pub id: Uuid,
+    pub org_id: Uuid,
+    pub team_id: Option<Uuid>,
+    pub name: String,
+    pub description: String,
+    pub system_prompt: String,
+    pub credential_id: Option<Uuid>,
+    pub model: String,
+    pub effort: Option<String>,
+    pub tools: Vec<String>,
+    pub permissions: Value,
+    pub created_by: Option<Uuid>,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+pub const AGENT_COLS: &str = "id, org_id, team_id, name, description, system_prompt, credential_id, model, effort, tools, permissions, created_by, created_at, updated_at";
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
+pub struct Perms {
+    /// Choose which attached VM each tool call runs on.
+    #[serde(default)]
+    pub vm_select: bool,
+    /// Create new VMs (within the team quota); they are attached automatically.
+    #[serde(default)]
+    pub vm_create: bool,
+    /// Destroy VMs this agent created.
+    #[serde(default)]
+    pub vm_destroy: bool,
+}
+
+impl AgentRow {
+    pub fn perms(&self) -> Perms {
+        serde_json::from_value(self.permissions.clone()).unwrap_or_default()
+    }
+    pub fn has(&self, group: &str) -> bool {
+        self.tools.iter().any(|t| t == group)
+    }
+}
+
+pub struct Attached {
+    pub vm: vmops::Vm,
+    pub is_default: bool,
+}
+
+pub async fn attached_vms(st: &AppState, agent: Uuid) -> anyhow::Result<Vec<Attached>> {
+    let rows: Vec<(Uuid, bool)> = sqlx::query_as("SELECT vm_id, is_default FROM agent_vms WHERE agent_id = $1")
+        .bind(agent)
+        .fetch_all(&st.db)
+        .await?;
+    let mut out = Vec::new();
+    for (id, d) in rows {
+        if let Ok(vm) = vmops::get(st, id).await {
+            out.push(Attached { vm, is_default: d });
+        }
+    }
+    out.sort_by(|a, b| b.is_default.cmp(&a.is_default).then(a.vm.name.cmp(&b.vm.name)));
+    Ok(out)
+}
+
+pub struct AgentCtx {
+    st: AppState,
+    pub agent: AgentRow,
+    session: Uuid,
+    perms: Perms,
+    vms: RwLock<Vec<Attached>>,
+    mcp: McpSet,
+}
+
+fn schema(props: Value, required: &[&str]) -> Value {
+    json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false })
+}
+
+fn out_to_parts(o: &GuestOutput) -> Vec<ToolResultPart> {
+    let mut parts = vec![ToolResultPart::Text { text: o.text.clone() }];
+    for i in &o.images {
+        parts.push(ToolResultPart::Image { media_type: i.media_type.clone(), data: i.data.clone() });
+    }
+    parts
+}
+
+impl AgentCtx {
+    pub async fn load(st: &AppState, agent_id: Uuid, session: Uuid) -> Result<Self, RunError> {
+        let agent: AgentRow = sqlx::query_as(&format!("SELECT {AGENT_COLS} FROM agents WHERE id = $1"))
+            .bind(agent_id)
+            .fetch_optional(&st.db)
+            .await
+            .map_err(re)?
+            .ok_or_else(|| RunError("agent was deleted".into()))?;
+        let mut vms = attached_vms(st, agent_id).await.map_err(re)?;
+        if vms.is_empty() {
+            return Err(RunError("this agent has no VM; attach at least one VM in its settings".into()));
+        }
+        if !vms.iter().any(|v| v.is_default) {
+            vms[0].is_default = true;
+        }
+        let mcp = if agent.has("mcp") { McpSet::load(st, &agent, &vms[0].vm).await } else { McpSet::default() };
+        Ok(Self { st: st.clone(), perms: agent.perms(), agent, session, vms: RwLock::new(vms), mcp })
+    }
+
+    pub async fn specs(&self) -> Vec<ToolSpec> {
+        let vm_prop = json!({ "type": "string", "description": "Name of the attached VM to run on. Omit to use the default VM." });
+        let with_vm = |mut s: Value| {
+            if self.perms.vm_select {
+                s["properties"]["vm_id"] = vm_prop.clone();
+            }
+            s
+        };
+        let spec = |name: &str, desc: &str, s: Value| ToolSpec {
+            name: name.into(),
+            description: desc.into(),
+            input_schema: with_vm(s),
+        };
+        let mut v = Vec::new();
+        if self.agent.has("shell") {
+            v.push(spec(
+                "bash",
+                "Run a bash command on the VM and return stdout, stderr and the exit code. Each call is a fresh shell starting in the home directory; use absolute paths or `cd dir && ...`. Output over 30 KB is truncated.",
+                schema(json!({
+                    "command": { "type": "string" },
+                    "timeout_ms": { "type": "integer", "description": "Default 120000, max 600000." }
+                }), &["command"]),
+            ));
+        }
+        if self.agent.has("files") {
+            v.push(spec("read_file", "Read a text file with line numbers (or an image). Paths are relative to the home directory unless absolute.",
+                schema(json!({ "path": {"type":"string"}, "offset": {"type":"integer","description":"1-based first line"}, "limit": {"type":"integer"} }), &["path"])));
+            v.push(spec(
+                "write_file",
+                "Create or overwrite a file (parent directories are created).",
+                schema(json!({ "path": {"type":"string"}, "content": {"type":"string"} }), &["path", "content"]),
+            ));
+            v.push(spec("edit_file", "Replace an exact string in a file. old_string must occur exactly once unless replace_all is true.",
+                schema(json!({ "path": {"type":"string"}, "old_string": {"type":"string"}, "new_string": {"type":"string"}, "replace_all": {"type":"boolean"} }), &["path", "old_string", "new_string"])));
+            v.push(spec("glob", "Find files by glob pattern (e.g. `**/*.rs`), newest first. Respects .gitignore.",
+                schema(json!({ "pattern": {"type":"string"}, "path": {"type":"string","description":"Directory to search; default home"} }), &["pattern"])));
+            v.push(spec("grep", "Search file contents with a regular expression; returns path:line:text.",
+                schema(json!({ "pattern": {"type":"string"}, "path": {"type":"string"}, "glob": {"type":"string","description":"Only files matching this glob, e.g. *.py"}, "case_insensitive": {"type":"boolean"} }), &["pattern"])));
+        }
+        if self.agent.has("browser") {
+            v.push(spec("browser", "Control a Chromium browser inside the VM. Actions: navigate(url), click(selector), type(selector, text), press(key: Enter|Tab|Escape|Backspace|Arrow*), screenshot, get_text(selector?), eval(script), back. Selectors are CSS selectors.",
+                schema(json!({
+                    "action": { "type": "string", "enum": ["navigate","click","type","press","screenshot","get_text","eval","back"] },
+                    "url": {"type":"string"}, "selector": {"type":"string"}, "text": {"type":"string"}, "key": {"type":"string"}, "script": {"type":"string"}
+                }), &["action"])));
+        }
+        if self.agent.has("desktop") {
+            v.push(spec("computer", "Use the VM's graphical desktop (1280x800). Actions: screenshot, click/double_click/right_click(x,y), mouse_move(x,y), drag(x,y,to_x,to_y), type(text), key(keys, xdotool syntax like ctrl+l or Return), scroll(x,y,direction up|down|left|right, amount). Actions other than screenshot return a screenshot afterwards.",
+                schema(json!({
+                    "action": { "type": "string", "enum": ["screenshot","click","double_click","right_click","mouse_move","drag","type","key","scroll"] },
+                    "x": {"type":"integer"}, "y": {"type":"integer"}, "to_x": {"type":"integer"}, "to_y": {"type":"integer"},
+                    "text": {"type":"string"}, "keys": {"type":"string"}, "direction": {"type":"string","enum":["up","down","left","right"]}, "amount": {"type":"integer"}
+                }), &["action"])));
+        }
+        if self.perms.vm_select || self.perms.vm_create {
+            v.push(ToolSpec {
+                name: "list_vms".into(),
+                description: "List the VMs attached to you, their status and which is the default.".into(),
+                input_schema: schema(json!({}), &[]),
+            });
+        }
+        if self.perms.vm_create {
+            v.push(ToolSpec {
+                name: "create_vm".into(),
+                description: "Create a new VM and attach it to yourself. Use when work needs a clean or separate machine. Sizes: small (1 vCPU, 2 GB), medium (2 vCPU, 4 GB), large (4 vCPU, 8 GB). desktop=true adds a graphical desktop and Chromium.".into(),
+                input_schema: schema(json!({ "name": {"type":"string","description":"letters, digits, '-'"}, "size": {"type":"string","enum":["small","medium","large"]}, "desktop": {"type":"boolean"} }), &["name"]),
+            });
+        }
+        if self.perms.vm_destroy {
+            v.push(ToolSpec {
+                name: "destroy_vm".into(),
+                description: "Permanently delete a VM that you created. You always keep at least one VM.".into(),
+                input_schema: schema(json!({ "vm_id": {"type":"string","description":"VM name"} }), &["vm_id"]),
+            });
+        }
+        v.extend(self.mcp.specs());
+        v
+    }
+
+    pub async fn system_prompt(&self) -> String {
+        let vms = self.vms.read().await;
+        let mut s = String::new();
+        if !self.agent.system_prompt.trim().is_empty() {
+            s.push_str(self.agent.system_prompt.trim());
+            s.push_str("\n\n");
+        }
+        s.push_str("# Environment\nYour tools run on isolated Linux VMs, not on the user's computer. Attached VMs:\n");
+        for a in vms.iter() {
+            s.push_str(&format!(
+                "- {}{} · {} vCPU · {} MB · {}\n",
+                a.vm.name,
+                if a.is_default { " (default)" } else { "" },
+                a.vm.cpus,
+                a.vm.memory_mb,
+                a.vm.image.as_deref().unwrap_or("default image")
+            ));
+        }
+        if self.perms.vm_select {
+            s.push_str(
+                "Pass `vm_id` with a VM name to run a tool on a specific VM; without it the default VM is used.\n",
+            );
+        }
+        if self.perms.vm_create {
+            s.push_str(
+                "You may create additional VMs with create_vm when the task benefits from a separate machine.\n",
+            );
+        }
+        s.push_str(&format!(
+            "Files persist on each VM between tool calls. Today is {}.",
+            chrono::Utc::now().format("%Y-%m-%d")
+        ));
+        s
+    }
+
+    async fn pick_vm(&self, input: &Value) -> Result<vmops::Vm, String> {
+        let vms = self.vms.read().await;
+        if self.perms.vm_select {
+            if let Some(want) = input.get("vm_id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                return vms
+                    .iter()
+                    .find(|a| a.vm.name == want || a.vm.id.to_string() == want)
+                    .map(|a| a.vm.clone())
+                    .ok_or_else(|| {
+                        format!(
+                            "VM {want:?} is not attached to you. Attached: {}",
+                            vms.iter().map(|a| a.vm.name.as_str()).collect::<Vec<_>>().join(", ")
+                        )
+                    });
+            }
+        }
+        vms.iter().find(|a| a.is_default).or(vms.first()).map(|a| a.vm.clone()).ok_or_else(|| "no VM attached".into())
+    }
+
+    /// Execute one tool call and return its `tool_result` block. Never fails: errors
+    /// become `is_error` results the model can react to.
+    pub async fn execute(&self, id: String, name: String, input: Value) -> ContentBlock {
+        let started = Instant::now();
+        let st = &self.st;
+        let vm_for_log =
+            if name.starts_with("mcp__") || ["list_vms", "create_vm", "destroy_vm"].contains(&name.as_str()) {
+                None
+            } else {
+                self.pick_vm(&input).await.ok()
+            };
+        st.runtime.emit(
+            self.session,
+            json!({ "type": "tool_call", "id": id, "name": name, "input": input, "vm": vm_for_log.as_ref().map(|v| v.name.clone()) }),
+        );
+        let _ = sqlx::query("INSERT INTO tool_calls (id, session_id, vm_id, name, input) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING")
+            .bind(&id)
+            .bind(self.session)
+            .bind(vm_for_log.as_ref().map(|v| v.id))
+            .bind(&name)
+            .bind(&input)
+            .execute(&st.db)
+            .await;
+
+        let (parts, is_error) = if input.get(INVALID_JSON_KEY).is_some() {
+            (vec![ToolResultPart::Text { text: "The tool input was not valid JSON (it may have been cut off). Call the tool again with complete arguments.".into() }], true)
+        } else {
+            match self.dispatch(&name, &input).await {
+                Ok(o) => (out_to_parts(&o), o.is_error),
+                Err(e) => (vec![ToolResultPart::Text { text: e }], true),
+            }
+        };
+        let ms = started.elapsed().as_millis() as i32;
+        let text: String = parts
+            .iter()
+            .filter_map(|p| match p {
+                ToolResultPart::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let images: Vec<Value> = parts
+            .iter()
+            .filter_map(|p| match p {
+                ToolResultPart::Image { media_type, data } => Some(json!({ "media_type": media_type, "data": data })),
+                _ => None,
+            })
+            .collect();
+        let _ = sqlx::query(
+            "UPDATE tool_calls SET output = $3, is_error = $4, duration_ms = $5 WHERE session_id = $1 AND id = $2",
+        )
+        .bind(self.session)
+        .bind(&id)
+        .bind(text.chars().take(20_000).collect::<String>())
+        .bind(is_error)
+        .bind(ms)
+        .execute(&st.db)
+        .await;
+        st.runtime.emit(
+            self.session,
+            json!({ "type": "tool_result", "id": id, "text": text, "images": images, "is_error": is_error, "duration_ms": ms }),
+        );
+        ContentBlock::ToolResult { tool_use_id: id, content: parts, is_error }
+    }
+
+    async fn dispatch(&self, name: &str, input: &Value) -> Result<GuestOutput, String> {
+        let mut args = input.clone();
+        if let Some(o) = args.as_object_mut() {
+            o.remove("vm_id");
+        }
+        let guest_req = |op: &str, args: &Value| -> Result<GuestRequest, String> {
+            let mut v = args.clone();
+            v["op"] = json!(op);
+            serde_json::from_value(v).map_err(|e| format!("invalid arguments: {e}"))
+        };
+        let (req, timeout) = match name {
+            "bash" if self.agent.has("shell") => {
+                let t = args["timeout_ms"].as_u64().unwrap_or(120_000).min(600_000);
+                (guest_req("exec", &args)?, Duration::from_millis(t + 30_000))
+            }
+            "read_file" | "write_file" | "edit_file" | "glob" | "grep" if self.agent.has("files") => {
+                (guest_req(name, &args)?, Duration::from_secs(120))
+            }
+            "browser" if self.agent.has("browser") => (guest_req("browser", &args)?, Duration::from_secs(150)),
+            "computer" if self.agent.has("desktop") => {
+                (GuestRequest::Desktop { action: desktop_action(&args)? }, Duration::from_secs(60))
+            }
+            "list_vms" if self.perms.vm_select || self.perms.vm_create => return Ok(self.list_vms().await),
+            "create_vm" if self.perms.vm_create => return self.create_vm(&args).await,
+            "destroy_vm" if self.perms.vm_destroy => return self.destroy_vm(&args).await,
+            n if n.starts_with("mcp__") && self.agent.has("mcp") => {
+                let vm = self.pick_vm(input).await?;
+                return self.mcp.call(&self.st, &vm, n, args).await;
+            }
+            _ => return Err(format!("unknown or disabled tool: {name}")),
+        };
+        let vm = self.pick_vm(input).await?;
+        vmops::guest(&self.st, &vm, req, timeout).await
+    }
+
+    async fn list_vms(&self) -> GuestOutput {
+        let vms = self.vms.read().await;
+        let mut text = String::new();
+        for a in vms.iter() {
+            let fresh = vmops::get(&self.st, a.vm.id).await.map(|v| v.status).unwrap_or_else(|_| "deleted".into());
+            text.push_str(&format!(
+                "{}{}: {} · {} vCPU · {} MB{}\n",
+                a.vm.name,
+                if a.is_default { " (default)" } else { "" },
+                fresh,
+                a.vm.cpus,
+                a.vm.memory_mb,
+                if a.vm.created_by_agent == Some(self.agent.id) { " · created by you" } else { "" }
+            ));
+        }
+        GuestOutput::text(text)
+    }
+
+    async fn create_vm(&self, args: &Value) -> Result<GuestOutput, String> {
+        let name = args["name"].as_str().ok_or("name is required")?.to_string();
+        let (cpus, mem) = match args["size"].as_str().unwrap_or("small") {
+            "medium" => (2.0, 4096),
+            "large" => (4.0, 8192),
+            _ => (1.0, 2048),
+        };
+        let image = args["desktop"].as_bool().unwrap_or(false).then(|| self.st.cfg.desktop_image.clone());
+        let vm = vmops::create(
+            &self.st,
+            vmops::NewVm {
+                org_id: self.agent.org_id,
+                team_id: self.agent.team_id,
+                name: name.clone(),
+                image,
+                cpus,
+                memory_mb: mem,
+                node_id: None,
+                created_by_user: None,
+                created_by_agent: Some(self.agent.id),
+            },
+        )
+        .await
+        .map_err(|e| format!("cannot create VM: {e}"))?;
+        audit::record(
+            &self.st.db,
+            Some(self.agent.org_id),
+            audit::By::Agent { id: self.agent.id, name: &self.agent.name },
+            "vm.create",
+            &format!("{} · {} vCPU", vm.name, vm.cpus),
+        )
+        .await;
+        vmops::provision(&self.st, &vm).await.map_err(|e| format!("VM {name} failed to start: {e}"))?;
+        sqlx::query("INSERT INTO agent_vms (agent_id, vm_id, is_default) VALUES ($1,$2,false) ON CONFLICT DO NOTHING")
+            .bind(self.agent.id)
+            .bind(vm.id)
+            .execute(&self.st.db)
+            .await
+            .map_err(|e| e.to_string())?;
+        let vm = vmops::get(&self.st, vm.id).await.map_err(|e| e.to_string())?;
+        let node = vm.node_name.clone().unwrap_or_default();
+        self.vms.write().await.push(Attached { vm, is_default: false });
+        Ok(GuestOutput::text(format!(
+            "Created VM {name} on node {node} and attached it to you.{}",
+            if self.perms.vm_select { " Use vm_id to run tools on it." } else { "" }
+        )))
+    }
+
+    async fn destroy_vm(&self, args: &Value) -> Result<GuestOutput, String> {
+        let want = args["vm_id"].as_str().ok_or("vm_id is required")?;
+        let mut vms = self.vms.write().await;
+        let idx = vms
+            .iter()
+            .position(|a| a.vm.name == want || a.vm.id.to_string() == want)
+            .ok_or_else(|| format!("VM {want:?} is not attached to you"))?;
+        if vms[idx].vm.created_by_agent != Some(self.agent.id) {
+            return Err("you can only destroy VMs you created".into());
+        }
+        if vms.len() <= 1 {
+            return Err("you must keep at least one VM".into());
+        }
+        let vm = vms[idx].vm.clone();
+        vmops::destroy(&self.st, &vm).await.map_err(|e| e.to_string())?;
+        let was_default = vms[idx].is_default;
+        vms.remove(idx);
+        if was_default {
+            vms[0].is_default = true;
+            let _ = sqlx::query("UPDATE agent_vms SET is_default = true WHERE agent_id = $1 AND vm_id = $2")
+                .bind(self.agent.id)
+                .bind(vms[0].vm.id)
+                .execute(&self.st.db)
+                .await;
+        }
+        audit::record(
+            &self.st.db,
+            Some(self.agent.org_id),
+            audit::By::Agent { id: self.agent.id, name: &self.agent.name },
+            "vm.delete",
+            &vm.name,
+        )
+        .await;
+        Ok(GuestOutput::text(format!("Destroyed VM {}", vm.name)))
+    }
+}
+
+fn desktop_action(a: &Value) -> Result<DesktopAction, String> {
+    let int = |k: &str| a[k].as_i64().map(|v| v as i32).ok_or_else(|| format!("{k} is required"));
+    Ok(match a["action"].as_str().unwrap_or("") {
+        "screenshot" => DesktopAction::Screenshot,
+        "click" => DesktopAction::Click { x: int("x")?, y: int("y")?, button: None, double: false },
+        "double_click" => DesktopAction::Click { x: int("x")?, y: int("y")?, button: None, double: true },
+        "right_click" => {
+            DesktopAction::Click { x: int("x")?, y: int("y")?, button: Some("right".into()), double: false }
+        }
+        "mouse_move" => DesktopAction::MouseMove { x: int("x")?, y: int("y")? },
+        "drag" => DesktopAction::Drag { from_x: int("x")?, from_y: int("y")?, to_x: int("to_x")?, to_y: int("to_y")? },
+        "type" => DesktopAction::Type { text: a["text"].as_str().ok_or("text is required")?.into() },
+        "key" => DesktopAction::Key { keys: a["keys"].as_str().ok_or("keys is required")?.into() },
+        "scroll" => DesktopAction::Scroll {
+            x: int("x")?,
+            y: int("y")?,
+            direction: a["direction"].as_str().unwrap_or("down").into(),
+            amount: a["amount"].as_u64().map(|v| v as u32),
+        },
+        o => return Err(format!("unknown computer action {o:?}")),
+    })
+}

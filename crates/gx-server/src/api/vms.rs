@@ -1,0 +1,312 @@
+use crate::{
+    audit::{self, By},
+    auth::Actor,
+    error::{bad, ApiResult, AppError},
+    hub::StreamOut,
+    rbac::{org_access, Access},
+    state::AppState,
+    vmops::{self, Vm},
+};
+use axum::{
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        Path, Query, State,
+    },
+    response::Response,
+    Json,
+};
+use gx_proto::{guest::GuestRequest, node::StreamTarget};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::time::Duration;
+use uuid::Uuid;
+
+fn vm_json(vm: &Vm, agents: &[(Uuid, Uuid, String)]) -> Value {
+    let mut v = serde_json::to_value(vm).unwrap_or_default();
+    v["agents"] =
+        json!(agents.iter().filter(|a| a.0 == vm.id).map(|a| json!({ "id": a.1, "name": a.2 })).collect::<Vec<_>>());
+    v
+}
+
+async fn agents_of(st: &AppState, vms: &[Uuid]) -> ApiResult<Vec<(Uuid, Uuid, String)>> {
+    Ok(sqlx::query_as("SELECT av.vm_id, a.id, a.name FROM agent_vms av JOIN agents a ON a.id = av.agent_id WHERE av.vm_id = ANY($1) ORDER BY a.name")
+        .bind(vms)
+        .fetch_all(&st.db)
+        .await?)
+}
+
+pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid>) -> ApiResult<Json<Value>> {
+    let a = org_access(&st.db, &actor, org).await?;
+    let teams: Vec<Uuid> = a.teams.keys().copied().collect();
+    let vms: Vec<Vm> = sqlx::query_as(&format!(
+        "SELECT {} FROM {} WHERE v.org_id = $1 AND ($2 OR v.team_id IS NULL OR v.team_id = ANY($3)) ORDER BY v.created_at DESC",
+        vmops::COLS,
+        vmops::FROM
+    ))
+    .bind(org)
+    .bind(a.is_admin())
+    .bind(&teams)
+    .fetch_all(&st.db)
+    .await?;
+    let agents = agents_of(&st, &vms.iter().map(|v| v.id).collect::<Vec<_>>()).await?;
+    Ok(Json(json!(vms.iter().map(|v| vm_json(v, &agents)).collect::<Vec<_>>())))
+}
+
+#[derive(Deserialize)]
+pub struct CreateVm {
+    pub name: String,
+    pub team_id: Option<Uuid>,
+    pub image: Option<String>,
+    pub cpus: Option<f32>,
+    pub memory_mb: Option<i32>,
+    pub node_id: Option<Uuid>,
+}
+
+/// Create + provision in the background. Shared with agent creation.
+pub async fn create_vm(st: &AppState, actor: &Actor, org: Uuid, b: CreateVm) -> ApiResult<Vm> {
+    let a = org_access(&st.db, actor, org).await?;
+    a.require_create(b.team_id)?;
+    if b.node_id.is_some() && !actor.is_superadmin && !a.is_admin() {
+        return Err(AppError::Forbidden("only admins can pin a VM to a node".into()));
+    }
+    let image = b.image.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let vm = vmops::create(
+        st,
+        vmops::NewVm {
+            org_id: org,
+            team_id: b.team_id,
+            name: b.name.trim().to_string(),
+            image,
+            cpus: b.cpus.unwrap_or(2.0),
+            memory_mb: b.memory_mb.unwrap_or(4096),
+            node_id: b.node_id,
+            created_by_user: Some(actor.user_id),
+            created_by_agent: None,
+        },
+    )
+    .await?;
+    audit::record(
+        &st.db,
+        Some(org),
+        By::User(actor),
+        "vm.create",
+        &format!("{} · {} vCPU · {} MB", vm.name, vm.cpus, vm.memory_mb),
+    )
+    .await;
+    let (st2, vm2) = (st.clone(), vm.clone());
+    tokio::spawn(async move {
+        if let Err(e) = vmops::provision(&st2, &vm2).await {
+            tracing::warn!(vm = %vm2.name, "provisioning failed: {e}");
+        }
+    });
+    Ok(vm)
+}
+
+pub async fn create(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(org): Path<Uuid>,
+    Json(b): Json<CreateVm>,
+) -> ApiResult<Json<Value>> {
+    let vm = create_vm(&st, &actor, org, b).await?;
+    Ok(Json(vm_json(&vm, &[])))
+}
+
+pub async fn load(st: &AppState, actor: &Actor, id: Uuid) -> ApiResult<(Vm, Access)> {
+    let vm = vmops::get(st, id).await?;
+    let a = org_access(&st.db, actor, vm.org_id).await?;
+    a.require_view(vm.team_id)?;
+    Ok((vm, a))
+}
+
+pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    let (vm, a) = load(&st, &actor, id).await?;
+    let agents = agents_of(&st, &[vm.id]).await?;
+    let mut v = vm_json(&vm, &agents);
+    v["can_manage"] = json!(a.can_manage(vm.team_id, vm.creator()));
+    let recent: Vec<(String, String, Option<String>, bool, chrono::DateTime<chrono::Utc>, Option<i32>, Uuid)> =
+        sqlx::query_as(
+            "SELECT t.name, a.name, t.output, t.is_error, t.started_at, t.duration_ms, t.session_id
+         FROM tool_calls t JOIN sessions s ON s.id = t.session_id JOIN agents a ON a.id = s.agent_id
+         WHERE t.vm_id = $1 ORDER BY t.started_at DESC LIMIT 20",
+        )
+        .bind(vm.id)
+        .fetch_all(&st.db)
+        .await?;
+    v["recent_tool_calls"] = json!(recent
+        .into_iter()
+        .map(|(name, agent, out, err, at, ms, sid)| json!({
+            "tool": name, "agent": agent, "is_error": err, "at": at, "duration_ms": ms, "session_id": sid,
+            "summary": out.unwrap_or_default().lines().next().unwrap_or("").chars().take(160).collect::<String>(),
+        }))
+        .collect::<Vec<_>>());
+    Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+pub struct PowerBody {
+    action: String,
+}
+
+pub async fn power(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+    Json(b): Json<PowerBody>,
+) -> ApiResult<Json<Value>> {
+    let (vm, a) = load(&st, &actor, id).await?;
+    a.require_manage(vm.team_id, vm.creator())?;
+    match b.action.as_str() {
+        "start" => vmops::power(&st, &vm, true).await?,
+        "stop" => vmops::power(&st, &vm, false).await?,
+        "restart" => {
+            vmops::power(&st, &vm, false).await?;
+            vmops::power(&st, &vm, true).await?;
+        }
+        _ => return Err(bad("action must be start, stop or restart")),
+    }
+    audit::record(&st.db, Some(vm.org_id), By::User(&actor), &format!("vm.{}", b.action), &vm.name).await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    let (vm, a) = load(&st, &actor, id).await?;
+    a.require_manage(vm.team_id, vm.creator())?;
+    // An agent must keep at least one VM.
+    let blocked: Vec<(String,)> = sqlx::query_as(
+        "SELECT a.name FROM agent_vms av JOIN agents a ON a.id = av.agent_id
+         WHERE av.vm_id = $1 AND (SELECT COUNT(*) FROM agent_vms o WHERE o.agent_id = av.agent_id) = 1",
+    )
+    .bind(vm.id)
+    .fetch_all(&st.db)
+    .await?;
+    if !blocked.is_empty() {
+        let names: Vec<String> = blocked.into_iter().map(|r| r.0).collect();
+        return Err(AppError::Conflict(format!(
+            "this is the only VM of {}; attach another VM to them first",
+            names.join(", ")
+        )));
+    }
+    vmops::destroy(&st, &vm).await?;
+    // Keep a default VM for agents that lost theirs.
+    sqlx::query(
+        "UPDATE agent_vms av SET is_default = true WHERE (av.agent_id, av.vm_id) IN (
+            SELECT DISTINCT ON (agent_id) agent_id, vm_id FROM agent_vms
+            WHERE agent_id NOT IN (SELECT agent_id FROM agent_vms WHERE is_default) ORDER BY agent_id, vm_id)",
+    )
+    .execute(&st.db)
+    .await?;
+    audit::record(&st.db, Some(vm.org_id), By::User(&actor), "vm.delete", &vm.name).await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct PathQuery {
+    path: Option<String>,
+}
+
+pub async fn list_files(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+    Query(q): Query<PathQuery>,
+) -> ApiResult<Json<Value>> {
+    let (vm, _) = load(&st, &actor, id).await?;
+    let out = vmops::guest(
+        &st,
+        &vm,
+        GuestRequest::ListDir { path: q.path.unwrap_or_else(|| ".".into()) },
+        Duration::from_secs(30),
+    )
+    .await
+    .map_err(AppError::Unavailable)?;
+    if out.is_error {
+        return Err(bad(out.text));
+    }
+    Ok(Json(out.data.unwrap_or(Value::Null)))
+}
+
+pub async fn read_file(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+    Query(q): Query<PathQuery>,
+) -> ApiResult<Json<Value>> {
+    let (vm, a) = load(&st, &actor, id).await?;
+    // Reading files can expose secrets in the VM; require manage rights.
+    a.require_manage(vm.team_id, vm.creator())?;
+    let path = q.path.ok_or_else(|| bad("path is required"))?;
+    let out = vmops::guest(
+        &st,
+        &vm,
+        GuestRequest::ReadFile { path, offset: None, limit: Some(5000) },
+        Duration::from_secs(30),
+    )
+    .await
+    .map_err(AppError::Unavailable)?;
+    Ok(Json(json!(out)))
+}
+
+#[derive(Deserialize)]
+pub struct TermQuery {
+    cols: Option<u16>,
+    rows: Option<u16>,
+}
+
+/// Bridge a browser WebSocket to a byte stream inside the VM (terminal or VNC).
+async fn bridge(st: AppState, mut ws: WebSocket, vm: Vm, target: StreamTarget) {
+    let Some(node) = vm.node_id else { return };
+    let (sid, mut rx) = match st.hub.open_stream(node, vm.id, target) {
+        Ok(x) => x,
+        Err(e) => {
+            let _ = ws
+                .send(Message::Close(Some(axum::extract::ws::CloseFrame { code: 1011, reason: e.to_string().into() })))
+                .await;
+            return;
+        }
+    };
+    loop {
+        tokio::select! {
+            out = rx.recv() => match out {
+                Some(StreamOut::Data(d)) => if ws.send(Message::Binary(d.into())).await.is_err() { break },
+                other => {
+                    let reason = match other { Some(StreamOut::Closed(Some(r))) => r, _ => "closed".into() };
+                    let _ = ws.send(Message::Close(Some(axum::extract::ws::CloseFrame { code: 1000, reason: reason.chars().take(100).collect::<String>().into() }))).await;
+                    return;
+                }
+            },
+            msg = ws.recv() => match msg {
+                Some(Ok(Message::Binary(b))) => st.hub.stream_send(node, sid, &b),
+                Some(Ok(Message::Text(t))) => st.hub.stream_text(node, sid, t.to_string()),
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                Some(Ok(_)) => {}
+            },
+        }
+    }
+    st.hub.close_stream(node, sid);
+}
+
+pub async fn terminal(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+    Query(q): Query<TermQuery>,
+    ws: WebSocketUpgrade,
+) -> ApiResult<Response> {
+    let (vm, a) = load(&st, &actor, id).await?;
+    a.require_manage(vm.team_id, vm.creator())?;
+    audit::record(&st.db, Some(vm.org_id), By::User(&actor), "vm.terminal", &vm.name).await;
+    let target = StreamTarget::Pty { cols: q.cols.unwrap_or(120), rows: q.rows.unwrap_or(32) };
+    Ok(ws.on_upgrade(move |socket| bridge(st, socket, vm, target)))
+}
+
+pub async fn vnc(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+    ws: WebSocketUpgrade,
+) -> ApiResult<Response> {
+    let (vm, a) = load(&st, &actor, id).await?;
+    a.require_manage(vm.team_id, vm.creator())?;
+    Ok(ws.protocols(["binary"]).on_upgrade(move |socket| bridge(st, socket, vm, StreamTarget::Vnc)))
+}

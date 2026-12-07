@@ -1,0 +1,116 @@
+# Builds and publishes the container images to GHCR:
+#   ghcr.io/pixelzx0/genesis-x            control plane (gx-server + gx-node)   :latest, :<version>, :sha-<sha>
+#   ghcr.io/pixelzx0/genesis-x-guest      VM images                             :server, :desktop (+ -<version>, -sha-<sha>)
+# Each architecture builds natively (amd64 and arm64 runners); a final job merges the
+# per-arch digests into multi-arch manifests.
+name: images
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    paths: ['images/**', 'deploy/Dockerfile', 'crates/**', 'web/**', 'migrations/**', 'Cargo.*', '.github/workflows/images.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  OWNER: pixelzx0
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build (${{ matrix.image }}, ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        image: [server, desktop, control-plane]
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+          - { image: server, repo: genesis-x-guest, file: images/guest/Dockerfile, target: server }
+          - { image: desktop, repo: genesis-x-guest, file: images/guest/Dockerfile, target: desktop }
+          - { image: control-plane, repo: genesis-x, file: deploy/Dockerfile, target: '' }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build${{ github.event_name != 'pull_request' && ' and push by digest' || '' }}
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
+          platforms: linux/${{ matrix.arch }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.arch }}
+          outputs: ${{ github.event_name != 'pull_request' && format('type=image,name={0}/{1}/{2},push-by-digest=true,name-canonical=true,push=true', env.REGISTRY, env.OWNER, matrix.repo) || 'type=cacheonly' }}
+      - name: Export digest
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p /tmp/digests/${{ matrix.image }}
+          touch "/tmp/digests/${{ matrix.image }}/${DIGEST#sha256:}"
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: digests-${{ matrix.image }}-${{ matrix.arch }}
+          path: /tmp/digests/*
+          retention-days: 1
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: digests-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create multi-arch manifests
+        env:
+          SHA: ${{ github.sha }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          short="sha-${SHA::7}"
+          version=""
+          if [ "$REF_TYPE" = tag ]; then version="${REF_NAME#v}"; fi
+          merge() { # merge <digest dir> <repo> <tag>...
+            local dir=$1 repo=$2; shift 2
+            local image="$REGISTRY/$OWNER/$repo" args=()
+            for t in "$@"; do args+=(-t "$image:$t"); done
+            docker buildx imagetools create "${args[@]}" $(cd "/tmp/digests/$dir" && printf "$image@sha256:%s " *)
+            docker buildx imagetools inspect "$image:$1"
+          }
+          for v in server desktop; do
+            tags=("$v" "$v-$short"); [ -n "$version" ] && tags+=("$v-$version")
+            merge "$v" genesis-x-guest "${tags[@]}"
+          done
+          tags=(latest "$short"); [ -n "$version" ] && tags+=("$version")
+          merge control-plane genesis-x "${tags[@]}"

@@ -1,0 +1,261 @@
+// Thin client for the Genesis X REST API. Types mirror the server's JSON.
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message)
+  }
+}
+
+export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  const res = await fetch(path, {
+    method: init.method ?? (init.body === undefined ? 'GET' : 'POST'),
+    headers: init.body === undefined ? undefined : { 'content-type': 'application/json' },
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    credentials: 'same-origin',
+  })
+  const text = await res.text()
+  const data = text ? JSON.parse(text) : null
+  if (!res.ok) throw new ApiError(res.status, data?.error ?? res.statusText)
+  return data as T
+}
+
+export const post = <T = unknown>(path: string, body: unknown = {}) => api<T>(path, { method: 'POST', body })
+export const patch = <T = unknown>(path: string, body: unknown) => api<T>(path, { method: 'PATCH', body })
+export const put = <T = unknown>(path: string, body: unknown) => api<T>(path, { method: 'PUT', body })
+export const del = <T = unknown>(path: string) => api<T>(path, { method: 'DELETE' })
+
+export function wsUrl(path: string) {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
+  return `${proto}//${location.host}${path}`
+}
+
+export type OrgRole = 'owner' | 'admin' | 'member'
+
+export interface Me {
+  id: string
+  name: string
+  email: string
+  is_superadmin: boolean
+  default_image: string
+  desktop_image: string
+  orgs: { id: string; name: string; role: OrgRole; teams: { id: string; name: string; role: string }[] }[]
+}
+
+export interface Vm {
+  id: string
+  org_id: string
+  team_id: string | null
+  node_id: string | null
+  node_name: string | null
+  name: string
+  image: string | null
+  cpus: number
+  memory_mb: number
+  status: 'creating' | 'running' | 'stopped' | 'error' | string
+  error: string | null
+  created_by_name: string | null
+  created_by_agent: string | null
+  created_by_agent_name: string | null
+  created_at: string
+  agents: { id: string; name: string }[]
+  can_manage?: boolean
+  recent_tool_calls?: { tool: string; agent: string; is_error: boolean; at: string; duration_ms: number | null; session_id: string; summary: string }[]
+}
+
+export interface Perms {
+  vm_select: boolean
+  vm_create: boolean
+  vm_destroy: boolean
+}
+
+export interface Agent {
+  id: string
+  org_id: string
+  team_id: string | null
+  name: string
+  description: string
+  system_prompt: string
+  credential_id: string | null
+  model: string
+  effort: string | null
+  tools: string[]
+  permissions: Perms
+  created_by: string | null
+  created_at: string
+  vms: { id: string; name: string; status: string; is_default: boolean; node: string | null }[]
+  provider: { name: string; kind: string } | null
+  last_active: string | null
+  status: 'running' | 'idle'
+  can_manage?: boolean
+}
+
+export interface Provider {
+  id: string
+  name: string
+  kind: 'anthropic' | 'openai_compat' | 'echo'
+  base_url: string | null
+  key_hint: string | null
+  models: string[]
+  created_at: string
+  agent_count: number
+}
+
+export interface Team {
+  id: string
+  name: string
+  max_vms: number | null
+  max_agents: number | null
+  vm_count: number
+  agent_count: number
+  members: { user_id: string; name: string; role: string }[]
+}
+
+export interface Member {
+  user_id: string
+  name: string
+  email: string
+  role: OrgRole
+  teams: { id: string; name: string; role: string }[]
+  last_active: string | null
+}
+
+export interface SessionSummary {
+  id: string
+  kind: string
+  title: string
+  status: string
+  error: string | null
+  created_by: string | null
+  input_tokens: number
+  output_tokens: number
+  created_at: string
+  updated_at: string
+}
+
+export type ToolResultPart = { type: 'text'; text: string } | { type: 'image'; media_type: string; data: string }
+export type Block =
+  | { type: 'text'; text: string }
+  | { type: 'image'; media_type: string; data: string }
+  | { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> }
+  | { type: 'tool_result'; tool_use_id: string; content: ToolResultPart[]; is_error: boolean }
+  | { type: 'opaque'; provider: string; raw: unknown }
+
+export interface ChatMessage {
+  id: number
+  role: 'user' | 'assistant'
+  content: Block[]
+}
+
+export interface SessionDetail {
+  id: string
+  agent: { id: string; name: string; model: string }
+  kind: string
+  title: string
+  status: string
+  error: string | null
+  input_tokens: number
+  output_tokens: number
+  created_at: string
+  result: string | null
+  messages: ChatMessage[]
+  tool_calls: { id: string; vm: string | null; duration_ms: number | null; started_at: string }[]
+}
+
+export interface NodeInfo {
+  id: string
+  name: string
+  labels: Record<string, string>
+  provider: string | null
+  capacity: { cpus?: number; memory_mb?: number; vms?: number }
+  version: string | null
+  status: string
+  last_seen_at: string | null
+  used: { cpus: number; memory_mb: number }
+  vm_count: number
+}
+
+export interface Overview {
+  agents: number
+  vms_total: number
+  vms_running: number
+  nodes_total: number
+  nodes_online: number
+  runs_today: number
+  tokens_today: number
+  runs: { session_id: string; agent: string; kind: string; title: string; status: string; updated_at: string }[]
+  usage: { date: string; tokens: number }[]
+  nodes: { id: string; name: string; status: string; capacity: NodeInfo['capacity']; vm_count: number }[]
+}
+
+export interface Schedule {
+  id: string
+  agent_id: string
+  agent: string
+  name: string
+  cron: string
+  prompt: string
+  enabled: boolean
+  next_run_at: string | null
+  last_run_at: string | null
+  last_session_id: string | null
+  last_status: string | null
+}
+
+export interface Webhook {
+  id: string
+  agent_id: string
+  agent: string
+  name: string
+  prompt_template: string
+  enabled: boolean
+  created_at: string
+  url: string
+}
+
+export interface Automation {
+  schedules: Schedule[]
+  webhooks: Webhook[]
+  runs: { session_id: string; agent: string; kind: string; title: string; status: string; updated_at: string; tokens: number }[]
+}
+
+export interface ApiKey {
+  id: string
+  name: string
+  prefix: string
+  scopes: string[]
+  owner: string
+  created_at: string
+  last_used_at: string | null
+  expires_at: string | null
+}
+
+export interface AuditEntry {
+  id: number
+  actor_type: string
+  actor: string
+  action: string
+  target: string
+  source: string
+  at: string
+}
+
+export interface McpServer {
+  id: string
+  name: string
+  transport: 'stdio' | 'http'
+  command: string | null
+  args: string[]
+  url: string | null
+  has_env: boolean
+}
+
+export interface SessionListItem {
+  id: string
+  agent_id: string
+  agent: string
+  kind: string
+  title: string
+  status: string
+  created_by: string | null
+  updated_at: string
+}

@@ -1,0 +1,18 @@
+[package]
+name = "gx-llm"
+version.workspace = true
+edition.workspace = true
+description = "Provider-neutral streaming chat client (Anthropic, OpenAI-compatible)"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+futures.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+reqwest.workspace = true
+eventsource-stream = "0.2"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["full"] }

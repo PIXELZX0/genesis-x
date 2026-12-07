@@ -1,0 +1,82 @@
+pub mod agents;
+pub mod auth;
+pub mod automation;
+pub mod keys;
+pub mod nodes;
+pub mod orgs;
+pub mod providers;
+pub mod sessions;
+pub mod vms;
+
+use crate::state::AppState;
+use axum::{
+    routing::{delete, get, post, put},
+    Router,
+};
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        // Accounts
+        .route("/api/auth/register", post(auth::register))
+        .route("/api/auth/login", post(auth::login))
+        .route("/api/auth/logout", post(auth::logout))
+        .route("/api/me", get(auth::me))
+        // Organizations, members, teams
+        .route("/api/orgs", get(orgs::list).post(orgs::create))
+        .route("/api/orgs/{org}", axum::routing::patch(orgs::rename))
+        .route("/api/orgs/{org}/overview", get(orgs::overview))
+        .route("/api/orgs/{org}/audit", get(orgs::audit_log))
+        .route("/api/orgs/{org}/sessions", get(orgs::sessions))
+        .route("/api/orgs/{org}/members", get(orgs::members).post(orgs::add_member))
+        .route("/api/orgs/{org}/members/{user}", put(orgs::set_role).delete(orgs::remove_member))
+        .route("/api/orgs/{org}/teams", get(orgs::teams).post(orgs::create_team))
+        .route("/api/orgs/{org}/teams/{team}", axum::routing::patch(orgs::update_team).delete(orgs::delete_team))
+        .route(
+            "/api/orgs/{org}/teams/{team}/members/{user}",
+            put(orgs::set_team_member).delete(orgs::remove_team_member),
+        )
+        // Providers
+        .route("/api/orgs/{org}/providers", get(providers::list).post(providers::create))
+        .route("/api/providers/{id}", axum::routing::patch(providers::update).delete(providers::delete))
+        .route("/api/providers/{id}/test", post(providers::test))
+        // API keys
+        .route("/api/orgs/{org}/keys", get(keys::list).post(keys::create))
+        .route("/api/keys/{id}", delete(keys::delete))
+        // VMs
+        .route("/api/orgs/{org}/vms", get(vms::list).post(vms::create))
+        .route("/api/vms/{id}", get(vms::get).delete(vms::delete))
+        .route("/api/vms/{id}/power", post(vms::power))
+        .route("/api/vms/{id}/files", get(vms::list_files))
+        .route("/api/vms/{id}/files/content", get(vms::read_file))
+        .route("/api/vms/{id}/terminal", get(vms::terminal))
+        .route("/api/vms/{id}/vnc", get(vms::vnc))
+        // Agents
+        .route("/api/orgs/{org}/agents", get(agents::list).post(agents::create))
+        .route("/api/agents/{id}", get(agents::get).patch(agents::update).delete(agents::delete))
+        .route("/api/agents/{id}/vms", put(agents::set_vms))
+        .route("/api/agents/{id}/mcp", get(agents::list_mcp).post(agents::add_mcp))
+        .route("/api/agents/{id}/mcp/{mid}", delete(agents::delete_mcp))
+        .route("/api/agents/{id}/sessions", get(agents::list_sessions).post(agents::create_session))
+        .route("/api/agents/{id}/tasks", post(agents::create_task))
+        .route("/api/agents/{id}/schedules", post(automation::create_schedule))
+        .route("/api/agents/{id}/webhooks", post(automation::create_webhook))
+        // Sessions
+        .route("/api/sessions/{id}", get(sessions::get).delete(sessions::delete))
+        .route("/api/sessions/{id}/messages", post(sessions::send))
+        .route("/api/sessions/{id}/cancel", post(sessions::cancel))
+        .route("/api/sessions/{id}/events", get(sessions::events))
+        // Automation
+        .route("/api/orgs/{org}/automation", get(automation::org_schedules))
+        .route(
+            "/api/schedules/{id}",
+            axum::routing::patch(automation::update_schedule).delete(automation::delete_schedule),
+        )
+        .route("/api/schedules/{id}/run", post(automation::run_schedule_now))
+        .route("/api/webhooks/{id}", delete(automation::delete_webhook))
+        .route("/hooks/{id}", post(automation::receive))
+        // Nodes
+        .route("/api/nodes", get(nodes::list).post(nodes::create))
+        .route("/api/nodes/{id}", delete(nodes::delete))
+        .route("/api/node/connect", get(nodes::connect))
+        .route("/api/healthz", get(|| async { "ok" }))
+}
