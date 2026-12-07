@@ -1,4 +1,5 @@
 // Thin client for the Genesis X REST API. Types mirror the server's JSON.
+import type { ProviderKind } from './providers'
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -92,8 +93,9 @@ export interface Agent {
 export interface Provider {
   id: string
   name: string
-  kind: 'anthropic' | 'openai_compat' | 'echo'
+  kind: ProviderKind
   base_url: string | null
+  region: string | null
   key_hint: string | null
   models: string[]
   created_at: string

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api, del, patch, post, put, type Agent, type McpServer, type Perms, type Provider, type SessionSummary, type Vm, type Automation } from '../api'
 import { ModelSelect } from '../components/NewAgent'
+import { KIND } from '../providers'
 import { NewVmModal, TeamSelect } from '../components/NewVm'
 import { Page } from '../components/Page'
 import { TOOL_META } from '../components/ToolIcons'
@@ -178,7 +179,7 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
             <Input value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="One line about what this agent does" />
           </Field>
           {provider?.kind !== 'echo' && (
-            <Field label="Effort" hint={provider?.kind === 'openai_compat' ? 'Only sent to Anthropic models.' : undefined}>
+            <Field label="Effort" hint={provider ? KIND[provider.kind]?.effortHint : undefined}>
               <Segmented
                 className="self-start"
                 value={f.effort ?? 'default'}

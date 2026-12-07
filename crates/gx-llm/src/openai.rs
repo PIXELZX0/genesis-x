@@ -1,15 +1,7 @@
-//! OpenAI-compatible Chat Completions (OpenAI, vLLM, Ollama, Groq, ...).
+//! OpenAI-compatible Chat Completions (OpenAI, vLLM, Ollama, OpenRouter, gateways, ...).
 use crate::*;
 use eventsource_stream::Eventsource;
 use serde_json::{json, Value};
-
-fn base(p: &Provider) -> Result<String, LlmError> {
-    p.base_url
-        .clone()
-        .filter(|b| !b.is_empty())
-        .map(|b| b.trim_end_matches('/').to_string())
-        .ok_or_else(|| LlmError::Config("base URL required for an OpenAI-compatible provider".into()))
-}
 
 fn data_url(media_type: &str, data: &str) -> String {
     format!("data:{media_type};base64,{data}")
@@ -209,24 +201,16 @@ impl Accumulator {
     }
 }
 
-pub(crate) async fn stream(http: &reqwest::Client, p: &Provider, req: ChatRequest) -> Result<EventStream, LlmError> {
-    let mut b = http.post(format!("{}/chat/completions", base(p)?)).json(&request_body(&req));
-    if let Some(k) = p.api_key.as_deref().filter(|k| !k.is_empty()) {
-        b = b.bearer_auth(k);
-    }
-    let resp = crate::send_with_retry(b).await?;
+pub(crate) async fn stream(http: &reqwest::Client, ep: &Endpoint, req: ChatRequest) -> Result<EventStream, LlmError> {
+    let resp = crate::send_with_retry(ep.post(http).json(&request_body(&req))).await?;
     let mut acc = Accumulator::default();
     let events = Box::pin(resp.bytes_stream().eventsource());
     let main = crate::anthropic::async_stream(events, move |data| acc.feed(data));
     Ok(main)
 }
 
-pub(crate) async fn list_models(http: &reqwest::Client, p: &Provider) -> Result<Vec<String>, LlmError> {
-    let mut b = http.get(format!("{}/models", base(p)?));
-    if let Some(k) = p.api_key.as_deref().filter(|k| !k.is_empty()) {
-        b = b.bearer_auth(k);
-    }
-    let v: Value = crate::send_with_retry(b).await?.json().await.map_err(|e| LlmError::Protocol(e.to_string()))?;
+pub(crate) async fn list_models(http: &reqwest::Client, ep: &Endpoint) -> Result<Vec<String>, LlmError> {
+    let v = crate::json_body(crate::send_with_retry(ep.get(http)).await?).await?;
     Ok(v["data"]
         .as_array()
         .map(|a| a.iter().filter_map(|m| m["id"].as_str().map(String::from)).collect())
@@ -286,6 +270,7 @@ mod tests {
             tools: vec![],
             max_tokens: 100,
             effort: None,
+            session_id: None,
         };
         let b = request_body(&req);
         let m = b["messages"].as_array().unwrap();

@@ -17,7 +17,7 @@ Browser (React 패널) ──HTTP/WS──► gx-server ─ PostgreSQL
 | `gx-server` | 컨트롤 플레인. REST/WS API, 세션 쿠키·API 키 인증, 조직/팀 RBAC, 작업 큐(Postgres `SKIP LOCKED`), 에이전트 루프, cron, 웹훅, 패널(`web/dist` 내장) |
 | `gx-node` | 노드 데몬. `VmProvider`(docker, podman, 개발용 `local`)로 VM을 만들고, 서버와의 단일 WebSocket으로 요청과 터미널/VNC 스트림을 중계해요 |
 | `gx-vm` | VM 안에서 도는 데몬. exec, 파일, 브라우저, 데스크톱, PTY, VNC 브리지, stdio MCP |
-| `gx-llm` | Anthropic(Messages API 스트리밍, 프롬프트 캐싱) + OpenAI 호환 + 오프라인 테스트용 `echo` |
+| `gx-llm` | 모델 클라이언트. Anthropic Messages, OpenAI Chat Completions·Responses, Gemini generateContent, Bedrock Converse 형식을 스트리밍하고, 제공자별 엔드포인트·인증을 골라요(아래 [모델 제공자](#모델-제공자)) |
 | `gx-proto` | 서버↔노드↔게스트 공용 메시지 |
 
 ## 핵심 규칙
@@ -56,7 +56,7 @@ docker compose -f deploy/docker-compose.yml up -d postgres server
 1. http://localhost:8080 에서 가입해요. 첫 계정이 시스템 관리자가 돼요.
 2. **Admin › Nodes › Add node**에서 조인 토큰을 받아요.
 3. 토큰을 `deploy/.env`에 `GX_NODE_TOKEN=...`으로 넣고 `docker compose -f deploy/docker-compose.yml up -d node`를 실행해요.
-4. **Providers**에서 Anthropic API 키를 등록해요. 키 없이 시험하려면 `Echo`를 등록해요.
+4. **Providers**에서 모델 제공자를 등록해요([모델 제공자](#모델-제공자)). 키 없이 시험하려면 `Echo`를 등록해요.
 5. **Agents › New agent** → **Chat**.
 
 다른 호스트를 노드로 추가할 때는 패널이 보여 주는 명령 중 하나를 실행해요.
@@ -107,6 +107,29 @@ cargo test --workspace && cargo clippy --workspace --all-targets && (cd web && n
 | `GX_NODE_IMAGE` | `ghcr.io/pixelzx0/genesis-x:latest` | 노드 추가 화면의 `docker run` 명령에 쓰는 이미지 |
 | `GX_WORKERS` | `32` | 동시에 실행하는 에이전트 수 |
 
+## 모델 제공자
+
+**Providers › Add provider**에서 고르고, 키나 자격 증명은 암호화해서 저장해요. 모델 목록을 비워 두면 제공자에게 목록을 물어 저장해요(60개 이하일 때). 목록이 길면 에이전트에서 모델 ID를 직접 입력해요.
+
+| 종류 | `kind` | 비밀 값 | 비고 |
+|---|---|---|---|
+| Anthropic | `anthropic` | API 키 | 프롬프트 캐싱, effort |
+| Google Gemini | `gemini` | AI Studio API 키 | effort → thinking level |
+| ChatGPT (Codex) | `chatgpt_codex` | 패널에서 ChatGPT 로그인(기기 코드), 또는 `~/.codex/auth.json` 붙여넣기 | ChatGPT 요금제로 Codex 백엔드(Responses API)를 써요. 토큰은 서버가 갱신해요 |
+| Vertex AI | `vertex` | 서비스 계정 키 JSON(또는 Gemini 전용 express API 키) | 리전(기본 `global`). `claude-*`는 Anthropic on Vertex로 보내요 |
+| Amazon Bedrock | `bedrock` | Bedrock API 키 또는 `ACCESS_KEY_ID:SECRET[:SESSION_TOKEN]` | 리전(기본 `us-east-1`). Converse API, SigV4 |
+| OpenRouter | `openrouter` | API 키 | Chat Completions |
+| OpenCode Zen | `opencode_zen` | API 키 | 모델별 라우팅: `claude-*` → Messages, `gpt-*` → Responses, `gemini-*` → generateContent, 나머지 → Chat Completions |
+| OpenCode Go | `opencode_go` | API 키 | Zen과 같은 라우팅, 세션마다 `x-opencode-session` 헤더 |
+| OpenScale | `openscale` | API 키 | `claude-*` → Messages, 나머지 → Chat Completions |
+| OrcaRouter | `orcarouter` | API 키 | Chat Completions(`orcarouter/auto` 지원) |
+| CrowLLM | `crowllm` | API 키 | `claude-*` → Messages, 나머지 → Chat Completions |
+| Experiential | `experiential` | API 키 | `claude-*` → Messages, 나머지 → Chat Completions |
+| OpenAI 호환 | `openai_compat` | API 키(선택) | Base URL 필수(vLLM, Ollama 등) |
+| Echo | `echo` | 없음 | 오프라인 테스트 |
+
+게이트웨이와 Anthropic은 **Custom endpoint**로 기본 주소를 바꿀 수 있어요(예: 직접 띄운 OrcaRouter Lite).
+
 ## 외부 API
 
 ```bash
@@ -125,3 +148,4 @@ curl $GX/api/sessions/$SESSION -H "Authorization: Bearer $KEY"   # status, resul
 - 컨트롤 플레인은 **단일 인스턴스**를 전제로 해요. 작업 큐는 Postgres라 여러 대로 늘릴 수 있지만, 노드 연결과 이벤트 버스가 프로세스 메모리에 있어요.
 - VM 프로바이더는 컨테이너(docker/podman)뿐이에요. Firecracker/QEMU는 `VmProvider` trait로 추가하면 돼요.
 - `local` 프로바이더는 격리가 없어서 개발용으로만 써야 해요.
+- `chatgpt_codex`는 공개 API가 아니라 Codex 클라이언트가 쓰는 백엔드예요. 예고 없이 바뀔 수 있고, 사용 조건은 OpenAI 약관을 따라요.

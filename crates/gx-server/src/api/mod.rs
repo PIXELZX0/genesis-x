@@ -37,6 +37,8 @@ pub fn router() -> Router<AppState> {
         )
         // Providers
         .route("/api/orgs/{org}/providers", get(providers::list).post(providers::create))
+        .route("/api/orgs/{org}/providers/chatgpt/device", post(providers::chatgpt_device_start))
+        .route("/api/orgs/{org}/providers/chatgpt/device/poll", post(providers::chatgpt_device_poll))
         .route("/api/providers/{id}", axum::routing::patch(providers::update).delete(providers::delete))
         .route("/api/providers/{id}/test", post(providers::test))
         // API keys

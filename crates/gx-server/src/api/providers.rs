@@ -9,17 +9,28 @@ use axum::{
     extract::{Path, State},
     Json,
 };
-use gx_llm::{ChatRequest, Message, Provider, ProviderKind};
+use gx_llm::{codex, ChatRequest, Message, Provider, ProviderKind};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::time::Duration;
 use uuid::Uuid;
 
-type Row = (Uuid, String, String, Option<String>, Option<String>, Vec<String>, chrono::DateTime<chrono::Utc>, i64);
+type Row = (
+    Uuid,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Vec<String>,
+    chrono::DateTime<chrono::Utc>,
+    i64,
+);
 
 pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid>) -> ApiResult<Json<Value>> {
     org_access(&st.db, &actor, org).await?;
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT p.id, p.name, p.kind, p.base_url, p.key_hint, p.models, p.created_at,
+        "SELECT p.id, p.name, p.kind, p.base_url, p.region, p.key_hint, p.models, p.created_at,
                 (SELECT COUNT(*) FROM agents a WHERE a.credential_id = p.id)
          FROM provider_credentials p WHERE p.org_id = $1 ORDER BY p.created_at",
     )
@@ -28,8 +39,8 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid
     .await?;
     Ok(Json(json!(rows
         .into_iter()
-        .map(|(id, name, kind, base_url, hint, models, at, agents)| json!({
-            "id": id, "name": name, "kind": kind, "base_url": base_url, "key_hint": hint,
+        .map(|(id, name, kind, base_url, region, hint, models, at, agents)| json!({
+            "id": id, "name": name, "kind": kind, "base_url": base_url, "region": region, "key_hint": hint,
             "models": models, "created_at": at, "agent_count": agents,
         }))
         .collect::<Vec<_>>())))
@@ -40,23 +51,93 @@ pub struct Body {
     name: Option<String>,
     kind: Option<String>,
     base_url: Option<String>,
+    region: Option<String>,
     api_key: Option<String>,
     models: Option<Vec<String>>,
 }
 
-fn hint(key: &str) -> String {
-    let tail: String = key.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
-    format!("…{tail}")
+fn trimmed(s: Option<&str>) -> Option<String> {
+    s.map(str::trim).filter(|s| !s.is_empty()).map(String::from)
 }
 
-fn default_models(kind: &ProviderKind) -> Vec<String> {
+fn default_models(kind: ProviderKind) -> Vec<String> {
     match kind {
         ProviderKind::Anthropic => {
             vec!["claude-opus-5-5".into(), "claude-sonnet-5-5".into(), "claude-haiku-5-5".into()]
         }
         ProviderKind::Echo => vec!["echo".into()],
-        ProviderKind::OpenaiCompat => vec![],
+        _ => vec![],
     }
+}
+
+/// Largest model listing kept as a provider's model menu; bigger catalogs (OpenRouter,
+/// gateways) stay empty and agents type a model id.
+const MAX_LISTED_MODELS: usize = 60;
+
+/// When no models were given, ask the endpoint which it serves.
+async fn discover_models(p: &Provider) -> Vec<String> {
+    match tokio::time::timeout(Duration::from_secs(15), p.list_models()).await {
+        Ok(Ok(mut models)) if !models.is_empty() && models.len() <= MAX_LISTED_MODELS => {
+            models.sort();
+            models.dedup();
+            models
+        }
+        _ => vec![],
+    }
+}
+
+struct NewProvider {
+    name: String,
+    kind: ProviderKind,
+    base_url: Option<String>,
+    region: Option<String>,
+    secret: Option<String>,
+    models: Vec<String>,
+}
+
+async fn insert(st: &AppState, actor: &Actor, org: Uuid, mut p: NewProvider) -> ApiResult<Uuid> {
+    if p.models.is_empty() {
+        p.models = default_models(p.kind);
+    }
+    if p.models.is_empty() {
+        let probe = Provider {
+            kind: p.kind,
+            base_url: p.base_url.clone(),
+            api_key: p.secret.clone(),
+            region: p.region.clone(),
+        };
+        p.models = discover_models(&probe).await;
+    }
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO provider_credentials (id, org_id, name, kind, base_url, region, api_key_enc, key_hint, models, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+    )
+    .bind(id)
+    .bind(org)
+    .bind(&p.name)
+    .bind(p.kind.as_str())
+    .bind(&p.base_url)
+    .bind(&p.region)
+    .bind(p.secret.as_deref().map(|k| st.crypto.seal(k.as_bytes())))
+    .bind(p.secret.as_deref().map(|k| gx_llm::secret_hint(p.kind, k)))
+    .bind(&p.models)
+    .bind(actor.user_id)
+    .execute(&st.db)
+    .await
+    .map_err(|e| match e {
+        sqlx::Error::Database(d) if d.is_unique_violation() => bad("a provider with this name already exists"),
+        e => e.into(),
+    })?;
+    audit::record(&st.db, Some(org), By::User(actor), "provider.create", &p.name).await;
+    Ok(id)
+}
+
+fn check_secret(kind: ProviderKind, key: &str) -> ApiResult<String> {
+    gx_llm::normalize_secret(kind, key).map_err(|e| match e {
+        gx_llm::LlmError::Config(m) => bad(m),
+        e => bad(e.to_string()),
+    })
 }
 
 pub async fn create(
@@ -66,47 +147,47 @@ pub async fn create(
     Json(b): Json<Body>,
 ) -> ApiResult<Json<Value>> {
     org_access(&st.db, &actor, org).await?.require_admin()?;
-    let name = b.name.as_deref().map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| bad("name is required"))?;
+    let name = trimmed(b.name.as_deref()).ok_or_else(|| bad("name is required"))?;
     let kind = ProviderKind::parse(b.kind.as_deref().unwrap_or(""))
-        .ok_or_else(|| bad("kind must be anthropic, openai_compat or echo"))?;
-    let base_url = b.base_url.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
-    if kind == ProviderKind::OpenaiCompat && base_url.is_none() {
+        .ok_or_else(|| bad(format!("kind must be one of: {}", ProviderKind::all().collect::<Vec<_>>().join(", "))))?;
+    let base_url = trimmed(b.base_url.as_deref());
+    if kind.needs_base_url() && base_url.is_none() {
         return Err(bad("OpenAI-compatible providers need a base URL (e.g. http://host:11434/v1)"));
     }
-    let key = b.api_key.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    if kind == ProviderKind::Anthropic && key.is_none() {
-        return Err(bad("an API key is required"));
-    }
-    let mut models = b.models.unwrap_or_default();
-    if models.is_empty() {
-        models = default_models(&kind);
-    }
-    let id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO provider_credentials (id, org_id, name, kind, base_url, api_key_enc, key_hint, models, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-    )
-    .bind(id)
-    .bind(org)
-    .bind(name)
-    .bind(kind.as_str())
-    .bind(&base_url)
-    .bind(key.map(|k| st.crypto.seal(k.as_bytes())))
-    .bind(key.map(hint))
-    .bind(&models)
-    .bind(actor.user_id)
-    .execute(&st.db)
-    .await?;
-    audit::record(&st.db, Some(org), By::User(&actor), "provider.create", name).await;
+    let secret = match trimmed(b.api_key.as_deref()) {
+        Some(k) => Some(check_secret(kind, &k)?),
+        None if kind.needs_secret() => {
+            return Err(bad(match kind {
+                ProviderKind::ChatgptCodex => "sign in with ChatGPT, or paste the tokens from ~/.codex/auth.json",
+                ProviderKind::Vertex => "service-account key JSON or an API key is required",
+                ProviderKind::Bedrock => "a Bedrock API key or AWS access keys are required",
+                _ => "an API key is required",
+            }))
+        }
+        None => None,
+    };
+    let region = if kind.uses_region() { trimmed(b.region.as_deref()) } else { None };
+    let models = b.models.unwrap_or_default().into_iter().filter(|m| !m.trim().is_empty()).collect();
+    let id = insert(&st, &actor, org, NewProvider { name, kind, base_url, region, secret, models }).await?;
     Ok(Json(json!({ "id": id })))
 }
 
-async fn org_of(st: &AppState, id: Uuid) -> ApiResult<(Uuid, String)> {
-    sqlx::query_as("SELECT org_id, name FROM provider_credentials WHERE id = $1")
+async fn org_of(st: &AppState, id: Uuid) -> ApiResult<(Uuid, String, String)> {
+    sqlx::query_as("SELECT org_id, name, kind FROM provider_credentials WHERE id = $1")
         .bind(id)
         .fetch_optional(&st.db)
         .await?
         .ok_or_else(|| AppError::NotFound("provider".into()))
+}
+
+async fn store_secret(st: &AppState, id: Uuid, kind: ProviderKind, secret: &str) -> ApiResult<()> {
+    sqlx::query("UPDATE provider_credentials SET api_key_enc = $2, key_hint = $3 WHERE id = $1")
+        .bind(id)
+        .bind(st.crypto.seal(secret.as_bytes()))
+        .bind(gx_llm::secret_hint(kind, secret))
+        .execute(&st.db)
+        .await?;
+    Ok(())
 }
 
 pub async fn update(
@@ -115,19 +196,21 @@ pub async fn update(
     Path(id): Path<Uuid>,
     Json(b): Json<Body>,
 ) -> ApiResult<Json<Value>> {
-    let (org, _) = org_of(&st, id).await?;
+    let (org, _, kind) = org_of(&st, id).await?;
     org_access(&st.db, &actor, org).await?.require_admin()?;
-    let key = b.api_key.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let kind = ProviderKind::parse(&kind).ok_or_else(|| bad(format!("unknown provider kind {kind}")))?;
+    if let Some(k) = trimmed(b.api_key.as_deref()) {
+        store_secret(&st, id, kind, &check_secret(kind, &k)?).await?;
+    }
     sqlx::query(
         "UPDATE provider_credentials SET name = COALESCE($2, name), base_url = COALESCE($3, base_url),
-            api_key_enc = COALESCE($4, api_key_enc), key_hint = COALESCE($5, key_hint), models = COALESCE($6, models)
+            region = COALESCE($4, region), models = COALESCE($5, models)
          WHERE id = $1",
     )
     .bind(id)
-    .bind(b.name.as_deref().map(str::trim).filter(|s| !s.is_empty()))
-    .bind(b.base_url.as_deref().map(str::trim).filter(|s| !s.is_empty()))
-    .bind(key.map(|k| st.crypto.seal(k.as_bytes())))
-    .bind(key.map(hint))
+    .bind(trimmed(b.name.as_deref()))
+    .bind(trimmed(b.base_url.as_deref()))
+    .bind(if kind.uses_region() { trimmed(b.region.as_deref()) } else { None })
     .bind(b.models)
     .execute(&st.db)
     .await?;
@@ -135,7 +218,7 @@ pub async fn update(
 }
 
 pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
-    let (org, name) = org_of(&st, id).await?;
+    let (org, name, _) = org_of(&st, id).await?;
     org_access(&st.db, &actor, org).await?.require_admin()?;
     sqlx::query("DELETE FROM provider_credentials WHERE id = $1").bind(id).execute(&st.db).await?;
     audit::record(&st.db, Some(org), By::User(&actor), "provider.delete", &name).await;
@@ -144,9 +227,12 @@ pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uui
 
 /// Check the credential works: list models where supported, else a one-token request.
 pub async fn test(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
-    let (org, _) = org_of(&st, id).await?;
+    let (org, _, _) = org_of(&st, id).await?;
     org_access(&st.db, &actor, org).await?.require_admin()?;
-    let p: Provider = crate::runtime::provider_for(&st, Some(id)).await.map_err(|e| bad(e.to_string()))?;
+    let p: Provider = match crate::runtime::provider_for(&st, Some(id)).await {
+        Ok(p) => p,
+        Err(e) => return Ok(Json(json!({ "ok": false, "error": e.to_string() }))),
+    };
     let started = std::time::Instant::now();
     match p.list_models().await {
         Ok(models) => {
@@ -157,7 +243,9 @@ pub async fn test(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>
                 .bind(id)
                 .fetch_one(&st.db)
                 .await?;
-            let model = models.first().cloned().ok_or_else(|| bad(format!("listing models failed: {list_err}")))?;
+            let Some(model) = models.first().cloned() else {
+                return Ok(Json(json!({ "ok": false, "error": format!("listing models failed: {list_err}") })));
+            };
             let req = ChatRequest {
                 model,
                 system: String::new(),
@@ -165,6 +253,7 @@ pub async fn test(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>
                 tools: vec![],
                 max_tokens: 16,
                 effort: None,
+                session_id: Some(format!("test-{id}")),
             };
             match p.complete(req).await {
                 Ok(_) => {
@@ -174,4 +263,62 @@ pub async fn test(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>
             }
         }
     }
+}
+
+/// Start a ChatGPT device-code sign-in for a Codex provider.
+pub async fn chatgpt_device_start(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(org): Path<Uuid>,
+) -> ApiResult<Json<Value>> {
+    org_access(&st.db, &actor, org).await?.require_admin()?;
+    let code = codex::device_start().await.map_err(|e| bad(format!("could not start ChatGPT sign-in: {e}")))?;
+    Ok(Json(json!(code)))
+}
+
+#[derive(Deserialize)]
+pub struct DevicePoll {
+    device_auth_id: String,
+    user_code: String,
+    /// Re-sign-in for an existing provider instead of creating one.
+    provider_id: Option<Uuid>,
+    name: Option<String>,
+    models: Option<Vec<String>>,
+}
+
+/// Check a device-code sign-in; on success create (or update) the Codex provider.
+pub async fn chatgpt_device_poll(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(org): Path<Uuid>,
+    Json(b): Json<DevicePoll>,
+) -> ApiResult<Json<Value>> {
+    org_access(&st.db, &actor, org).await?.require_admin()?;
+    let tokens = match codex::device_poll(&b.device_auth_id, &b.user_code).await {
+        Ok(None) => return Ok(Json(json!({ "status": "pending" }))),
+        Ok(Some(t)) => t,
+        Err(e) => return Err(bad(format!("ChatGPT sign-in failed: {e}"))),
+    };
+    let secret = tokens.to_json();
+    if let Some(id) = b.provider_id {
+        let (p_org, name, kind) = org_of(&st, id).await?;
+        if p_org != org || kind != ProviderKind::ChatgptCodex.as_str() {
+            return Err(bad("not a ChatGPT provider of this organization"));
+        }
+        store_secret(&st, id, ProviderKind::ChatgptCodex, &secret).await?;
+        audit::record(&st.db, Some(org), By::User(&actor), "provider.signin", &name).await;
+        return Ok(Json(json!({ "status": "done", "id": id })));
+    }
+    let name = trimmed(b.name.as_deref()).unwrap_or_else(|| "ChatGPT".into());
+    let models = b.models.unwrap_or_default().into_iter().filter(|m| !m.trim().is_empty()).collect();
+    let new = NewProvider {
+        name,
+        kind: ProviderKind::ChatgptCodex,
+        base_url: None,
+        region: None,
+        secret: Some(secret),
+        models,
+    };
+    let id = insert(&st, &actor, org, new).await?;
+    Ok(Json(json!({ "status": "done", "id": id })))
 }

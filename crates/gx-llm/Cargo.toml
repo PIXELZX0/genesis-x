@@ -2,7 +2,7 @@
 name = "gx-llm"
 version.workspace = true
 edition.workspace = true
-description = "Provider-neutral streaming chat client (Anthropic, OpenAI-compatible)"
+description = "Provider-neutral streaming chat client (Anthropic, OpenAI, Gemini, Vertex AI, Bedrock, gateways)"
 
 [dependencies]
 serde.workspace = true
@@ -13,6 +13,13 @@ tokio.workspace = true
 tracing.workspace = true
 reqwest.workspace = true
 eventsource-stream = "0.2"
+base64.workspace = true
+sha2.workspace = true
+hex.workspace = true
+chrono.workspace = true
+hmac = "0.12"
+ring = "0.17"
+bytes = "1"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["full"] }

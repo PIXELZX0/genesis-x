@@ -298,22 +298,56 @@ fn normalize(history: Vec<Message>) -> Vec<Message> {
 
 pub async fn provider_for(st: &AppState, credential: Option<Uuid>) -> Result<Provider, RunError> {
     let cred = credential.ok_or_else(|| RunError("this agent has no provider; pick one in its settings".into()))?;
-    let row: Option<(String, Option<String>, Option<Vec<u8>>)> =
-        sqlx::query_as("SELECT kind, base_url, api_key_enc FROM provider_credentials WHERE id = $1")
+    let (kind, base_url, region, api_key) = load_credential(st, cred).await?;
+    let kind = ProviderKind::parse(&kind).ok_or_else(|| RunError(format!("unknown provider kind {kind}")))?;
+    let api_key = match (kind, api_key) {
+        (ProviderKind::ChatgptCodex, Some(secret)) => Some(fresh_codex_tokens(st, cred, secret).await?),
+        (_, k) => k,
+    };
+    Ok(Provider { kind, base_url, api_key, region })
+}
+
+type Credential = (String, Option<String>, Option<String>, Option<String>);
+
+async fn load_credential(st: &AppState, cred: Uuid) -> Result<Credential, RunError> {
+    let row: Option<(String, Option<String>, Option<String>, Option<Vec<u8>>)> =
+        sqlx::query_as("SELECT kind, base_url, region, api_key_enc FROM provider_credentials WHERE id = $1")
             .bind(cred)
             .fetch_optional(&st.db)
             .await
             .map_err(re)?;
-    let (kind, base_url, key) = row.ok_or_else(|| RunError("the agent's provider was deleted".into()))?;
+    let (kind, base_url, region, key) = row.ok_or_else(|| RunError("the agent's provider was deleted".into()))?;
     let api_key = match key {
         Some(k) => Some(st.crypto.open_string(&k).map_err(re)?),
         None => None,
     };
-    Ok(Provider {
-        kind: ProviderKind::parse(&kind).ok_or_else(|| RunError(format!("unknown provider kind {kind}")))?,
-        base_url,
-        api_key,
-    })
+    Ok((kind, base_url, region, api_key))
+}
+
+/// ChatGPT access tokens expire and refresh tokens rotate on use, so refreshes are
+/// serialized and the new tokens are stored before anyone uses them.
+async fn fresh_codex_tokens(st: &AppState, cred: Uuid, secret: String) -> Result<String, RunError> {
+    use gx_llm::codex::Tokens;
+    static REFRESH: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    if !Tokens::parse(&secret).map_err(re)?.needs_refresh() {
+        return Ok(secret);
+    }
+    let _guard = REFRESH.get_or_init(Default::default).lock().await;
+    // Another run may have refreshed while we waited.
+    let (.., current) = load_credential(st, cred).await?;
+    let tokens = Tokens::parse(current.as_deref().unwrap_or(&secret)).map_err(re)?;
+    if !tokens.needs_refresh() {
+        return Ok(tokens.to_json());
+    }
+    let fresh = tokens.refresh().await.map_err(re)?.to_json();
+    sqlx::query("UPDATE provider_credentials SET api_key_enc = $2, key_hint = $3 WHERE id = $1")
+        .bind(cred)
+        .bind(st.crypto.seal(fresh.as_bytes()))
+        .bind(gx_llm::secret_hint(ProviderKind::ChatgptCodex, &fresh))
+        .execute(&st.db)
+        .await
+        .map_err(re)?;
+    Ok(fresh)
 }
 
 async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -> Result<Outcome, RunError> {
@@ -360,6 +394,7 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
             tools: specs.clone(),
             max_tokens: MAX_TOKENS,
             effort: ctx.agent.effort.clone(),
+            session_id: Some(session.to_string()),
         };
         let mut stream = tokio::select! {
             s = provider.stream(req) => s.map_err(re)?,

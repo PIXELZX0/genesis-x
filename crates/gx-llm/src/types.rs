@@ -81,8 +81,11 @@ pub struct ChatRequest {
     pub messages: Vec<Message>,
     pub tools: Vec<ToolSpec>,
     pub max_tokens: u32,
-    /// low | medium | high | xhigh | max (Anthropic `output_config.effort`).
+    /// low | medium | high | xhigh | max (Anthropic `output_config.effort`; mapped to
+    /// each provider's reasoning setting where one exists).
     pub effort: Option<String>,
+    /// Stable id of the conversation, for providers that key caching or metering on it.
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

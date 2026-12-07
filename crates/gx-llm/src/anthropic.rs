@@ -4,8 +4,9 @@ use eventsource_stream::Eventsource;
 use futures::StreamExt;
 use serde_json::{json, Value};
 
-const DEFAULT_BASE: &str = "https://api.anthropic.com";
+pub(crate) const DEFAULT_BASE: &str = "https://api.anthropic.com";
 const API_VERSION: &str = "2026-10-21";
+const VERTEX_VERSION: &str = "vertex-2023-10-16";
 /// Server-side refusal fallback; sent for models that support it on the first-party API.
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 
@@ -94,25 +95,45 @@ pub(crate) fn request_body(req: &ChatRequest) -> Value {
     body
 }
 
-pub(crate) async fn stream(http: &reqwest::Client, p: &Provider, req: ChatRequest) -> Result<EventStream, LlmError> {
-    let key = p.api_key.clone().ok_or_else(|| LlmError::Config("Anthropic API key missing".into()))?;
-    let first_party = p.base_url.as_deref().is_none_or(|b| b.is_empty() || b.contains("api.anthropic.com"));
-    let mut body = request_body(&req);
-    let mut builder = http
-        .post(format!("{}/v1/messages", base(p)))
-        .header("x-api-key", key)
-        .header("anthropic-version", API_VERSION)
-        .header("content-type", "application/json");
-    if !first_party {
-        // Automatic (top-level) caching is not accepted by every gateway; keep the explicit marker.
-        body.as_object_mut().expect("object").remove("cache_control");
+/// Who serves the Messages API: some request features only exist on the first-party API.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Flavor {
+    FirstParty,
+    /// A proxy or gateway speaking the Messages API.
+    Gateway,
+    /// Anthropic on Vertex AI: the model is in the URL and `anthropic_version` in the body.
+    Vertex,
+}
+
+pub(crate) fn body_for(req: &ChatRequest, flavor: Flavor) -> Value {
+    let mut body = request_body(req);
+    let obj = body.as_object_mut().expect("object");
+    if flavor != Flavor::FirstParty {
+        // Automatic (top-level) caching and fallbacks are first-party features; keep the
+        // explicit cache marker on the system prompt, which gateways and clouds accept.
+        obj.remove("cache_control");
+        obj.remove("fallbacks");
     }
-    if body.get("fallbacks").is_some() {
-        if first_party {
-            builder = builder.header("anthropic-beta", FALLBACK_BETA);
-        } else {
-            body.as_object_mut().expect("object").remove("fallbacks");
-        }
+    if flavor == Flavor::Vertex {
+        obj.remove("model");
+        obj.insert("anthropic_version".into(), json!(VERTEX_VERSION));
+    }
+    body
+}
+
+pub(crate) async fn stream(
+    http: &reqwest::Client,
+    ep: &Endpoint,
+    flavor: Flavor,
+    req: ChatRequest,
+) -> Result<EventStream, LlmError> {
+    let body = body_for(&req, flavor);
+    let mut builder = ep.post(http).header("content-type", "application/json");
+    if flavor != Flavor::Vertex {
+        builder = builder.header("anthropic-version", API_VERSION);
+    }
+    if flavor == Flavor::FirstParty && body.get("fallbacks").is_some() {
+        builder = builder.header("anthropic-beta", FALLBACK_BETA);
     }
     let resp = crate::send_with_retry(builder.json(&body)).await?;
     let events = Box::pin(resp.bytes_stream().eventsource());
@@ -360,6 +381,27 @@ mod tests {
     }
 
     #[test]
+    fn vertex_and_gateway_bodies() {
+        let req = ChatRequest {
+            model: "claude-opus-5-5".into(),
+            system: "sys".into(),
+            messages: vec![Message::user_text("hi")],
+            tools: vec![],
+            max_tokens: 10,
+            effort: None,
+            session_id: None,
+        };
+        let first = body_for(&req, Flavor::FirstParty);
+        assert!(first.get("cache_control").is_some() && first.get("fallbacks").is_some());
+        let gw = body_for(&req, Flavor::Gateway);
+        assert!(gw.get("cache_control").is_none() && gw.get("fallbacks").is_none());
+        assert_eq!(gw["model"], "claude-opus-5-5");
+        let v = body_for(&req, Flavor::Vertex);
+        assert!(v.get("model").is_none());
+        assert_eq!(v["anthropic_version"], VERTEX_VERSION);
+    }
+
+    #[test]
     fn request_body_shapes() {
         let req = ChatRequest {
             model: "claude-opus-5-5".into(),
@@ -393,6 +435,7 @@ mod tests {
             }],
             max_tokens: 64000,
             effort: Some("high".into()),
+            session_id: None,
         };
         let b = request_body(&req);
         assert_eq!(b["messages"][1]["content"].as_array().unwrap().len(), 2, "foreign opaque block dropped");
