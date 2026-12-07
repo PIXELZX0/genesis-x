@@ -29,6 +29,7 @@ Browser (React panel) ──HTTP/WS──► gx-server ─ PostgreSQL
   - `vm_destroy`: deletes only VMs it created.
   - Without these permissions the `vm_id` parameter is hidden and every tool runs on the default VM.
 - Tool groups: `shell` (bash), `files` (read/write/edit/glob/grep), `browser`, `desktop` (computer), `mcp`.
+- MCP tools are not loaded into the model's context. The agent gets one `mcp` tool that takes a command line (`list`, `list <server>`, `search <words>`, `info <server> <tool>`, `call <server> <tool> {json}`), and a server's tool list is fetched only when the agent asks for it. stdio servers run in the agent's default VM; HTTP servers are called from the control plane, so their headers never reach a VM.
 - Ways to run an agent: web chat, Task, cron schedule, webhook, external API (API key). All of them go through the same "session + task queue" path.
 - Roles:
   - Organization owners/admins manage the whole organization.
@@ -85,7 +86,7 @@ cargo build -p gx-vm
 cargo run -p gx-node -- --server http://127.0.0.1:8080 --token gxn_… --provider local --data-dir ./data/node
 ```
 
-The `Echo` provider exercises the whole path without a model: a message like `run: uname -a` becomes a bash tool call that runs on the VM.
+The `Echo` provider exercises the whole path without a model: a message like `run: uname -a` becomes a bash tool call that runs on the VM, and `mcp: list` becomes an `mcp` tool call.
 
 Tests and lints:
 ```bash

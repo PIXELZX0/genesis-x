@@ -1,5 +1,6 @@
 //! Offline development provider. Deterministic, no network:
 //! * user text `run: <command>` -> a `bash` tool call with that command
+//! * user text `mcp: <command>` -> an `mcp` tool call with that command line
 //! * after tool results -> summarises the tool output as text
 //! * anything else -> echoes the text back
 use crate::*;
@@ -32,6 +33,19 @@ pub(crate) fn stream(req: ChatRequest) -> EventStream {
                     vec![ContentBlock::Text { text: format!("Tool output:\n{}", results.join("\n")) }],
                     StopReason::EndTurn,
                 )
+            } else if let Some(cmd) = text.trim().strip_prefix("mcp:") {
+                if req.tools.iter().any(|t| t.name == "mcp") {
+                    (
+                        vec![ContentBlock::ToolUse {
+                            id: format!("echo_{}", req.messages.len()),
+                            name: "mcp".into(),
+                            input: serde_json::json!({ "command": cmd.trim() }),
+                        }],
+                        StopReason::ToolUse,
+                    )
+                } else {
+                    (vec![ContentBlock::Text { text: "This agent has no MCP servers.".into() }], StopReason::EndTurn)
+                }
             } else if let Some(cmd) = text.trim().strip_prefix("run:") {
                 let has_bash = req.tools.iter().any(|t| t.name == "bash");
                 if has_bash {

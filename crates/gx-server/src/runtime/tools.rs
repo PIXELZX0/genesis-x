@@ -110,7 +110,7 @@ impl AgentCtx {
         if !vms.iter().any(|v| v.is_default) {
             vms[0].is_default = true;
         }
-        let mcp = if agent.has("mcp") { McpSet::load(st, &agent, &vms[0].vm).await } else { McpSet::default() };
+        let mcp = if agent.has("mcp") { McpSet::load(st, &agent).await } else { McpSet::default() };
         Ok(Self { st: st.clone(), perms: agent.perms(), agent, session, vms: RwLock::new(vms), mcp })
     }
 
@@ -189,7 +189,22 @@ impl AgentCtx {
                 input_schema: schema(json!({ "vm_id": {"type":"string","description":"VM name"} }), &["vm_id"]),
             });
         }
-        v.extend(self.mcp.specs());
+        if !self.mcp.is_empty() {
+            v.push(ToolSpec {
+                name: "mcp".into(),
+                description: format!(
+                    "Use the MCP servers attached to you through a small command line. Their tools are not loaded up front: find the tool you need, read its schema with info, then call it.\n\n{}\n\nExamples: `list github`, `search issue`, `info github create_issue`, `call github create_issue {{\"title\": \"Bug\"}}`.",
+                    super::mcp::USAGE
+                ),
+                input_schema: schema(
+                    json!({
+                        "command": { "type": "string", "description": "An mcp command line, e.g. `list` or `call <server> <tool> {...}`." },
+                        "args": { "type": "object", "description": "Arguments for `call`, instead of inline JSON." }
+                    }),
+                    &["command"],
+                ),
+            });
+        }
         v
     }
 
@@ -220,6 +235,9 @@ impl AgentCtx {
             s.push_str(
                 "You may create additional VMs with create_vm when the task benefits from a separate machine.\n",
             );
+        }
+        if !self.mcp.is_empty() {
+            s.push_str(&format!("MCP servers, used through the `mcp` tool: {}.\n", self.mcp.server_names().join(", ")));
         }
         s.push_str(&format!(
             "Files persist on each VM between tool calls. Today is {}.",
@@ -252,12 +270,11 @@ impl AgentCtx {
     pub async fn execute(&self, id: String, name: String, input: Value) -> ContentBlock {
         let started = Instant::now();
         let st = &self.st;
-        let vm_for_log =
-            if name.starts_with("mcp__") || ["list_vms", "create_vm", "destroy_vm"].contains(&name.as_str()) {
-                None
-            } else {
-                self.pick_vm(&input).await.ok()
-            };
+        let vm_for_log = if ["mcp", "list_vms", "create_vm", "destroy_vm"].contains(&name.as_str()) {
+            None
+        } else {
+            self.pick_vm(&input).await.ok()
+        };
         st.runtime.emit(
             self.session,
             json!({ "type": "tool_call", "id": id, "name": name, "input": input, "vm": vm_for_log.as_ref().map(|v| v.name.clone()) }),
@@ -337,9 +354,10 @@ impl AgentCtx {
             "list_vms" if self.perms.vm_select || self.perms.vm_create => return Ok(self.list_vms().await),
             "create_vm" if self.perms.vm_create => return self.create_vm(&args).await,
             "destroy_vm" if self.perms.vm_destroy => return self.destroy_vm(&args).await,
-            n if n.starts_with("mcp__") && self.agent.has("mcp") => {
-                let vm = self.pick_vm(input).await?;
-                return self.mcp.call(&self.st, &vm, n, args).await;
+            "mcp" if self.agent.has("mcp") => {
+                // stdio servers always run on the default VM.
+                let vm = self.pick_vm(&json!({})).await?;
+                return self.mcp.run(&self.st, &vm, &args).await;
             }
             _ => return Err(format!("unknown or disabled tool: {name}")),
         };

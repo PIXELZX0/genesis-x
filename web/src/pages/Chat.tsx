@@ -277,11 +277,12 @@ function MessageView({ m, results, live }: { m: ChatMessage; results: Record<str
 }
 
 const toolIcon = (name: string) =>
-  name === 'bash' ? <SquareTerminal size={15} /> : ['read_file', 'write_file', 'edit_file', 'glob', 'grep'].includes(name) ? <FileText size={15} /> : name === 'browser' ? <Globe size={15} /> : name === 'computer' ? <Monitor size={15} /> : name.startsWith('mcp__') ? <Plug size={15} /> : name.includes('vm') ? <Server size={15} /> : <Wrench size={15} />
+  name === 'bash' ? <SquareTerminal size={15} /> : ['read_file', 'write_file', 'edit_file', 'glob', 'grep'].includes(name) ? <FileText size={15} /> : name === 'browser' ? <Globe size={15} /> : name === 'computer' ? <Monitor size={15} /> : name === 'mcp' || name.startsWith('mcp__') ? <Plug size={15} /> : name.includes('vm') ? <Server size={15} /> : <Wrench size={15} />
 
 function summary(name: string, input: Record<string, unknown>): string {
   const s = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : '')
   if (name === 'bash') return s('command')
+  if (name === 'mcp') return [s('command'), input.args ? JSON.stringify(input.args) : ''].filter(Boolean).join(' ')
   if (['read_file', 'write_file', 'edit_file'].includes(name)) return s('path')
   if (name === 'glob' || name === 'grep') return s('pattern')
   if (name === 'browser' || name === 'computer') return [s('action'), s('url') || s('selector') || s('text') || s('keys') || (input.x != null ? `${input.x},${input.y}` : '')].filter(Boolean).join(' ')
