@@ -1,4 +1,4 @@
-use crate::guest::GuestRequest;
+use crate::vm::VmRequest;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -51,11 +51,11 @@ pub struct VmReport {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum NodeOp {
-    CreateVm { vm_id: Uuid, spec: VmSpec, guest_token: String },
+    CreateVm { vm_id: Uuid, spec: VmSpec, vm_token: String },
     StartVm { vm_id: Uuid },
     StopVm { vm_id: Uuid },
     DestroyVm { vm_id: Uuid },
-    Guest { vm_id: Uuid, request: GuestRequest },
+    VmCall { vm_id: Uuid, request: VmRequest },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -8,7 +8,7 @@ use axum::{
     response::Response,
 };
 use futures::{SinkExt, StreamExt};
-use gx_proto::guest::PtyControl;
+use gx_proto::vm::PtyControl;
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use serde::Deserialize;
 use std::io::{Read, Write};

@@ -1,5 +1,5 @@
 //! Container-backed VMs through the `docker` (or `podman`) CLI.
-//! Each VM is a container named `gx-vm-<id>` on a user bridge network; gx-guest inside
+//! Each VM is a container named `gx-vm-<id>` on a user bridge network; gx-vm inside
 //! listens on port 7070 and is reached at the container's IP.
 use super::*;
 use gx_proto::node::VmState;
@@ -58,7 +58,7 @@ impl VmProvider for Docker {
         let cpus = format!("{}", spec.cpus.max(0.1));
         let mem = format!("{}m", spec.memory_mb.max(128));
         let label = format!("gx.vm={vm_id}");
-        let token_env = format!("GX_GUEST_TOKEN={token}");
+        let token_env = format!("GX_VM_TOKEN={token}");
         let mut args: Vec<String> = [
             "run",
             "-d",
@@ -125,7 +125,7 @@ impl VmProvider for Docker {
         if ip.is_empty() {
             anyhow::bail!("VM {vm_id} has no IP (is it running?)");
         }
-        Ok(Endpoint { base: format!("http://{ip}:{}", gx_proto::GUEST_PORT), token })
+        Ok(Endpoint { base: format!("http://{ip}:{}", gx_proto::VM_PORT), token })
     }
 
     async fn list(&self) -> anyhow::Result<Vec<VmReport>> {

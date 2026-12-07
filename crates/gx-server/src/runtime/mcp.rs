@@ -1,9 +1,9 @@
 //! MCP servers attached to an agent. `stdio` servers run inside the agent's default VM
-//! (gx-guest spawns them and performs the initialize handshake); `http` servers are
+//! (gx-vm spawns them and performs the initialize handshake); `http` servers are
 //! called from the control plane over Streamable HTTP.
 use crate::{state::AppState, vmops};
 use gx_llm::ToolSpec;
-use gx_proto::guest::{GuestOutput, GuestRequest, Image};
+use gx_proto::vm::{Image, VmOutput, VmRequest};
 use serde_json::{json, Value};
 use std::{collections::HashMap, time::Duration};
 use tokio::sync::Mutex;
@@ -99,14 +99,14 @@ impl McpSet {
         let s = &self.servers[i];
         let resp = match s.row.transport.as_str() {
             "stdio" => {
-                let req = GuestRequest::McpCall {
+                let req = VmRequest::McpCall {
                     server: s.row.id.to_string(),
                     command: s.row.command.clone().unwrap_or_default(),
                     args: s.row.args.clone(),
                     env: s.env.clone(),
                     message: msg,
                 };
-                let out = vmops::guest(st, vm, req, Duration::from_secs(150)).await?;
+                let out = vmops::call(st, vm, req, Duration::from_secs(150)).await?;
                 if out.is_error {
                     return Err(out.text);
                 }
@@ -179,13 +179,13 @@ impl McpSet {
         Ok(self.http_post(s, sid.as_deref(), &msg).await?.1)
     }
 
-    pub async fn call(&self, st: &AppState, vm: &vmops::Vm, name: &str, args: Value) -> Result<GuestOutput, String> {
+    pub async fn call(&self, st: &AppState, vm: &vmops::Vm, name: &str, args: Value) -> Result<VmOutput, String> {
         let t = self.tools.iter().find(|t| t.spec.name == name).ok_or_else(|| format!("unknown MCP tool {name}"))?;
         let resp = self
             .rpc(st, vm, t.server, json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": t.name, "arguments": args } }))
             .await?;
         let r = &resp["result"];
-        let mut out = GuestOutput { is_error: r["isError"].as_bool().unwrap_or(false), ..Default::default() };
+        let mut out = VmOutput { is_error: r["isError"].as_bool().unwrap_or(false), ..Default::default() };
         let mut texts = Vec::new();
         for c in r["content"].as_array().cloned().unwrap_or_default() {
             match c["type"].as_str() {

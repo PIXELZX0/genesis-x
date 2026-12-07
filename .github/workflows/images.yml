@@ -1,6 +1,6 @@
 # Builds and publishes the container images to GHCR:
 #   ghcr.io/pixelzx0/genesis-x            control plane (gx-server + gx-node)   :latest, :<version>, :sha-<sha>
-#   ghcr.io/pixelzx0/genesis-x-guest      VM images                             :server, :desktop (+ -<version>, -sha-<sha>)
+#   ghcr.io/pixelzx0/genesis-x-vm      VM images                             :server, :desktop (+ -<version>, -sha-<sha>)
 # Each architecture builds natively (amd64 and arm64 runners); a final job merges the
 # per-arch digests into multi-arch manifests.
 name: images
@@ -36,8 +36,8 @@ jobs:
         include:
           - { arch: amd64, runner: ubuntu-24.04 }
           - { arch: arm64, runner: ubuntu-24.04-arm }
-          - { image: server, repo: genesis-x-guest, file: images/guest/Dockerfile, target: server }
-          - { image: desktop, repo: genesis-x-guest, file: images/guest/Dockerfile, target: desktop }
+          - { image: server, repo: genesis-x-vm, file: images/vm/Dockerfile, target: server }
+          - { image: desktop, repo: genesis-x-vm, file: images/vm/Dockerfile, target: desktop }
           - { image: control-plane, repo: genesis-x, file: deploy/Dockerfile, target: '' }
     runs-on: ${{ matrix.runner }}
     steps:
@@ -110,7 +110,7 @@ jobs:
           }
           for v in server desktop; do
             tags=("$v" "$v-$short"); [ -n "$version" ] && tags+=("$v-$version")
-            merge "$v" genesis-x-guest "${tags[@]}"
+            merge "$v" genesis-x-vm "${tags[@]}"
           done
           tags=(latest "$short"); [ -n "$version" ] && tags+=("$version")
           merge control-plane genesis-x "${tags[@]}"

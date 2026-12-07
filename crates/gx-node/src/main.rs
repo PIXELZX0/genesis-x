@@ -10,7 +10,7 @@ enum ProviderArg {
     Docker,
     /// Containers via the podman CLI.
     Podman,
-    /// gx-guest processes on this host, no isolation (development only).
+    /// gx-vm processes on this host, no isolation (development only).
     Local,
 }
 
@@ -34,14 +34,14 @@ pub struct Args {
     #[arg(long, env = "GX_NODE_DATA", default_value = "/var/lib/genesis-x/node")]
     data_dir: PathBuf,
     /// Default VM image (docker/podman).
-    #[arg(long, env = "GX_GUEST_IMAGE", default_value = "ghcr.io/pixelzx0/genesis-x-guest:server")]
+    #[arg(long, env = "GX_VM_IMAGE", default_value = "ghcr.io/pixelzx0/genesis-x-vm:server")]
     image: String,
     /// Container network for VMs (docker/podman).
     #[arg(long, env = "GX_NODE_NETWORK", default_value = "gx-net")]
     network: String,
-    /// gx-guest binary (local provider).
-    #[arg(long, env = "GX_GUEST_BIN", default_value = "gx-guest")]
-    guest_bin: PathBuf,
+    /// gx-vm binary (local provider).
+    #[arg(long, env = "GX_VM_BIN", default_value = "gx-vm")]
+    vm_bin: PathBuf,
     /// Maximum number of VMs this node accepts (0 = unlimited).
     #[arg(long, env = "GX_NODE_MAX_VMS", default_value_t = 0)]
     max_vms: u32,
@@ -61,7 +61,7 @@ async fn main() -> anyhow::Result<()> {
                     .await?,
             )
         }
-        ProviderArg::Local => Arc::new(provider::local::Local::new(resolve_bin(&args.guest_bin), &args.data_dir)?),
+        ProviderArg::Local => Arc::new(provider::local::Local::new(resolve_bin(&args.vm_bin), &args.data_dir)?),
     };
     provider.recover().await?;
     let labels: HashMap<String, String> = args
@@ -77,7 +77,7 @@ async fn main() -> anyhow::Result<()> {
     conn::run(conn::Config { server: args.server, token: args.token, name, labels, capacity }, provider).await
 }
 
-/// Prefer a gx-guest next to this binary when a bare name is given.
+/// Prefer a gx-vm next to this binary when a bare name is given.
 fn resolve_bin(p: &std::path::Path) -> PathBuf {
     if p.components().count() == 1 {
         if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())) {

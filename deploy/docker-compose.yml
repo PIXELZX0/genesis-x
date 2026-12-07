@@ -1,5 +1,5 @@
 # Genesis X on one host: PostgreSQL + control plane + one docker node.
-# Images come from GHCR (ghcr.io/pixelzx0/genesis-x, ghcr.io/pixelzx0/genesis-x-guest).
+# Images come from GHCR (ghcr.io/pixelzx0/genesis-x, ghcr.io/pixelzx0/genesis-x-vm).
 #
 #   docker compose -f deploy/docker-compose.yml up -d postgres server
 #   # open http://localhost:8080, sign up (first account = admin), Admin > Nodes > Add node,

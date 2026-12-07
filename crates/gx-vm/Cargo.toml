@@ -1,5 +1,5 @@
 [package]
-name = "gx-guest"
+name = "gx-vm"
 version.workspace = true
 edition.workspace = true
 description = "Genesis X in-VM agent: executes tool calls inside a VM"

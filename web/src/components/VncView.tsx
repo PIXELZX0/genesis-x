@@ -3,7 +3,7 @@ import { Monitor } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { wsUrl } from '../api'
 
-/** Live desktop of a VM (x11vnc inside the guest) via noVNC. */
+/** Live desktop of a VM (x11vnc inside the VM) via noVNC. */
 export function VncView({ vmId, viewOnly = false, label }: { vmId: string; viewOnly?: boolean; label?: string }) {
   const el = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<'connecting' | 'open' | 'failed'>('connecting')

@@ -1,6 +1,6 @@
 //! Hosts stdio MCP servers inside the VM. The control plane speaks MCP JSON-RPC; this
 //! module only relays one message at a time to the right child process.
-use gx_proto::guest::GuestOutput;
+use gx_proto::vm::VmOutput;
 use serde_json::Value;
 use std::{collections::HashMap, path::Path, process::Stdio, sync::Arc, time::Duration};
 use tokio::{
@@ -52,7 +52,7 @@ impl McpHost {
         env: &HashMap<String, String>,
         cwd: &Path,
         message: Value,
-    ) -> anyhow::Result<GuestOutput> {
+    ) -> anyhow::Result<VmOutput> {
         let slot = self.servers.lock().await.entry(name.to_string()).or_default().clone();
         let mut guard = slot.lock().await;
         if guard.is_none() {
@@ -82,7 +82,7 @@ impl McpHost {
         let server = guard.as_mut().expect("server");
         let result = server.request(&message, name);
         match tokio::time::timeout(Duration::from_secs(120), result).await {
-            Ok(Ok(v)) => Ok(GuestOutput { text: v.to_string(), data: Some(v), ..Default::default() }),
+            Ok(Ok(v)) => Ok(VmOutput { text: v.to_string(), data: Some(v), ..Default::default() }),
             Ok(Err(e)) => {
                 *guard = None;
                 Err(e)

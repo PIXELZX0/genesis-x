@@ -1,4 +1,4 @@
-//! VM backends. A provider turns `VmSpec`s into running machines that run gx-guest.
+//! VM backends. A provider turns `VmSpec`s into running machines that run gx-vm.
 pub mod docker;
 pub mod local;
 
@@ -9,7 +9,7 @@ use std::{collections::HashMap, path::PathBuf};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-/// How the node reaches gx-guest inside a VM.
+/// How the node reaches gx-vm inside a VM.
 #[derive(Debug, Clone)]
 pub struct Endpoint {
     /// e.g. `http://172.18.0.5:7070`
@@ -32,7 +32,7 @@ pub trait VmProvider: Send + Sync {
     }
 }
 
-/// Per-VM data the node keeps on disk (tokens are needed to reach guests after restarts).
+/// Per-VM data the node keeps on disk (tokens are needed to reach VMs after restarts).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VmRecord {
     pub token: String,

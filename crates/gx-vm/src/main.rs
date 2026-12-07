@@ -14,34 +14,34 @@ use axum::{
     Json, Router,
 };
 use clap::Parser;
-use gx_proto::guest::{GuestOutput, GuestRequest};
+use gx_proto::vm::{VmOutput, VmRequest};
 use std::{path::PathBuf, sync::Arc};
 
 #[derive(Parser, Debug)]
-#[command(about = "Genesis X guest agent (runs inside a VM)")]
+#[command(about = "Genesis X VM daemon (runs inside a VM)")]
 struct Args {
     /// Address to listen on.
-    #[arg(long, env = "GX_GUEST_LISTEN", default_value = "0.0.0.0:7070")]
+    #[arg(long, env = "GX_VM_LISTEN", default_value = "0.0.0.0:7070")]
     listen: String,
     /// Default working directory for tools; relative paths resolve against it.
-    #[arg(long, env = "GX_GUEST_ROOT")]
+    #[arg(long, env = "GX_VM_ROOT")]
     root: Option<PathBuf>,
     /// Shared secret the node must present. Empty disables auth (development only).
-    #[arg(long, env = "GX_GUEST_TOKEN", default_value = "", hide_env_values = true)]
+    #[arg(long, env = "GX_VM_TOKEN", default_value = "", hide_env_values = true)]
     token: String,
 }
 
-pub struct Guest {
+pub struct Daemon {
     pub root: PathBuf,
     pub token: String,
     pub browser: browser::Browser,
     pub mcp: mcp::McpHost,
 }
 
-pub type Shared = Arc<Guest>;
+pub type Shared = Arc<Daemon>;
 
-impl Guest {
-    /// Resolve a (possibly relative) path against the guest root.
+impl Daemon {
+    /// Resolve a (possibly relative) path against the VM root.
     pub fn resolve(&self, path: &str) -> PathBuf {
         let p = PathBuf::from(path);
         if p.is_absolute() {
@@ -64,9 +64,9 @@ async fn main() -> anyhow::Result<()> {
     };
     std::fs::create_dir_all(&root)?;
     if args.token.is_empty() {
-        tracing::warn!("GX_GUEST_TOKEN is empty: guest API is unauthenticated");
+        tracing::warn!("GX_VM_TOKEN is empty: VM API is unauthenticated");
     }
-    let guest = Arc::new(Guest {
+    let daemon = Arc::new(Daemon {
         root: root.clone(),
         token: args.token,
         browser: browser::Browser::default(),
@@ -77,12 +77,12 @@ async fn main() -> anyhow::Result<()> {
         .route("/rpc", post(rpc))
         .route("/pty", get(streams::pty))
         .route("/vnc", get(streams::vnc))
-        .layer(middleware::from_fn_with_state(guest.clone(), auth))
+        .layer(middleware::from_fn_with_state(daemon.clone(), auth))
         .route("/healthz", get(|| async { "ok" }))
-        .with_state(guest);
+        .with_state(daemon);
 
     let listener = tokio::net::TcpListener::bind(&args.listen).await?;
-    tracing::info!(listen = %args.listen, root = %root.display(), "gx-guest ready");
+    tracing::info!(listen = %args.listen, root = %root.display(), "gx-vm ready");
     axum::serve(listener, app).await?;
     Ok(())
 }
@@ -91,7 +91,7 @@ async fn auth(State(g): State<Shared>, req: Request, next: Next) -> Result<Respo
     if g.token.is_empty() {
         return Ok(next.run(req).await);
     }
-    let header = req.headers().get(gx_proto::GUEST_TOKEN_HEADER).and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let header = req.headers().get(gx_proto::VM_TOKEN_HEADER).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let query =
         req.uri().query().and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("token=").map(str::to_owned)));
     let presented = header.or(query).unwrap_or_default();
@@ -106,40 +106,40 @@ fn constant_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-async fn rpc(State(g): State<Shared>, Json(req): Json<GuestRequest>) -> Json<GuestOutput> {
-    Json(dispatch(&g, req).await.unwrap_or_else(|e| GuestOutput::error(format!("{e:#}"))))
+async fn rpc(State(g): State<Shared>, Json(req): Json<VmRequest>) -> Json<VmOutput> {
+    Json(dispatch(&g, req).await.unwrap_or_else(|e| VmOutput::error(format!("{e:#}"))))
 }
 
-async fn dispatch(g: &Shared, req: GuestRequest) -> anyhow::Result<GuestOutput> {
+async fn dispatch(g: &Shared, req: VmRequest) -> anyhow::Result<VmOutput> {
     match req {
-        GuestRequest::Exec { command, cwd, timeout_ms, env } => {
+        VmRequest::Exec { command, cwd, timeout_ms, env } => {
             let cwd = cwd.map(|c| g.resolve(&c)).unwrap_or_else(|| g.root.clone());
             exec::run(&command, &cwd, timeout_ms, &env).await
         }
-        GuestRequest::ReadFile { path, offset, limit } => fs::read(&g.resolve(&path), offset, limit).await,
-        GuestRequest::WriteFile { path, content } => fs::write(&g.resolve(&path), &content).await,
-        GuestRequest::EditFile { path, old_string, new_string, replace_all } => {
+        VmRequest::ReadFile { path, offset, limit } => fs::read(&g.resolve(&path), offset, limit).await,
+        VmRequest::WriteFile { path, content } => fs::write(&g.resolve(&path), &content).await,
+        VmRequest::EditFile { path, old_string, new_string, replace_all } => {
             fs::edit(&g.resolve(&path), &old_string, &new_string, replace_all).await
         }
-        GuestRequest::Glob { pattern, path } => {
+        VmRequest::Glob { pattern, path } => {
             let base = path.map(|p| g.resolve(&p)).unwrap_or_else(|| g.root.clone());
             fs::glob(base, pattern).await
         }
-        GuestRequest::Grep { pattern, path, glob, case_insensitive } => {
+        VmRequest::Grep { pattern, path, glob, case_insensitive } => {
             let base = path.map(|p| g.resolve(&p)).unwrap_or_else(|| g.root.clone());
             fs::grep(base, pattern, glob, case_insensitive).await
         }
-        GuestRequest::ListDir { path } => fs::list(&g.resolve(&path)).await,
-        GuestRequest::Desktop { action } => desktop::run(action).await,
-        GuestRequest::Browser { action } => g.browser.run(action).await,
-        GuestRequest::McpCall { server, command, args, env, message } => {
+        VmRequest::ListDir { path } => fs::list(&g.resolve(&path)).await,
+        VmRequest::Desktop { action } => desktop::run(action).await,
+        VmRequest::Browser { action } => g.browser.run(action).await,
+        VmRequest::McpCall { server, command, args, env, message } => {
             g.mcp.call(&server, &command, &args, &env, &g.root, message).await
         }
-        GuestRequest::Info => Ok(info(g).await),
+        VmRequest::Info => Ok(info(g).await),
     }
 }
 
-async fn info(g: &Shared) -> GuestOutput {
+async fn info(g: &Shared) -> VmOutput {
     let has = |bin: &str| {
         std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join(bin).is_file())).unwrap_or(false)
     };
@@ -153,5 +153,5 @@ async fn info(g: &Shared) -> GuestOutput {
         "browser": browser::find_chromium().is_some(),
         "version": env!("CARGO_PKG_VERSION"),
     });
-    GuestOutput { text: data.to_string(), data: Some(data), ..Default::default() }
+    VmOutput { text: data.to_string(), data: Some(data), ..Default::default() }
 }

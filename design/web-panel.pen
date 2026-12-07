@@ -8900,9 +8900,9 @@
                         {
                           "type": "text",
                           "id": "N0TYbW",
-                          "name": "genesis-x/guest:desktop",
+                          "name": "genesis-x-vm:desktop",
                           "fill": "$text-tertiary",
-                          "content": "genesis-x/guest:desktop",
+                          "content": "genesis-x-vm:desktop",
                           "fontFamily": "Geist Mono",
                           "fontSize": 11,
                           "fontWeight": "normal"
@@ -9102,9 +9102,9 @@
                         {
                           "type": "text",
                           "id": "bmFf8",
-                          "name": "genesis-x/guest:latest",
+                          "name": "genesis-x-vm:server",
                           "fill": "$text-tertiary",
-                          "content": "genesis-x/guest:latest",
+                          "content": "genesis-x-vm:server",
                           "fontFamily": "Geist Mono",
                           "fontSize": 11,
                           "fontWeight": "normal"
@@ -9314,9 +9314,9 @@
                         {
                           "type": "text",
                           "id": "Ks49H",
-                          "name": "genesis-x/guest:desktop",
+                          "name": "genesis-x-vm:desktop",
                           "fill": "$text-tertiary",
-                          "content": "genesis-x/guest:desktop",
+                          "content": "genesis-x-vm:desktop",
                           "fontFamily": "Geist Mono",
                           "fontSize": 11,
                           "fontWeight": "normal"
@@ -9516,9 +9516,9 @@
                         {
                           "type": "text",
                           "id": "mGEmT",
-                          "name": "genesis-x/guest:latest",
+                          "name": "genesis-x-vm:server",
                           "fill": "$text-tertiary",
-                          "content": "genesis-x/guest:latest",
+                          "content": "genesis-x-vm:server",
                           "fontFamily": "Geist Mono",
                           "fontSize": 11,
                           "fontWeight": "normal"
@@ -9718,9 +9718,9 @@
                         {
                           "type": "text",
                           "id": "VABxT",
-                          "name": "genesis-x/guest:desktop",
+                          "name": "genesis-x-vm:desktop",
                           "fill": "$text-tertiary",
-                          "content": "genesis-x/guest:desktop",
+                          "content": "genesis-x-vm:desktop",
                           "fontFamily": "Geist Mono",
                           "fontSize": 11,
                           "fontWeight": "normal"
@@ -9920,9 +9920,9 @@
                         {
                           "type": "text",
                           "id": "DOMrp",
-                          "name": "genesis-x/guest:latest",
+                          "name": "genesis-x-vm:server",
                           "fill": "$text-tertiary",
-                          "content": "genesis-x/guest:latest",
+                          "content": "genesis-x-vm:server",
                           "fontFamily": "Geist Mono",
                           "fontSize": 11,
                           "fontWeight": "normal"
@@ -10136,9 +10136,9 @@
                         {
                           "type": "text",
                           "id": "SBKm2",
-                          "name": "genesis-x/guest:latest",
+                          "name": "genesis-x-vm:server",
                           "fill": "$text-tertiary",
-                          "content": "genesis-x/guest:latest",
+                          "content": "genesis-x-vm:server",
                           "fontFamily": "Geist Mono",
                           "fontSize": 11,
                           "fontWeight": "normal"
@@ -11000,9 +11000,9 @@
                             {
                               "type": "text",
                               "id": "MgTeE",
-                              "name": "guest:desktop",
+                              "name": "vm:desktop",
                               "fill": "$text-primary",
-                              "content": "guest:desktop",
+                              "content": "vm:desktop",
                               "fontFamily": "Geist Mono",
                               "fontSize": 12,
                               "fontWeight": "normal"
@@ -21209,9 +21209,9 @@
                         {
                           "type": "text",
                           "id": "n0iJe",
-                          "name": "genesis-x/guest:desktop",
+                          "name": "genesis-x-vm:desktop",
                           "fill": "$text-tertiary",
-                          "content": "genesis-x/guest:desktop",
+                          "content": "genesis-x-vm:desktop",
                           "fontFamily": "Geist Mono",
                           "fontSize": 11,
                           "fontWeight": "normal"
@@ -21411,9 +21411,9 @@
                         {
                           "type": "text",
                           "id": "XGnn5",
-                          "name": "genesis-x/guest:latest",
+                          "name": "genesis-x-vm:server",
                           "fill": "$text-tertiary",
-                          "content": "genesis-x/guest:latest",
+                          "content": "genesis-x-vm:server",
                           "fontFamily": "Geist Mono",
                           "fontSize": 11,
                           "fontWeight": "normal"
@@ -21623,9 +21623,9 @@
                         {
                           "type": "text",
                           "id": "KZsor",
-                          "name": "genesis-x/guest:desktop",
+                          "name": "genesis-x-vm:desktop",
                           "fill": "$text-tertiary",
-                          "content": "genesis-x/guest:desktop",
+                          "content": "genesis-x-vm:desktop",
                           "fontFamily": "Geist Mono",
                           "fontSize": 11,
                           "fontWeight": "normal"
@@ -21825,9 +21825,9 @@
                         {
                           "type": "text",
                           "id": "o9aglF",
-                          "name": "genesis-x/guest:latest",
+                          "name": "genesis-x-vm:server",
                           "fill": "$text-tertiary",
-                          "content": "genesis-x/guest:latest",
+                          "content": "genesis-x-vm:server",
                           "fontFamily": "Geist Mono",
                           "fontSize": 11,
                           "fontWeight": "normal"
@@ -22027,9 +22027,9 @@
                         {
                           "type": "text",
                           "id": "Z1HMzK",
-                          "name": "genesis-x/guest:desktop",
+                          "name": "genesis-x-vm:desktop",
                           "fill": "$text-tertiary",
-                          "content": "genesis-x/guest:desktop",
+                          "content": "genesis-x-vm:desktop",
                           "fontFamily": "Geist Mono",
                           "fontSize": 11,
                           "fontWeight": "normal"
@@ -22229,9 +22229,9 @@
                         {
                           "type": "text",
                           "id": "rBcKo",
-                          "name": "genesis-x/guest:latest",
+                          "name": "genesis-x-vm:server",
                           "fill": "$text-tertiary",
-                          "content": "genesis-x/guest:latest",
+                          "content": "genesis-x-vm:server",
                           "fontFamily": "Geist Mono",
                           "fontSize": 11,
                           "fontWeight": "normal"
@@ -22445,9 +22445,9 @@
                         {
                           "type": "text",
                           "id": "f74I6",
-                          "name": "genesis-x/guest:latest",
+                          "name": "genesis-x-vm:server",
                           "fill": "$text-tertiary",
-                          "content": "genesis-x/guest:latest",
+                          "content": "genesis-x-vm:server",
                           "fontFamily": "Geist Mono",
                           "fontSize": 11,
                           "fontWeight": "normal"
@@ -22849,7 +22849,7 @@
                             {
                               "type": "frame",
                               "id": "Nvsrw",
-                              "name": "Opt guest:latest",
+                              "name": "Opt vm:server",
                               "width": "fill_container",
                               "cornerRadius": "$radius",
                               "stroke": "$border-strong",
@@ -22864,9 +22864,9 @@
                                 {
                                   "type": "text",
                                   "id": "vbNty",
-                                  "name": "guest:latest",
+                                  "name": "vm:server",
                                   "fill": "$text-primary",
-                                  "content": "guest:latest",
+                                  "content": "vm:server",
                                   "fontFamily": "Geist",
                                   "fontSize": 13,
                                   "fontWeight": "500"
@@ -22886,7 +22886,7 @@
                             {
                               "type": "frame",
                               "id": "CqOMq",
-                              "name": "Opt guest:desktop",
+                              "name": "Opt vm:desktop",
                               "width": "fill_container",
                               "cornerRadius": "$radius",
                               "stroke": "$ink",
@@ -22901,9 +22901,9 @@
                                 {
                                   "type": "text",
                                   "id": "v72H7",
-                                  "name": "guest:desktop",
+                                  "name": "vm:desktop",
                                   "fill": "$text-primary",
-                                  "content": "guest:desktop",
+                                  "content": "vm:desktop",
                                   "fontFamily": "Geist",
                                   "fontSize": 13,
                                   "fontWeight": "500"
@@ -25521,9 +25521,9 @@
                                 {
                                   "type": "text",
                                   "id": "q8MLEV",
-                                  "name": "guest:latest · Small",
+                                  "name": "vm:server · Small",
                                   "fill": "$text-tertiary",
-                                  "content": "guest:latest · Small",
+                                  "content": "vm:server · Small",
                                   "fontFamily": "Geist Mono",
                                   "fontSize": 11,
                                   "fontWeight": "normal"

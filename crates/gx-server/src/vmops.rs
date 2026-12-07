@@ -6,8 +6,8 @@ use crate::{
     state::AppState,
 };
 use gx_proto::{
-    guest::{GuestOutput, GuestRequest},
     node::{NodeOp, VmSpec},
+    vm::{VmOutput, VmRequest},
 };
 use serde::Serialize;
 use std::time::Duration;
@@ -162,11 +162,9 @@ pub async fn provision(st: &AppState, vm: &Vm) -> Result<(), String> {
         memory_mb: vm.memory_mb as u64,
         env: Default::default(),
     };
-    let token = crate::crypto::token("gxg_");
-    let res = st
-        .hub
-        .request(node, NodeOp::CreateVm { vm_id: vm.id, spec, guest_token: token }, Duration::from_secs(900))
-        .await;
+    let token = crate::crypto::token("gxv_");
+    let res =
+        st.hub.request(node, NodeOp::CreateVm { vm_id: vm.id, spec, vm_token: token }, Duration::from_secs(900)).await;
     let (status, err) = match &res {
         Ok(_) => ("running", None),
         Err(e) => ("error", Some(e.to_string())),
@@ -213,8 +211,8 @@ pub async fn destroy(st: &AppState, vm: &Vm) -> ApiResult<()> {
     Ok(())
 }
 
-/// Run one guest operation on a VM.
-pub async fn guest(st: &AppState, vm: &Vm, req: GuestRequest, timeout: Duration) -> Result<GuestOutput, String> {
+/// Run one operation on a VM through its node.
+pub async fn call(st: &AppState, vm: &Vm, req: VmRequest, timeout: Duration) -> Result<VmOutput, String> {
     let node = vm.node_id.ok_or("VM is not placed on a node")?;
     // A freshly created VM may still be provisioning (e.g. pulling its image): wait for it.
     let mut status = vm.status.clone();
@@ -233,5 +231,5 @@ pub async fn guest(st: &AppState, vm: &Vm, req: GuestRequest, timeout: Duration)
         }
         _ => {}
     }
-    st.hub.guest(node, vm.id, req, timeout).await.map_err(|e| e.to_string())
+    st.hub.vm_call(node, vm.id, req, timeout).await.map_err(|e| e.to_string())
 }

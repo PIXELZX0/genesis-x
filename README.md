@@ -7,7 +7,7 @@ VM 개수에는 제한이 없고, 여러 호스트(노드)에 나눠 배치돼�
 Browser (React 패널) ──HTTP/WS──► gx-server ─ PostgreSQL
                                     │  API · 인증/RBAC · 에이전트 런타임 · 스케줄러 · LLM
                                     ▲  WebSocket (노드가 서버로 접속하므로 NAT 뒤에 있어도 돼요)
-                              gx-node (호스트마다 1개) ── docker/podman ── VM ── gx-guest
+                              gx-node (호스트마다 1개) ── docker/podman ── VM ── gx-vm
                                                                           shell · files · browser(CDP)
                                                                           desktop(xdotool) · PTY · VNC · MCP(stdio)
 ```
@@ -16,7 +16,7 @@ Browser (React 패널) ──HTTP/WS──► gx-server ─ PostgreSQL
 |---|---|
 | `gx-server` | 컨트롤 플레인. REST/WS API, 세션 쿠키·API 키 인증, 조직/팀 RBAC, 작업 큐(Postgres `SKIP LOCKED`), 에이전트 루프, cron, 웹훅, 패널(`web/dist` 내장) |
 | `gx-node` | 노드 데몬. `VmProvider`(docker, podman, 개발용 `local`)로 VM을 만들고, 서버와의 단일 WebSocket으로 요청과 터미널/VNC 스트림을 중계해요 |
-| `gx-guest` | VM 안에서 도는 데몬. exec, 파일, 브라우저, 데스크톱, PTY, VNC 브리지, stdio MCP |
+| `gx-vm` | VM 안에서 도는 데몬. exec, 파일, 브라우저, 데스크톱, PTY, VNC 브리지, stdio MCP |
 | `gx-llm` | Anthropic(Messages API 스트리밍, 프롬프트 캐싱) + OpenAI 호환 + 오프라인 테스트용 `echo` |
 | `gx-proto` | 서버↔노드↔게스트 공용 메시지 |
 
@@ -41,8 +41,8 @@ Browser (React 패널) ──HTTP/WS──► gx-server ─ PostgreSQL
 | 이미지 | 태그 | 내용 |
 |---|---|---|
 | `ghcr.io/pixelzx0/genesis-x` | `latest`, `<버전>` | 컨트롤 플레인(`gx-server`, 패널 내장) + 노드 데몬(`gx-node`) |
-| `ghcr.io/pixelzx0/genesis-x-guest` | `server` | VM 이미지: 셸·개발 도구·**헤드리스 Chromium**. bash/파일/브라우저 도구 |
-| `ghcr.io/pixelzx0/genesis-x-guest` | `desktop` | `server` + Xfce 데스크톱·VNC·xdotool. computer 도구와 패널의 Desktop 화면 |
+| `ghcr.io/pixelzx0/genesis-x-vm` | `server` | VM 이미지: 셸·개발 도구·**헤드리스 Chromium**. bash/파일/브라우저 도구 |
+| `ghcr.io/pixelzx0/genesis-x-vm` | `desktop` | `server` + Xfce 데스크톱·VNC·xdotool. computer 도구와 패널의 Desktop 화면 |
 
 모두 `linux/amd64`와 `linux/arm64`로 빌드해요. `main`에 푸시하면 `.github/workflows/images.yml`이 이미지를 배포하고, `v*` 태그를 붙이면 버전 태그(`1.2.3`, `server-1.2.3`, `desktop-1.2.3`)도 함께 붙어요.
 노드는 VM을 처음 만들 때 이미지를 자동으로 pull해요.
@@ -69,10 +69,10 @@ docker network create gx-net 2>/dev/null; docker run -d --name gx-node --restart
 
 VM 이미지를 직접 빌드할 수도 있어요.
 ```bash
-docker build -f images/guest/Dockerfile --target server  -t ghcr.io/pixelzx0/genesis-x-guest:server  .
-docker build -f images/guest/Dockerfile --target desktop -t ghcr.io/pixelzx0/genesis-x-guest:desktop .
+docker build -f images/vm/Dockerfile --target server  -t ghcr.io/pixelzx0/genesis-x-vm:server  .
+docker build -f images/vm/Dockerfile --target desktop -t ghcr.io/pixelzx0/genesis-x-vm:desktop .
 ```
-직접 만든 이미지를 쓰려면 이미지 안에서 `gx-guest`가 `0.0.0.0:7070`으로 떠 있어야 해요(`GX_GUEST_TOKEN`은 노드가 넣어 줘요). `FROM ghcr.io/pixelzx0/genesis-x-guest:server`에서 시작하는 게 가장 쉬워요.
+직접 만든 이미지를 쓰려면 이미지 안에서 `gx-vm`가 `0.0.0.0:7070`으로 떠 있어야 해요(`GX_VM_TOKEN`은 노드가 넣어 줘요). `FROM ghcr.io/pixelzx0/genesis-x-vm:server`에서 시작하는 게 가장 쉬워요.
 
 ## 개발 환경
 
@@ -81,7 +81,7 @@ docker build -f images/guest/Dockerfile --target desktop -t ghcr.io/pixelzx0/gen
 cargo run -p gx-server                       # :8080, 시작할 때 마이그레이션 실행
 cd web && npm install && npm run dev         # :5173, /api는 :8080으로 프록시
 # Docker가 없는 머신: VM을 격리 없는 로컬 프로세스로 띄워요(개발 전용)
-cargo build -p gx-guest
+cargo build -p gx-vm
 cargo run -p gx-node -- --server http://127.0.0.1:8080 --token gxn_… --provider local --data-dir ./data/node
 ```
 
@@ -102,8 +102,8 @@ cargo test --workspace && cargo clippy --workspace --all-targets && (cd web && n
 | `GX_MASTER_KEY` | 없음 | 저장된 비밀(API 키, MCP env)을 암호화하는 32바이트 base64 키. 없으면 `GX_DATA_DIR/master.key`를 만들어 써요 |
 | `GX_DATA_DIR` | `./data` | 키 파일 위치 |
 | `GX_ALLOW_SIGNUP` | `true` | `false`면 첫 계정 이후 가입이 막혀요 |
-| `GX_DEFAULT_IMAGE` | `ghcr.io/pixelzx0/genesis-x-guest:server` | 기본 VM 이미지(헤드리스) |
-| `GX_DESKTOP_IMAGE` | `ghcr.io/pixelzx0/genesis-x-guest:desktop` | 데스크톱 VM 이미지 |
+| `GX_DEFAULT_IMAGE` | `ghcr.io/pixelzx0/genesis-x-vm:server` | 기본 VM 이미지(헤드리스) |
+| `GX_DESKTOP_IMAGE` | `ghcr.io/pixelzx0/genesis-x-vm:desktop` | 데스크톱 VM 이미지 |
 | `GX_NODE_IMAGE` | `ghcr.io/pixelzx0/genesis-x:latest` | 노드 추가 화면의 `docker run` 명령에 쓰는 이미지 |
 | `GX_WORKERS` | `32` | 동시에 실행하는 에이전트 수 |
 

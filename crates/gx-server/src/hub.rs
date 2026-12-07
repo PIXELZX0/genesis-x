@@ -1,8 +1,8 @@
 //! Live connections to nodes. Requests are multiplexed over each node's WebSocket and
 //! matched to replies by id; byte streams (terminal, VNC) are routed by stream id.
 use gx_proto::{
-    guest::{GuestOutput, GuestRequest},
     node::{NodeOp, ServerToNode, StreamTarget},
+    vm::{VmOutput, VmRequest},
 };
 use std::{
     collections::HashMap,
@@ -131,15 +131,15 @@ impl NodeHub {
         }
     }
 
-    pub async fn guest(
+    pub async fn vm_call(
         &self,
         node: Uuid,
         vm_id: Uuid,
-        request: GuestRequest,
+        request: VmRequest,
         timeout: Duration,
-    ) -> Result<GuestOutput, HubError> {
-        let v = self.request(node, NodeOp::Guest { vm_id, request }, timeout).await?;
-        serde_json::from_value(v).map_err(|e| HubError::Remote(format!("bad guest reply: {e}")))
+    ) -> Result<VmOutput, HubError> {
+        let v = self.request(node, NodeOp::VmCall { vm_id, request }, timeout).await?;
+        serde_json::from_value(v).map_err(|e| HubError::Remote(format!("bad VM reply: {e}")))
     }
 
     pub fn open_stream(

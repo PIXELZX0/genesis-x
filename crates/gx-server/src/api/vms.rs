@@ -15,7 +15,7 @@ use axum::{
     response::Response,
     Json,
 };
-use gx_proto::{guest::GuestRequest, node::StreamTarget};
+use gx_proto::{node::StreamTarget, vm::VmRequest};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -212,10 +212,10 @@ pub async fn list_files(
     Query(q): Query<PathQuery>,
 ) -> ApiResult<Json<Value>> {
     let (vm, _) = load(&st, &actor, id).await?;
-    let out = vmops::guest(
+    let out = vmops::call(
         &st,
         &vm,
-        GuestRequest::ListDir { path: q.path.unwrap_or_else(|| ".".into()) },
+        VmRequest::ListDir { path: q.path.unwrap_or_else(|| ".".into()) },
         Duration::from_secs(30),
     )
     .await
@@ -236,14 +236,10 @@ pub async fn read_file(
     // Reading files can expose secrets in the VM; require manage rights.
     a.require_manage(vm.team_id, vm.creator())?;
     let path = q.path.ok_or_else(|| bad("path is required"))?;
-    let out = vmops::guest(
-        &st,
-        &vm,
-        GuestRequest::ReadFile { path, offset: None, limit: Some(5000) },
-        Duration::from_secs(30),
-    )
-    .await
-    .map_err(AppError::Unavailable)?;
+    let out =
+        vmops::call(&st, &vm, VmRequest::ReadFile { path, offset: None, limit: Some(5000) }, Duration::from_secs(30))
+            .await
+            .map_err(AppError::Unavailable)?;
     Ok(Json(json!(out)))
 }
 

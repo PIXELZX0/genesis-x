@@ -1,4 +1,4 @@
-use gx_proto::guest::GuestOutput;
+use gx_proto::vm::VmOutput;
 use std::{collections::HashMap, path::Path, process::Stdio, time::Duration};
 use tokio::io::AsyncReadExt;
 
@@ -11,7 +11,7 @@ pub async fn run(
     cwd: &Path,
     timeout_ms: Option<u64>,
     env: &HashMap<String, String>,
-) -> anyhow::Result<GuestOutput> {
+) -> anyhow::Result<VmOutput> {
     let timeout = Duration::from_millis(timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS).min(MAX_TIMEOUT_MS));
     let mut child = tokio::process::Command::new("bash")
         .arg("-c")
@@ -61,7 +61,7 @@ pub async fn run(
             if text.is_empty() {
                 text = "(no output)".into();
             }
-            Ok(GuestOutput {
+            Ok(VmOutput {
                 text,
                 is_error: code != 0,
                 data: Some(serde_json::json!({ "exit_code": code })),
@@ -75,7 +75,7 @@ pub async fn run(
                     libc::kill(-(pid as i32), libc::SIGKILL);
                 }
             }
-            Ok(GuestOutput::error(format!("command timed out after {} ms and was killed", timeout.as_millis())))
+            Ok(VmOutput::error(format!("command timed out after {} ms and was killed", timeout.as_millis())))
         }
     }
 }

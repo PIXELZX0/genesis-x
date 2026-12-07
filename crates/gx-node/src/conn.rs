@@ -1,11 +1,11 @@
 //! The node's connection to the control plane: one WebSocket, multiplexing requests
-//! (VM lifecycle and guest RPC) and byte streams (terminal / VNC).
+//! (VM lifecycle and VM daemon RPC) and byte streams (terminal / VNC).
 use crate::provider::VmProvider;
 use base64::Engine;
 use futures::{SinkExt, StreamExt};
 use gx_proto::{
-    guest::{GuestOutput, GuestRequest},
     node::{Capacity, NodeOp, NodeToServer, ServerToNode, StreamTarget},
+    vm::{VmOutput, VmRequest},
 };
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::sync::{mpsc, Mutex};
@@ -176,36 +176,36 @@ async fn session(cfg: &Config, provider: Arc<dyn VmProvider>) -> anyhow::Result<
 
 async fn handle_op(p: &dyn VmProvider, http: &reqwest::Client, op: NodeOp) -> anyhow::Result<serde_json::Value> {
     match op {
-        NodeOp::CreateVm { vm_id, spec, guest_token } => {
-            p.create(vm_id, &spec, &guest_token).await.map(|_| serde_json::Value::Null)
+        NodeOp::CreateVm { vm_id, spec, vm_token } => {
+            p.create(vm_id, &spec, &vm_token).await.map(|_| serde_json::Value::Null)
         }
         NodeOp::StartVm { vm_id } => p.start(vm_id).await.map(|_| serde_json::Value::Null),
         NodeOp::StopVm { vm_id } => p.stop(vm_id).await.map(|_| serde_json::Value::Null),
         NodeOp::DestroyVm { vm_id } => p.destroy(vm_id).await.map(|_| serde_json::Value::Null),
-        NodeOp::Guest { vm_id, request } => {
-            let out = guest_rpc(p, http, vm_id, &request).await?;
+        NodeOp::VmCall { vm_id, request } => {
+            let out = vm_rpc(p, http, vm_id, &request).await?;
             Ok(serde_json::to_value(out)?)
         }
     }
 }
 
-async fn guest_rpc(
+async fn vm_rpc(
     p: &dyn VmProvider,
     http: &reqwest::Client,
     vm_id: uuid::Uuid,
-    req: &GuestRequest,
-) -> anyhow::Result<GuestOutput> {
+    req: &VmRequest,
+) -> anyhow::Result<VmOutput> {
     let ep = p.endpoint(vm_id).await?;
     let resp = http
         .post(format!("{}/rpc", ep.base))
-        .header(gx_proto::GUEST_TOKEN_HEADER, &ep.token)
+        .header(gx_proto::VM_TOKEN_HEADER, &ep.token)
         .timeout(Duration::from_secs(660))
         .json(req)
         .send()
         .await
         .map_err(|e| anyhow::anyhow!("VM {vm_id} unreachable: {e}"))?;
     if !resp.status().is_success() {
-        anyhow::bail!("guest returned HTTP {}", resp.status());
+        anyhow::bail!("VM daemon returned HTTP {}", resp.status());
     }
     Ok(resp.json().await?)
 }

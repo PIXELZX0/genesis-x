@@ -2,7 +2,7 @@
 use super::{mcp::McpSet, re, RunError};
 use crate::{audit, state::AppState, vmops};
 use gx_llm::{ContentBlock, ToolResultPart, ToolSpec, INVALID_JSON_KEY};
-use gx_proto::guest::{DesktopAction, GuestOutput, GuestRequest};
+use gx_proto::vm::{DesktopAction, VmOutput, VmRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
@@ -87,7 +87,7 @@ fn schema(props: Value, required: &[&str]) -> Value {
     json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false })
 }
 
-fn out_to_parts(o: &GuestOutput) -> Vec<ToolResultPart> {
+fn out_to_parts(o: &VmOutput) -> Vec<ToolResultPart> {
     let mut parts = vec![ToolResultPart::Text { text: o.text.clone() }];
     for i in &o.images {
         parts.push(ToolResultPart::Image { media_type: i.media_type.clone(), data: i.data.clone() });
@@ -312,12 +312,12 @@ impl AgentCtx {
         ContentBlock::ToolResult { tool_use_id: id, content: parts, is_error }
     }
 
-    async fn dispatch(&self, name: &str, input: &Value) -> Result<GuestOutput, String> {
+    async fn dispatch(&self, name: &str, input: &Value) -> Result<VmOutput, String> {
         let mut args = input.clone();
         if let Some(o) = args.as_object_mut() {
             o.remove("vm_id");
         }
-        let guest_req = |op: &str, args: &Value| -> Result<GuestRequest, String> {
+        let vm_req = |op: &str, args: &Value| -> Result<VmRequest, String> {
             let mut v = args.clone();
             v["op"] = json!(op);
             serde_json::from_value(v).map_err(|e| format!("invalid arguments: {e}"))
@@ -325,14 +325,14 @@ impl AgentCtx {
         let (req, timeout) = match name {
             "bash" if self.agent.has("shell") => {
                 let t = args["timeout_ms"].as_u64().unwrap_or(120_000).min(600_000);
-                (guest_req("exec", &args)?, Duration::from_millis(t + 30_000))
+                (vm_req("exec", &args)?, Duration::from_millis(t + 30_000))
             }
             "read_file" | "write_file" | "edit_file" | "glob" | "grep" if self.agent.has("files") => {
-                (guest_req(name, &args)?, Duration::from_secs(120))
+                (vm_req(name, &args)?, Duration::from_secs(120))
             }
-            "browser" if self.agent.has("browser") => (guest_req("browser", &args)?, Duration::from_secs(150)),
+            "browser" if self.agent.has("browser") => (vm_req("browser", &args)?, Duration::from_secs(150)),
             "computer" if self.agent.has("desktop") => {
-                (GuestRequest::Desktop { action: desktop_action(&args)? }, Duration::from_secs(60))
+                (VmRequest::Desktop { action: desktop_action(&args)? }, Duration::from_secs(60))
             }
             "list_vms" if self.perms.vm_select || self.perms.vm_create => return Ok(self.list_vms().await),
             "create_vm" if self.perms.vm_create => return self.create_vm(&args).await,
@@ -344,10 +344,10 @@ impl AgentCtx {
             _ => return Err(format!("unknown or disabled tool: {name}")),
         };
         let vm = self.pick_vm(input).await?;
-        vmops::guest(&self.st, &vm, req, timeout).await
+        vmops::call(&self.st, &vm, req, timeout).await
     }
 
-    async fn list_vms(&self) -> GuestOutput {
+    async fn list_vms(&self) -> VmOutput {
         let vms = self.vms.read().await;
         let mut text = String::new();
         for a in vms.iter() {
@@ -362,10 +362,10 @@ impl AgentCtx {
                 if a.vm.created_by_agent == Some(self.agent.id) { " · created by you" } else { "" }
             ));
         }
-        GuestOutput::text(text)
+        VmOutput::text(text)
     }
 
-    async fn create_vm(&self, args: &Value) -> Result<GuestOutput, String> {
+    async fn create_vm(&self, args: &Value) -> Result<VmOutput, String> {
         let name = args["name"].as_str().ok_or("name is required")?.to_string();
         let (cpus, mem) = match args["size"].as_str().unwrap_or("small") {
             "medium" => (2.0, 4096),
@@ -407,13 +407,13 @@ impl AgentCtx {
         let vm = vmops::get(&self.st, vm.id).await.map_err(|e| e.to_string())?;
         let node = vm.node_name.clone().unwrap_or_default();
         self.vms.write().await.push(Attached { vm, is_default: false });
-        Ok(GuestOutput::text(format!(
+        Ok(VmOutput::text(format!(
             "Created VM {name} on node {node} and attached it to you.{}",
             if self.perms.vm_select { " Use vm_id to run tools on it." } else { "" }
         )))
     }
 
-    async fn destroy_vm(&self, args: &Value) -> Result<GuestOutput, String> {
+    async fn destroy_vm(&self, args: &Value) -> Result<VmOutput, String> {
         let want = args["vm_id"].as_str().ok_or("vm_id is required")?;
         let mut vms = self.vms.write().await;
         let idx = vms
@@ -446,7 +446,7 @@ impl AgentCtx {
             &vm.name,
         )
         .await;
-        Ok(GuestOutput::text(format!("Destroyed VM {}", vm.name)))
+        Ok(VmOutput::text(format!("Destroyed VM {}", vm.name)))
     }
 }
 

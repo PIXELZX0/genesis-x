@@ -1,21 +1,21 @@
-//! DEVELOPMENT ONLY: "VMs" are gx-guest processes on the node host, each with its own
+//! DEVELOPMENT ONLY: "VMs" are gx-vm processes on the node host, each with its own
 //! home directory. There is no isolation at all; use the docker provider in production.
 use super::*;
 use gx_proto::node::VmState;
 use tokio::process::Child;
 
 pub struct Local {
-    guest_bin: PathBuf,
+    vm_bin: PathBuf,
     root: PathBuf,
     state: StateFile,
     procs: Mutex<HashMap<Uuid, Child>>,
 }
 
 impl Local {
-    pub fn new(guest_bin: PathBuf, data_dir: &std::path::Path) -> anyhow::Result<Self> {
+    pub fn new(vm_bin: PathBuf, data_dir: &std::path::Path) -> anyhow::Result<Self> {
         tracing::warn!("local provider: VMs are plain processes without isolation (development only)");
         Ok(Self {
-            guest_bin,
+            vm_bin,
             root: data_dir.join("vms"),
             state: StateFile::load(data_dir)?,
             procs: Mutex::new(HashMap::new()),
@@ -30,19 +30,19 @@ impl Local {
         let port = rec.port.ok_or_else(|| anyhow::anyhow!("no port"))?;
         let home = self.root.join(vm_id.to_string());
         tokio::fs::create_dir_all(&home).await?;
-        let child = tokio::process::Command::new(&self.guest_bin)
+        let child = tokio::process::Command::new(&self.vm_bin)
             .arg("--listen")
             .arg(format!("127.0.0.1:{port}"))
             .arg("--root")
             .arg(&home)
-            .env("GX_GUEST_TOKEN", &rec.token)
+            .env("GX_VM_TOKEN", &rec.token)
             .env("HOME", &home)
             .envs(&rec.spec.env)
             .kill_on_drop(true)
             .spawn()
-            .map_err(|e| anyhow::anyhow!("cannot start {}: {e}", self.guest_bin.display()))?;
+            .map_err(|e| anyhow::anyhow!("cannot start {}: {e}", self.vm_bin.display()))?;
         self.procs.lock().await.insert(vm_id, child);
-        // Wait until the guest answers.
+        // Wait until the VM daemon answers.
         let url = format!("http://127.0.0.1:{port}/healthz");
         for _ in 0..50 {
             if reqwest::get(&url).await.is_ok_and(|r| r.status().is_success()) {
@@ -50,7 +50,7 @@ impl Local {
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
-        anyhow::bail!("guest for {vm_id} did not become healthy")
+        anyhow::bail!("VM daemon for {vm_id} did not become healthy")
     }
 }
 

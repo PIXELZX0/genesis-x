@@ -2,7 +2,7 @@
 //! Chromium is launched on demand inside the VM; when an X display exists it runs
 //! headful so the user can watch it through the desktop (VNC) view.
 use futures::{SinkExt, StreamExt};
-use gx_proto::guest::{BrowserAction, GuestOutput, Image};
+use gx_proto::vm::{BrowserAction, Image, VmOutput};
 use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::net::TcpStream;
@@ -177,7 +177,7 @@ fn key_params(key: &str) -> (Value, Value) {
 }
 
 impl Browser {
-    pub async fn run(&self, action: BrowserAction) -> anyhow::Result<GuestOutput> {
+    pub async fn run(&self, action: BrowserAction) -> anyhow::Result<VmOutput> {
         let mut guard = self.session.lock().await;
         if guard.is_none() {
             *guard = Some(Session::start().await?);
@@ -193,7 +193,7 @@ impl Browser {
         res
     }
 
-    async fn act(s: &mut Session, action: BrowserAction) -> anyhow::Result<GuestOutput> {
+    async fn act(s: &mut Session, action: BrowserAction) -> anyhow::Result<VmOutput> {
         let sel_js = |sel: &str| serde_json::to_string(sel).unwrap_or_default();
         match action {
             BrowserAction::Navigate { url } => {
@@ -202,7 +202,7 @@ impl Browser {
                     anyhow::bail!("navigation failed: {err}");
                 }
                 s.wait_ready().await;
-                Ok(GuestOutput::text(s.summary().await?))
+                Ok(VmOutput::text(s.summary().await?))
             }
             BrowserAction::Click { selector } => {
                 let js = format!(
@@ -214,7 +214,7 @@ impl Browser {
                 }
                 tokio::time::sleep(Duration::from_millis(300)).await;
                 s.wait_ready().await;
-                Ok(GuestOutput::text(format!("clicked {selector}\n{}", s.summary().await?)))
+                Ok(VmOutput::text(format!("clicked {selector}\n{}", s.summary().await?)))
             }
             BrowserAction::Type { selector, text } => {
                 let js = format!(
@@ -225,19 +225,19 @@ impl Browser {
                     anyhow::bail!("no element matches {selector:?}");
                 }
                 s.call("Input.insertText", json!({ "text": text })).await?;
-                Ok(GuestOutput::text(format!("typed {} characters into {selector}", text.chars().count())))
+                Ok(VmOutput::text(format!("typed {} characters into {selector}", text.chars().count())))
             }
             BrowserAction::Press { key } => {
                 let (down, up) = key_params(&key);
                 s.call("Input.dispatchKeyEvent", down).await?;
                 s.call("Input.dispatchKeyEvent", up).await?;
                 tokio::time::sleep(Duration::from_millis(300)).await;
-                Ok(GuestOutput::text(format!("pressed {key}")))
+                Ok(VmOutput::text(format!("pressed {key}")))
             }
             BrowserAction::Screenshot => {
                 let r = s.call("Page.captureScreenshot", json!({ "format": "png" })).await?;
                 let data = r["data"].as_str().ok_or_else(|| anyhow::anyhow!("no screenshot data"))?.to_string();
-                Ok(GuestOutput {
+                Ok(VmOutput {
                     text: s.summary().await?,
                     images: vec![Image { media_type: "image/png".into(), data }],
                     ..Default::default()
@@ -250,17 +250,17 @@ impl Browser {
                 };
                 let v = s.eval(&js).await?;
                 let text = v.as_str().ok_or_else(|| anyhow::anyhow!("no element matches {:?}", selector))?;
-                Ok(GuestOutput::text(clip(text)))
+                Ok(VmOutput::text(clip(text)))
             }
             BrowserAction::Eval { script } => {
                 let v = s.eval(&script).await?;
-                Ok(GuestOutput::text(clip(&serde_json::to_string_pretty(&v)?)))
+                Ok(VmOutput::text(clip(&serde_json::to_string_pretty(&v)?)))
             }
             BrowserAction::Back => {
                 s.eval("history.back()").await?;
                 tokio::time::sleep(Duration::from_millis(300)).await;
                 s.wait_ready().await;
-                Ok(GuestOutput::text(s.summary().await?))
+                Ok(VmOutput::text(s.summary().await?))
             }
         }
     }

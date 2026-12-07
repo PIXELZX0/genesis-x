@@ -1,5 +1,5 @@
 use base64::Engine;
-use gx_proto::guest::{GuestOutput, Image};
+use gx_proto::vm::{Image, VmOutput};
 use std::path::{Path, PathBuf};
 
 const DEFAULT_LIMIT: usize = 2000;
@@ -16,10 +16,10 @@ fn image_type(path: &Path) -> Option<&'static str> {
     }
 }
 
-pub async fn read(path: &Path, offset: Option<usize>, limit: Option<usize>) -> anyhow::Result<GuestOutput> {
+pub async fn read(path: &Path, offset: Option<usize>, limit: Option<usize>) -> anyhow::Result<VmOutput> {
     let bytes = tokio::fs::read(path).await.map_err(|e| anyhow::anyhow!("cannot read {}: {e}", path.display()))?;
     if let Some(mt) = image_type(path) {
-        return Ok(GuestOutput {
+        return Ok(VmOutput {
             text: format!("[image {} ({} bytes)]", path.display(), bytes.len()),
             images: vec![Image {
                 media_type: mt.into(),
@@ -57,18 +57,18 @@ pub async fn read(path: &Path, offset: Option<usize>, limit: Option<usize>) -> a
     } else if start - 1 + limit < total {
         out.push_str(&format!("… ({} more lines; use offset to read further)\n", total - (start - 1 + limit)));
     }
-    Ok(GuestOutput { text: out, data: Some(serde_json::json!({ "total_lines": total })), ..Default::default() })
+    Ok(VmOutput { text: out, data: Some(serde_json::json!({ "total_lines": total })), ..Default::default() })
 }
 
-pub async fn write(path: &Path, content: &str) -> anyhow::Result<GuestOutput> {
+pub async fn write(path: &Path, content: &str) -> anyhow::Result<VmOutput> {
     if let Some(parent) = path.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
     tokio::fs::write(path, content).await?;
-    Ok(GuestOutput::text(format!("wrote {} bytes to {}", content.len(), path.display())))
+    Ok(VmOutput::text(format!("wrote {} bytes to {}", content.len(), path.display())))
 }
 
-pub async fn edit(path: &Path, old: &str, new: &str, replace_all: bool) -> anyhow::Result<GuestOutput> {
+pub async fn edit(path: &Path, old: &str, new: &str, replace_all: bool) -> anyhow::Result<VmOutput> {
     if old.is_empty() {
         anyhow::bail!("old_string must not be empty");
     }
@@ -87,10 +87,10 @@ pub async fn edit(path: &Path, old: &str, new: &str, replace_all: bool) -> anyho
         ),
     };
     tokio::fs::write(path, updated).await?;
-    Ok(GuestOutput::text(format!("replaced {count} occurrence(s) in {}", path.display())))
+    Ok(VmOutput::text(format!("replaced {count} occurrence(s) in {}", path.display())))
 }
 
-pub async fn glob(base: PathBuf, pattern: String) -> anyhow::Result<GuestOutput> {
+pub async fn glob(base: PathBuf, pattern: String) -> anyhow::Result<VmOutput> {
     tokio::task::spawn_blocking(move || {
         let matcher = globset::GlobBuilder::new(&pattern).literal_separator(true).build()?.compile_matcher();
         let mut hits: Vec<(std::time::SystemTime, String)> = Vec::new();
@@ -110,12 +110,12 @@ pub async fn glob(base: PathBuf, pattern: String) -> anyhow::Result<GuestOutput>
         } else if total > MAX_RESULTS {
             text.push_str(&format!("… ({} more)\n", total - MAX_RESULTS));
         }
-        Ok(GuestOutput::text(text))
+        Ok(VmOutput::text(text))
     })
     .await?
 }
 
-pub async fn grep(base: PathBuf, pattern: String, glob: Option<String>, ci: bool) -> anyhow::Result<GuestOutput> {
+pub async fn grep(base: PathBuf, pattern: String, glob: Option<String>, ci: bool) -> anyhow::Result<VmOutput> {
     tokio::task::spawn_blocking(move || {
         let re = regex::RegexBuilder::new(&pattern).case_insensitive(ci).build()?;
         let filter = match glob {
@@ -155,12 +155,12 @@ pub async fn grep(base: PathBuf, pattern: String, glob: Option<String>, ci: bool
         if n == 0 {
             out = "no matches".into();
         }
-        Ok(GuestOutput::text(out))
+        Ok(VmOutput::text(out))
     })
     .await?
 }
 
-pub async fn list(path: &Path) -> anyhow::Result<GuestOutput> {
+pub async fn list(path: &Path) -> anyhow::Result<VmOutput> {
     let mut rd = tokio::fs::read_dir(path).await.map_err(|e| anyhow::anyhow!("cannot list {}: {e}", path.display()))?;
     let mut entries = Vec::new();
     while let Some(e) = rd.next_entry().await? {
@@ -189,7 +189,7 @@ pub async fn list(path: &Path) -> anyhow::Result<GuestOutput> {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    Ok(GuestOutput {
+    Ok(VmOutput {
         text: if text.is_empty() { "(empty directory)".into() } else { text },
         data: Some(serde_json::json!({ "path": path.display().to_string(), "entries": entries })),
         ..Default::default()
@@ -201,7 +201,7 @@ mod tests {
     use super::*;
 
     fn tmpdir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("gx-guest-test-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gx-vm-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d

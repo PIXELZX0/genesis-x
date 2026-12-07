@@ -1,10 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-/// A single operation executed by gx-guest inside a VM.
+/// A single operation executed by gx-vm inside a VM.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
-pub enum GuestRequest {
+pub enum VmRequest {
     /// Run a shell command with `bash -c`.
     Exec {
         command: String,
@@ -144,9 +144,9 @@ pub struct Image {
     pub data: String,
 }
 
-/// Uniform result of a guest operation. `text` is what the model sees.
+/// Uniform result of a VM operation. `text` is what the model sees.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct GuestOutput {
+pub struct VmOutput {
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<Image>,
@@ -157,7 +157,7 @@ pub struct GuestOutput {
     pub data: Option<serde_json::Value>,
 }
 
-impl GuestOutput {
+impl VmOutput {
     pub fn text(text: impl Into<String>) -> Self {
         Self { text: text.into(), ..Default::default() }
     }

@@ -1,6 +1,6 @@
 //! Desktop (GUI) control on the VM's X display via `xdotool` and ImageMagick `import`.
 use base64::Engine;
-use gx_proto::guest::{DesktopAction, GuestOutput, Image};
+use gx_proto::vm::{DesktopAction, Image, VmOutput};
 use std::time::Duration;
 
 async fn sh(args: &[&str]) -> anyhow::Result<Vec<u8>> {
@@ -31,14 +31,10 @@ fn button_code(b: Option<&str>) -> &'static str {
     }
 }
 
-pub async fn run(action: DesktopAction) -> anyhow::Result<GuestOutput> {
+pub async fn run(action: DesktopAction) -> anyhow::Result<VmOutput> {
     let summary = match &action {
         DesktopAction::Screenshot => {
-            return Ok(GuestOutput {
-                text: "screenshot".into(),
-                images: vec![screenshot().await?],
-                ..Default::default()
-            })
+            return Ok(VmOutput { text: "screenshot".into(), images: vec![screenshot().await?], ..Default::default() })
         }
         DesktopAction::Click { x, y, button, double } => {
             let (xs, ys) = (x.to_string(), y.to_string());
@@ -87,5 +83,5 @@ pub async fn run(action: DesktopAction) -> anyhow::Result<GuestOutput> {
     // Give the UI a moment to settle, then show the model the result.
     tokio::time::sleep(Duration::from_millis(400)).await;
     let images = screenshot().await.map(|i| vec![i]).unwrap_or_default();
-    Ok(GuestOutput { text: summary, images, ..Default::default() })
+    Ok(VmOutput { text: summary, images, ..Default::default() })
 }

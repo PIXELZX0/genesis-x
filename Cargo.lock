@@ -885,30 +885,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gx-guest"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "base64 0.22.1",
- "clap",
- "futures",
- "globset",
- "gx-proto",
- "ignore",
- "libc",
- "portable-pty",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
- "tokio-tungstenite 0.26.2",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "gx-llm"
 version = "0.1.0"
 dependencies = [
@@ -983,6 +959,30 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "gx-vm"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "clap",
+ "futures",
+ "globset",
+ "gx-proto",
+ "ignore",
+ "libc",
+ "portable-pty",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite 0.26.2",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

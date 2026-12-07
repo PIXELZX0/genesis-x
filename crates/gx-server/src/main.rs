@@ -39,10 +39,10 @@ struct Args {
     #[arg(long, env = "GX_ALLOW_SIGNUP", default_value_t = true, action = clap::ArgAction::Set)]
     allow_signup: bool,
     /// Image for new VMs when none is given (the headless "server" variant).
-    #[arg(long, env = "GX_DEFAULT_IMAGE", default_value = "ghcr.io/pixelzx0/genesis-x-guest:server")]
+    #[arg(long, env = "GX_DEFAULT_IMAGE", default_value = "ghcr.io/pixelzx0/genesis-x-vm:server")]
     default_image: String,
     /// Image for VMs with a graphical desktop.
-    #[arg(long, env = "GX_DESKTOP_IMAGE", default_value = "ghcr.io/pixelzx0/genesis-x-guest:desktop")]
+    #[arg(long, env = "GX_DESKTOP_IMAGE", default_value = "ghcr.io/pixelzx0/genesis-x-vm:desktop")]
     desktop_image: String,
     /// Image that contains gx-node, shown in the "Add node" command.
     #[arg(long, env = "GX_NODE_IMAGE", default_value = "ghcr.io/pixelzx0/genesis-x:latest")]
