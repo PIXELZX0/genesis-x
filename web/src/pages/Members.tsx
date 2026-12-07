@@ -6,6 +6,7 @@ import { Page } from '../components/Page'
 import { Button, ErrorText, Field, Input, Modal, PageHeader, Panel, Select, Tag, Td, Th } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago } from '../format'
+import { t, tr } from '../i18n'
 
 export default function Members() {
   const { org, me, isAdmin } = useOrg()
@@ -29,16 +30,16 @@ export default function Members() {
   return (
     <Page>
       <PageHeader
-        title="Members"
-        subtitle={`People in ${org.name}. Owners and admins manage everything; team members use their team's agents and VMs.`}
+        title={t('nav.members')}
+        subtitle={t('members.subtitle', { org: org.name })}
         actions={
           isAdmin && (
             <>
               <Button icon={<Plus size={16} />} onClick={() => setNewTeam(true)}>
-                New team
+                {t('members.newTeam')}
               </Button>
               <Button variant="primary" icon={<UserPlus size={16} />} onClick={() => setInviting(true)}>
-                Add member
+                {t('members.add')}
               </Button>
             </>
           )
@@ -52,10 +53,10 @@ export default function Members() {
           <table className="w-full table-fixed">
             <thead>
               <tr>
-                <Th>Member</Th>
-                <Th className="w-[150px]">Role</Th>
-                <Th className="w-[180px]">Teams</Th>
-                <Th className="w-[90px]">Active</Th>
+                <Th>{t('col.member')}</Th>
+                <Th className="w-[150px]">{t('col.role')}</Th>
+                <Th className="w-[180px]">{t('col.teams')}</Th>
+                <Th className="w-[90px]">{t('col.active')}</Th>
                 <Th className="w-[50px]" />
               </tr>
             </thead>
@@ -67,7 +68,7 @@ export default function Members() {
                       <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-raised text-[12px]">{m.name.slice(0, 1).toUpperCase()}</span>
                       <div className="min-w-0">
                         <div className="truncate">
-                          {m.name} {m.user_id === me.id && <span className="text-fg-3">(you)</span>}
+                          {m.name} {m.user_id === me.id && <span className="text-fg-3">{t('members.you')}</span>}
                         </div>
                         <div className="truncate text-[12px] text-fg-3">{m.email}</div>
                       </div>
@@ -77,21 +78,21 @@ export default function Members() {
                     {isAdmin ? (
                       <Select value={m.role} onChange={(e) => setRole.mutate({ user: m.user_id, role: e.target.value })} className="h-[30px] text-[13px]">
                         <option value="owner" disabled={org.role !== 'owner'}>
-                          Owner
+                          {t('roleOpt.owner')}
                         </option>
-                        <option value="admin">Admin</option>
-                        <option value="member">Member</option>
+                        <option value="admin">{t('roleOpt.admin')}</option>
+                        <option value="member">{t('roleOpt.member')}</option>
                       </Select>
                     ) : (
-                      <span className="text-fg-2 capitalize">{m.role}</span>
+                      <span className="text-fg-2 capitalize">{tr('role', m.role)}</span>
                     )}
                   </Td>
                   <Td>
                     <span className="flex flex-wrap gap-1">
-                      {m.teams.map((t) => (
-                        <Tag key={t.id}>
-                          {t.name}
-                          {t.role === 'maintainer' ? ' ★' : ''}
+                      {m.teams.map((tm) => (
+                        <Tag key={tm.id}>
+                          {tm.name}
+                          {tm.role === 'maintainer' ? ' ★' : ''}
                         </Tag>
                       ))}
                     </span>
@@ -99,7 +100,7 @@ export default function Members() {
                   <Td className="font-mono text-[12px] text-fg-3">{m.last_active ? ago(m.last_active) : '—'}</Td>
                   <Td>
                     {(isAdmin || m.user_id === me.id) && (
-                      <button title={m.user_id === me.id ? 'Leave organization' : 'Remove'} className="cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(m.user_id === me.id ? 'Leave this organization?' : `Remove ${m.name}?`) && remove.mutate(m.user_id)}>
+                      <button title={m.user_id === me.id ? t('members.leave') : t('members.remove')} className="cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(m.user_id === me.id ? t('members.leaveConfirm') : t('members.removeConfirm', { name: m.name })) && remove.mutate(m.user_id)}>
                         <Trash2 size={15} />
                       </button>
                     )}
@@ -111,45 +112,46 @@ export default function Members() {
         </Panel>
         <div className="flex flex-col gap-6">
           {teams.data?.length === 0 && (
-            <Panel title="Teams" bodyClass="px-4 py-4 text-[13px] text-fg-2">
-              No teams. Teams scope agents and VMs to a group and can carry quotas.
+            <Panel title={t('members.teams')} bodyClass="px-4 py-4 text-[13px] text-fg-2">
+              {t('members.noTeams')}
             </Panel>
           )}
-          {teams.data?.map((t) => {
-            const myRole = t.members.find((m) => m.user_id === me.id)?.role
+          {teams.data?.map((tm) => {
+            const myRole = tm.members.find((m) => m.user_id === me.id)?.role
             const canEdit = isAdmin || myRole === 'maintainer'
-            const others = members.data?.filter((m) => !t.members.some((x) => x.user_id === m.user_id)) ?? []
+            const others = members.data?.filter((m) => !tm.members.some((x) => x.user_id === m.user_id)) ?? []
             return (
               <Panel
-                key={t.id}
-                title={t.name}
+                key={tm.id}
+                title={tm.name}
                 action={
                   <span className="flex items-center gap-2 font-mono text-[11px] text-fg-3">
-                    {t.vm_count}
-                    {t.max_vms != null && `/${t.max_vms}`} VMs · {t.agent_count}
-                    {t.max_agents != null && `/${t.max_agents}`} agents
+                    {t('members.teamCounts', {
+                      vms: tm.max_vms != null ? `${tm.vm_count}/${tm.max_vms}` : tm.vm_count,
+                      agents: tm.max_agents != null ? `${tm.agent_count}/${tm.max_agents}` : tm.agent_count,
+                    })}
                     {isAdmin && (
-                      <button className="cursor-pointer hover:text-err" title="Delete team" onClick={() => confirm(`Delete team ${t.name}? Its agents and VMs become organization-wide.`) && deleteTeam.mutate(t.id)}>
+                      <button className="cursor-pointer hover:text-err" title={t('members.deleteTeam')} onClick={() => confirm(t('members.deleteTeamConfirm', { name: tm.name })) && deleteTeam.mutate(tm.id)}>
                         <Trash2 size={13} />
                       </button>
                     )}
                   </span>
                 }
               >
-                {t.members.map((m) => (
+                {tm.members.map((m) => (
                   <div key={m.user_id} className="flex items-center justify-between border-b border-line px-4 py-2 text-[13px]">
                     <span>{m.name}</span>
                     <span className="flex items-center gap-2">
                       {canEdit ? (
-                        <Select value={m.role} onChange={(e) => setTeamMember.mutate({ team: t.id, user: m.user_id, role: e.target.value })} className="h-[26px] w-[120px] text-[12px]">
-                          <option value="maintainer">Maintainer</option>
-                          <option value="member">Member</option>
+                        <Select value={m.role} onChange={(e) => setTeamMember.mutate({ team: tm.id, user: m.user_id, role: e.target.value })} className="h-[26px] w-[120px] text-[12px]">
+                          <option value="maintainer">{t('roleOpt.maintainer')}</option>
+                          <option value="member">{t('roleOpt.member')}</option>
                         </Select>
                       ) : (
-                        <span className="text-fg-2 capitalize">{m.role}</span>
+                        <span className="text-fg-2 capitalize">{tr('role', m.role)}</span>
                       )}
                       {canEdit && (
-                        <button className="cursor-pointer text-fg-3 hover:text-err" onClick={() => removeTeamMember.mutate({ team: t.id, user: m.user_id })}>
+                        <button className="cursor-pointer text-fg-3 hover:text-err" onClick={() => removeTeamMember.mutate({ team: tm.id, user: m.user_id })}>
                           <Trash2 size={13} />
                         </button>
                       )}
@@ -158,8 +160,8 @@ export default function Members() {
                 ))}
                 {canEdit && others.length > 0 && (
                   <div className="px-4 py-2">
-                    <Select value="" onChange={(e) => e.target.value && setTeamMember.mutate({ team: t.id, user: e.target.value, role: 'member' })} className="h-[28px] text-[12.5px]">
-                      <option value="">Add to team…</option>
+                    <Select value="" onChange={(e) => e.target.value && setTeamMember.mutate({ team: tm.id, user: e.target.value, role: 'member' })} className="h-[28px] text-[12.5px]">
+                      <option value="">{t('members.addToTeam')}</option>
                       {others.map((m) => (
                         <option key={m.user_id} value={m.user_id}>
                           {m.name}
@@ -168,7 +170,7 @@ export default function Members() {
                     </Select>
                   </div>
                 )}
-                {isAdmin && <TeamLimits team={t} onSaved={refresh} />}
+                {isAdmin && <TeamLimits team={tm} onSaved={refresh} />}
               </Panel>
             )
           })}
@@ -191,14 +193,14 @@ function TeamLimits({ team, onSaved }: { team: Team; onSaved: () => void }) {
   const dirty = vms !== (team.max_vms?.toString() ?? '') || agents !== (team.max_agents?.toString() ?? '')
   return (
     <div className="flex items-end gap-2 border-t border-line px-4 py-3">
-      <Field label="Max VMs" className="flex-1">
+      <Field label={t('members.maxVms')} className="flex-1">
         <Input value={vms} onChange={(e) => setVms(e.target.value.replace(/\D/g, ''))} placeholder="∞" className="h-[28px]" />
       </Field>
-      <Field label="Max agents" className="flex-1">
+      <Field label={t('members.maxAgents')} className="flex-1">
         <Input value={agents} onChange={(e) => setAgents(e.target.value.replace(/\D/g, ''))} placeholder="∞" className="h-[28px]" />
       </Field>
       <Button size="sm" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
-        Save
+        {t('common.save')}
       </Button>
     </div>
   )
@@ -217,26 +219,26 @@ function AddMember({ onClose, onDone }: { onClose: () => void; onDone: () => voi
   })
   return (
     <Modal
-      title="Add member"
-      subtitle="They need a Genesis X account first."
+      title={t('members.add')}
+      subtitle={t('members.needAccount')}
       onClose={onClose}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button variant="primary" disabled={!email || add.isPending} onClick={() => add.mutate()}>
-            Add
+            {t('common.add')}
           </Button>
         </>
       }
     >
-      <Field label="Email">
+      <Field label={t('login.email')}>
         <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoFocus />
       </Field>
-      <Field label="Role">
+      <Field label={t('members.role')}>
         <Select value={role} onChange={(e) => setRole(e.target.value)}>
-          <option value="member">Member: uses agents and VMs of their teams</option>
-          <option value="admin">Admin: manages the whole organization</option>
-          {org.role === 'owner' && <option value="owner">Owner</option>}
+          <option value="member">{t('members.roleMember')}</option>
+          <option value="admin">{t('members.roleAdmin')}</option>
+          {org.role === 'owner' && <option value="owner">{t('roleOpt.owner')}</option>}
         </Select>
       </Field>
       <ErrorText error={add.error} />
@@ -256,19 +258,19 @@ function NewTeam({ onClose, onDone }: { onClose: () => void; onDone: () => void 
   })
   return (
     <Modal
-      title="New team"
+      title={t('members.newTeam')}
       onClose={onClose}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button variant="primary" disabled={!name.trim() || create.isPending} onClick={() => create.mutate()}>
-            Create team
+            {t('members.createTeam')}
           </Button>
         </>
       }
     >
-      <Field label="Name">
-        <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Platform" autoFocus />
+      <Field label={t('common.name')}>
+        <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('members.teamPh')} autoFocus />
       </Field>
       <ErrorText error={create.error} />
     </Modal>

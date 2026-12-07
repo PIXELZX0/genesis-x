@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { useEffect, useRef, useState } from 'react'
 import { wsUrl } from '../api'
+import { t } from '../i18n'
 
 /** Interactive shell inside a VM, bridged over /api/vms/{id}/terminal. */
 export function TerminalView({ vmId, onSize }: { vmId: string; onSize?: (s: string) => void }) {
@@ -33,7 +34,7 @@ export function TerminalView({ vmId, onSize }: { vmId: string; onSize?: (s: stri
     ws.onmessage = (e) => term.write(typeof e.data === 'string' ? e.data : new Uint8Array(e.data))
     ws.onclose = (e) => {
       setState('closed')
-      term.write(`\r\n\x1b[90m[disconnected${e.reason ? `: ${e.reason}` : ''}]\x1b[0m\r\n`)
+      term.write(`\r\n\x1b[90m[${t('term.disconnected')}${e.reason ? `: ${e.reason}` : ''}]\x1b[0m\r\n`)
     }
     const d1 = term.onData((d) => ws.readyState === WebSocket.OPEN && ws.send(enc.encode(d)))
     const d2 = term.onResize(({ cols, rows }) => {
@@ -57,7 +58,7 @@ export function TerminalView({ vmId, onSize }: { vmId: string; onSize?: (s: stri
       <div ref={el} className="h-full" />
       {state === 'closed' && (
         <button onClick={() => (setState('connecting'), setNonce(nonce + 1))} className="absolute top-3 right-3 cursor-pointer rounded-ui border border-line-strong bg-surface px-3 py-1 text-[12px] hover:bg-raised">
-          Reconnect
+          {t('term.reconnect')}
         </button>
       )}
     </div>

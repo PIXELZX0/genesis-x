@@ -4,13 +4,14 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api, del, patch, post, put, type Agent, type McpServer, type Perms, type Provider, type SessionSummary, type Vm, type Automation } from '../api'
 import { ModelSelect } from '../components/NewAgent'
-import { KIND } from '../providers'
+import { kindInfo } from '../providers'
 import { NewVmModal, TeamSelect } from '../components/NewVm'
 import { Page } from '../components/Page'
 import { TOOL_META } from '../components/ToolIcons'
 import { Button, Checkbox, Copyable, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Segmented, Select, Status, Tabs, Tag, Td, Textarea, Th, Toggle, cx } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago, clock, compact, mem, until } from '../format'
+import { t, tr } from '../i18n'
 
 type Tab = 'settings' | 'runs' | 'mcp' | 'schedules' | 'webhooks'
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
@@ -30,25 +31,25 @@ export default function AgentDetail() {
   })
 
   if (agent.error) return <Page><ErrorText error={agent.error} /></Page>
-  if (!a) return <Page><p className="text-fg-3">Loading…</p></Page>
+  if (!a) return <Page><p className="text-fg-3">{t('app.loading')}</p></Page>
 
   return (
     <Page>
       <PageHeader
-        crumbs={[{ label: 'Agents', onClick: () => nav('/agents') }, { label: a.name }]}
+        crumbs={[{ label: t('nav.agents'), onClick: () => nav('/agents') }, { label: a.name }]}
         title={a.name}
-        status={<Status status={a.status === 'running' ? 'active' : 'idle'} label={a.status === 'running' ? 'active' : 'idle'} />}
+        status={<Status status={a.status === 'running' ? 'active' : 'idle'} label={tr('status', a.status === 'running' ? 'active' : 'idle')} />}
         actions={
           <>
             <Button icon={<Play size={15} />} onClick={() => setTaskOpen(true)}>
-              Run task
+              {t('agent.runTask')}
             </Button>
             <Button icon={<MessageCircle size={15} />} onClick={() => openChat.mutate()}>
-              Open chat
+              {t('agent.openChat')}
             </Button>
             {a.can_manage && tab === 'settings' && (
               <Button variant="primary" type="submit" form="agent-settings">
-                Save
+                {t('common.save')}
               </Button>
             )}
           </>
@@ -59,11 +60,11 @@ export default function AgentDetail() {
           value={tab}
           onChange={setTab}
           tabs={[
-            { id: 'settings', label: 'Settings' },
-            { id: 'runs', label: 'Runs' },
-            { id: 'mcp', label: 'MCP servers' },
-            { id: 'schedules', label: 'Schedules' },
-            { id: 'webhooks', label: 'Webhooks' },
+            { id: 'settings', label: t('agent.tab.settings') },
+            { id: 'runs', label: t('agent.tab.runs') },
+            { id: 'mcp', label: t('agent.tab.mcp') },
+            { id: 'schedules', label: t('agent.tab.schedules') },
+            { id: 'webhooks', label: t('agent.tab.webhooks') },
           ]}
         />
       </div>
@@ -88,19 +89,19 @@ function RunTaskModal({ agent, onClose }: { agent: Agent; onClose: () => void })
   })
   return (
     <Modal
-      title={`Run a task with ${agent.name}`}
-      subtitle="Runs in the background; follow it in Chat or poll the API."
+      title={t('agent.runTaskTitle', { name: agent.name })}
+      subtitle={t('agent.runTaskSub')}
       onClose={onClose}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button variant="primary" disabled={!prompt.trim() || run.isPending} onClick={() => run.mutate()}>
-            Start task
+            {t('agent.startTask')}
           </Button>
         </>
       }
     >
-      <Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Describe the task" autoFocus className="min-h-[120px]" />
+      <Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={t('agent.describeTask')} autoFocus className="min-h-[120px]" />
       <ErrorText error={run.error} />
     </Modal>
   )
@@ -156,13 +157,13 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
       >
         <fieldset disabled={ro} className="contents">
           <div className="grid grid-cols-2 gap-4">
-            <Field label="Name">
+            <Field label={t('common.name')}>
               <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
             </Field>
-            <Field label="Team">
-              <TeamSelect value={f.team_id ?? ''} onChange={(t) => setF({ ...f, team_id: t || null })} allowNone={isAdmin} />
+            <Field label={t('common.team')}>
+              <TeamSelect value={f.team_id ?? ''} onChange={(id) => setF({ ...f, team_id: id || null })} allowNone={isAdmin} />
             </Field>
-            <Field label="Provider">
+            <Field label={t('common.provider')}>
               <Select value={f.credential_id ?? ''} onChange={(e) => setF({ ...f, credential_id: e.target.value })}>
                 {providers.data?.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -171,28 +172,28 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
                 ))}
               </Select>
             </Field>
-            <Field label="Model">
+            <Field label={t('common.model')}>
               <ModelSelect provider={provider} value={f.model} onChange={(m) => setF({ ...f, model: m })} />
             </Field>
           </div>
-          <Field label="Description">
-            <Input value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="One line about what this agent does" />
+          <Field label={t('agent.description')}>
+            <Input value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder={t('agent.descriptionPh')} />
           </Field>
           {provider?.kind !== 'echo' && (
-            <Field label="Effort" hint={provider ? KIND[provider.kind]?.effortHint : undefined}>
+            <Field label={t('agent.effort')} hint={provider ? kindInfo(provider.kind)?.effortHint : undefined}>
               <Segmented
                 className="self-start"
                 value={f.effort ?? 'default'}
                 onChange={(v) => setF({ ...f, effort: v === 'default' ? null : v })}
-                options={[{ id: 'default', label: 'default' }, ...EFFORTS.map((e) => ({ id: e, label: e }))]}
+                options={[{ id: 'default', label: t('effort.default') }, ...EFFORTS.map((e) => ({ id: e, label: e }))]}
               />
             </Field>
           )}
-          <Field label="System prompt">
-            <Textarea value={f.system_prompt} onChange={(e) => setF({ ...f, system_prompt: e.target.value })} className="min-h-[120px]" placeholder="Who the agent is, what it works on, and any rules." />
+          <Field label={t('agent.systemPrompt')}>
+            <Textarea value={f.system_prompt} onChange={(e) => setF({ ...f, system_prompt: e.target.value })} className="min-h-[120px]" placeholder={t('agent.systemPromptPh')} />
           </Field>
           <div className="flex flex-col gap-2">
-            <span className="text-[13px] text-fg-2">Tools</span>
+            <span className="text-[13px] text-fg-2">{t('agent.tools')}</span>
             <div className="grid grid-cols-5 gap-3">
               {Object.entries(TOOL_META).map(([k, m]) => (
                 <div key={k} className={cx('flex min-h-[96px] flex-col rounded-ui border p-3', f.tools.includes(k) ? 'border-line-strong' : 'border-line opacity-60')}>
@@ -208,39 +209,39 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
           </div>
         </fieldset>
         <ErrorText error={save.error} />
-        {save.isSuccess && !save.isPending && <p className="text-[13px] text-ok">Saved.</p>}
+        {save.isSuccess && !save.isPending && <p className="text-[13px] text-ok">{t('agent.saved')}</p>}
         {agent.can_manage && (
           <div className="mt-6 flex items-center justify-between rounded-ui border border-err/30 px-4 py-3">
             <div>
-              <p className="text-[14px]">Delete agent</p>
-              <p className="text-[12.5px] text-fg-3">Its conversations, schedules and webhooks are deleted. VMs are kept.</p>
+              <p className="text-[14px]">{t('agent.delete')}</p>
+              <p className="text-[12.5px] text-fg-3">{t('agent.deleteBody')}</p>
             </div>
-            <Button type="button" variant="danger" onClick={() => confirm(`Delete ${agent.name}?`) && remove.mutate()}>
-              Delete
+            <Button type="button" variant="danger" onClick={() => confirm(t('agent.deleteConfirm', { name: agent.name })) && remove.mutate()}>
+              {t('common.delete')}
             </Button>
           </div>
         )}
       </form>
       <div className="flex flex-col gap-6">
         <AgentVms agent={agent} />
-        <Panel title="Agent permissions">
+        <Panel title={t('agent.perms')}>
           {(
             [
-              ['vm_select', 'Choose where tools run', 'Pick any attached VM per tool call (vm_id)'],
-              ['vm_create', 'Create VMs', 'New VMs count against the team quota'],
-              ['vm_destroy', 'Destroy VMs it created', 'Only VMs this agent created'],
+              ['vm_select', t('perm.vm_select'), t('perm.vm_select.sub')],
+              ['vm_create', t('perm.vm_create'), t('perm.vm_create.sub')],
+              ['vm_destroy', t('perm.vm_destroy'), t('perm.vm_destroy.sub')],
             ] as const
-          ).map(([k, t, s]) => (
+          ).map(([k, title, s]) => (
             <div key={k} className="flex items-center justify-between gap-4 border-b border-line px-4 py-3 last:border-b-0">
               <div>
-                <p className="text-[14px]">{t}</p>
+                <p className="text-[14px]">{title}</p>
                 <p className="text-[12.5px] text-fg-3">{s}</p>
               </div>
               <Toggle checked={f.permissions[k]} onChange={(v) => setPerm(k, v)} disabled={ro} />
             </div>
           ))}
         </Panel>
-        {!ro && JSON.stringify(f.permissions) !== JSON.stringify(agent.permissions) && <p className="-mt-3 text-[12.5px] text-warn">Permission changes apply after Save.</p>}
+        {!ro && JSON.stringify(f.permissions) !== JSON.stringify(agent.permissions) && <p className="-mt-3 text-[12.5px] text-warn">{t('agent.permsAfterSave')}</p>}
       </div>
     </div>
   )
@@ -269,8 +270,8 @@ function AgentVms({ agent }: { agent: Agent }) {
   const candidates = (vms.data ?? []).filter((v) => !ids.includes(v.id) && (!v.team_id || v.team_id === agent.team_id))
 
   return (
-    <Panel title="Execution VMs">
-      {agent.vms.length === 0 && <p className="px-4 py-3 text-[13px] text-warn">No VM attached. This agent cannot run until it has one.</p>}
+    <Panel title={t('agent.execVms')}>
+      {agent.vms.length === 0 && <p className="px-4 py-3 text-[13px] text-warn">{t('agent.noVmAttached')}</p>}
       {agent.vms.map((v) => {
         const fv = full(v.id)
         return (
@@ -278,11 +279,11 @@ function AgentVms({ agent }: { agent: Agent }) {
             <Dot status={v.status} />
             <button className="min-w-0 flex-1 cursor-pointer text-left" onClick={() => nav(`/vms/${v.id}`)}>
               <span className="flex items-center gap-2 font-mono text-[13.5px]">
-                {v.name} {v.is_default && <Tag>default</Tag>}
+                {v.name} {v.is_default && <Tag>{t('agent.default')}</Tag>}
               </span>
               <span className="block truncate text-[12px] text-fg-3">
-                {fv?.created_by_agent === agent.id ? 'created by agent · ' : ''}
-                {v.node ?? 'unplaced'}
+                {fv?.created_by_agent === agent.id ? t('agent.createdByAgent') : ''}
+                {v.node ?? t('agent.unplaced')}
                 {fv ? ` · ${fv.cpus} vCPU · ${mem(fv.memory_mb)}` : ''}
               </span>
             </button>
@@ -294,15 +295,15 @@ function AgentVms({ agent }: { agent: Agent }) {
             {menu === v.id && (
               <div className="absolute top-10 right-4 z-10 w-[170px] rounded-ui border border-line-strong bg-surface p-1 shadow-xl">
                 <button disabled={v.is_default} className="w-full cursor-pointer rounded-[4px] px-3 py-2 text-left text-[13px] hover:bg-raised disabled:opacity-40" onClick={() => setVms.mutate({ vm_ids: ids, default: v.id })}>
-                  Make default
+                  {t('agent.makeDefault')}
                 </button>
                 <button
                   disabled={ids.length <= 1}
-                  title={ids.length <= 1 ? 'An agent needs at least one VM' : undefined}
+                  title={ids.length <= 1 ? t('agent.needOneVm') : undefined}
                   className="w-full cursor-pointer rounded-[4px] px-3 py-2 text-left text-[13px] text-err hover:bg-raised disabled:opacity-40"
                   onClick={() => setVms.mutate({ vm_ids: ids.filter((x) => x !== v.id), default: def === v.id ? undefined : def })}
                 >
-                  Detach
+                  {t('agent.detach')}
                 </button>
               </div>
             )}
@@ -313,18 +314,18 @@ function AgentVms({ agent }: { agent: Agent }) {
         <div className="flex items-center justify-between px-4 py-3">
           <div className="flex gap-1">
             <Button size="sm" variant="ghost" icon={<Plus size={14} />} onClick={() => setAttach(!attach)}>
-              Attach VM
+              {t('agent.attachVm')}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setNewVm(true)}>
-              New VM
+              {t('common.newVm')}
             </Button>
           </div>
-          <span className="font-mono text-[11.5px] text-fg-3">min 1 · no max</span>
+          <span className="font-mono text-[11.5px] text-fg-3">{t('agent.minMax')}</span>
         </div>
       )}
       {attach && (
         <div className="border-t border-line">
-          {candidates.length === 0 && <p className="px-4 py-3 text-[13px] text-fg-3">No other VMs available to this agent's team.</p>}
+          {candidates.length === 0 && <p className="px-4 py-3 text-[13px] text-fg-3">{t('agent.noCandidates')}</p>}
           {candidates.map((v) => (
             <button key={v.id} onClick={() => setVms.mutate({ vm_ids: [...ids, v.id], default: def })} className="flex w-full cursor-pointer items-center gap-3 px-4 py-2 text-left hover:bg-raised">
               <Dot status={v.status} />
@@ -348,33 +349,33 @@ function Runs({ agentId }: { agentId: string }) {
   return (
     <Panel>
       {s.data?.length === 0 ? (
-        <Empty title="No runs yet">Open a chat or run a task to get started.</Empty>
+        <Empty title={t('overview.noRuns')}>{t('agent.noRunsBody')}</Empty>
       ) : (
         <table className="w-full table-fixed">
           <thead>
             <tr>
-              <Th>Title</Th>
-              <Th className="w-[100px]">Trigger</Th>
-              <Th className="w-[110px]">Status</Th>
-              <Th className="w-[130px]">Tokens</Th>
-              <Th className="w-[120px]">By</Th>
-              <Th className="w-[110px]">Updated</Th>
+              <Th>{t('col.title')}</Th>
+              <Th className="w-[100px]">{t('col.trigger')}</Th>
+              <Th className="w-[110px]">{t('col.status')}</Th>
+              <Th className="w-[130px]">{t('col.tokens')}</Th>
+              <Th className="w-[120px]">{t('col.by')}</Th>
+              <Th className="w-[110px]">{t('col.updated')}</Th>
             </tr>
           </thead>
           <tbody>
             {s.data?.map((r) => (
               <tr key={r.id} className="cursor-pointer hover:bg-surface/50" onClick={() => nav(`/chat/${r.id}`)}>
-                <Td className="truncate">{r.title || 'Untitled'}</Td>
+                <Td className="truncate">{r.title || t('common.untitled')}</Td>
                 <Td>
-                  <Tag>{r.kind}</Tag>
+                  <Tag>{tr('trigger', r.kind)}</Tag>
                 </Td>
                 <Td>
-                  <Status status={r.status === 'running' || r.status === 'queued' ? 'active' : r.status} label={r.status} />
+                  <Status status={r.status === 'running' || r.status === 'queued' ? 'active' : r.status} label={tr('status', r.status)} />
                 </Td>
                 <Td className="font-mono text-[12px] text-fg-2">
-                  {compact(r.input_tokens)} in · {compact(r.output_tokens)} out
+                  {t('chat.tokensInOut', { in: compact(r.input_tokens), out: compact(r.output_tokens) })}
                 </Td>
-                <Td className="truncate text-fg-2">{r.created_by ?? r.kind}</Td>
+                <Td className="truncate text-fg-2">{r.created_by ?? tr('trigger', r.kind)}</Td>
                 <Td className="font-mono text-[12px] text-fg-3">{clock(r.updated_at)}</Td>
               </tr>
             ))}
@@ -422,14 +423,14 @@ function Mcp({ agent }: { agent: Agent }) {
     <div className="grid grid-cols-[1fr_380px] gap-6">
       <Panel>
         {list.data?.length === 0 ? (
-          <Empty title="No MCP servers">stdio servers run inside the agent's default VM. HTTP servers are called from the control plane.</Empty>
+          <Empty title={t('mcp.none')}>{t('mcp.noneBody')}</Empty>
         ) : (
           <table className="w-full table-fixed">
             <thead>
               <tr>
-                <Th className="w-[160px]">Name</Th>
-                <Th className="w-[90px]">Transport</Th>
-                <Th>Command / URL</Th>
+                <Th className="w-[160px]">{t('col.name')}</Th>
+                <Th className="w-[90px]">{t('col.transport')}</Th>
+                <Th>{t('col.commandUrl')}</Th>
                 <Th className="w-[60px]" />
               </tr>
             </thead>
@@ -442,7 +443,7 @@ function Mcp({ agent }: { agent: Agent }) {
                   </Td>
                   <Td className="truncate font-mono text-[12.5px] text-fg-2">
                     {m.transport === 'stdio' ? [m.command, ...m.args].join(' ') : m.url}
-                    {m.has_env && <span className="ml-2 text-fg-3">+ secrets</span>}
+                    {m.has_env && <span className="ml-2 text-fg-3">{t('mcp.secrets')}</span>}
                   </Td>
                   <Td>
                     {agent.can_manage && (
@@ -458,31 +459,31 @@ function Mcp({ agent }: { agent: Agent }) {
         )}
       </Panel>
       {agent.can_manage && (
-        <Panel title="Add MCP server" bodyClass="flex flex-col gap-4 p-4">
-          <Field label="Name">
+        <Panel title={t('mcp.add')} bodyClass="flex flex-col gap-4 p-4">
+          <Field label={t('common.name')}>
             <Input mono value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="github" />
           </Field>
-          <Segmented value={f.transport} onChange={(t) => setF({ ...f, transport: t })} options={[{ id: 'stdio', label: 'stdio (in VM)' }, { id: 'http', label: 'HTTP' }]} className="self-start" />
+          <Segmented value={f.transport} onChange={(tp) => setF({ ...f, transport: tp })} options={[{ id: 'stdio', label: t('mcp.stdio') }, { id: 'http', label: 'HTTP' }]} className="self-start" />
           {f.transport === 'stdio' ? (
             <>
-              <Field label="Command">
+              <Field label={t('mcp.command')}>
                 <Input mono value={f.command} onChange={(e) => setF({ ...f, command: e.target.value })} placeholder="npx" />
               </Field>
-              <Field label="Arguments">
+              <Field label={t('mcp.args')}>
                 <Input mono value={f.args} onChange={(e) => setF({ ...f, args: e.target.value })} placeholder="-y @modelcontextprotocol/server-github" />
               </Field>
             </>
           ) : (
-            <Field label="URL">
+            <Field label={t('col.url')}>
               <Input mono value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} placeholder="https://mcp.example.com/mcp" />
             </Field>
           )}
-          <Field label={f.transport === 'stdio' ? 'Environment (KEY=value per line)' : 'Headers (Name: value per line)'} hint="Stored encrypted.">
+          <Field label={f.transport === 'stdio' ? t('mcp.env') : t('mcp.headers')} hint={t('mcp.encrypted')}>
             <Textarea value={f.env} onChange={(e) => setF({ ...f, env: e.target.value })} className="min-h-[64px] font-mono text-[12.5px]" />
           </Field>
           <ErrorText error={add.error} />
           <Button variant="primary" disabled={!f.name || add.isPending} onClick={() => add.mutate()}>
-            Add server
+            {t('mcp.addServer')}
           </Button>
         </Panel>
       )}
@@ -516,16 +517,16 @@ function Schedules({ agent }: { agent: Agent }) {
     <div className="grid grid-cols-[1fr_380px] gap-6">
       <Panel>
         {mine.length === 0 ? (
-          <Empty title="No schedules">Run this agent on a cron schedule, e.g. every weekday at 09:00.</Empty>
+          <Empty title={t('automation.noSchedules')}>{t('sched.noneBody')}</Empty>
         ) : (
           <table className="w-full table-fixed">
             <thead>
               <tr>
-                <Th>Name</Th>
-                <Th className="w-[130px]">Cron (UTC)</Th>
-                <Th className="w-[110px]">Next run</Th>
-                <Th className="w-[110px]">Last</Th>
-                <Th className="w-[60px]">On</Th>
+                <Th>{t('col.name')}</Th>
+                <Th className="w-[130px]">{t('col.cronUtc')}</Th>
+                <Th className="w-[110px]">{t('col.nextRun')}</Th>
+                <Th className="w-[110px]">{t('col.last')}</Th>
+                <Th className="w-[60px]">{t('col.on')}</Th>
                 <Th className="w-[120px]" />
               </tr>
             </thead>
@@ -537,7 +538,7 @@ function Schedules({ agent }: { agent: Agent }) {
                     <div className="truncate text-[12px] text-fg-3">{s.prompt}</div>
                   </Td>
                   <Td className="font-mono text-[12.5px]">{s.cron}</Td>
-                  <Td className="font-mono text-[12px] text-fg-2">{s.enabled ? until(s.next_run_at) : 'paused'}</Td>
+                  <Td className="font-mono text-[12px] text-fg-2">{s.enabled ? until(s.next_run_at) : t('automation.paused')}</Td>
                   <Td>{s.last_status ? <Status status={s.last_status} /> : <span className="text-fg-3">—</span>}</Td>
                   <Td>
                     <Toggle checked={s.enabled} onChange={(enabled) => toggle.mutate({ id: s.id, enabled })} disabled={!agent.can_manage} />
@@ -546,7 +547,7 @@ function Schedules({ agent }: { agent: Agent }) {
                     {agent.can_manage && (
                       <span className="flex justify-end gap-1">
                         <Button size="sm" variant="ghost" onClick={() => runNow.mutate(s.id)}>
-                          Run now
+                          {t('sched.runNow')}
                         </Button>
                         <button className="cursor-pointer px-1 text-fg-3 hover:text-err" onClick={() => remove.mutate(s.id)}>
                           <Trash2 size={15} />
@@ -561,19 +562,19 @@ function Schedules({ agent }: { agent: Agent }) {
         )}
       </Panel>
       {agent.can_manage && (
-        <Panel title="New schedule" bodyClass="flex flex-col gap-4 p-4">
-          <Field label="Name">
-            <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Nightly report" />
+        <Panel title={t('sched.new')} bodyClass="flex flex-col gap-4 p-4">
+          <Field label={t('common.name')}>
+            <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder={t('sched.namePh')} />
           </Field>
-          <Field label="Cron" hint="minute hour day month weekday, in UTC">
+          <Field label={t('col.cron')} hint={t('sched.cronHint')}>
             <Input mono value={f.cron} onChange={(e) => setF({ ...f, cron: e.target.value })} />
           </Field>
-          <Field label="Prompt">
+          <Field label={t('sched.prompt')}>
             <Textarea value={f.prompt} onChange={(e) => setF({ ...f, prompt: e.target.value })} />
           </Field>
           <ErrorText error={add.error} />
           <Button variant="primary" disabled={!f.prompt.trim() || add.isPending} onClick={() => add.mutate()}>
-            Add schedule
+            {t('sched.add')}
           </Button>
         </Panel>
       )}
@@ -584,7 +585,7 @@ function Schedules({ agent }: { agent: Agent }) {
 function Webhooks({ agent }: { agent: Agent }) {
   const qc = useQueryClient()
   const auto = useAutomation()
-  const [f, setF] = useState({ name: '', prompt_template: 'A webhook was received with this payload:\n\n{{body}}' })
+  const [f, setF] = useState({ name: '', prompt_template: t('hook.defaultTemplate') })
   const [created, setCreated] = useState<{ url: string; secret: string } | null>(null)
   const mine = auto.data?.webhooks.filter((w) => w.agent_id === agent.id) ?? []
   const add = useMutation({
@@ -600,14 +601,14 @@ function Webhooks({ agent }: { agent: Agent }) {
     <div className="grid grid-cols-[1fr_380px] gap-6">
       <Panel>
         {mine.length === 0 ? (
-          <Empty title="No webhooks">POST JSON to a webhook URL to start a run. Use {'{{body.field}}'} in the prompt template.</Empty>
+          <Empty title={t('automation.noWebhooks')}>{t('hook.noneBody')}</Empty>
         ) : (
           <table className="w-full table-fixed">
             <thead>
               <tr>
-                <Th className="w-[150px]">Name</Th>
-                <Th>URL</Th>
-                <Th className="w-[100px]">Created</Th>
+                <Th className="w-[150px]">{t('col.name')}</Th>
+                <Th>{t('col.url')}</Th>
+                <Th className="w-[100px]">{t('col.created')}</Th>
                 <Th className="w-[50px]" />
               </tr>
             </thead>
@@ -616,7 +617,7 @@ function Webhooks({ agent }: { agent: Agent }) {
                 <tr key={w.id}>
                   <Td className="truncate">{w.name}</Td>
                   <Td className="truncate font-mono text-[12px] text-fg-2">{w.url}</Td>
-                  <Td className="font-mono text-[12px] text-fg-3">{ago(w.created_at)} ago</Td>
+                  <Td className="font-mono text-[12px] text-fg-3">{t('time.ago', { t: ago(w.created_at) })}</Td>
                   <Td>
                     {agent.can_manage && (
                       <button className="cursor-pointer text-fg-3 hover:text-err" onClick={() => remove.mutate(w.id)}>
@@ -631,28 +632,28 @@ function Webhooks({ agent }: { agent: Agent }) {
         )}
       </Panel>
       {agent.can_manage && (
-        <Panel title="New webhook" bodyClass="flex flex-col gap-4 p-4">
-          <Field label="Name">
+        <Panel title={t('hook.new')} bodyClass="flex flex-col gap-4 p-4">
+          <Field label={t('common.name')}>
             <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="github-issues" />
           </Field>
-          <Field label="Prompt template" hint="{{body}} is the raw payload; {{body.a.b}} picks a JSON field.">
+          <Field label={t('hook.template')} hint={t('hook.templateHint')}>
             <Textarea value={f.prompt_template} onChange={(e) => setF({ ...f, prompt_template: e.target.value })} className="font-mono text-[12.5px]" />
           </Field>
           <ErrorText error={add.error} />
           <Button variant="primary" disabled={add.isPending} onClick={() => add.mutate()}>
-            Create webhook
+            {t('hook.create')}
           </Button>
         </Panel>
       )}
       {created && (
-        <Modal title="Webhook created" subtitle="Copy the secret now. It is not shown again." onClose={() => setCreated(null)} footer={<Button variant="primary" onClick={() => setCreated(null)}>Done</Button>}>
-          <Field label="URL">
+        <Modal title={t('hook.created')} subtitle={t('hook.copySecret')} onClose={() => setCreated(null)} footer={<Button variant="primary" onClick={() => setCreated(null)}>{t('common.done')}</Button>}>
+          <Field label={t('col.url')}>
             <Copyable value={created.url} />
           </Field>
-          <Field label="Secret (X-GX-Secret header)">
+          <Field label={t('hook.secret')}>
             <Copyable value={created.secret} />
           </Field>
-          <Field label="Example">
+          <Field label={t('hook.example')}>
             <Copyable value={`curl -X POST ${created.url} -H 'X-GX-Secret: ${created.secret}' -H 'content-type: application/json' -d '{"hello":"world"}'`} />
           </Field>
         </Modal>

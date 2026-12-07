@@ -6,6 +6,7 @@ import { Page } from '../components/Page'
 import { Button, Empty, PageHeader, Panel, SearchBox, Tag, Td, Th } from '../components/ui'
 import { useOrg } from '../ctx'
 import { dateTime } from '../format'
+import { t } from '../i18n'
 
 const actorIcon: Record<string, React.ReactNode> = { user: <User size={14} />, agent: <Bot size={14} />, key: <KeyRound size={14} />, system: <Settings2 size={14} /> }
 
@@ -19,25 +20,25 @@ export default function AuditLog() {
     getNextPageParam: (last) => (last.length === 100 ? last[last.length - 1].id : undefined),
     enabled: isAdmin,
   })
-  if (!isAdmin) return <Page><Empty title="Admins only">The audit log is visible to organization owners and admins.</Empty></Page>
+  if (!isAdmin) return <Page><Empty title={t('audit.adminsOnly')}>{t('audit.adminsOnlyBody')}</Empty></Page>
   const rows = (log.data?.pages.flat() ?? []).filter((e) => `${e.actor} ${e.action} ${e.target}`.toLowerCase().includes(q.toLowerCase()))
 
   return (
     <Page>
-      <PageHeader title="Audit Log" subtitle="Who did what in this organization, including actions agents took on their own." />
-      <SearchBox value={q} onChange={setQ} placeholder="Filter by actor, action or target" className="mt-6 w-[340px]" />
+      <PageHeader title={t('nav.audit')} subtitle={t('audit.subtitle')} />
+      <SearchBox value={q} onChange={setQ} placeholder={t('audit.filter')} className="mt-6 w-[340px]" />
       <Panel className="mt-6">
         {log.data && rows.length === 0 ? (
-          <Empty title="Nothing logged yet" />
+          <Empty title={t('audit.empty')} />
         ) : (
           <table className="w-full table-fixed">
             <thead>
               <tr>
-                <Th className="w-[170px]">Time</Th>
-                <Th className="w-[180px]">Actor</Th>
-                <Th className="w-[160px]">Action</Th>
-                <Th>Target</Th>
-                <Th className="w-[100px]">Source</Th>
+                <Th className="w-[170px]">{t('col.time')}</Th>
+                <Th className="w-[180px]">{t('col.actor')}</Th>
+                <Th className="w-[160px]">{t('col.action')}</Th>
+                <Th>{t('col.target')}</Th>
+                <Th className="w-[100px]">{t('col.source')}</Th>
               </tr>
             </thead>
             <tbody>
@@ -64,7 +65,7 @@ export default function AuditLog() {
       {log.hasNextPage && (
         <div className="mt-4 flex justify-center">
           <Button onClick={() => log.fetchNextPage()} disabled={log.isFetchingNextPage}>
-            Load older
+            {t('audit.loadOlder')}
           </Button>
         </div>
       )}

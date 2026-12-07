@@ -15,13 +15,14 @@ import Overview from './pages/Overview'
 import Providers from './pages/Providers'
 import VmDetail from './pages/VmDetail'
 import Vms from './pages/Vms'
+import { t } from './i18n'
 
 function Shell() {
   const me = useMe()
-  if (me.isLoading) return <div className="flex h-full items-center justify-center text-fg-3">Loading…</div>
+  if (me.isLoading) return <div className="flex h-full items-center justify-center text-fg-3">{t('app.loading')}</div>
   if (me.error instanceof ApiError && me.error.status === 401) return <Navigate to="/login" replace />
-  if (!me.data) return <div className="flex h-full items-center justify-center text-err">Cannot reach the server.</div>
-  if (me.data.orgs.length === 0) return <div className="flex h-full items-center justify-center text-fg-2">You are not in any organization yet. Ask an admin to add you.</div>
+  if (!me.data) return <div className="flex h-full items-center justify-center text-err">{t('app.unreachable')}</div>
+  if (me.data.orgs.length === 0) return <div className="flex h-full items-center justify-center text-fg-2">{t('app.noOrg')}</div>
   return (
     <OrgProvider me={me.data}>
       <div className="flex h-full">

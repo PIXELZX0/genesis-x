@@ -1,10 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Bot, ChevronsUpDown, FileClock, HardDrive, KeyRound, LayoutGrid, LogOut, MessageCircle, Plus, Server, Timer, Users, Wrench, Check } from 'lucide-react'
+import { Bot, ChevronsUpDown, FileClock, HardDrive, KeyRound, LayoutGrid, LogOut, MessageCircle, Plus, Server, Timer, Users, Wrench, Check, Languages } from 'lucide-react'
 import { useState } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import { post } from '../api'
 import { useOrg } from '../ctx'
-import { cx } from './ui'
+import { cx, Segmented } from './ui'
+import { LANGS, t, tr, useLang } from '../i18n'
 
 function Item({ to, icon, label, end }: { to: string; icon: React.ReactNode; label: string; end?: boolean }) {
   return (
@@ -19,6 +20,7 @@ const I = 17
 
 export function Sidebar() {
   const { me, org, setOrg } = useOrg()
+  const { lang, setLang } = useLang()
   const [open, setOpen] = useState(false)
   const qc = useQueryClient()
   const nav = useNavigate()
@@ -29,7 +31,7 @@ export function Sidebar() {
     nav('/login')
   }
   async function newOrg() {
-    const name = prompt('Organization name')
+    const name = prompt(t('menu.orgNamePrompt'))
     if (!name) return
     const o = await post<{ id: string }>('/api/orgs', { name })
     await qc.invalidateQueries({ queryKey: ['me'] })
@@ -44,23 +46,23 @@ export function Sidebar() {
         <span className="text-[16px] font-semibold tracking-tight">Genesis X</span>
       </div>
       <nav className="flex flex-col gap-1">
-        <Item to="/" end icon={<LayoutGrid size={I} />} label="Overview" />
-        <Item to="/agents" icon={<Bot size={I} />} label="Agents" />
-        <Item to="/chat" icon={<MessageCircle size={I} />} label="Chat" />
-        <Item to="/vms" icon={<Server size={I} />} label="VMs" />
-        <Item to="/automation" icon={<Timer size={I} />} label="Automation" />
-        <p className="label-caps mt-5 mb-1.5 px-3 !text-[10.5px]">Workspace</p>
-        <Item to="/members" icon={<Users size={I} />} label="Members" />
-        <Item to="/providers" icon={<Wrench size={I} />} label="Providers" />
-        <Item to="/keys" icon={<KeyRound size={I} />} label="API Keys" />
-        {(me.is_superadmin || org.role !== 'member') && <p className="label-caps mt-5 mb-1.5 px-3 !text-[10.5px]">Admin</p>}
-        {me.is_superadmin && <Item to="/nodes" icon={<HardDrive size={I} />} label="Nodes" />}
-        {org.role !== 'member' && <Item to="/audit" icon={<FileClock size={I} />} label="Audit Log" />}
+        <Item to="/" end icon={<LayoutGrid size={I} />} label={t('nav.overview')} />
+        <Item to="/agents" icon={<Bot size={I} />} label={t('nav.agents')} />
+        <Item to="/chat" icon={<MessageCircle size={I} />} label={t('nav.chat')} />
+        <Item to="/vms" icon={<Server size={I} />} label={t('nav.vms')} />
+        <Item to="/automation" icon={<Timer size={I} />} label={t('nav.automation')} />
+        <p className="label-caps mt-5 mb-1.5 px-3 !text-[10.5px]">{t('nav.workspace')}</p>
+        <Item to="/members" icon={<Users size={I} />} label={t('nav.members')} />
+        <Item to="/providers" icon={<Wrench size={I} />} label={t('nav.providers')} />
+        <Item to="/keys" icon={<KeyRound size={I} />} label={t('nav.keys')} />
+        {(me.is_superadmin || org.role !== 'member') && <p className="label-caps mt-5 mb-1.5 px-3 !text-[10.5px]">{t('nav.admin')}</p>}
+        {me.is_superadmin && <Item to="/nodes" icon={<HardDrive size={I} />} label={t('nav.nodes')} />}
+        {org.role !== 'member' && <Item to="/audit" icon={<FileClock size={I} />} label={t('nav.audit')} />}
       </nav>
       <div className="relative mt-auto">
         {open && (
           <div className="absolute right-0 bottom-[60px] left-0 z-20 rounded-ui border border-line-strong bg-surface p-1 shadow-xl">
-            <p className="label-caps px-3 pt-2 pb-1">Organizations</p>
+            <p className="label-caps px-3 pt-2 pb-1">{t('menu.organizations')}</p>
             {me.orgs.map((o) => (
               <button key={o.id} onClick={() => (setOrg(o.id), setOpen(false))} className="flex w-full cursor-pointer items-center justify-between rounded-[4px] px-3 py-2 text-left text-[13px] hover:bg-raised">
                 <span className="truncate">{o.name}</span>
@@ -68,11 +70,18 @@ export function Sidebar() {
               </button>
             ))}
             <button onClick={newOrg} className="flex w-full cursor-pointer items-center gap-2 rounded-[4px] px-3 py-2 text-[13px] text-fg-2 hover:bg-raised">
-              <Plus size={14} /> New organization
+              <Plus size={14} /> {t('menu.newOrg')}
             </button>
             <div className="my-1 border-t border-line" />
+            <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-[13px] text-fg-2">
+              <span className="flex items-center gap-2">
+                <Languages size={14} /> {t('menu.language')}
+              </span>
+              <Segmented value={lang} onChange={setLang} options={LANGS} className="!p-[2px] [&>button]:!px-2 [&>button]:!py-0.5 [&>button]:!text-[12px]" />
+            </div>
+            <div className="my-1 border-t border-line" />
             <button onClick={logout} className="flex w-full cursor-pointer items-center gap-2 rounded-[4px] px-3 py-2 text-[13px] text-fg-2 hover:bg-raised">
-              <LogOut size={14} /> Sign out
+              <LogOut size={14} /> {t('menu.signOut')}
             </button>
           </div>
         )}
@@ -81,7 +90,7 @@ export function Sidebar() {
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[13px] font-medium">{me.name}</span>
             <span className="block truncate font-mono text-[11px] text-fg-3 capitalize">
-              {org.name} · {org.role}
+              {org.name} · {tr('role', org.role)}
             </span>
           </span>
           <ChevronsUpDown size={14} className="text-fg-3" />

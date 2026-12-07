@@ -6,6 +6,7 @@ import { Page } from '../components/Page'
 import { Button, Copyable, Empty, ErrorText, Field, Input, Meter, Modal, PageHeader, Panel, Status, Tag, Td, Th } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago, mem } from '../format'
+import { t } from '../i18n'
 
 export default function Nodes() {
   const { me } = useOrg()
@@ -13,34 +14,34 @@ export default function Nodes() {
   const [adding, setAdding] = useState(false)
   const nodes = useQuery({ queryKey: ['nodes'], queryFn: () => api<NodeInfo[]>('/api/nodes'), refetchInterval: 5000, enabled: me.is_superadmin })
   const remove = useMutation({ mutationFn: (id: string) => del(`/api/nodes/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['nodes'] }) })
-  if (!me.is_superadmin) return <Page><Empty title="Administrators only">Nodes are managed by system administrators.</Empty></Page>
+  if (!me.is_superadmin) return <Page><Empty title={t('common.adminsOnly')}>{t('nodes.adminsOnlyBody')}</Empty></Page>
 
   return (
     <Page>
       <PageHeader
-        title="Nodes"
-        subtitle="Hosts that run VMs. Each node runs gx-node and connects out to this server."
+        title={t('nav.nodes')}
+        subtitle={t('nodes.subtitle')}
         actions={
           <Button variant="primary" icon={<Plus size={16} />} onClick={() => setAdding(true)}>
-            Add node
+            {t('nodes.add')}
           </Button>
         }
       />
       <ErrorText error={remove.error} />
       <Panel className="mt-6">
         {nodes.data?.length === 0 ? (
-          <Empty icon={<HardDrive size={28} />} title="No nodes yet">Add a node to start creating VMs. Any Linux host with Docker or Podman works.</Empty>
+          <Empty icon={<HardDrive size={28} />} title={t('nodes.none')}>{t('nodes.noneBody')}</Empty>
         ) : (
           <table className="w-full table-fixed">
             <thead>
               <tr>
-                <Th>Node</Th>
-                <Th className="w-[100px]">Status</Th>
-                <Th className="w-[100px]">Provider</Th>
-                <Th className="w-[170px]">CPU</Th>
-                <Th className="w-[170px]">Memory</Th>
-                <Th className="w-[70px]">VMs</Th>
-                <Th className="w-[90px]">Seen</Th>
+                <Th>{t('col.node')}</Th>
+                <Th className="w-[100px]">{t('col.status')}</Th>
+                <Th className="w-[100px]">{t('common.provider')}</Th>
+                <Th className="w-[170px]">{t('col.cpu')}</Th>
+                <Th className="w-[170px]">{t('col.memory')}</Th>
+                <Th className="w-[70px]">{t('col.vms')}</Th>
+                <Th className="w-[90px]">{t('col.seen')}</Th>
                 <Th className="w-[50px]" />
               </tr>
             </thead>
@@ -78,9 +79,9 @@ export default function Nodes() {
                       <Meter value={m} />
                     </Td>
                     <Td className="font-mono text-[12.5px]">{n.vm_count}</Td>
-                    <Td className="font-mono text-[12px] text-fg-3">{n.last_seen_at ? `${ago(n.last_seen_at)} ago` : 'never'}</Td>
+                    <Td className="font-mono text-[12px] text-fg-3">{n.last_seen_at ? t('time.ago', { t: ago(n.last_seen_at) }) : t('time.never')}</Td>
                     <Td>
-                      <button title="Remove node" className="cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(`Remove node ${n.name}?`) && remove.mutate(n.id)}>
+                      <button title={t('nodes.remove')} className="cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('nodes.removeConfirm', { name: n.name })) && remove.mutate(n.id)}>
                         <Trash2 size={15} />
                       </button>
                     </Td>
@@ -105,20 +106,20 @@ function AddNode({ onClose }: { onClose: () => void }) {
   })
   return (
     <Modal
-      title="Add node"
-      subtitle="The node dials out to this server, so it can sit behind NAT."
+      title={t('nodes.add')}
+      subtitle={t('nodes.addSubtitle')}
       onClose={onClose}
       width={600}
       footer={
         create.data ? (
           <Button variant="primary" onClick={onClose}>
-            Done
+            {t('common.done')}
           </Button>
         ) : (
           <>
-            <Button onClick={onClose}>Cancel</Button>
+            <Button onClick={onClose}>{t('common.cancel')}</Button>
             <Button variant="primary" disabled={!name.trim() || create.isPending} onClick={() => create.mutate()}>
-              Create join token
+              {t('nodes.createToken')}
             </Button>
           </>
         )
@@ -126,21 +127,21 @@ function AddNode({ onClose }: { onClose: () => void }) {
     >
       {!create.data ? (
         <>
-          <Field label="Name">
+          <Field label={t('common.name')}>
             <Input mono value={name} onChange={(e) => setName(e.target.value)} placeholder="seoul-a1" autoFocus />
           </Field>
           <ErrorText error={create.error} />
         </>
       ) : (
         <>
-          <p className="text-[13px] text-fg-2">Run one of these on a host with Docker. VM images are pulled from GHCR automatically. The token is shown only once.</p>
-          <Field label="Run the node as a container" hint="The server URL must be reachable from inside the container (not localhost).">
+          <p className="text-[13px] text-fg-2">{t('nodes.runOne')}</p>
+          <Field label={t('nodes.asContainer')} hint={t('nodes.asContainerHint')}>
             <Copyable value={create.data.docker_command} />
           </Field>
-          <Field label="Or run the gx-node binary">
+          <Field label={t('nodes.asBinary')}>
             <Copyable value={create.data.command} />
           </Field>
-          <p className="text-[12.5px] text-fg-3">The node appears as online within a few seconds.</p>
+          <p className="text-[12.5px] text-fg-3">{t('nodes.appears')}</p>
         </>
       )}
     </Modal>

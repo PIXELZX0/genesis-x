@@ -1,5 +1,6 @@
 import { ChevronDown, X, Search } from 'lucide-react'
 import { useEffect, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
+import { t, tr } from '../i18n'
 
 export function cx(...c: (string | false | null | undefined)[]) {
   return c.filter(Boolean).join(' ')
@@ -96,7 +97,7 @@ export function Status({ status, label }: { status: string; label?: string }) {
   return (
     <span className="inline-flex items-center gap-2 font-mono text-[12px] text-fg-2">
       <Dot status={status} />
-      {label ?? status}
+      {label ?? tr('status', status)}
     </span>
   )
 }
@@ -261,7 +262,7 @@ export function Meter({ value, warn = 0.8 }: { value: number; warn?: number }) {
 }
 
 export function Th({ children, className }: { children?: ReactNode; className?: string }) {
-  return <th className={cx('h-[38px] border-b border-line bg-surface/60 px-4 text-left font-mono text-[11px] font-normal tracking-[0.06em] text-fg-3 uppercase', className)}>{children}</th>
+  return <th className={cx('h-[38px] border-b border-line bg-surface/60 px-4 text-left font-mono text-[11px] font-normal tracking-[0.06em] text-fg-3 uppercase whitespace-nowrap', className)}>{children}</th>
 }
 
 export function Td({ children, className }: { children?: ReactNode; className?: string }) {
@@ -273,7 +274,7 @@ export function Copyable({ value }: { value: string }) {
     <div className="flex items-center gap-2 rounded-ui border border-line-strong bg-bg px-3 py-2">
       <code className="min-w-0 flex-1 font-mono text-[12.5px] break-all whitespace-pre-wrap text-fg">{value}</code>
       <Button size="sm" variant="ghost" onClick={() => navigator.clipboard.writeText(value)}>
-        Copy
+        {t('common.copy')}
       </Button>
     </div>
   )

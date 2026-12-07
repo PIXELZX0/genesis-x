@@ -2,6 +2,7 @@ import RFB from '@novnc/novnc'
 import { Monitor } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { wsUrl } from '../api'
+import { t } from '../i18n'
 
 /** Live desktop of a VM (x11vnc inside the VM) via noVNC. */
 export function VncView({ vmId, viewOnly = false, label }: { vmId: string; viewOnly?: boolean; label?: string }) {
@@ -19,7 +20,7 @@ export function VncView({ vmId, viewOnly = false, label }: { vmId: string; viewO
     rfb.addEventListener('connect', () => setState('open'))
     rfb.addEventListener('disconnect', (e) => {
       setState('failed')
-      setReason((e as CustomEvent<{ clean: boolean }>).detail?.clean ? 'Disconnected' : 'No desktop on this VM (use a desktop image) or it is not running.')
+      setReason((e as CustomEvent<{ clean: boolean }>).detail?.clean ? t('vnc.disconnected') : t('vnc.noDesktop'))
     })
     return () => {
       try {
@@ -36,7 +37,7 @@ export function VncView({ vmId, viewOnly = false, label }: { vmId: string; viewO
       {state !== 'open' && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center">
           <Monitor size={20} className="text-fg-3" />
-          <span className="font-mono text-[12px] text-fg-3">{state === 'connecting' ? `${label ?? 'desktop'} · connecting…` : reason}</span>
+          <span className="font-mono text-[12px] text-fg-3">{state === 'connecting' ? t('vnc.connecting', { label: label ?? t('vnc.desktop') }) : reason}</span>
         </div>
       )}
     </div>

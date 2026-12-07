@@ -8,6 +8,7 @@ import { Page } from '../components/Page'
 import { ToolIcons } from '../components/ToolIcons'
 import { Button, Empty, PageHeader, Panel, SearchBox, Segmented, Status, Tag, Td, Th } from '../components/ui'
 import { useOrg } from '../ctx'
+import { t, tr } from '../i18n'
 
 export default function Agents() {
   const { org } = useOrg()
@@ -16,39 +17,39 @@ export default function Agents() {
   const [team, setTeam] = useState('all')
   const [modal, setModal] = useState(false)
   const agents = useQuery({ queryKey: ['agents', org.id], queryFn: () => api<Agent[]>(`/api/orgs/${org.id}/agents`), refetchInterval: 10000 })
-  const teamName = (id: string | null) => org.teams.find((t) => t.id === id)?.name ?? (id ? 'Other team' : '—')
+  const teamName = (id: string | null) => org.teams.find((t) => t.id === id)?.name ?? (id ? t('agents.otherTeam') : '—')
   const rows = (agents.data ?? []).filter((a) => (team === 'all' || (a.team_id ?? 'none') === team) && (a.name + a.description).toLowerCase().includes(q.toLowerCase()))
 
   return (
     <Page>
       <PageHeader
-        title="Agents"
-        subtitle={`AI agents in ${org.name}. Every agent runs its tools on its own VMs.`}
+        title={t('nav.agents')}
+        subtitle={t('agents.subtitle', { org: org.name })}
         actions={
           <Button variant="primary" icon={<Plus size={16} />} onClick={() => setModal(true)}>
-            New agent
+            {t('common.newAgent')}
           </Button>
         }
       />
       <div className="mt-6 flex items-center justify-between">
-        <SearchBox value={q} onChange={setQ} placeholder="Search agents" className="w-[260px]" />
-        {org.teams.length > 0 && <Segmented value={team} onChange={setTeam} options={[{ id: 'all', label: 'All teams' }, ...org.teams.map((t) => ({ id: t.id, label: t.name }))]} />}
+        <SearchBox value={q} onChange={setQ} placeholder={t('agents.search')} className="w-[260px]" />
+        {org.teams.length > 0 && <Segmented value={team} onChange={setTeam} options={[{ id: 'all', label: t('common.allTeams') }, ...org.teams.map((t) => ({ id: t.id, label: t.name }))]} />}
       </div>
       <Panel className="mt-6">
         {agents.data && rows.length === 0 ? (
-          <Empty icon={<Bot size={28} />} title={agents.data.length ? 'No agents match' : 'No agents yet'}>
-            {agents.data.length ? 'Try a different search.' : 'Create an agent and give it at least one VM to work on.'}
+          <Empty icon={<Bot size={28} />} title={agents.data.length ? t('agents.noMatch') : t('agents.none')}>
+            {agents.data.length ? t('common.tryOtherSearch') : t('agents.noneBody')}
           </Empty>
         ) : (
           <table className="w-full table-fixed">
             <thead>
               <tr>
-                <Th>Agent</Th>
-                <Th className="w-[180px]">Model</Th>
-                <Th className="w-[170px]">VMs</Th>
-                <Th className="w-[140px]">Tools</Th>
-                <Th className="w-[120px]">Team</Th>
-                <Th className="w-[90px]">Status</Th>
+                <Th>{t('col.agent')}</Th>
+                <Th className="w-[180px]">{t('col.model')}</Th>
+                <Th className="w-[170px]">{t('col.vms')}</Th>
+                <Th className="w-[140px]">{t('col.tools')}</Th>
+                <Th className="w-[120px]">{t('col.team')}</Th>
+                <Th className="w-[90px]">{t('col.status')}</Th>
               </tr>
             </thead>
             <tbody>
@@ -61,7 +62,7 @@ export default function Agents() {
                   <Td className="truncate font-mono text-[12.5px] text-fg-2">{a.model}</Td>
                   <Td>
                     {a.vms.length === 0 ? (
-                      <Tag tone="warn">no VM</Tag>
+                      <Tag tone="warn">{t('agents.noVm')}</Tag>
                     ) : (
                       <span className="flex items-center gap-2 font-mono text-[12.5px] text-fg-2">
                         <Server size={14} className="text-fg-3" />
@@ -75,7 +76,7 @@ export default function Agents() {
                   </Td>
                   <Td className="truncate text-fg-2">{teamName(a.team_id)}</Td>
                   <Td>
-                    <Status status={a.status === 'running' ? 'active' : 'idle'} label={a.status === 'running' ? 'active' : 'idle'} />
+                    <Status status={a.status === 'running' ? 'active' : 'idle'} label={tr('status', a.status === 'running' ? 'active' : 'idle')} />
                   </Td>
                 </tr>
               ))}

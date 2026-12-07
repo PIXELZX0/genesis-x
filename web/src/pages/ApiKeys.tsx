@@ -7,8 +7,8 @@ import { Page } from '../components/Page'
 import { Button, Copyable, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Select, Tag, Td, Th } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago, clock } from '../format'
+import { t, tr } from '../i18n'
 
-const SCOPES = { '*': 'Full access', run: 'Run agents', read: 'Read only' } as Record<string, string>
 
 export default function ApiKeys() {
   const { org } = useOrg()
@@ -20,28 +20,28 @@ export default function ApiKeys() {
   return (
     <Page>
       <PageHeader
-        title="API Keys"
-        subtitle="Call agents from your own code: POST /api/agents/{id}/tasks with Authorization: Bearer <key>."
+        title={t('nav.keys')}
+        subtitle={t('keys.subtitle')}
         actions={
           <Button variant="primary" icon={<Plus size={16} />} onClick={() => setCreating(true)}>
-            New key
+            {t('keys.new')}
           </Button>
         }
       />
       <ErrorText error={revoke.error} />
       <Panel className="mt-6">
         {keys.data?.length === 0 ? (
-          <Empty icon={<KeyRound size={26} />} title="No API keys">Keys act as you, limited to this organization and the scope you choose.</Empty>
+          <Empty icon={<KeyRound size={26} />} title={t('keys.none')}>{t('keys.noneBody')}</Empty>
         ) : (
           <table className="w-full table-fixed">
             <thead>
               <tr>
-                <Th>Name</Th>
-                <Th className="w-[150px]">Key</Th>
-                <Th className="w-[120px]">Scope</Th>
-                <Th className="w-[120px]">Owner</Th>
-                <Th className="w-[100px]">Created</Th>
-                <Th className="w-[100px]">Last used</Th>
+                <Th>{t('col.name')}</Th>
+                <Th className="w-[150px]">{t('col.key')}</Th>
+                <Th className="w-[120px]">{t('col.scope')}</Th>
+                <Th className="w-[120px]">{t('col.owner')}</Th>
+                <Th className="w-[100px]">{t('col.created')}</Th>
+                <Th className="w-[100px]">{t('col.lastUsed')}</Th>
                 <Th className="w-[50px]" />
               </tr>
             </thead>
@@ -50,19 +50,19 @@ export default function ApiKeys() {
                 <tr key={k.id}>
                   <Td className="truncate">
                     {k.name}
-                    {k.expires_at && <span className="ml-2 font-mono text-[11px] text-fg-3">expires {clock(k.expires_at)}</span>}
+                    {k.expires_at && <span className="ml-2 font-mono text-[11px] text-fg-3">{t('keys.expires', { when: clock(k.expires_at) })}</span>}
                   </Td>
                   <Td className="font-mono text-[12.5px] text-fg-2">{k.prefix}…</Td>
                   <Td>
                     {k.scopes.map((s) => (
-                      <Tag key={s}>{SCOPES[s] ?? s}</Tag>
+                      <Tag key={s}>{tr('scope', s)}</Tag>
                     ))}
                   </Td>
                   <Td className="truncate text-fg-2">{k.owner}</Td>
                   <Td className="font-mono text-[12px] text-fg-3">{clock(k.created_at)}</Td>
-                  <Td className="font-mono text-[12px] text-fg-3">{k.last_used_at ? `${ago(k.last_used_at)} ago` : 'never'}</Td>
+                  <Td className="font-mono text-[12px] text-fg-3">{k.last_used_at ? t('time.ago', { t: ago(k.last_used_at) }) : t('time.never')}</Td>
                   <Td>
-                    <button title="Revoke" className="cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(`Revoke ${k.name}? Apps using it stop working.`) && revoke.mutate(k.id)}>
+                    <button title={t('keys.revoke')} className="cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('keys.revokeConfirm', { name: k.name })) && revoke.mutate(k.id)}>
                       <Trash2 size={15} />
                     </button>
                   </Td>
@@ -90,20 +90,20 @@ function NewKey({ onClose }: { onClose: () => void }) {
   const base = location.origin
   return (
     <Modal
-      title={create.data ? 'Copy your key' : 'New API key'}
-      subtitle={create.data ? 'It is shown only once.' : undefined}
+      title={create.data ? t('keys.copyTitle') : t('keys.newTitle')}
+      subtitle={create.data ? t('keys.shownOnce') : undefined}
       onClose={onClose}
       width={580}
       footer={
         create.data ? (
           <Button variant="primary" onClick={onClose}>
-            Done
+            {t('common.done')}
           </Button>
         ) : (
           <>
-            <Button onClick={onClose}>Cancel</Button>
+            <Button onClick={onClose}>{t('common.cancel')}</Button>
             <Button variant="primary" disabled={!name.trim() || create.isPending} onClick={() => create.mutate()}>
-              Create key
+              {t('keys.create')}
             </Button>
           </>
         )
@@ -111,22 +111,22 @@ function NewKey({ onClose }: { onClose: () => void }) {
     >
       {!create.data ? (
         <>
-          <Field label="Name">
+          <Field label={t('common.name')}>
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="ci-pipeline" autoFocus />
           </Field>
-          <Field label="Scope">
+          <Field label={t('keys.scope')}>
             <div className="flex gap-3">
-              <Choice title="Run agents" sub="read + tasks + messages" active={scope === 'run'} onClick={() => setScope('run')} />
-              <Choice title="Read only" sub="GET requests" active={scope === 'read'} onClick={() => setScope('read')} />
-              <Choice title="Full access" sub="everything you can do" active={scope === '*'} onClick={() => setScope('*')} />
+              <Choice title={t('scope.run')} sub={t('keys.runSub')} active={scope === 'run'} onClick={() => setScope('run')} />
+              <Choice title={t('scope.read')} sub={t('keys.readSub')} active={scope === 'read'} onClick={() => setScope('read')} />
+              <Choice title={t('scope.*')} sub={t('keys.fullSub')} active={scope === '*'} onClick={() => setScope('*')} />
             </div>
           </Field>
-          <Field label="Expires">
+          <Field label={t('keys.expiresLabel')}>
             <Select value={expires} onChange={(e) => setExpires(e.target.value)}>
-              <option value="30">In 30 days</option>
-              <option value="90">In 90 days</option>
-              <option value="365">In a year</option>
-              <option value="">Never</option>
+              <option value="30">{t('keys.in30')}</option>
+              <option value="90">{t('keys.in90')}</option>
+              <option value="365">{t('keys.inYear')}</option>
+              <option value="">{t('keys.neverOpt')}</option>
             </Select>
           </Field>
           <ErrorText error={create.error} />
@@ -134,10 +134,10 @@ function NewKey({ onClose }: { onClose: () => void }) {
       ) : (
         <>
           <Copyable value={create.data.key} />
-          <Field label="Start a task">
-            <Copyable value={`curl -X POST ${base}/api/agents/AGENT_ID/tasks -H 'Authorization: Bearer ${create.data.key}' -H 'content-type: application/json' -d '{"prompt":"Summarize yesterday’s errors"}'`} />
+          <Field label={t('keys.startTask')}>
+            <Copyable value={`curl -X POST ${base}/api/agents/AGENT_ID/tasks -H 'Authorization: Bearer ${create.data.key}' -H 'content-type: application/json' -d '${JSON.stringify({ prompt: t('keys.examplePrompt') })}'`} />
           </Field>
-          <Field label="Get the result">
+          <Field label={t('keys.getResult')}>
             <Copyable value={`curl ${base}/api/sessions/SESSION_ID -H 'Authorization: Bearer ${create.data.key}'`} />
           </Field>
         </>

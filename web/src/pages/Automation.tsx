@@ -6,6 +6,7 @@ import { Page } from '../components/Page'
 import { Empty, PageHeader, Panel, Status, Tag, Td, Th } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago, compact, until } from '../format'
+import { t, tr } from '../i18n'
 
 export default function Automation() {
   const { org } = useOrg()
@@ -14,19 +15,19 @@ export default function Automation() {
 
   return (
     <Page>
-      <PageHeader title="Automation" subtitle="Schedules, webhooks and background tasks. Add them from an agent's page." />
+      <PageHeader title={t('nav.automation')} subtitle={t('automation.subtitle')} />
       <div className="mt-6 grid grid-cols-2 gap-6">
-        <Panel title="Schedules">
+        <Panel title={t('automation.schedules')}>
           {d?.schedules.length === 0 ? (
-            <Empty icon={<Timer size={24} />} title="No schedules">Open an agent › Schedules to run it on a cron.</Empty>
+            <Empty icon={<Timer size={24} />} title={t('automation.noSchedules')}>{t('automation.noSchedulesBody')}</Empty>
           ) : (
             <table className="w-full table-fixed">
               <thead>
                 <tr>
-                  <Th>Name</Th>
-                  <Th className="w-[110px]">Agent</Th>
-                  <Th className="w-[120px]">Cron</Th>
-                  <Th className="w-[90px]">Next</Th>
+                  <Th>{t('col.name')}</Th>
+                  <Th className="w-[110px]">{t('col.agent')}</Th>
+                  <Th className="w-[120px]">{t('col.cron')}</Th>
+                  <Th className="w-[90px]">{t('col.next')}</Th>
                 </tr>
               </thead>
               <tbody>
@@ -35,23 +36,23 @@ export default function Automation() {
                     <Td className="truncate">{s.name}</Td>
                     <Td className="truncate text-fg-2">{s.agent}</Td>
                     <Td className="font-mono text-[12.5px]">{s.cron}</Td>
-                    <Td className="font-mono text-[12px] text-fg-2">{s.enabled ? until(s.next_run_at) : 'paused'}</Td>
+                    <Td className="font-mono text-[12px] text-fg-2">{s.enabled ? until(s.next_run_at) : t('automation.paused')}</Td>
                   </tr>
                 ))}
               </tbody>
             </table>
           )}
         </Panel>
-        <Panel title="Webhooks">
+        <Panel title={t('automation.webhooks')}>
           {d?.webhooks.length === 0 ? (
-            <Empty title="No webhooks">Open an agent › Webhooks to trigger it from other systems.</Empty>
+            <Empty title={t('automation.noWebhooks')}>{t('automation.noWebhooksBody')}</Empty>
           ) : (
             <table className="w-full table-fixed">
               <thead>
                 <tr>
-                  <Th>Name</Th>
-                  <Th className="w-[110px]">Agent</Th>
-                  <Th>URL</Th>
+                  <Th>{t('col.name')}</Th>
+                  <Th className="w-[110px]">{t('col.agent')}</Th>
+                  <Th>{t('col.url')}</Th>
                 </tr>
               </thead>
               <tbody>
@@ -67,19 +68,19 @@ export default function Automation() {
           )}
         </Panel>
       </div>
-      <Panel title="Recent background runs" className="mt-6">
+      <Panel title={t('automation.recent')} className="mt-6">
         {d?.runs.length === 0 ? (
-          <Empty title="No background runs yet">Tasks, schedules, webhooks and API calls show up here.</Empty>
+          <Empty title={t('automation.noRuns')}>{t('automation.noRunsBody')}</Empty>
         ) : (
           <table className="w-full table-fixed">
             <thead>
               <tr>
-                <Th className="w-[140px]">Agent</Th>
-                <Th className="w-[100px]">Trigger</Th>
-                <Th>Task</Th>
-                <Th className="w-[110px]">Status</Th>
-                <Th className="w-[90px]">Tokens</Th>
-                <Th className="w-[70px]">Age</Th>
+                <Th className="w-[140px]">{t('col.agent')}</Th>
+                <Th className="w-[100px]">{t('col.trigger')}</Th>
+                <Th>{t('col.task')}</Th>
+                <Th className="w-[110px]">{t('col.status')}</Th>
+                <Th className="w-[90px]">{t('col.tokens')}</Th>
+                <Th className="w-[70px]">{t('col.age')}</Th>
               </tr>
             </thead>
             <tbody>
@@ -87,11 +88,11 @@ export default function Automation() {
                 <tr key={r.session_id} className="cursor-pointer hover:bg-surface/50" onClick={() => nav(`/chat/${r.session_id}`)}>
                   <Td className="truncate font-medium">{r.agent}</Td>
                   <Td>
-                    <Tag>{r.kind}</Tag>
+                    <Tag>{tr('trigger', r.kind)}</Tag>
                   </Td>
                   <Td className="truncate text-fg-2">{r.title}</Td>
                   <Td>
-                    <Status status={r.status === 'running' || r.status === 'queued' ? 'active' : r.status} label={r.status} />
+                    <Status status={r.status === 'running' || r.status === 'queued' ? 'active' : r.status} label={tr('status', r.status)} />
                   </Td>
                   <Td className="font-mono text-[12px] text-fg-2">{compact(r.tokens)}</Td>
                   <Td className="font-mono text-[12px] text-fg-3">{ago(r.updated_at)}</Td>

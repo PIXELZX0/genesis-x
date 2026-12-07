@@ -1,11 +1,22 @@
 import { Globe, FileText, Monitor, Plug, SquareTerminal } from 'lucide-react'
+import { t } from '../i18n'
+
+const meta = (label: () => string, icon: React.ReactNode, sub: () => string) => ({
+  get label() {
+    return label()
+  },
+  icon,
+  get sub() {
+    return sub()
+  },
+})
 
 export const TOOL_META: Record<string, { label: string; icon: React.ReactNode; sub: string }> = {
-  shell: { label: 'Shell', icon: <SquareTerminal size={15} />, sub: 'bash' },
-  files: { label: 'Files', icon: <FileText size={15} />, sub: 'read · edit · grep' },
-  browser: { label: 'Browser', icon: <Globe size={15} />, sub: 'Chromium' },
-  desktop: { label: 'Desktop', icon: <Monitor size={15} />, sub: 'mouse · keys' },
-  mcp: { label: 'MCP', icon: <Plug size={15} />, sub: 'servers' },
+  shell: meta(() => t('tools.shell'), <SquareTerminal size={15} />, () => 'bash'),
+  files: meta(() => t('tools.files'), <FileText size={15} />, () => t('tools.files.sub')),
+  browser: meta(() => t('tools.browser'), <Globe size={15} />, () => 'Chromium'),
+  desktop: meta(() => t('tools.desktop'), <Monitor size={15} />, () => t('tools.desktop.sub')),
+  mcp: meta(() => t('tools.mcp'), <Plug size={15} />, () => t('tools.mcp.sub')),
 }
 
 export function ToolIcons({ tools }: { tools: string[] }) {

@@ -8,6 +8,7 @@ import { Button, Dot, Empty, ErrorText, Modal, SearchBox, Segmented, Tag, cx } f
 import { VncView } from '../components/VncView'
 import { useOrg } from '../ctx'
 import { clock, compact, duration } from '../format'
+import { t, tr } from '../i18n'
 
 export default function Chat() {
   const { sessionId } = useParams()
@@ -22,14 +23,14 @@ export default function Chat() {
     <div className="flex h-full">
       <div className="flex w-[250px] shrink-0 flex-col border-r border-line">
         <div className="flex items-center justify-between px-4 pt-6 pb-3">
-          <h2 className="text-[17px] font-semibold">Conversations</h2>
-          <button title="New conversation" className="cursor-pointer text-fg-2 hover:text-fg" onClick={() => setPicking(true)}>
+          <h2 className="text-[17px] font-semibold">{t('chat.conversations')}</h2>
+          <button title={t('chat.new')} className="cursor-pointer text-fg-2 hover:text-fg" onClick={() => setPicking(true)}>
             <SquarePen size={17} />
           </button>
         </div>
-        <SearchBox value={q} onChange={setQ} placeholder="Search" className="mx-4 mb-3" />
+        <SearchBox value={q} onChange={setQ} placeholder={t('common.search')} className="mx-4 mb-3" />
         <div className="flex-1 overflow-y-auto border-t border-line">
-          {list.data && items.length === 0 && <p className="px-4 py-6 text-[13px] text-fg-3">No conversations yet.</p>}
+          {list.data && items.length === 0 && <p className="px-4 py-6 text-[13px] text-fg-3">{t('chat.none')}</p>}
           {items.map((s) => (
             <button key={s.id} onClick={() => nav(`/chat/${s.id}`)} className={cx('flex w-full cursor-pointer gap-3 border-b border-line px-4 py-3 text-left', s.id === sessionId ? 'bg-surface' : 'hover:bg-surface/50')}>
               <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-raised text-[12px] font-medium">{s.agent.slice(0, 1).toUpperCase()}</span>
@@ -40,7 +41,7 @@ export default function Chat() {
                 </span>
                 <span className="mt-0.5 flex items-center gap-1.5 text-[12.5px] text-fg-2">
                   <Dot status={s.status === 'running' || s.status === 'queued' ? 'active' : s.status} />
-                  <span className="truncate">{s.title || 'New conversation'}</span>
+                  <span className="truncate">{s.title || t('chat.new')}</span>
                 </span>
               </span>
             </button>
@@ -51,9 +52,9 @@ export default function Chat() {
         <Conversation key={sessionId} id={sessionId} />
       ) : (
         <div className="flex flex-1 items-center justify-center">
-          <Empty title="Pick a conversation or start a new one">
+          <Empty title={t('chat.pick')}>
             <Button className="mt-3" variant="primary" onClick={() => setPicking(true)}>
-              New conversation
+              {t('chat.new')}
             </Button>
           </Empty>
         </div>
@@ -75,8 +76,8 @@ function PickAgent({ onClose }: { onClose: () => void }) {
     },
   })
   return (
-    <Modal title="New conversation" subtitle="Choose an agent to talk to." onClose={onClose} width={440}>
-      {agents.data?.length === 0 && <p className="text-[13px] text-fg-2">No agents yet. Create one under Agents.</p>}
+    <Modal title={t('chat.new')} subtitle={t('chat.chooseAgent')} onClose={onClose} width={440}>
+      {agents.data?.length === 0 && <p className="text-[13px] text-fg-2">{t('chat.noAgents')}</p>}
       <div className="-mx-2 flex flex-col">
         {agents.data?.map((a) => (
           <button key={a.id} disabled={a.vms.length === 0} onClick={() => start.mutate(a.id)} className="flex cursor-pointer items-center gap-3 rounded-ui px-2 py-2 text-left hover:bg-raised disabled:opacity-40">
@@ -84,7 +85,7 @@ function PickAgent({ onClose }: { onClose: () => void }) {
             <span className="min-w-0 flex-1">
               <span className="block text-[14px]">{a.name}</span>
               <span className="block truncate font-mono text-[11.5px] text-fg-3">
-                {a.model} · {a.vms.length ? a.vms.map((v) => v.name).join(', ') : 'no VM'}
+                {a.model} · {a.vms.length ? a.vms.map((v) => v.name).join(', ') : t('agents.noVm')}
               </span>
             </span>
           </button>
@@ -214,7 +215,7 @@ function Conversation({ id }: { id: string }) {
           </div>
           {busy && (
             <Button icon={<Square size={14} />} onClick={() => cancel.mutate()} disabled={cancel.isPending}>
-              Stop
+              {t('vm.stop')}
             </Button>
           )}
         </div>
@@ -227,7 +228,7 @@ function Conversation({ id }: { id: string }) {
           className="flex-1 overflow-y-auto px-6 py-6"
         >
           <div className="mx-auto flex max-w-[760px] flex-col gap-4">
-            {messages.length === 0 && d && <p className="py-10 text-center text-[14px] text-fg-3">Send a message to start. {d.agent.name} works on its own VMs.</p>}
+            {messages.length === 0 && d && <p className="py-10 text-center text-[14px] text-fg-3">{t('chat.sendToStart', { name: d.agent.name })}</p>}
             {messages.map((m) => (
               <MessageView key={m.id} m={m} results={results} live={live} />
             ))}
@@ -237,7 +238,7 @@ function Conversation({ id }: { id: string }) {
               .map(([tid, t]) => (
                 <ToolCard key={tid} name={t.name} input={t.input ?? {}} live={t} />
               ))}
-            {busy && !streaming && <p className="animate-pulse font-mono text-[12px] text-fg-3">{status === 'queued' ? 'queued…' : 'working…'}</p>}
+            {busy && !streaming && <p className="animate-pulse font-mono text-[12px] text-fg-3">{status === 'queued' ? t('chat.queued') : t('chat.working')}</p>}
             {error && !busy && <ErrorText error={error} />}
           </div>
         </div>
@@ -306,7 +307,7 @@ function ToolCard({ name, input, result, live }: { name: string; input: Record<s
         {!expanded && head && <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-fg-3">{head}</span>}
         <span className="ml-auto flex items-center gap-2 font-mono text-[12px] text-fg-3">
           {live?.result && duration(live.result.duration_ms)}
-          {!done ? <span className="animate-pulse">running</span> : isError ? <X size={14} className="text-err" /> : <Check size={14} className="text-ok" />}
+          {!done ? <span className="animate-pulse">{t('chat.toolRunning')}</span> : isError ? <X size={14} className="text-err" /> : <Check size={14} className="text-ok" />}
           {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
         </span>
       </button>
@@ -380,16 +381,16 @@ function Composer({ sessionId, agentName, busy, vmLabel }: { sessionId: string; 
             }
           }}
           rows={2}
-          placeholder={busy ? `${agentName} is working…` : `Message ${agentName}…`}
+          placeholder={busy ? t('chat.isWorking', { name: agentName }) : t('chat.message', { name: agentName })}
           className="block w-full resize-none bg-transparent px-3 pt-3 text-[14px] outline-none placeholder:text-fg-3"
         />
         <div className="flex items-center gap-2 px-3 pb-2.5">
           {vmLabel && (
             <span className="flex h-7 items-center gap-1.5 rounded-ui border border-line-strong px-2.5 font-mono text-[12px] text-fg-2">
-              <Server size={13} /> Runs on {vmLabel}
+              <Server size={13} /> {t('chat.runsOn', { vm: vmLabel })}
             </span>
           )}
-          <button className="cursor-pointer text-fg-3 hover:text-fg" title="Attach image" onClick={() => fileRef.current?.click()}>
+          <button className="cursor-pointer text-fg-3 hover:text-fg" title={t('chat.attachImage')} onClick={() => fileRef.current?.click()}>
             <Paperclip size={15} />
           </button>
           <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => addFiles(e.target.files)} />
@@ -425,22 +426,22 @@ function RunContext({ detail, agent, status, usedVms, toolCount }: { detail?: Se
   return (
     <div className="flex w-[270px] shrink-0 flex-col gap-4 overflow-y-auto px-4 pt-4 pb-4">
       <div className="flex items-center justify-between">
-        <span className="label-caps whitespace-nowrap">Run context</span>
-        <Segmented value={view} onChange={setView} options={[{ id: 'desktop', label: 'Desktop' }, { id: 'terminal', label: 'Terminal' }]} />
+        <span className="label-caps whitespace-nowrap">{t('chat.runContext')}</span>
+        <Segmented value={view} onChange={setView} options={[{ id: 'desktop', label: t('vm.tab.desktop') }, { id: 'terminal', label: t('vm.tab.terminal') }]} />
       </div>
       <div className="aspect-[16/10] overflow-hidden rounded-ui border border-line">
-        {vm && agent?.can_manage !== false ? view === 'desktop' ? <VncView vmId={vm.id} viewOnly label={vm.name} /> : <TerminalView vmId={vm.id} /> : <div className="flex h-full items-center justify-center font-mono text-[12px] text-fg-3">no VM</div>}
+        {vm && agent?.can_manage !== false ? view === 'desktop' ? <VncView vmId={vm.id} viewOnly label={vm.name} /> : <TerminalView vmId={vm.id} /> : <div className="flex h-full items-center justify-center font-mono text-[12px] text-fg-3">{t('agents.noVm')}</div>}
       </div>
       <div className="divide-y divide-line/0">
-        {row('Status', <span className="flex items-center gap-1.5"><Dot status={status === 'running' || status === 'queued' ? 'active' : status} />{status}</span>)}
+        {row(t('col.status'), <span className="flex items-center gap-1.5"><Dot status={status === 'running' || status === 'queued' ? 'active' : status} />{tr('status', status)}</span>)}
         <div className="flex items-start justify-between gap-3 py-2 text-[13px]">
-          <span className="text-fg-2">VMs used</span>
+          <span className="text-fg-2">{t('chat.vmsUsed')}</span>
           <span className="flex flex-wrap justify-end gap-1">{usedVms.length ? usedVms.map((v) => <Tag key={v}>{v}</Tag>) : <span className="font-mono text-[12.5px] text-fg-3">—</span>}</span>
         </div>
-        {row('Tool calls', toolCount)}
-        {row('Tokens', detail ? `${compact(detail.input_tokens)} in · ${compact(detail.output_tokens)} out` : '—')}
-        {row('Elapsed', detail ? duration(elapsed) : '—')}
-        {row('Trigger', detail?.kind ?? '—')}
+        {row(t('chat.toolCalls'), toolCount)}
+        {row(t('col.tokens'), detail ? t('chat.tokensInOut', { in: compact(detail.input_tokens), out: compact(detail.output_tokens) }) : '—')}
+        {row(t('chat.elapsed'), detail ? duration(elapsed) : '—')}
+        {row(t('col.trigger'), detail ? tr('trigger', detail.kind) : '—')}
       </div>
     </div>
   )

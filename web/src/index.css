@@ -3,8 +3,8 @@
 @import '@fontsource-variable/geist-mono';
 
 @theme {
-  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
-  --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
+  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Noto Sans CJK KR', sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Noto Sans CJK KR', monospace;
   --color-bg: #0a0a0a;
   --color-surface: #161616;
   --color-raised: #1c1c1c;

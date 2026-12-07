@@ -5,12 +5,13 @@ import { api, post, put, type Agent, type NodeInfo, type Vm } from '../api'
 import { useOrg } from '../ctx'
 import { Choice, shortImage, SIZES } from './Choice'
 import { Button, ErrorText, Field, Input, Modal, Select } from './ui'
+import { t } from '../i18n'
 
 export function TeamSelect({ value, onChange, allowNone }: { value: string; onChange: (v: string) => void; allowNone: boolean }) {
   const { org } = useOrg()
   return (
     <Select value={value} onChange={(e) => onChange(e.target.value)}>
-      {allowNone && <option value="">None (organization-wide)</option>}
+      {allowNone && <option value="">{t('team.none')}</option>}
       {org.teams.map((t) => (
         <option key={t.id} value={t.id}>
           {t.name}
@@ -64,43 +65,43 @@ export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachT
 
   return (
     <Modal
-      title="New VM"
-      subtitle="Placed on the least-loaded node that fits."
+      title={t('common.newVm')}
+      subtitle={t('newVm.subtitle')}
       onClose={onClose}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button variant="primary" disabled={!name.trim() || create.isPending} onClick={() => create.mutate()}>
-            Create VM
+            {t('newVm.create')}
           </Button>
         </>
       }
     >
       <div className="grid grid-cols-2 gap-4">
-        <Field label="Name">
+        <Field label={t('common.name')}>
           <Input mono value={name} onChange={(e) => setName(e.target.value.replace(/\s/g, '-'))} placeholder="dev-01" autoFocus />
         </Field>
-        <Field label="Team">
+        <Field label={t('common.team')}>
           <TeamSelect value={team} onChange={setTeam} allowNone={isAdmin} />
         </Field>
       </div>
-      <Field label="Image">
+      <Field label={t('newVm.image')}>
         <div className="flex gap-3">
-          <Choice mono title={shortImage(null, me.default_image)} sub="shell · files · headless browser" active={!desktop} onClick={() => setDesktop(false)} />
-          <Choice mono title={shortImage(me.desktop_image, me.default_image)} sub="+ desktop · VNC · computer use" active={desktop} onClick={() => setDesktop(true)} />
+          <Choice mono title={shortImage(null, me.default_image)} sub={t('newVm.imageServer')} active={!desktop} onClick={() => setDesktop(false)} />
+          <Choice mono title={shortImage(me.desktop_image, me.default_image)} sub={t('newVm.imageDesktop')} active={desktop} onClick={() => setDesktop(true)} />
         </div>
       </Field>
-      <Field label="Size">
+      <Field label={t('newVm.size')}>
         <div className="flex gap-3">
           {SIZES.map((s) => (
-            <Choice key={s.id} title={s.label} sub={`${s.cpus} vCPU · ${s.memory_mb / 1024} GB`} active={size === s.id} onClick={() => setSize(s.id)} />
+            <Choice key={s.id} title={t(`size.${s.id}`)} sub={`${s.cpus} vCPU · ${s.memory_mb / 1024} GB`} active={size === s.id} onClick={() => setSize(s.id)} />
           ))}
         </div>
       </Field>
       <div className="grid grid-cols-2 gap-4">
-        <Field label="Node">
+        <Field label={t('common.node')}>
           <Select value={node} onChange={(e) => setNode(e.target.value)} disabled={!me.is_superadmin}>
-            <option value="">Auto · least loaded</option>
+            <option value="">{t('newVm.autoNode')}</option>
             {nodes.data
               ?.filter((n) => n.status === 'online')
               .map((n) => (
@@ -110,9 +111,9 @@ export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachT
               ))}
           </Select>
         </Field>
-        <Field label="Attach to agent">
+        <Field label={t('newVm.attach')}>
           <Select value={agent} onChange={(e) => setAgent(e.target.value)} disabled={!!attachTo}>
-            <option value="">None</option>
+            <option value="">{t('common.none')}</option>
             {agentChoices.map((a) => (
               <option key={a.id} value={a.id}>
                 {a.name}

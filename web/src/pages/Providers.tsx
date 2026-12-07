@@ -6,34 +6,35 @@ import { Choice } from '../components/Choice'
 import { Page } from '../components/Page'
 import { Button, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Tag, Td, Textarea, Th } from '../components/ui'
 import { useOrg } from '../ctx'
-import { KIND, KINDS, kindLabel, type ProviderKind } from '../providers'
+import { kindInfo, kindLabel, kinds, type ProviderKind } from '../providers'
+import { t } from '../i18n'
 
 export default function Providers() {
   const { org, isAdmin } = useOrg()
   const qc = useQueryClient()
   const [adding, setAdding] = useState(false)
-  const [tests, setTests] = useState<Record<string, string>>({})
+  const [tests, setTests] = useState<Record<string, string | { ok: boolean; text: string }>>({})
   const list = useQuery({ queryKey: ['providers', org.id], queryFn: () => api<Provider[]>(`/api/orgs/${org.id}/providers`) })
   const remove = useMutation({ mutationFn: (id: string) => del(`/api/providers/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['providers', org.id] }) })
   async function test(id: string) {
-    setTests((t) => ({ ...t, [id]: 'testing…' }))
+    setTests((s) => ({ ...s, [id]: t('providers.testing') }))
     try {
       const r = await post<{ ok: boolean; error?: string; latency_ms?: number; models?: string[] }>(`/api/providers/${id}/test`)
-      setTests((t) => ({ ...t, [id]: r.ok ? `ok · ${r.latency_ms} ms${r.models?.length ? ` · ${r.models.length} models` : ''}` : `failed: ${r.error}` }))
+      setTests((s) => ({ ...s, [id]: r.ok ? { ok: true, text: t('providers.ok', { ms: r.latency_ms ?? 0 }) + (r.models?.length ? t('providers.okModels', { n: r.models.length }) : '') } : { ok: false, text: t('providers.failed', { error: r.error ?? '' }) } }))
     } catch (e) {
-      setTests((t) => ({ ...t, [id]: `failed: ${(e as Error).message}` }))
+      setTests((s) => ({ ...s, [id]: { ok: false, text: t('providers.failed', { error: (e as Error).message }) } }))
     }
   }
 
   return (
     <Page>
       <PageHeader
-        title="Providers"
-        subtitle="Model credentials for this organization. Keys are encrypted at rest; each agent picks one."
+        title={t('nav.providers')}
+        subtitle={t('providers.subtitle')}
         actions={
           isAdmin && (
             <Button variant="primary" icon={<Plus size={16} />} onClick={() => setAdding(true)}>
-              Add provider
+              {t('providers.add')}
             </Button>
           )
         }
@@ -41,18 +42,18 @@ export default function Providers() {
       <ErrorText error={remove.error} />
       <Panel className="mt-6">
         {list.data?.length === 0 ? (
-          <Empty icon={<Wrench size={26} />} title="No providers yet">
-            Add an API key (Anthropic, Gemini, gateways), cloud credentials (Vertex AI, Bedrock), a ChatGPT sign-in or an OpenAI-compatible endpoint. Agents cannot run without one.
+          <Empty icon={<Wrench size={26} />} title={t('providers.none')}>
+            {t('providers.noneBody')}
           </Empty>
         ) : (
           <table className="w-full table-fixed">
             <thead>
               <tr>
-                <Th className="w-[200px]">Name</Th>
-                <Th className="w-[170px]">Kind</Th>
-                <Th>Models</Th>
-                <Th className="w-[160px]">Key</Th>
-                <Th className="w-[70px]">Agents</Th>
+                <Th className="w-[200px]">{t('col.name')}</Th>
+                <Th className="w-[170px]">{t('col.kind')}</Th>
+                <Th>{t('col.models')}</Th>
+                <Th className="w-[160px]">{t('col.key')}</Th>
+                <Th className="w-[70px]">{t('col.agents')}</Th>
                 <Th className="w-[220px]" />
               </tr>
             </thead>
@@ -86,11 +87,11 @@ export default function Providers() {
                   <Td>
                     {isAdmin && (
                       <span className="flex items-center justify-end gap-2">
-                        {tests[p.id] && <span className={`truncate font-mono text-[11.5px] ${tests[p.id].startsWith('ok') ? 'text-ok' : tests[p.id].startsWith('failed') ? 'text-err' : 'text-fg-3'}`} title={tests[p.id]}>{tests[p.id]}</span>}
+                        {tests[p.id] && <TestResult r={tests[p.id]} />}
                         <Button size="sm" onClick={() => test(p.id)}>
-                          Test
+                          {t('providers.test')}
                         </Button>
-                        <button className="cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(`Delete ${p.name}? Agents using it stop working until you pick another.`) && remove.mutate(p.id)}>
+                        <button className="cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('providers.deleteConfirm', { name: p.name })) && remove.mutate(p.id)}>
                           <Trash2 size={15} />
                         </button>
                       </span>
@@ -107,6 +108,16 @@ export default function Providers() {
   )
 }
 
+function TestResult({ r }: { r: string | { ok: boolean; text: string } }) {
+  const text = typeof r === 'string' ? r : r.text
+  const tone = typeof r === 'string' ? 'text-fg-3' : r.ok ? 'text-ok' : 'text-err'
+  return (
+    <span className={`truncate font-mono text-[11.5px] ${tone}`} title={text}>
+      {text}
+    </span>
+  )
+}
+
 function AddProvider({ onClose }: { onClose: () => void }) {
   const { org } = useOrg()
   const qc = useQueryClient()
@@ -114,7 +125,7 @@ function AddProvider({ onClose }: { onClose: () => void }) {
   const [f, setF] = useState({ name: '', base_url: '', region: '', api_key: '', models: '' })
   const [customBase, setCustomBase] = useState(false)
   const [pasteTokens, setPasteTokens] = useState(false)
-  const info = KIND[kind]
+  const info = kindInfo(kind)
   const name = f.name.trim() || info.label
   const models = f.models.split(/[\s,]+/).filter(Boolean)
   const done = () => {
@@ -145,46 +156,46 @@ function AddProvider({ onClose }: { onClose: () => void }) {
   const secret = info.secret
   return (
     <Modal
-      title="Add provider"
-      subtitle="Keys and tokens are encrypted at rest. Agents pick one provider."
+      title={t('providers.add')}
+      subtitle={t('providers.addSub')}
       onClose={onClose}
       width={600}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={onClose}>{t('common.cancel')}</Button>
           {deviceFlow ? (
             <Button variant="primary" disabled={signIn.busy} onClick={signIn.start}>
-              {signIn.code ? 'Waiting for ChatGPT…' : signIn.busy ? 'Starting…' : 'Sign in with ChatGPT'}
+              {signIn.code ? t('providers.waiting') : signIn.busy ? t('providers.starting') : t('providers.signIn')}
             </Button>
           ) : (
             <Button variant="primary" disabled={add.isPending} onClick={() => add.mutate()}>
-              {add.isPending ? 'Adding…' : 'Add provider'}
+              {add.isPending ? t('providers.adding') : t('providers.add')}
             </Button>
           )}
         </>
       }
     >
       <div className="flex flex-col gap-2">
-        <span className="text-[13px] text-fg-2">Provider</span>
+        <span className="text-[13px] text-fg-2">{t('common.provider')}</span>
         <div className="grid grid-cols-3 gap-2">
-          {KINDS.map((k) => (
+          {kinds().map((k) => (
             <Choice key={k.id} title={k.label} sub={k.sub} active={kind === k.id} onClick={() => pick(k.id)} />
           ))}
         </div>
       </div>
       <div className="flex gap-4">
-        <Field label="Name" className="flex-1">
+        <Field label={t('common.name')} className="flex-1">
           <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder={info.name} />
         </Field>
         {info.region && (
-          <Field label="Region" className="flex-1">
+          <Field label={t('providers.region')} className="flex-1">
             <Input mono value={f.region} onChange={(e) => setF({ ...f, region: e.target.value })} placeholder={info.region.placeholder} />
           </Field>
         )}
       </div>
       {info.region && <p className="-mt-2 text-[12px] text-fg-3">{info.region.hint}</p>}
       {kind === 'openai_compat' && (
-        <Field label="Base URL" hint="Up to /v1, e.g. http://gpu-box:8000/v1">
+        <Field label={t('providers.baseUrl')} hint={t('providers.baseUrlHint')}>
           <Input mono value={f.base_url} onChange={(e) => setF({ ...f, base_url: e.target.value })} placeholder="http://localhost:11434/v1" />
         </Field>
       )}
@@ -193,32 +204,38 @@ function AddProvider({ onClose }: { onClose: () => void }) {
           {signIn.code && (
             <div className="flex flex-col gap-3 rounded-ui border border-line bg-bg p-4">
               <span className="text-[13px] text-fg-2">
-                Open{' '}
-                <a className="text-fg underline underline-offset-4" href={signIn.code.verification_url} target="_blank" rel="noreferrer">
-                  {signIn.code.verification_url.replace(/^https:\/\//, '')}
-                </a>{' '}
-                and enter this code
+                {t('providers.openUrl')
+                  .split(/(\{url\})/)
+                  .map((part, i) =>
+                    part === '{url}' ? (
+                      <a key={i} className="text-fg underline underline-offset-4" href={signIn.code!.verification_url} target="_blank" rel="noreferrer">
+                        {signIn.code!.verification_url.replace(/^https:\/\//, '')}
+                      </a>
+                    ) : (
+                      part
+                    ),
+                  )}
               </span>
               <span className="flex items-center gap-3">
                 <span className="font-mono text-[22px] font-medium tracking-[0.12em]">{signIn.code.user_code}</span>
-                <button type="button" title="Copy code" className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => navigator.clipboard?.writeText(signIn.code!.user_code)}>
+                <button type="button" title={t('providers.copyCode')} className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => navigator.clipboard?.writeText(signIn.code!.user_code)}>
                   <Copy size={15} />
                 </button>
               </span>
               <span className="flex items-center gap-1.5 text-[12px] text-fg-3">
-                <Dot status="pending" /> Waiting for sign-in… the code expires in 15 minutes
+                <Dot status="pending" /> {t('providers.waitingSignIn')}
               </span>
             </div>
           )}
-          {!signIn.code && <p className="text-[13px] text-fg-2">Sign in with a ChatGPT account. Agents then use the models of its plan through the Codex backend.</p>}
+          {!signIn.code && <p className="text-[13px] text-fg-2">{t('providers.signInBody')}</p>}
           <button type="button" className="cursor-pointer self-start text-[12.5px] text-fg-2 underline underline-offset-4 hover:text-fg" onClick={() => (signIn.reset(), setPasteTokens(true))}>
-            Or paste the tokens from ~/.codex/auth.json instead
+            {t('providers.pasteInstead')}
           </button>
           <ErrorText error={signIn.error} />
         </>
       ) : (
         secret && (
-          <Field label={secret.optional ? `${secret.label} (optional)` : secret.label} hint={secret.hint}>
+          <Field label={secret.optional ? t('providers.optional', { label: secret.label }) : secret.label} hint={secret.hint}>
             {secret.multiline ? (
               <Textarea className="font-mono text-[12.5px]" value={f.api_key} onChange={(e) => setF({ ...f, api_key: e.target.value })} placeholder={secret.placeholder} spellCheck={false} />
             ) : (
@@ -227,20 +244,20 @@ function AddProvider({ onClose }: { onClose: () => void }) {
           </Field>
         )
       )}
-      {kind === 'echo' && <p className="text-[13px] text-fg-2">Echo needs no key. Messages starting with <code className="font-mono">run: </code> become a bash tool call, so you can test VMs and tools without a model.</p>}
+      {kind === 'echo' && <p className="text-[13px] text-fg-2">{t('providers.echoBody', { code: 'run:' })}</p>}
       {kind !== 'echo' && (
-        <Field label="Models" hint={info.models.hint}>
+        <Field label={t('col.models')} hint={info.models.hint}>
           <Input mono value={f.models} onChange={(e) => setF({ ...f, models: e.target.value })} placeholder={info.models.placeholder} />
         </Field>
       )}
       {info.base &&
         (customBase ? (
-          <Field label="Base URL (optional)" hint={`Leave empty for ${info.base}.`}>
+          <Field label={t('providers.baseOptional')} hint={t('providers.leaveEmptyFor', { url: info.base })}>
             <Input mono value={f.base_url} onChange={(e) => setF({ ...f, base_url: e.target.value })} placeholder={info.base} />
           </Field>
         ) : (
           <button type="button" className="cursor-pointer self-start text-[12.5px] text-fg-3 hover:text-fg" onClick={() => setCustomBase(true)}>
-            Custom endpoint…
+            {t('providers.customEndpoint')}
           </button>
         ))}
       {!deviceFlow && <ErrorText error={add.error} />}
@@ -272,7 +289,7 @@ function useChatgptSignIn(orgId: string, body: { name: string; models: string[] 
       if (Date.now() > deadline) {
         setCode(null)
         setBusy(false)
-        setError(new Error('The code expired. Start the sign-in again.'))
+        setError(new Error(t('providers.expired')))
         return
       }
       try {

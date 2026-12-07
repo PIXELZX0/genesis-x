@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { post } from '../api'
 import { Button, ErrorText, Field, Input } from '../components/ui'
+import { t } from '../i18n'
 
 export default function Login() {
   const [mode, setMode] = useState<'login' | 'register'>('login')
@@ -33,29 +34,29 @@ export default function Login() {
         <div className="mb-2 flex flex-col items-center gap-4 text-center">
           <div className="size-10 rounded-[8px] bg-ink" />
           <div>
-            <h1 className="text-[22px] font-semibold tracking-tight">{mode === 'login' ? 'Sign in to Genesis X' : 'Create your account'}</h1>
-            <p className="mt-1 text-[14px] text-fg-2">AI agents that work on their own machines.</p>
+            <h1 className="text-[22px] font-semibold tracking-tight">{mode === 'login' ? t('login.title') : t('login.registerTitle')}</h1>
+            <p className="mt-1 text-[14px] text-fg-2">{t('login.tagline')}</p>
           </div>
         </div>
         {mode === 'register' && (
-          <Field label="Name">
+          <Field label={t('common.name')}>
             <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} autoComplete="name" required />
           </Field>
         )}
-        <Field label="Email">
+        <Field label={t('login.email')}>
           <Input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} autoComplete="email" required autoFocus />
         </Field>
-        <Field label="Password" hint={mode === 'register' ? 'At least 8 characters.' : undefined}>
+        <Field label={t('login.password')} hint={mode === 'register' ? t('login.passwordHint') : undefined}>
           <Input type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required />
         </Field>
         <ErrorText error={error} />
         <Button variant="primary" type="submit" disabled={busy}>
-          {mode === 'login' ? 'Sign in' : 'Create account'}
+          {mode === 'login' ? t('login.signIn') : t('login.createAccount')}
         </Button>
         <p className="text-center text-[13px] text-fg-2">
-          {mode === 'login' ? 'New here? ' : 'Already have an account? '}
+          {mode === 'login' ? t('login.newHere') : t('login.haveAccount')}
           <button type="button" className="cursor-pointer text-fg underline-offset-4 hover:underline" onClick={() => (setMode(mode === 'login' ? 'register' : 'login'), setError(null))}>
-            {mode === 'login' ? 'Create an account' : 'Sign in'}
+            {mode === 'login' ? t('login.createAnAccount') : t('login.signIn')}
           </button>
         </p>
       </form>

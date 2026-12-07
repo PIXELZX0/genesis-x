@@ -1,4 +1,5 @@
 /** Provider kinds the server supports (gx_llm::ProviderKind), with what each needs. */
+import { t } from './i18n'
 
 export type ProviderKind =
   | 'anthropic'
@@ -33,107 +34,108 @@ export interface KindInfo {
 }
 
 const gatewayModels = (extra: string) => ({
-  placeholder: 'Optional, comma separated',
-  hint: `Leave empty to load the list when it is short; otherwise agents type a model id. ${extra}`.trim(),
+  placeholder: t('prov.optionalList'),
+  hint: `${t('prov.gatewayHint')} ${extra}`.trim(),
 })
 
-export const KINDS: KindInfo[] = [
+/** Built per call so the strings follow the current language. */
+export const kinds = (): KindInfo[] => [
   {
-    id: 'anthropic', label: 'Anthropic', sub: 'Claude API', name: 'Anthropic · prod', base: 'https://api.anthropic.com',
-    secret: { label: 'API key', placeholder: 'sk-ant-…' },
-    models: { placeholder: '', hint: 'Leave empty for claude-opus-5-5, claude-sonnet-5-5 and claude-haiku-5-5.' },
+    id: 'anthropic', label: 'Anthropic', sub: t('prov.sub.anthropic'), name: 'Anthropic · prod', base: 'https://api.anthropic.com',
+    secret: { label: t('prov.apiKey'), placeholder: 'sk-ant-…' },
+    models: { placeholder: '', hint: t('prov.anthropic.models') },
     effort: 'all',
   },
   {
-    id: 'gemini', label: 'Google Gemini', sub: 'AI Studio key', name: 'Gemini', base: 'https://generativelanguage.googleapis.com/v1beta',
-    secret: { label: 'API key', placeholder: 'AIza…', hint: 'From Google AI Studio.' },
-    models: { placeholder: 'Optional, comma separated', hint: 'Leave empty to load the list from Gemini.' },
-    effort: 'all', effortHint: 'Sent as the thinking level (Gemini 3 and later).',
+    id: 'gemini', label: 'Google Gemini', sub: t('prov.sub.gemini'), name: 'Gemini', base: 'https://generativelanguage.googleapis.com/v1beta',
+    secret: { label: t('prov.apiKey'), placeholder: 'AIza…', hint: t('prov.gemini.secretHint') },
+    models: { placeholder: t('prov.optionalList'), hint: t('prov.gemini.models') },
+    effort: 'all', effortHint: t('prov.gemini.effort'),
   },
   {
-    id: 'chatgpt_codex', label: 'ChatGPT', sub: 'Codex · sign in', name: 'ChatGPT', base: null,
+    id: 'chatgpt_codex', label: 'ChatGPT', sub: t('prov.sub.chatgpt'), name: 'ChatGPT', base: null,
     secret: {
-      label: 'Tokens', placeholder: '{ "tokens": { "access_token": "…", "refresh_token": "…" } }', multiline: true,
-      hint: 'The contents of ~/.codex/auth.json. The server refreshes the tokens, so sign the CLI in again afterwards.',
+      label: t('prov.tokens'), placeholder: '{ "tokens": { "access_token": "…", "refresh_token": "…" } }', multiline: true,
+      hint: t('prov.chatgpt.secretHint'),
     },
-    models: { placeholder: 'Optional, comma separated', hint: 'Leave empty to load the models your ChatGPT plan offers.' },
-    effort: 'all', effortHint: 'Sent as the reasoning effort; max becomes xhigh.',
+    models: { placeholder: t('prov.optionalList'), hint: t('prov.chatgpt.models') },
+    effort: 'all', effortHint: t('prov.chatgpt.effort'),
   },
   {
-    id: 'vertex', label: 'Vertex AI', sub: 'Google Cloud', name: 'Vertex · prod', base: null,
+    id: 'vertex', label: 'Vertex AI', sub: t('prov.sub.vertex'), name: 'Vertex · prod', base: null,
     secret: {
-      label: 'Credentials', placeholder: '{ "type": "service_account", "project_id": "…", "private_key": "…" }', multiline: true,
-      hint: 'Service-account key JSON. An express-mode API key works for Gemini models only.',
+      label: t('prov.credentials'), placeholder: '{ "type": "service_account", "project_id": "…", "private_key": "…" }', multiline: true,
+      hint: t('prov.vertex.secretHint'),
     },
-    region: { placeholder: 'global', hint: 'Vertex location, e.g. us-east5. Empty means global.' },
-    models: { placeholder: 'Optional, comma separated', hint: 'Leave empty to load the list from Vertex AI. claude-* models run through Anthropic on Vertex.' },
+    region: { placeholder: 'global', hint: t('prov.vertex.region') },
+    models: { placeholder: t('prov.optionalList'), hint: t('prov.vertex.models') },
     effort: 'all',
   },
   {
     id: 'bedrock', label: 'Amazon Bedrock', sub: 'AWS', name: 'Bedrock', base: null,
     secret: {
-      label: 'Credentials', placeholder: 'ABSK… or AKIA…:secret',
-      hint: 'A Bedrock API key, or ACCESS_KEY_ID:SECRET_ACCESS_KEY[:SESSION_TOKEN].',
+      label: t('prov.credentials'), placeholder: 'ABSK… or AKIA…:secret',
+      hint: t('prov.bedrock.secretHint'),
     },
-    region: { placeholder: 'us-east-1', hint: 'AWS region. Empty means us-east-1.' },
-    models: { placeholder: 'us.anthropic.claude-sonnet-5-5-v1:0', hint: 'Model or inference profile ids. Leave empty to load the catalog when it is short.' },
-    effort: 'none', effortHint: 'Not sent to Bedrock.',
+    region: { placeholder: 'us-east-1', hint: t('prov.bedrock.region') },
+    models: { placeholder: 'us.anthropic.claude-sonnet-5-5-v1:0', hint: t('prov.bedrock.models') },
+    effort: 'none', effortHint: t('prov.notSent', { name: 'Bedrock' }),
   },
   {
     id: 'openrouter', label: 'OpenRouter', sub: 'openrouter.ai', name: 'OpenRouter', base: 'https://openrouter.ai/api',
-    secret: { label: 'API key', placeholder: 'sk-or-…' },
-    models: { placeholder: 'anthropic/claude-sonnet-5.5, openai/gpt-5.5', hint: 'OpenRouter ids (vendor/model). Agents can also type any id.' },
-    effort: 'none', effortHint: 'Not sent through OpenRouter.',
+    secret: { label: t('prov.apiKey'), placeholder: 'sk-or-…' },
+    models: { placeholder: 'anthropic/claude-sonnet-5.5, openai/gpt-5.5', hint: t('prov.openrouter.models') },
+    effort: 'none', effortHint: t('prov.notSentThrough', { name: 'OpenRouter' }),
   },
   {
-    id: 'opencode_zen', label: 'OpenCode Zen', sub: 'pay as you go', name: 'OpenCode Zen', base: 'https://opencode.ai/inference',
-    secret: { label: 'API key', placeholder: 'sk-…', hint: 'From the OpenCode console.' },
-    models: gatewayModels('claude-*, gpt-* and gemini-* use their native APIs; other models use Chat Completions.'),
-    effort: 'some', effortHint: 'Sent to claude-*, gpt-* and gemini-* models.',
+    id: 'opencode_zen', label: 'OpenCode Zen', sub: t('prov.sub.zen'), name: 'OpenCode Zen', base: 'https://opencode.ai/inference',
+    secret: { label: t('prov.apiKey'), placeholder: 'sk-…', hint: t('prov.zen.secretHint') },
+    models: gatewayModels(t('prov.zen.models')),
+    effort: 'some', effortHint: t('prov.effortThree'),
   },
   {
-    id: 'opencode_go', label: 'OpenCode Go', sub: 'subscription', name: 'OpenCode Go', base: 'https://opencode.ai/inference/go',
-    secret: { label: 'API key', placeholder: 'sk-…', hint: 'A key with an OpenCode Go subscription.' },
-    models: gatewayModels('Open models such as GLM, Kimi, DeepSeek and Qwen.'),
-    effort: 'some', effortHint: 'Sent to claude-*, gpt-* and gemini-* models.',
+    id: 'opencode_go', label: 'OpenCode Go', sub: t('prov.sub.go'), name: 'OpenCode Go', base: 'https://opencode.ai/inference/go',
+    secret: { label: t('prov.apiKey'), placeholder: 'sk-…', hint: t('prov.go.secretHint') },
+    models: gatewayModels(t('prov.go.models')),
+    effort: 'some', effortHint: t('prov.effortThree'),
   },
   {
     id: 'openscale', label: 'OpenScale', sub: 'openscale.so', name: 'OpenScale', base: 'https://api.openscale.so',
-    secret: { label: 'API key', placeholder: '' },
-    models: gatewayModels('claude-* models use the Anthropic API.'),
-    effort: 'some', effortHint: 'Sent to claude-* models.',
+    secret: { label: t('prov.apiKey'), placeholder: '' },
+    models: gatewayModels(t('prov.claudeNative')),
+    effort: 'some', effortHint: t('prov.effortClaude'),
   },
   {
     id: 'orcarouter', label: 'OrcaRouter', sub: 'orcarouter.ai', name: 'OrcaRouter', base: 'https://api.orcarouter.ai',
-    secret: { label: 'API key', placeholder: '' },
-    models: gatewayModels('orcarouter/auto picks a model per request.'),
-    effort: 'none', effortHint: 'Not sent through OrcaRouter.',
+    secret: { label: t('prov.apiKey'), placeholder: '' },
+    models: gatewayModels(t('prov.orca.models')),
+    effort: 'none', effortHint: t('prov.notSentThrough', { name: 'OrcaRouter' }),
   },
   {
     id: 'crowllm', label: 'CrowLLM', sub: 'crowllm.com', name: 'CrowLLM', base: 'https://crowllm.com',
-    secret: { label: 'API key', placeholder: '' },
-    models: gatewayModels('claude-* models use the Anthropic API.'),
-    effort: 'some', effortHint: 'Sent to claude-* models.',
+    secret: { label: t('prov.apiKey'), placeholder: '' },
+    models: gatewayModels(t('prov.claudeNative')),
+    effort: 'some', effortHint: t('prov.effortClaude'),
   },
   {
     id: 'experiential', label: 'Experiential', sub: 'experientiallabs.ai', name: 'Experiential', base: 'https://api.experientiallabs.ai',
-    secret: { label: 'API key', placeholder: '' },
-    models: gatewayModels('claude-* models use the Anthropic API.'),
-    effort: 'some', effortHint: 'Sent to claude-* models.',
+    secret: { label: t('prov.apiKey'), placeholder: '' },
+    models: gatewayModels(t('prov.claudeNative')),
+    effort: 'some', effortHint: t('prov.effortClaude'),
   },
   {
-    id: 'openai_compat', label: 'OpenAI-compatible', sub: 'vLLM · Ollama · others', name: 'Local vLLM', base: null,
-    secret: { label: 'API key', placeholder: '', optional: true },
-    models: { placeholder: 'qwen3-coder, llama-3.3-70b', hint: 'Comma separated. Leave empty to load the list when it is short.' },
-    effort: 'none', effortHint: 'Not sent to OpenAI-compatible servers.',
+    id: 'openai_compat', label: 'OpenAI-compatible', sub: t('prov.sub.compat'), name: t('prov.compat.name'), base: null,
+    secret: { label: t('prov.apiKey'), placeholder: '', optional: true },
+    models: { placeholder: 'qwen3-coder, llama-3.3-70b', hint: t('prov.compat.models') },
+    effort: 'none', effortHint: t('prov.compat.effort'),
   },
   {
-    id: 'echo', label: 'Echo', sub: 'offline testing', name: 'Echo', base: null, secret: null,
+    id: 'echo', label: 'Echo', sub: t('prov.sub.echo'), name: 'Echo', base: null, secret: null,
     models: { placeholder: '', hint: '' },
     effort: 'none',
   },
 ]
 
-export const KIND: Record<ProviderKind, KindInfo> = Object.fromEntries(KINDS.map((k) => [k.id, k])) as Record<ProviderKind, KindInfo>
+export const kindInfo = (k: ProviderKind): KindInfo => kinds().find((x) => x.id === k)!
 
-export const kindLabel = (k: string) => KIND[k as ProviderKind]?.label ?? k
+export const kindLabel = (k: string) => kinds().find((x) => x.id === k)?.label ?? k
