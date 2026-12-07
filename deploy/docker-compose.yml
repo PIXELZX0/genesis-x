@@ -10,13 +10,16 @@
 
 services:
   postgres:
-    # pgvector for agent memory embeddings (same data format as postgres:17).
-    image: pgvector/pgvector:pg17
+    # PostgreSQL 19 with pgvector (agent memory embeddings).
+    image: pgvector/pgvector:pg19
     environment:
       POSTGRES_USER: genesis
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-genesis}
       POSTGRES_DB: genesis_x
-    volumes: [pg:/var/lib/postgresql/data]
+    # From 18 on, the image keeps its data in /var/lib/postgresql/<major>/docker.
+    # pg19 is a new volume: data in the old PostgreSQL 17 volume (pg) is not
+    # read by 19; see "Upgrading PostgreSQL" in the README.
+    volumes: [pg19:/var/lib/postgresql]
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "genesis"]
       interval: 2s
@@ -60,6 +63,6 @@ networks:
     name: gx-net
 
 volumes:
-  pg:
+  pg19:
   data:
   node:

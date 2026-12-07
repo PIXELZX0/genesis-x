@@ -64,6 +64,24 @@ docker compose -f deploy/docker-compose.yml up -d postgres server
 4. Add a model provider under **Providers** (see [Model providers](#model-providers)). To try things without a key, add `Echo`.
 5. **Agents › New agent** → **Chat**.
 
+The compose file runs PostgreSQL 19 with pgvector (`pgvector/pgvector:pg19`).
+
+### Upgrading PostgreSQL
+
+Compose files before PostgreSQL 19 kept the database in a volume named `pg` on PostgreSQL 17. PostgreSQL 19 cannot open that data directly, so the new compose file uses a new volume, `pg19`, and leaves `pg` alone. To move your data over, dump it before you switch and restore it after:
+
+```bash
+# With the old compose file, while PostgreSQL 17 is still running:
+docker compose -f deploy/docker-compose.yml exec -T postgres pg_dump -U genesis genesis_x > genesis_x.sql
+docker compose -f deploy/docker-compose.yml down
+# With the new compose file: start PostgreSQL 19 alone, restore, then start the server.
+docker compose -f deploy/docker-compose.yml up -d postgres
+docker compose -f deploy/docker-compose.yml exec -T postgres psql -U genesis -d genesis_x -v ON_ERROR_STOP=1 < genesis_x.sql
+docker compose -f deploy/docker-compose.yml up -d server
+```
+
+Once everything works, you can remove the old volume with `docker volume rm deploy_pg` (`docker volume ls` shows its exact name).
+
 To add another host as a node, run one of the commands the panel shows:
 ```bash
 docker network create gx-net 2>/dev/null; docker run -d --name gx-node --restart unless-stopped --network gx-net \
@@ -82,7 +100,7 @@ A custom image must run `gx-vm` on `0.0.0.0:7070` (the node provides `GX_VM_TOKE
 ## Development
 
 ```bash
-# Needs PostgreSQL 17 with pgvector (default: local socket postgres:///genesis_x)
+# Needs PostgreSQL 19 with pgvector; 17 or later works (default: local socket postgres:///genesis_x)
 cargo run -p gx-server                       # :8080, runs migrations on start
 cd web && npm install && npm run dev         # :5173, proxies /api to :8080
 # Machines without Docker: run VMs as unisolated local processes (development only)
