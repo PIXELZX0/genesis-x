@@ -1,6 +1,8 @@
 # Builds and publishes the container images to GHCR:
 #   ghcr.io/pixelzx0/genesis-x            control plane (gx-server + gx-node)   :latest, :<version>, :sha-<sha>
 #   ghcr.io/pixelzx0/genesis-x-vm      VM images                             :server, :desktop (+ -<version>, -sha-<sha>)
+# Pushes to main publish only the :sha-<sha> tags. The moving tags (:latest, :server,
+# :desktop) and version tags move only on a release, i.e. a v* tag.
 # Each architecture builds natively (amd64 and arm64 runners); a final job merges the
 # per-arch digests into multi-arch manifests.
 name: images
@@ -109,8 +111,8 @@ jobs:
             docker buildx imagetools inspect "$image:$1"
           }
           for v in server desktop; do
-            tags=("$v" "$v-$short"); [ -n "$version" ] && tags+=("$v-$version")
+            tags=("$v-$short"); [ -n "$version" ] && tags+=("$v" "$v-$version")
             merge "$v" genesis-x-vm "${tags[@]}"
           done
-          tags=(latest "$short"); [ -n "$version" ] && tags+=("$version")
+          tags=("$short"); [ -n "$version" ] && tags+=(latest "$version")
           merge control-plane genesis-x "${tags[@]}"

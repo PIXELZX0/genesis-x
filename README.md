@@ -44,7 +44,7 @@ Browser (React 패널) ──HTTP/WS──► gx-server ─ PostgreSQL
 | `ghcr.io/pixelzx0/genesis-x-vm` | `server` | VM 이미지: 셸·개발 도구·**헤드리스 Chromium**. bash/파일/브라우저 도구 |
 | `ghcr.io/pixelzx0/genesis-x-vm` | `desktop` | `server` + Xfce 데스크톱·VNC·xdotool. computer 도구와 패널의 Desktop 화면 |
 
-모두 `linux/amd64`와 `linux/arm64`로 빌드해요. `main`에 푸시하면 `.github/workflows/images.yml`이 이미지를 배포하고, `v*` 태그를 붙이면 버전 태그(`1.2.3`, `server-1.2.3`, `desktop-1.2.3`)도 함께 붙어요.
+모두 `linux/amd64`와 `linux/arm64`로 빌드해요. `main`에 푸시하면 `.github/workflows/images.yml`이 커밋 태그(`sha-<커밋>`, `server-sha-<커밋>`, `desktop-sha-<커밋>`)로만 배포해요. `latest`, `server`, `desktop`과 버전 태그(`1.2.3`, `server-1.2.3`, `desktop-1.2.3`)는 `v*` 태그를 붙여 릴리즈할 때만 갱신돼요.
 노드는 VM을 처음 만들 때 이미지를 자동으로 pull해요.
 
 ## 빠르게 실행하기 (Docker)
