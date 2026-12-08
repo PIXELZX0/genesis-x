@@ -41,7 +41,8 @@ services:
       # The panel's Updates page talks to the install script through this folder.
       GX_UPDATE_DIR: /var/lib/genesis-x/update
       RUST_LOG: info
-    ports: ["8080:8080"]
+    # GX_PUBLISH: where the panel listens on the host, "<port>" or "<address>:<port>".
+    ports: ["${GX_PUBLISH:-8080}:8080"]
     volumes: [data:/data, ./update:/var/lib/genesis-x/update]
     restart: unless-stopped
 

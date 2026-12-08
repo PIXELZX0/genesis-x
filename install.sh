@@ -11,7 +11,12 @@
 # Settings (environment variables):
 #   GX_DIR          where to install          default: ~/genesis-x (node: ~/genesis-x-node)
 #   GX_VERSION      release, e.g. 0.1.0-beta.1  default: the newest release
-#   GX_PUBLIC_URL   URL people open the panel at (control plane)  default: http://localhost:8080
+#   GX_ADDRESS      host address the panel listens on, e.g. 127.0.0.1 (control plane)  default: every address
+#   GX_PORT         host port the panel listens on (control plane)  default: 8080
+#   GX_PUBLIC_URL   URL people open the panel at (control plane)  default: http://localhost:$GX_PORT
+#
+# On a terminal, a first install asks for the address, port and URL; settings given
+# above are not asked. Works with "curl ... | sh" too: the answers are read from the terminal.
 #   GX_NODE_TOKEN   node join token (required for a node; optional for the control plane)
 #   GX_SERVER       control plane URL the node dials (node, required)
 #   GX_NODE_NAME    node name                 default: this host's name
@@ -184,7 +189,7 @@ if [ "$MODE" = update ]; then
 		write_status failed "$current" "$latest" "could not download the installer of v$latest"
 		die "could not download the installer of v$latest."
 	fi
-	if GX_DIR="$DIR" GX_VERSION="$latest" GX_CHANNEL="$CHANNEL" sh install.sh.next "$mode"; then
+	if GX_DIR="$DIR" GX_VERSION="$latest" GX_CHANNEL="$CHANNEL" GX_UPDATING=1 sh install.sh.next "$mode"; then
 		running=
 		write_status done "$current" "$latest"
 	else
@@ -392,13 +397,78 @@ if [ "$MODE" = node ]; then
 	exit 0
 fi
 
+# --- listening ------------------------------------------------------------
+# ask <question> <default>: read an answer from the terminal into ANSWER.
+ask() {
+	printf '    %s [%s]: ' "$1" "$2" > /dev/tty
+	IFS= read -r ANSWER < /dev/tty || ANSWER=
+	ANSWER=$(printf '%s' "$ANSWER" | tr -d ' \t\r')
+	[ -n "$ANSWER" ] || ANSWER=$2
+}
+check_port() {
+	case "$1" in '' | *[!0-9]*) return 1 ;; esac
+	[ "$1" -ge 1 ] && [ "$1" -le 65535 ]
+}
+# check_address <address>: empty (every address), IPv4 or IPv6.
+check_address() {
+	case "$1" in
+	"") return 0 ;;
+	*:*) case "$1" in *[!0-9a-fA-F:.]*) return 1 ;; esac ;;
+	*) printf '%s\n' "$1" | grep -Eq '^(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}$' ;;
+	esac
+}
+# tell <text>: a line for the person answering the questions.
+tell() { printf '    %s\n' "$*" > /dev/tty; }
+# port_taken <port>: whether something on this host listens on the port (TCP).
+port_taken() {
+	if have ss; then
+		ss -Htln 2>/dev/null | awk '{print $4}' | grep -q "[:.]$1\$"
+	elif have netstat; then
+		netstat -tln 2>/dev/null | awk '{print $4}' | grep -q "[:.]$1\$"
+	else
+		return 1
+	fi
+}
+# free_port <port>: the next port after it that nothing listens on.
+free_port() {
+	p=$(($1 + 1))
+	while port_taken "$p" && [ "$p" -lt 65535 ]; do p=$((p + 1)); done
+	echo "$p"
+}
+own_server_running() {
+	[ -f docker-compose.yml ] && [ -n "$(docker compose ps -q --status running server 2>/dev/null)" ]
+}
+# default_url: the panel's URL at this host's main address.
+default_url() {
+	if [ -n "$ADDRESS" ] && [ "$ADDRESS" != 0.0.0.0 ] && [ "$ADDRESS" != :: ]; then
+		case "$ADDRESS" in
+		127.* | ::1) host=localhost ;;
+		*:*) host="[$ADDRESS]" ;;
+		*) host=$ADDRESS ;;
+		esac
+	else
+		# The address of the route to the internet, else the first one.
+		host=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p')
+		[ -n "$host" ] || host=$(hostname -I 2>/dev/null | awk '{print $1}')
+		[ -n "$host" ] || host=localhost
+	fi
+	echo "http://$host:$PORT"
+}
+taken_message() {
+	echo "port $1 on this host is in use by another program (see: sudo ss -ltnp 'sport = :$1').
+Stop it, or choose another port: run the install command again on a terminal and answer the questions,
+or give the port, for example:
+  curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sudo GX_PORT=$(free_port "$1") sh"
+}
+
 # --- files ----------------------------------------------------------------
 mkdir -p "$DIR"
 cd "$DIR"
 fetch "https://raw.githubusercontent.com/$REPO/v$VERSION/deploy/docker-compose.yml" docker-compose.yml.new \
 	|| die "release v$VERSION not found."
 # This compose file runs released images only; building from source needs the repository.
-sed '/^ *build: /d' docker-compose.yml.new > docker-compose.yml
+# Compose files before 0.1.3 have the port fixed at 8080; let GX_ADDRESS/GX_PORT set it there too.
+sed -e '/^ *build: /d' -e 's/"8080:8080"/"${GX_PUBLISH:-8080}:8080"/' docker-compose.yml.new > docker-compose.yml
 rm -f docker-compose.yml.new
 
 mkdir -p update
@@ -411,10 +481,67 @@ chmod 600 .env
 set_env GX_MODE server
 set_env GX_CHANNEL "$CHANNEL"
 set_env GX_VERSION "$VERSION"
+# Where the panel listens on this host: GX_ADDRESS and GX_PORT, else the install's,
+# else asked on a terminal, else every address and port 8080.
+OLD_ADDRESS=$(get_env GX_ADDRESS)
+OLD_PORT=$(get_env GX_PORT)
+OLD_URL=$(get_env GX_PUBLIC_URL)
+# Installs before 0.1.3 have no GX_PORT and listen on 8080.
+[ -n "$OLD_PORT" ] || [ -z "$(get_env GX_MODE)" ] || OLD_PORT=8080
+ADDRESS=${GX_ADDRESS-$OLD_ADDRESS}
+PORT=${GX_PORT:-$(get_env GX_PORT)}
+
+if [ -z "$PORT" ] && [ -z "${GX_UPDATING:-}" ] && (: </dev/tty) 2>/dev/null; then
+	say "Where should the panel listen? (Enter keeps the value in brackets)"
+	while :; do
+		ask "Address (0.0.0.0: every network, 127.0.0.1: this host only)" "${ADDRESS:-0.0.0.0}"
+		check_address "$ANSWER" && break
+		tell "Give an IP address of this host, such as 0.0.0.0 or 127.0.0.1."
+	done
+	ADDRESS=$ANSWER
+	[ "$ADDRESS" != 0.0.0.0 ] || ADDRESS=
+	suggest=${OLD_PORT:-8080}
+	while :; do
+		ask "Port" "$suggest"
+		if ! check_port "$ANSWER"; then
+			tell "Give a port number from 1 to 65535."
+			continue
+		fi
+		if port_taken "$ANSWER"; then
+			tell "Port $ANSWER is in use by another program."
+			suggest=$(free_port "$ANSWER")
+			continue
+		fi
+		break
+	done
+	PORT=$ANSWER
+	if [ -z "${GX_PUBLIC_URL:-}" ]; then
+		url=$OLD_URL
+		case "$url" in "" | http://localhost:*) url=$(default_url) ;; esac
+		ask "URL people open the panel at" "$url"
+		GX_PUBLIC_URL=$ANSWER
+	fi
+fi
+PORT=${PORT:-${OLD_PORT:-8080}}
+check_port "$PORT" || die "GX_PORT must be a port number from 1 to 65535, not '$PORT'."
+check_address "$ADDRESS" || die "GX_ADDRESS must be an IP address of this host, not '$ADDRESS'."
+case "$ADDRESS" in
+"") PUBLISH=$PORT ;;
+*:*) PUBLISH="[$ADDRESS]:$PORT" ;;
+*) PUBLISH="$ADDRESS:$PORT" ;;
+esac
+# Catch a taken port before pulling images, unless it is this install's own server.
+if [ "$PORT" != "$OLD_PORT" ] || ! own_server_running; then
+	port_taken "$PORT" && die "$(taken_message "$PORT")"
+fi
+set_env GX_ADDRESS "$ADDRESS"
+set_env GX_PORT "$PORT"
+set_env GX_PUBLISH "$PUBLISH"
 if [ -n "${GX_PUBLIC_URL:-}" ]; then
 	set_env GX_PUBLIC_URL "$GX_PUBLIC_URL"
-elif [ -z "$(get_env GX_PUBLIC_URL)" ]; then
-	set_env GX_PUBLIC_URL http://localhost:8080
+elif [ -z "$OLD_URL" ] || [ "$OLD_URL" = "http://localhost:${OLD_PORT:-8080}" ]; then
+	# The default URL follows the port.
+	set_env GX_PUBLIC_URL "http://localhost:$PORT"
 fi
 [ -z "${GX_NODE_TOKEN:-}" ] || set_env GX_NODE_TOKEN "$GX_NODE_TOKEN"
 
@@ -426,10 +553,19 @@ say "Pulling images"
 docker compose pull $SERVICES
 say "Starting $SERVICES"
 # shellcheck disable=SC2086
-docker compose up -d $SERVICES
+if ! docker compose up -d $SERVICES 2>.up.err; then
+	cat .up.err >&2
+	if grep -q 'address already in use\|port is already allocated' .up.err; then
+		rm -f .up.err
+		die "$(taken_message "$PORT")"
+	fi
+	rm -f .up.err
+	die "docker compose could not start $SERVICES."
+fi
+rm -f .up.err
 
 say "Waiting for the server"
-url=http://localhost:8080/api/healthz
+url=http://localhost:$PORT/api/healthz
 i=0
 until fetch "$url" >/dev/null 2>&1; do
 	i=$((i + 1))
