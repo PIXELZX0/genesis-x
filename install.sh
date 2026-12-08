@@ -18,14 +18,17 @@
 #   GX_NODE_LABELS  placement labels, e.g. region=seoul,gpu=a10 (node)
 #   GX_NODE_MAX_VMS most VMs this node accepts, 0 = no limit (node)
 #   GX_AUTO_UPDATE  1 (default) checks for a new release once a day and installs it; 0 turns it off
+#   GX_CHANNEL      stable (default): stable releases only; beta: betas too
 #
 # Run it again to upgrade: it keeps settings and secrets in $GX_DIR/.env, replaces
 # docker-compose.yml with the one for the chosen release and restarts.
 #
 # Auto-update: the installer keeps a copy of itself in $GX_DIR/install.sh and adds a
-# daily cron job running "install.sh update". That finds the newest release and, when
-# it differs from the installed one, runs that release's installer. "install.sh update"
-# also works by hand. Its output goes to $GX_DIR/update.log.
+# daily cron job running "install.sh update". That finds the newest release on the
+# channel and, when it is newer than the installed one, runs that release's installer.
+# It never moves to an older release, so switching from beta to stable waits until
+# stable catches up. "install.sh update" also works by hand. Its output goes to
+# $GX_DIR/update.log.
 set -eu
 
 REPO=PIXELZX0/genesis-x
@@ -66,10 +69,49 @@ set_env() {
 }
 
 get_env() { sed -n "s/^$1=//p" .env 2>/dev/null | tail -n 1; }
+# installed <key>: a setting of the existing install in $DIR, if any.
+installed() { sed -n "s/^$1=//p" "$DIR/.env" 2>/dev/null | tail -n 1; }
 
+# The update channel: GX_CHANNEL, else the install's, else stable.
+CHANNEL=${GX_CHANNEL:-$(installed GX_CHANNEL)}
+case "${CHANNEL:=stable}" in
+stable | beta) ;;
+*) die "GX_CHANNEL must be stable or beta, not '$CHANNEL'." ;;
+esac
+
+# newest_release: the newest release on $CHANNEL (stable skips prereleases).
 newest_release() {
-	fetch "https://api.github.com/repos/$REPO/releases?per_page=1" \
-		| sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -n 1
+	if [ "$CHANNEL" = stable ]; then
+		url="https://api.github.com/repos/$REPO/releases/latest"
+	else
+		url="https://api.github.com/repos/$REPO/releases?per_page=1"
+	fi
+	fetch "$url" | sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -n 1
+}
+
+# newer <a> <b>: whether version a comes after b (semver: 0.2.0 > 0.2.0-beta.2 > 0.2.0-beta.1).
+newer() {
+	awk -v a="$1" -v b="$2" '
+	function cmp(x, y,   xc, yc, xp, yp, xs, ys, n, m, i, xn, yn) {
+		sub(/\+.*/, "", x); sub(/\+.*/, "", y)
+		xc = x; xp = ""; if ((i = index(x, "-")) > 0) { xc = substr(x, 1, i - 1); xp = substr(x, i + 1) }
+		yc = y; yp = ""; if ((i = index(y, "-")) > 0) { yc = substr(y, 1, i - 1); yp = substr(y, i + 1) }
+		n = split(xc, xs, "."); m = split(yc, ys, ".")
+		for (i = 1; i <= 3; i++) if (xs[i] + 0 != ys[i] + 0) return xs[i] + 0 > ys[i] + 0 ? 1 : -1
+		if (xp == yp) return 0
+		if (xp == "") return 1
+		if (yp == "") return -1
+		n = split(xp, xs, "."); m = split(yp, ys, ".")
+		for (i = 1; i <= n && i <= m; i++) {
+			if (xs[i] == ys[i]) continue
+			xn = xs[i] ~ /^[0-9]+$/; yn = ys[i] ~ /^[0-9]+$/
+			if (xn && yn) return xs[i] + 0 > ys[i] + 0 ? 1 : -1
+			if (xn != yn) return xn ? -1 : 1
+			return xs[i] > ys[i] ? 1 : -1
+		}
+		return n > m ? 1 : (n < m ? -1 : 0)
+	}
+	BEGIN { exit !(cmp(a, b) > 0) }'
 }
 
 # --- update ---------------------------------------------------------------
@@ -92,15 +134,15 @@ if [ "$MODE" = update ]; then
 		if [ -n "$(get_env POSTGRES_PASSWORD)" ]; then mode=server; else mode=node; fi
 	fi
 	latest=$(newest_release)
-	[ -n "$latest" ] || die "could not find the newest release."
-	if [ "$latest" = "$current" ]; then
-		say "Genesis X $current is up to date"
+	[ -n "$latest" ] || die "could not find the newest $CHANNEL release."
+	if [ -n "$current" ] && ! newer "$latest" "$current"; then
+		say "Genesis X $current is up to date ($CHANNEL channel, newest $latest)"
 		exit 0
 	fi
 	say "Updating Genesis X $current -> $latest"
 	fetch "https://raw.githubusercontent.com/$REPO/v$latest/install.sh" install.sh.next \
 		|| die "could not download the installer of v$latest."
-	GX_DIR="$DIR" GX_VERSION="$latest" sh install.sh.next "$mode"
+	GX_DIR="$DIR" GX_VERSION="$latest" GX_CHANNEL="$CHANNEL" sh install.sh.next "$mode"
 	rm -f install.sh.next
 	exit 0
 fi
@@ -122,7 +164,13 @@ if [ -n "${GX_VERSION:-}" ]; then
 	VERSION=${GX_VERSION#v}
 else
 	VERSION=$(newest_release)
-	[ -n "$VERSION" ] || die "could not find the newest release; set GX_VERSION."
+	[ -n "$VERSION" ] || die "could not find the newest $CHANNEL release; set GX_VERSION."
+	# Never move an install back without being asked: its database may already be migrated.
+	current=$(installed GX_VERSION)
+	if [ -n "$current" ] && newer "$current" "$VERSION"; then
+		say "Keeping $current: it is newer than the newest $CHANNEL release ($VERSION)"
+		VERSION=$current
+	fi
 fi
 if [ "$MODE" = node ]; then what="a Genesis X $VERSION node"; else what="Genesis X $VERSION"; fi
 say "Installing $what into $DIR"
@@ -160,7 +208,7 @@ setup_auto_update() {
 	hour=$((n / 60 % 24))
 	line="$min $hour * * * PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin GX_DIR='$DIR' sh '$DIR/install.sh' update >> '$DIR/update.log' 2>&1 $tag"
 	(crontab -l 2>/dev/null | grep -vF "$tag" || true; echo "$line") | crontab -
-	AUTO=$(printf 'daily at %02d:%02d (cron); GX_AUTO_UPDATE=0 turns it off' "$hour" "$min")
+	AUTO=$(printf 'daily at %02d:%02d, %s channel (cron); GX_AUTO_UPDATE=0 turns it off' "$hour" "$min" "$CHANNEL")
 }
 
 # --- node -----------------------------------------------------------------
@@ -205,6 +253,7 @@ install_node() {
 	touch .env
 	chmod 600 .env
 	set_env GX_MODE node
+	set_env GX_CHANNEL "$CHANNEL"
 	set_env GX_VERSION "$VERSION"
 	[ -z "${GX_SERVER:-}" ] || set_env GX_SERVER "${GX_SERVER%/}"
 	[ -z "${GX_NODE_TOKEN:-}" ] || set_env GX_NODE_TOKEN "$GX_NODE_TOKEN"
@@ -276,6 +325,7 @@ chmod 600 .env
 [ -n "$(get_env POSTGRES_PASSWORD)" ] || set_env POSTGRES_PASSWORD "$(random_hex 24)"
 [ -n "$(get_env GX_MASTER_KEY)" ] || set_env GX_MASTER_KEY "$(random_b64 32)"
 set_env GX_MODE server
+set_env GX_CHANNEL "$CHANNEL"
 set_env GX_VERSION "$VERSION"
 if [ -n "${GX_PUBLIC_URL:-}" ]; then
 	set_env GX_PUBLIC_URL "$GX_PUBLIC_URL"

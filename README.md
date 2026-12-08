@@ -71,10 +71,13 @@ Optional settings go in front of `sh`:
 | `GX_PUBLIC_URL` | `http://localhost:8080` | The URL people open the panel at |
 | `GX_NODE_TOKEN` | | A join token from **Admin › Nodes › Add node**; also starts a node on this host |
 | `GX_AUTO_UPDATE` | `1` | `0` turns off automatic updates |
+| `GX_CHANNEL` | `stable` | Update channel: `stable` for stable releases only, `beta` for betas too |
 
 For example: `curl -fsSL …/install.sh | GX_PUBLIC_URL=https://genesis.example.com sh`. Run the script again to upgrade; it keeps `.env`.
 
-**Automatic updates.** The script keeps a copy of itself in the install folder and adds a cron job that runs `install.sh update` once a day, at a random time. When a newer release is out, including a beta, it runs that release's installer, which pulls the new images and restarts; database migrations run when the server starts. Output goes to `update.log` in the install folder. Run `~/genesis-x/install.sh update` to update right away. To stay on one release, install with `GX_AUTO_UPDATE=0` (this removes the cron job). Nodes installed by the script update themselves the same way. Hosts update at different times of day, so the control plane and its nodes can run different releases for up to a day. Installs from 0.1.0-beta.1 get automatic updates once you run the install command again.
+**Automatic updates.** The script keeps a copy of itself in the install folder and adds a cron job that runs `install.sh update` once a day, at a random time. When a newer release is out on the install's channel, it runs that release's installer, which pulls the new images and restarts; database migrations run when the server starts. Output goes to `update.log` in the install folder. Run `~/genesis-x/install.sh update` to update right away. To stay on one release, install with `GX_AUTO_UPDATE=0` (this removes the cron job).
+
+**Update channels.** `stable`, the default, follows stable releases only; `beta` also takes betas. To switch, run the install command again with the channel, for example `curl -fsSL …/install.sh | GX_CHANNEL=beta sh` (add `-s node` on a node). The channel is kept in `.env`. Updates never move an install to an older release. If you switch from `beta` to `stable` while running a beta newer than the newest stable release, the install stays on that beta until stable catches up. Only `GX_VERSION` installs an older release, because a database already migrated by a newer release may not work with an older one. Nodes installed by the script update themselves the same way. Hosts update at different times of day, so the control plane and its nodes can run different releases for up to a day. Installs from 0.1.0-beta.1 get automatic updates once you run the install command again.
 
 ### Adding a node on another host
 
