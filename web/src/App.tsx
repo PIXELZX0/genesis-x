@@ -1,4 +1,4 @@
-import { Navigate, Outlet, Route, Routes } from 'react-router-dom'
+import { Navigate, Outlet, Route, Routes, useParams } from 'react-router-dom'
 import { ApiError } from './api'
 import { Sidebar } from './components/Sidebar'
 import { OrgProvider, useMe } from './ctx'
@@ -37,6 +37,12 @@ function Shell() {
   )
 }
 
+/** Links from before VMs were called computers. */
+function OldVmLink() {
+  const { id } = useParams()
+  return <Navigate to={`/computers/${id}`} replace />
+}
+
 export default function App() {
   return (
     <Routes>
@@ -47,8 +53,10 @@ export default function App() {
         <Route path="agents/:id" element={<AgentDetail />} />
         <Route path="chat" element={<Chat />} />
         <Route path="chat/:sessionId" element={<Chat />} />
-        <Route path="vms" element={<Vms />} />
-        <Route path="vms/:id" element={<VmDetail />} />
+        <Route path="computers" element={<Vms />} />
+        <Route path="computers/:id" element={<VmDetail />} />
+        <Route path="vms" element={<Navigate to="/computers" replace />} />
+        <Route path="vms/:id" element={<OldVmLink />} />
         <Route path="automation" element={<Automation />} />
         <Route path="members" element={<Members />} />
         <Route path="providers" element={<Providers />} />

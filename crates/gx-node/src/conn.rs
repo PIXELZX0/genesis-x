@@ -1,5 +1,5 @@
 //! The node's connection to the control plane: one WebSocket, multiplexing requests
-//! (VM lifecycle and VM daemon RPC) and byte streams (terminal / VNC).
+//! (computer lifecycle and gx-vm RPC) and byte streams (terminal / VNC).
 use crate::provider::VmProvider;
 use base64::Engine;
 use futures::{SinkExt, StreamExt};
@@ -69,6 +69,7 @@ async fn session(cfg: &Config, provider: Arc<dyn VmProvider>) -> anyhow::Result<
         capacity: cfg.capacity,
         labels: cfg.labels.clone(),
         update: gx_proto::update::read(&cfg.update_dir),
+        features: provider.features(),
     };
     sink.send(Message::text(serde_json::to_string(&hello)?)).await?;
     // Wait for Welcome.
@@ -119,7 +120,7 @@ async fn session(cfg: &Config, provider: Arc<dyn VmProvider>) -> anyhow::Result<
                         break;
                     }
                 }
-                Err(e) => tracing::warn!("cannot list VMs: {e:#}"),
+                Err(e) => tracing::warn!("cannot list computers: {e:#}"),
             }
         }
     });
@@ -214,9 +215,9 @@ async fn vm_rpc(
         .json(req)
         .send()
         .await
-        .map_err(|e| anyhow::anyhow!("VM {vm_id} unreachable: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("computer {vm_id} unreachable: {e}"))?;
     if !resp.status().is_success() {
-        anyhow::bail!("VM daemon returned HTTP {}", resp.status());
+        anyhow::bail!("the computer's daemon returned HTTP {}", resp.status());
     }
     Ok(resp.json().await?)
 }

@@ -139,7 +139,7 @@ impl NodeHub {
         timeout: Duration,
     ) -> Result<VmOutput, HubError> {
         let v = self.request(node, NodeOp::VmCall { vm_id, request }, timeout).await?;
-        serde_json::from_value(v).map_err(|e| HubError::Remote(format!("bad VM reply: {e}")))
+        serde_json::from_value(v).map_err(|e| HubError::Remote(format!("bad reply from the computer: {e}")))
     }
 
     pub fn open_stream(

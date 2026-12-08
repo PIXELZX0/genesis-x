@@ -1,4 +1,5 @@
-//! VM backends. A provider turns `VmSpec`s into running machines that run gx-vm.
+//! Computer backends. A provider turns `VmSpec`s into running machines that run gx-vm:
+//! containers, or the whole node when `VmSpec::host` is set.
 pub mod docker;
 pub mod local;
 
@@ -20,6 +21,10 @@ pub struct Endpoint {
 #[async_trait]
 pub trait VmProvider: Send + Sync {
     fn name(&self) -> &'static str;
+    /// Features reported to the control plane (`gx_proto::node::FEATURE_*`).
+    fn features(&self) -> Vec<String> {
+        Vec::new()
+    }
     async fn create(&self, vm_id: Uuid, spec: &VmSpec, token: &str) -> anyhow::Result<()>;
     async fn start(&self, vm_id: Uuid) -> anyhow::Result<()>;
     async fn stop(&self, vm_id: Uuid) -> anyhow::Result<()>;

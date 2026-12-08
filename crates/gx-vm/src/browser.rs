@@ -48,7 +48,7 @@ impl Session {
         let http = reqwest::Client::builder().timeout(Duration::from_secs(5)).build()?;
         let mut child = None;
         if !devtools_up(&http).await {
-            let bin = find_chromium().ok_or_else(|| anyhow::anyhow!("no Chromium found in this VM"))?;
+            let bin = find_chromium().ok_or_else(|| anyhow::anyhow!("no Chromium found on this computer"))?;
             let mut cmd = tokio::process::Command::new(bin);
             cmd.args([
                 &format!("--remote-debugging-port={DEBUG_PORT}"),

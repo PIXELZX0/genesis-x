@@ -282,7 +282,7 @@ function AgentVms({ agent }: { agent: Agent }) {
         return (
           <div key={v.id} className="relative flex items-center gap-3 border-b border-line px-4 py-3">
             <Dot status={v.status} />
-            <button className="min-w-0 flex-1 cursor-pointer text-left" onClick={() => nav(`/vms/${v.id}`)}>
+            <button className="min-w-0 flex-1 cursor-pointer text-left" onClick={() => nav(`/computers/${v.id}`)}>
               <span className="flex items-center gap-2 font-mono text-[13.5px]">
                 {v.name} {v.is_default && <Tag>{t('agent.default')}</Tag>}
               </span>

@@ -5,14 +5,14 @@
 
 # Genesis X
 
-A Rust platform for building and running many AI agents. **Every tool an agent uses runs on a VM.**
-There is no limit on the number of VMs, and they are spread across several hosts (nodes).
+A Rust platform for building and running many AI agents. **Every tool an agent uses runs on a computer.**
+A computer is an isolated container on one of several hosts (nodes), or a whole node. There is no limit on the number of computers.
 
 ```
 Browser (React panel) ──HTTP/WS──► gx-server ─ PostgreSQL
                                     │  API · auth/RBAC · agent runtime · scheduler · LLM
                                     ▲  WebSocket (nodes dial the server, so they can sit behind NAT)
-                              gx-node (one per host) ── docker/podman ── VM ── gx-vm
+                              gx-node (one per host) ── docker/podman ── computer ── gx-vm
                                                                           shell · files · browser(CDP)
                                                                           desktop(xdotool) · PTY · VNC · MCP(stdio)
 ```
@@ -20,25 +20,29 @@ Browser (React panel) ──HTTP/WS──► gx-server ─ PostgreSQL
 | crate | Role |
 |---|---|
 | `gx-server` | Control plane. REST/WS API, session-cookie and API-key auth, organization/team RBAC, task queue (Postgres `SKIP LOCKED`), agent loop, cron, webhooks, and the panel (embedded `web/dist`) |
-| `gx-node` | Node daemon. Creates VMs through a `VmProvider` (docker, podman, `local` for development) and relays requests and terminal/VNC streams over a single WebSocket to the server |
-| `gx-vm` | Daemon inside each VM: exec, files, browser, desktop, PTY, VNC bridge, stdio MCP |
+| `gx-node` | Node daemon. Creates computers through a `VmProvider` (docker, podman, `local` for development) and relays requests and terminal/VNC streams over a single WebSocket to the server |
+| `gx-vm` | Daemon on each computer: exec, files, browser, desktop, PTY, VNC bridge, stdio MCP |
 | `gx-llm` | Model clients. Streams the Anthropic Messages, OpenAI Chat Completions and Responses, Gemini generateContent and Bedrock Converse formats, and picks the endpoint and auth for each provider (see [Model providers](#model-providers)) |
 | `gx-proto` | Messages shared by server, node and guest |
 
 ## Core rules
 
-- An agent needs **at least one VM** to be created or run. There is no maximum. The last VM cannot be detached or deleted.
+- An agent needs **at least one computer** to be created or run. There is no maximum. The last computer cannot be detached or deleted.
+- A computer is one of two kinds:
+  - **Container** (the default): an isolated container with a size (vCPU, memory) and an image, placed on the least-loaded node that fits.
+  - **Whole node**: the node itself is the computer. Tools run as root directly on the host, with no isolation and no limits, and the node runs no other computer. Only the system administrator can create one, on a node that runs no computers and runs a release that supports it. See [Using a whole node as a computer](#using-a-whole-node-as-a-computer).
+- The code, the API and the database still call computers VMs (`/api/orgs/{org}/vms`, `vm_id`, the `vms` table).
 - Per-agent permissions:
-  - `vm_select`: picks the VM to run on with `vm_id` on each tool call.
-  - `vm_create`: creates new VMs within the team quota and attaches them to itself.
-  - `vm_destroy`: deletes only VMs it created.
-  - Without these permissions the `vm_id` parameter is hidden and every tool runs on the default VM.
+  - `vm_select`: picks the computer to run on with `computer` on each tool call.
+  - `vm_create`: creates new container computers within the team quota (`create_computer`) and attaches them to itself.
+  - `vm_destroy`: deletes only computers it created (`destroy_computer`).
+  - Without these permissions the `computer` parameter is hidden and every tool runs on the default computer.
 - Tool groups: `shell` (bash), `files` (read/write/edit/glob/grep), `browser`, `desktop` (computer), `mcp`, `memory`.
 - Memory (the `memory` tool group) gives an agent three things that last across sessions:
   - **Long-term memory**: one document of at most 10,000 characters, placed whole in the system prompt. The agent edits it with `long_term_memory` (`view`, `write`, `edit`, `append`); people edit it in the agent's **Memory** tab. The memory section of the system prompt is built when a session's first run starts and kept for the whole session, so changes apply from the next session.
   - **Memos**: named notes with no limit on how many (`memory`: `search`, `list`, `read`, `write`, `delete`). The system prompt names the 30 most recently updated. When the organization has an embedding model (**Providers › Embeddings**), memos are embedded into pgvector, `search` is semantic, and up to 3 memos related to each new user message are attached to it automatically. Without one, `search` matches keywords. People browse, search and delete memos in the **Memory** tab.
   - **Past sessions**: sessions are kept until someone deletes them. `session_history` (`search`, `list`, `read`) finds earlier sessions by keyword (pg_trgm) and reads their conversation; people search them in the agent's **Runs** tab.
-- MCP tools are not loaded into the model's context. The agent gets one `mcp` tool that takes a command line (`list`, `list <server>`, `search <words>`, `info <server> <tool>`, `call <server> <tool> {json}`), and a server's tool list is fetched only when the agent asks for it. stdio servers run in the agent's default VM; HTTP servers are called from the control plane, so their headers never reach a VM.
+- MCP tools are not loaded into the model's context. The agent gets one `mcp` tool that takes a command line (`list`, `list <server>`, `search <words>`, `info <server> <tool>`, `call <server> <tool> {json}`), and a server's tool list is fetched only when the agent asks for it. stdio servers run on the agent's default computer; HTTP servers are called from the control plane, so their headers never reach a computer.
 - Plugins add skills and MCP servers to an agent (see [Plugins](#plugins)).
 - Ways to run an agent: web chat, Task, cron schedule, webhook, external API (API key). All of them go through the same "session + task queue" path.
 - Roles:
@@ -52,11 +56,11 @@ Browser (React panel) ──HTTP/WS──► gx-server ─ PostgreSQL
 | Image | Tags | Contents |
 |---|---|---|
 | `ghcr.io/pixelzx0/genesis-x` | `latest`, `<version>` | Control plane (`gx-server`, panel embedded) + node daemon (`gx-node`) |
-| `ghcr.io/pixelzx0/genesis-x-vm` | `server` | VM image: shell, dev tools, **headless Chromium**. bash/files/browser tools |
+| `ghcr.io/pixelzx0/genesis-x-vm` | `server` | Computer image: shell, dev tools, **headless Chromium**. bash/files/browser tools. Also starts whole-node computers |
 | `ghcr.io/pixelzx0/genesis-x-vm` | `desktop` | `server` + Xfce desktop, VNC, xdotool. The computer tool and the panel's Desktop view |
 
 Everything is built for `linux/amd64` and `linux/arm64`. A push to `main` makes `.github/workflows/images.yml` publish commit tags only (`sha-<commit>`, `server-sha-<commit>`, `desktop-sha-<commit>`). `latest`, `server`, `desktop` and the version tags (`1.2.3`, `server-1.2.3`, `desktop-1.2.3`) move only when a release is tagged `v*`.
-Nodes pull the image automatically the first time they create a VM.
+Nodes pull the image automatically the first time they create a computer.
 
 ## Install
 
@@ -102,6 +106,14 @@ curl -fsSL https://raw.githubusercontent.com/PIXELZX0/genesis-x/main/install.sh 
 
 This installs gx-node with Docker Compose into `~/genesis-x-node` and waits until it registers with the control plane. `GX_SERVER` must be an address this host can reach, not `localhost`. The node takes the host's name unless you set `GX_NODE_NAME`; `GX_NODE_LABELS` (for example `region=seoul,gpu=a10`) and `GX_NODE_MAX_VMS` are optional. Run the same command again to upgrade. A control plane installed by the script tells the panel its release, so the command it shows installs nodes of the same release.
 
+### Using a whole node as a computer
+
+To give agents a real server instead of a container, the system administrator picks **Whole node** under **Computers › New computer** and chooses a node. The node must be online, run no computers, and run a release that supports it (the panel marks older nodes; update them first). Its CPUs and memory become the computer's.
+
+On a Docker or Podman node, gx-node starts a privileged container from the computer image (`--privileged --pid=host`). gx-vm in it binds its port in the container's network, where the node reaches it as usual, then joins the host's mount, network, UTS and IPC namespaces (`gx-vm --enter-host`). From then on commands, files, terminals and stdio MCP servers are the host's own, as root, working in `/root`. Programs the tools use (bash, git, Chromium for the browser tool) must be installed on the host. Stopping the computer stops what its tools started; deleting it removes only that container and leaves the host's files alone. On a `local` node the computer is a gx-vm process working in the node user's home directory.
+
+While a node is a computer it takes no other computers, and automatic placement skips it. Delete the computer to use the node for containers again.
+
 ## Quick start (Docker)
 
 ```bash
@@ -144,7 +156,7 @@ docker network create gx-net 2>/dev/null; docker run -d --name gx-node --restart
   ghcr.io/pixelzx0/genesis-x:latest gx-node
 ```
 
-You can also build the VM images yourself:
+You can also build the computer images yourself:
 ```bash
 docker build -f images/vm/Dockerfile --target server  -t ghcr.io/pixelzx0/genesis-x-vm:server  .
 docker build -f images/vm/Dockerfile --target desktop -t ghcr.io/pixelzx0/genesis-x-vm:desktop .
@@ -157,12 +169,12 @@ A custom image must run `gx-vm` on `0.0.0.0:7070` (the node provides `GX_VM_TOKE
 # Needs PostgreSQL 19 with pgvector; 17 or later works (default: local socket postgres:///genesis_x)
 cargo run -p gx-server                       # :8080, runs migrations on start
 cd web && npm install && npm run dev         # :5173, proxies /api to :8080
-# Machines without Docker: run VMs as unisolated local processes (development only)
+# Machines without Docker: run computers as unisolated local processes (development only)
 cargo build -p gx-vm
 cargo run -p gx-node -- --server http://127.0.0.1:8080 --token gxn_… --provider local --data-dir ./data/node
 ```
 
-The `Echo` provider exercises the whole path without a model: a message like `run: uname -a` becomes a bash tool call that runs on the VM, and `mcp: list` becomes an `mcp` tool call. `memory: {"action":"search","query":"…"}` calls the memory tool, `tool: <name> {json}` calls any tool, `system?` returns the system prompt, and the `echo` embedding model is a deterministic bag-of-words vector.
+The `Echo` provider exercises the whole path without a model: a message like `run: uname -a` becomes a bash tool call that runs on the computer, and `mcp: list` becomes an `mcp` tool call. `memory: {"action":"search","query":"…"}` calls the memory tool, `tool: <name> {json}` calls any tool, `system?` returns the system prompt, and the `echo` embedding model is a deterministic bag-of-words vector.
 
 Tests and lints:
 ```bash
@@ -181,8 +193,8 @@ The panel is available in English and Korean. It follows the browser language, a
 | `GX_MASTER_KEY` | none | 32-byte base64 key that encrypts stored secrets (API keys, MCP env). Without it, `GX_DATA_DIR/master.key` is created and used |
 | `GX_DATA_DIR` | `./data` | Where the key file lives |
 | `GX_ALLOW_SIGNUP` | `true` | With `false`, sign-up is closed after the first account |
-| `GX_DEFAULT_IMAGE` | `ghcr.io/pixelzx0/genesis-x-vm:server` | Default VM image (headless) |
-| `GX_DESKTOP_IMAGE` | `ghcr.io/pixelzx0/genesis-x-vm:desktop` | Desktop VM image |
+| `GX_DEFAULT_IMAGE` | `ghcr.io/pixelzx0/genesis-x-vm:server` | Default computer image (headless) |
+| `GX_DESKTOP_IMAGE` | `ghcr.io/pixelzx0/genesis-x-vm:desktop` | Desktop computer image |
 | `GX_NODE_IMAGE` | `ghcr.io/pixelzx0/genesis-x:latest` | Image used in the Add node screen's `docker run` command |
 | `GX_WORKERS` | `32` | Number of agents that run at the same time |
 | `GX_PLUGIN_REPO` | `PIXELZX0/genesis-x-plugins` | The official plugin repository, added to every organization (empty for none) |
@@ -254,6 +266,6 @@ Live events stream from `GET /api/sessions/{id}/events` (WebSocket).
 ## Current limitations
 
 - The control plane assumes a **single instance**. The task queue is in Postgres and could scale out, but node connections and the event bus live in process memory.
-- The only VM providers are containers (docker/podman). Firecracker/QEMU can be added through the `VmProvider` trait.
+- Computers are containers (docker/podman) or whole nodes. Firecracker/QEMU can be added through the `VmProvider` trait.
 - The `local` provider has no isolation; use it for development only.
 - `chatgpt_codex` uses the backend of the Codex clients, not a public API. It can change without notice, and its use is subject to OpenAI's terms.

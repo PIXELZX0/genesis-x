@@ -1,6 +1,10 @@
-//! Container-backed VMs through the `docker` (or `podman`) CLI.
-//! Each VM is a container named `gx-vm-<id>` on a user bridge network; gx-vm inside
+//! Computers through the `docker` (or `podman`) CLI.
+//! Each computer is a container named `gx-vm-<id>` on a user bridge network; gx-vm inside
 //! listens on port 7070 and is reached at the container's IP.
+//!
+//! A whole-node computer is such a container too, but privileged and in the host's PID
+//! namespace: gx-vm binds its port in the container's network, then joins the host's
+//! other namespaces (`gx-vm --enter-host`), so what it runs runs on the host.
 use super::*;
 use gx_proto::node::VmState;
 
@@ -44,6 +48,69 @@ impl Docker {
     fn name_of(id: Uuid) -> String {
         format!("gx-vm-{id}")
     }
+
+    async fn create_host(
+        &self,
+        vm_id: Uuid,
+        spec: &VmSpec,
+        token: &str,
+        name: &str,
+        image: String,
+    ) -> anyhow::Result<()> {
+        let label = format!("gx.vm={vm_id}");
+        let token_env = format!("GX_VM_TOKEN={token}");
+        let mut args: Vec<String> = [
+            "run",
+            "-d",
+            "--name",
+            name,
+            "--label",
+            &label,
+            "--label",
+            "gx.host=1",
+            "--network",
+            &self.network,
+            "--privileged",
+            "--pid",
+            "host",
+            "--user",
+            "0:0",
+            "--restart",
+            "unless-stopped",
+            "-e",
+            "HOME=/root",
+            "-e",
+            &token_env,
+            "--entrypoint",
+            "/usr/local/bin/gx-vm",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        for (k, v) in &spec.env {
+            args.push("-e".into());
+            args.push(format!("{k}={v}"));
+        }
+        args.push(image);
+        args.push("--enter-host".into());
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.cli(&refs).await?;
+        // An image too old for --enter-host exits at once; say so instead of reporting a dead computer later.
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        let state = self.cli(&["inspect", "-f", "{{.State.Status}}", name]).await.unwrap_or_default();
+        if state != "running" {
+            let logs = tokio::process::Command::new(&self.bin).args(["logs", "--tail", "5", name]).output().await;
+            let logs = logs
+                .map(|o| format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+                .unwrap_or_default();
+            let logs = logs.trim();
+            let _ = self.cli(&["rm", "-f", name]).await;
+            anyhow::bail!("the host computer did not start ({state}): {logs}");
+        }
+        let mut vms = self.state.vms.lock().await;
+        vms.insert(vm_id, VmRecord { token: token.into(), spec: spec.clone(), port: None, stopped: false });
+        self.state.save(&vms).await
+    }
 }
 
 #[async_trait]
@@ -52,9 +119,16 @@ impl VmProvider for Docker {
         "docker"
     }
 
+    fn features(&self) -> Vec<String> {
+        vec![gx_proto::node::FEATURE_HOST_COMPUTER.into()]
+    }
+
     async fn create(&self, vm_id: Uuid, spec: &VmSpec, token: &str) -> anyhow::Result<()> {
         let image = spec.image.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| self.default_image.clone());
         let name = Self::name_of(vm_id);
+        if spec.host {
+            return self.create_host(vm_id, spec, token, &name, image).await;
+        }
         let cpus = format!("{}", spec.cpus.max(0.1));
         let mem = format!("{}m", spec.memory_mb.max(128));
         let label = format!("gx.vm={vm_id}");
@@ -119,11 +193,11 @@ impl VmProvider for Docker {
             .await
             .get(&vm_id)
             .map(|r| r.token.clone())
-            .ok_or_else(|| anyhow::anyhow!("unknown VM {vm_id} on this node"))?;
+            .ok_or_else(|| anyhow::anyhow!("unknown computer {vm_id} on this node"))?;
         let fmt = format!("{{{{(index .NetworkSettings.Networks \"{}\").IPAddress}}}}", self.network);
         let ip = self.cli(&["inspect", "-f", &fmt, &Self::name_of(vm_id)]).await?;
         if ip.is_empty() {
-            anyhow::bail!("VM {vm_id} has no IP (is it running?)");
+            anyhow::bail!("computer {vm_id} has no IP (is it running?)");
         }
         Ok(Endpoint { base: format!("http://{ip}:{}", gx_proto::VM_PORT), token })
     }

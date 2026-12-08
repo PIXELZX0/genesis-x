@@ -8,7 +8,7 @@ async fn sh(args: &[&str]) -> anyhow::Result<Vec<u8>> {
         .args(&args[1..])
         .output()
         .await
-        .map_err(|e| anyhow::anyhow!("{} unavailable: {e} (is this VM image desktop-enabled?)", args[0]))?;
+        .map_err(|e| anyhow::anyhow!("{} unavailable: {e} (is this computer's image desktop-enabled?)", args[0]))?;
     if !out.status.success() {
         anyhow::bail!("{} failed: {}", args[0], String::from_utf8_lossy(&out.stderr).trim());
     }
@@ -17,7 +17,7 @@ async fn sh(args: &[&str]) -> anyhow::Result<Vec<u8>> {
 
 pub async fn screenshot() -> anyhow::Result<Image> {
     if std::env::var_os("DISPLAY").is_none() {
-        anyhow::bail!("no X display (DISPLAY unset); this VM has no desktop");
+        anyhow::bail!("no X display (DISPLAY unset); this computer has no desktop");
     }
     let png = sh(&["import", "-silent", "-window", "root", "png:-"]).await?;
     Ok(Image { media_type: "image/png".into(), data: base64::engine::general_purpose::STANDARD.encode(png) })

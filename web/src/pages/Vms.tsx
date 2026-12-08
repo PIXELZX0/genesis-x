@@ -64,10 +64,10 @@ export default function Vms() {
             </thead>
             <tbody>
               {rows.map((v) => (
-                <tr key={v.id} className="cursor-pointer hover:bg-surface/50" onClick={() => nav(`/vms/${v.id}`)}>
+                <tr key={v.id} className="cursor-pointer hover:bg-surface/50" onClick={() => nav(`/computers/${v.id}`)}>
                   <Td className="h-[56px]">
                     <div className="truncate font-mono text-[13.5px]">{v.name}</div>
-                    <div className="truncate font-mono text-[11.5px] text-fg-3">{shortImage(v.image, me.default_image)}</div>
+                    <div className="truncate font-mono text-[11.5px] text-fg-3">{v.kind === 'host' ? t('vm.kindHost') : shortImage(v.image, me.default_image)}</div>
                   </Td>
                   <Td>
                     <Status status={v.status} />
@@ -82,7 +82,7 @@ export default function Vms() {
                   </Td>
                   <Td className="truncate text-fg-2">{v.created_by_agent ? <Tag>{t('common.agentTag')}</Tag> : v.created_by_name}</Td>
                   <Td>
-                    <button title={t('vms.openTerminal')} className="cursor-pointer text-fg-3 hover:text-fg" onClick={(e) => (e.stopPropagation(), nav(`/vms/${v.id}?tab=terminal`))}>
+                    <button title={t('vms.openTerminal')} className="cursor-pointer text-fg-3 hover:text-fg" onClick={(e) => (e.stopPropagation(), nav(`/computers/${v.id}?tab=terminal`))}>
                       <SquareTerminal size={15} />
                     </button>
                   </Td>

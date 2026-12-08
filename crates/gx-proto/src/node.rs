@@ -10,6 +10,12 @@ pub struct Capacity {
     pub vms: u32,
 }
 
+/// A node feature (reported in `Hello::features`): it can run a computer that is the
+/// whole node (`VmSpec::host`).
+pub const FEATURE_HOST_COMPUTER: &str = "host_computer";
+
+/// What the control plane asks a node to build. The protocol keeps the name VM; the
+/// panel calls these computers.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VmSpec {
     #[serde(default)]
@@ -18,6 +24,10 @@ pub struct VmSpec {
     pub memory_mb: u64,
     #[serde(default)]
     pub env: HashMap<String, String>,
+    /// The whole node is the computer: gx-vm runs as root in the host's namespaces, with
+    /// no isolation and no resource limits. `cpus` and `memory_mb` are ignored.
+    #[serde(default)]
+    pub host: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +89,9 @@ pub enum NodeToServer {
         /// Present when the node was installed by the install script, which can update it.
         #[serde(default)]
         update: Option<crate::update::UpdateInfo>,
+        /// What this node can do beyond running containers, e.g. `FEATURE_HOST_COMPUTER`.
+        #[serde(default)]
+        features: Vec<String>,
     },
     Heartbeat {
         vms: Vec<VmReport>,

@@ -40,7 +40,7 @@ export default function Nodes() {
                 <Th className="w-[100px]">{t('common.provider')}</Th>
                 <Th className="w-[170px]">{t('col.cpu')}</Th>
                 <Th className="w-[170px]">{t('col.memory')}</Th>
-                <Th className="w-[70px]">{t('col.vms')}</Th>
+                <Th className="w-[100px]">{t('col.vms')}</Th>
                 <Th className="w-[90px]">{t('col.seen')}</Th>
                 <Th className="w-[50px]" />
               </tr>
@@ -53,6 +53,7 @@ export default function Nodes() {
                   <tr key={n.id}>
                     <Td className="h-[58px]">
                       <div className="font-mono text-[13.5px]">{n.name}</div>
+                      {n.host_computer && <div className="truncate font-mono text-[11px] text-fg-3">{t('nodes.hostComputer', { name: n.host_computer.name })}</div>}
                       <div className="flex gap-1 pt-0.5">
                         {n.version && <span className="font-mono text-[11px] text-fg-3">v{n.version}</span>}
                         {Object.entries(n.labels).map(([k, v]) => (
