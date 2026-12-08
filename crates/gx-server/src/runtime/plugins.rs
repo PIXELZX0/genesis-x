@@ -89,7 +89,7 @@ impl PluginSet {
     pub fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "skill".into(),
-            description: "Load a skill from the plugins installed on you: instructions for a kind of task, sometimes with scripts and other files, which are unpacked on the VM. When a task matches a skill's description in the system prompt, load it before starting and follow what it returns.".into(),
+            description: "Load a skill from the plugins installed on you: instructions for a kind of task, sometimes with scripts and other files, which are unpacked on the computer. When a task matches a skill's description in the system prompt, load it before starting and follow what it returns.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -185,7 +185,7 @@ impl PluginSet {
             body = body.replace("$ARGUMENTS", args);
         }
         Ok(VmOutput::text(format!(
-            "Skill {}:{} (plugin {}). Its files are in {skill_dir} on VM {}; run its scripts from there.\n\n{body}",
+            "Skill {}:{} (plugin {}). Its files are in {skill_dir} on computer {}; run its scripts from there.\n\n{body}",
             p.name, sk.name, p.name, vm.name
         )))
     }

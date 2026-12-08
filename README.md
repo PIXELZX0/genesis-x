@@ -228,8 +228,8 @@ A plugin packages **skills** (instructions, with any scripts and files they use)
 
 At run time:
 
-- The system prompt lists each skill as `plugin:skill` with its description. The `skill` tool loads one: the plugin's files are unpacked on the VM under `~/.genesis-x/plugins/<plugin>`, and the tool returns the instructions with `${CLAUDE_SKILL_DIR}` and `${CLAUDE_PLUGIN_ROOT}` (or `${GX_PLUGIN_ROOT}`) pointing there.
-- MCP servers join the agent's `mcp` tool as `<plugin>:<server>` (installing such a plugin turns the MCP tool group on). stdio servers run on the default VM with the plugin unpacked; HTTP servers are called from the control plane. `${VAR}` placeholders in their configuration are settings filled in on install and stored encrypted; `${VAR:-default}` makes one optional.
+- The system prompt lists each skill as `plugin:skill` with its description. The `skill` tool loads one: the plugin's files are unpacked on the computer under `~/.genesis-x/plugins/<plugin>`, and the tool returns the instructions with `${CLAUDE_SKILL_DIR}` and `${CLAUDE_PLUGIN_ROOT}` (or `${GX_PLUGIN_ROOT}`) pointing there.
+- MCP servers join the agent's `mcp` tool as `<plugin>:<server>` (installing such a plugin turns the MCP tool group on). stdio servers run on the default computer with the plugin unpacked; HTTP servers are called from the control plane. `${VAR}` placeholders in their configuration are settings filled in on install and stored encrypted; `${VAR:-default}` makes one optional.
 - A plugin can be turned off per agent without uninstalling it.
 
 Repository format (the same as Claude Code's):
