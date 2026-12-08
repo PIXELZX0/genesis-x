@@ -299,6 +299,20 @@
                   "content": "Audit Log"
                 }
               }
+            },
+            {
+              "id": "rSNH2",
+              "type": "ref",
+              "ref": "yML84",
+              "name": "Updates",
+              "descendants": {
+                "WC3gm": {
+                  "icon": "circle-arrow-up"
+                },
+                "lrWkI": {
+                  "content": "Updates"
+                }
+              }
             }
           ]
         },
@@ -37601,6 +37615,1352 @@
                           ]
                         }
                       ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "frame",
+      "id": "jnSCU",
+      "x": 28880,
+      "y": 0,
+      "name": "Genesis X — Updates",
+      "clip": true,
+      "width": 1280,
+      "height": 832,
+      "fill": "$bg",
+      "children": [
+        {
+          "id": "OBCpT",
+          "type": "ref",
+          "ref": "Lhkre",
+          "name": "Sidebar",
+          "descendants": {
+            "rSNH2": {
+              "fill": "$surface"
+            },
+            "rSNH2/WC3gm": {
+              "fill": "$text-primary"
+            },
+            "rSNH2/lrWkI": {
+              "fill": "$text-primary",
+              "fontWeight": "500"
+            }
+          }
+        },
+        {
+          "type": "frame",
+          "id": "yfLe2",
+          "name": "Main",
+          "width": "fill_container",
+          "height": "fill_container",
+          "layout": "vertical",
+          "gap": "$s6",
+          "padding": "$s8",
+          "children": [
+            {
+              "type": "frame",
+              "id": "W3g5Ek",
+              "name": "Header",
+              "width": "fill_container",
+              "justifyContent": "space_between",
+              "alignItems": "end",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "nlbdk",
+                  "name": "Titles",
+                  "layout": "vertical",
+                  "gap": "$s1",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "OFfXF",
+                      "name": "Title",
+                      "fill": "$text-primary",
+                      "content": "Updates",
+                      "fontFamily": "Geist",
+                      "fontSize": 24,
+                      "fontWeight": "600"
+                    },
+                    {
+                      "type": "text",
+                      "id": "WIKwt",
+                      "name": "Subtitle",
+                      "fill": "$text-secondary",
+                      "content": "Versions of the control plane and its nodes. Updates install new releases with the install script.",
+                      "fontFamily": "Geist",
+                      "fontSize": 14,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "dcq3j",
+                  "name": "Actions",
+                  "gap": "$s2",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "yPQ3c",
+                      "name": "Button Check now",
+                      "cornerRadius": "$radius",
+                      "stroke": "$border-strong",
+                      "strokeWidth": 1,
+                      "gap": "$s2",
+                      "padding": [
+                        "$s2",
+                        "$s4"
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "WtUqz",
+                          "name": "Icon refresh-cw",
+                          "width": 14,
+                          "height": 14,
+                          "icon": "refresh-cw",
+                          "library": "lucide",
+                          "fill": "$text-primary"
+                        },
+                        {
+                          "type": "text",
+                          "id": "xT4lv",
+                          "name": "Label",
+                          "fill": "$text-primary",
+                          "content": "Check now",
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "jPj4E",
+              "name": "Control plane",
+              "clip": true,
+              "width": "fill_container",
+              "cornerRadius": "$radius",
+              "stroke": "$border",
+              "strokeWidth": 1,
+              "layout": "vertical",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "Z3PhEF",
+                  "name": "Panel header",
+                  "width": "fill_container",
+                  "fill": "$surface",
+                  "stroke": "$border",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "padding": [
+                    "$s3",
+                    "$s4"
+                  ],
+                  "justifyContent": "space_between",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "J8p0F",
+                      "name": "Panel title",
+                      "fill": "$text-tertiary",
+                      "content": "CONTROL PLANE",
+                      "fontFamily": "Geist Mono",
+                      "fontSize": 11,
+                      "fontWeight": "normal",
+                      "letterSpacing": 0.5
+                    },
+                    {
+                      "type": "text",
+                      "id": "r2mP2",
+                      "name": "Panel meta",
+                      "fill": "$text-tertiary",
+                      "content": "install script · stable channel",
+                      "fontFamily": "Geist Mono",
+                      "fontSize": 11,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "s7NHu0",
+                  "name": "Body",
+                  "width": "fill_container",
+                  "padding": "$s4",
+                  "justifyContent": "space_between",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "Iyb5q",
+                      "name": "Stats",
+                      "gap": "$s6",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "uf88m",
+                          "name": "Stat Installed",
+                          "layout": "vertical",
+                          "gap": "$s1",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "J0TT5U",
+                              "name": "Label",
+                              "fill": "$text-tertiary",
+                              "content": "Installed",
+                              "fontFamily": "Geist",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "x5f6j9",
+                              "name": "Value row",
+                              "gap": "$s2",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "ZtLm4",
+                                  "name": "Value",
+                                  "fill": "$text-primary",
+                                  "content": "0.1.1",
+                                  "fontFamily": "Geist Mono",
+                                  "fontSize": 15,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "rectangle",
+                          "id": "e94GW",
+                          "name": "Divider",
+                          "fill": "$border",
+                          "width": 1,
+                          "height": 36
+                        },
+                        {
+                          "type": "frame",
+                          "id": "KmfAM",
+                          "name": "Stat Newest",
+                          "layout": "vertical",
+                          "gap": "$s1",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "Q9rGBE",
+                              "name": "Label",
+                              "fill": "$text-tertiary",
+                              "content": "Newest",
+                              "fontFamily": "Geist",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "faIP9",
+                              "name": "Value row",
+                              "gap": "$s2",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "OlOPh",
+                                  "name": "Value",
+                                  "fill": "$text-primary",
+                                  "content": "0.1.2",
+                                  "fontFamily": "Geist Mono",
+                                  "fontSize": 15,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "bb4Nx",
+                                  "name": "Badge",
+                                  "fill": "#1F2A1F",
+                                  "cornerRadius": 4,
+                                  "padding": [
+                                    1,
+                                    6
+                                  ],
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "T6K4X",
+                                      "name": "Badge text",
+                                      "fill": "$status-online",
+                                      "content": "new",
+                                      "fontFamily": "Geist Mono",
+                                      "fontSize": 11,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "vgUsZ",
+                                  "name": "Notes",
+                                  "gap": 4,
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "zj0jt",
+                                      "name": "Link",
+                                      "fill": "$text-secondary",
+                                      "content": "Release notes",
+                                      "fontFamily": "Geist",
+                                      "fontSize": 12,
+                                      "fontWeight": "normal"
+                                    },
+                                    {
+                                      "type": "icon",
+                                      "id": "yIksN",
+                                      "name": "Icon arrow-up-right",
+                                      "width": 12,
+                                      "height": 12,
+                                      "icon": "arrow-up-right",
+                                      "library": "lucide",
+                                      "fill": "$text-tertiary"
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "rectangle",
+                          "id": "M1V4Qt",
+                          "name": "Divider",
+                          "fill": "$border",
+                          "width": 1,
+                          "height": 36
+                        },
+                        {
+                          "type": "frame",
+                          "id": "d820t",
+                          "name": "Stat Auto-update",
+                          "layout": "vertical",
+                          "gap": "$s1",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "MzGcm",
+                              "name": "Label",
+                              "fill": "$text-tertiary",
+                              "content": "Auto-update",
+                              "fontFamily": "Geist",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "aeHu8",
+                              "name": "Value row",
+                              "gap": "$s2",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "N0c2n",
+                                  "name": "Value",
+                                  "fill": "$text-primary",
+                                  "content": "daily at 14:39",
+                                  "fontFamily": "Geist Mono",
+                                  "fontSize": 15,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "rectangle",
+                          "id": "aJAC0",
+                          "name": "Divider",
+                          "fill": "$border",
+                          "width": 1,
+                          "height": 36
+                        },
+                        {
+                          "type": "frame",
+                          "id": "oKj5r",
+                          "name": "Stat Checked",
+                          "layout": "vertical",
+                          "gap": "$s1",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "mbrXo",
+                              "name": "Label",
+                              "fill": "$text-tertiary",
+                              "content": "Checked",
+                              "fontFamily": "Geist",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "UXbnh",
+                              "name": "Value row",
+                              "gap": "$s2",
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "vbcef",
+                                  "name": "Value",
+                                  "fill": "$text-primary",
+                                  "content": "2m ago",
+                                  "fontFamily": "Geist Mono",
+                                  "fontSize": 15,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "XnZaI",
+                      "name": "Button Update to 0.1.2",
+                      "fill": "$ink",
+                      "cornerRadius": "$radius",
+                      "gap": "$s2",
+                      "padding": [
+                        "$s2",
+                        "$s4"
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "A3ZPSX",
+                          "name": "Icon circle-arrow-up",
+                          "width": 14,
+                          "height": 14,
+                          "icon": "circle-arrow-up",
+                          "library": "lucide",
+                          "fill": "$on-ink"
+                        },
+                        {
+                          "type": "text",
+                          "id": "E12cqn",
+                          "name": "Label",
+                          "fill": "$on-ink",
+                          "content": "Update to 0.1.2",
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "Uyhma",
+                  "name": "Status",
+                  "width": "fill_container",
+                  "stroke": "$border",
+                  "strokeWidth": {
+                    "top": 1
+                  },
+                  "gap": "$s2",
+                  "padding": [
+                    "$s3",
+                    "$s4"
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "ellipse",
+                      "id": "sol1Z",
+                      "name": "Dot",
+                      "fill": "$status-warn",
+                      "width": 7,
+                      "height": 7
+                    },
+                    {
+                      "type": "text",
+                      "id": "BGKKQ",
+                      "name": "Status text",
+                      "fill": "$text-secondary",
+                      "content": "Updating pulls the new images and restarts the server. The host starts it within a minute, and the panel reconnects by itself.",
+                      "fontFamily": "Geist",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "L5azu",
+              "name": "Nodes",
+              "clip": true,
+              "width": "fill_container",
+              "cornerRadius": "$radius",
+              "stroke": "$border",
+              "strokeWidth": 1,
+              "layout": "vertical",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "i96OT",
+                  "name": "Panel header",
+                  "width": "fill_container",
+                  "fill": "$surface",
+                  "stroke": "$border",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "padding": [
+                    "$s3",
+                    "$s4"
+                  ],
+                  "justifyContent": "space_between",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "jg8Pm",
+                      "name": "Panel title",
+                      "fill": "$text-tertiary",
+                      "content": "NODES",
+                      "fontFamily": "Geist Mono",
+                      "fontSize": 11,
+                      "fontWeight": "normal",
+                      "letterSpacing": 0.5
+                    },
+                    {
+                      "type": "text",
+                      "id": "dP4C2",
+                      "name": "Panel meta",
+                      "fill": "$text-tertiary",
+                      "content": "4 nodes · 1 behind",
+                      "fontFamily": "Geist Mono",
+                      "fontSize": 11,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "bioLO",
+                  "name": "Head",
+                  "width": "fill_container",
+                  "stroke": "$border",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "gap": "$s4",
+                  "padding": [
+                    "$s2",
+                    "$s4"
+                  ],
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "DeoY1",
+                      "name": "Cell",
+                      "width": "fill_container",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "i0eme",
+                          "name": "NODE",
+                          "fill": "$text-tertiary",
+                          "content": "NODE",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 11,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "M8OIhf",
+                      "name": "Cell",
+                      "width": 110,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "S6hbV",
+                          "name": "VERSION",
+                          "fill": "$text-tertiary",
+                          "content": "VERSION",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 11,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "gVDIt",
+                      "name": "Cell",
+                      "width": 100,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "jqfnq",
+                          "name": "STATUS",
+                          "fill": "$text-tertiary",
+                          "content": "STATUS",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 11,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "RD8TM",
+                      "name": "Cell",
+                      "width": 150,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "qMNsB",
+                          "name": "AUTO-UPDATE",
+                          "fill": "$text-tertiary",
+                          "content": "AUTO-UPDATE",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 11,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "R7WRvt",
+                      "name": "Cell",
+                      "width": 230,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "q5txSX",
+                          "name": "UPDATE",
+                          "fill": "$text-tertiary",
+                          "content": "UPDATE",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 11,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "gZJNL",
+                  "name": "Row",
+                  "width": "fill_container",
+                  "stroke": "$border",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "gap": "$s4",
+                  "padding": [
+                    "$s3",
+                    "$s4"
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "E7A86N",
+                      "name": "Cell",
+                      "width": "fill_container",
+                      "gap": "$s2",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "pM8O2",
+                          "name": "Name",
+                          "fill": "$text-primary",
+                          "content": "seoul-a1",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "zFnZN",
+                      "name": "Cell",
+                      "width": 110,
+                      "gap": "$s2",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "C8jBkx",
+                          "name": "Version",
+                          "fill": "$text-primary",
+                          "content": "0.1.2",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "Cd5gv",
+                      "name": "Cell",
+                      "width": 100,
+                      "gap": "$s2",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "F85b6f",
+                          "name": "Status online",
+                          "gap": 6,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "Q38FJ",
+                              "name": "Dot",
+                              "fill": "$status-online",
+                              "width": 7,
+                              "height": 7
+                            },
+                            {
+                              "type": "text",
+                              "id": "TcWO7",
+                              "name": "Status label",
+                              "fill": "$text-secondary",
+                              "content": "online",
+                              "fontFamily": "Geist Mono",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "oWpJk",
+                      "name": "Cell",
+                      "width": 150,
+                      "gap": "$s2",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "AZJF1",
+                          "name": "Auto",
+                          "fill": "$text-tertiary",
+                          "content": "daily 03:12",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "XBYCT",
+                      "name": "Cell",
+                      "width": 230,
+                      "gap": "$s2",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "F8W27",
+                          "name": "State",
+                          "fill": "$text-tertiary",
+                          "content": "up to date",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "otEIW",
+                  "name": "Row",
+                  "width": "fill_container",
+                  "stroke": "$border",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "gap": "$s4",
+                  "padding": [
+                    "$s3",
+                    "$s4"
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "M9KHCm",
+                      "name": "Cell",
+                      "width": "fill_container",
+                      "gap": "$s2",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "cCxgb",
+                          "name": "Name",
+                          "fill": "$text-primary",
+                          "content": "seoul-a2",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "qeSet",
+                      "name": "Cell",
+                      "width": 110,
+                      "gap": "$s2",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "PlTk6",
+                          "name": "Version",
+                          "fill": "$text-primary",
+                          "content": "0.1.1",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "UGlIo",
+                      "name": "Cell",
+                      "width": 100,
+                      "gap": "$s2",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "mSzUB",
+                          "name": "Status online",
+                          "gap": 6,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "t5807X",
+                              "name": "Dot",
+                              "fill": "$status-online",
+                              "width": 7,
+                              "height": 7
+                            },
+                            {
+                              "type": "text",
+                              "id": "QXOy4",
+                              "name": "Status label",
+                              "fill": "$text-secondary",
+                              "content": "online",
+                              "fontFamily": "Geist Mono",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "IAtC0",
+                      "name": "Cell",
+                      "width": 150,
+                      "gap": "$s2",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "jz7lJ",
+                          "name": "Auto",
+                          "fill": "$text-tertiary",
+                          "content": "daily 11:40",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "i1f7X",
+                      "name": "Cell",
+                      "width": 230,
+                      "gap": "$s2",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "D3nDT",
+                          "name": "Button Update to 0.1.2",
+                          "cornerRadius": "$radius",
+                          "stroke": "$border-strong",
+                          "strokeWidth": 1,
+                          "gap": 6,
+                          "padding": [
+                            4,
+                            "$s3"
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "xNwCy",
+                              "name": "Label",
+                              "fill": "$text-primary",
+                              "content": "Update to 0.1.2",
+                              "fontFamily": "Geist",
+                              "fontSize": 12,
+                              "fontWeight": "500"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "khPig",
+                  "name": "Row",
+                  "width": "fill_container",
+                  "stroke": "$border",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "gap": "$s4",
+                  "padding": [
+                    "$s3",
+                    "$s4"
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "fOHEh",
+                      "name": "Cell",
+                      "width": "fill_container",
+                      "gap": "$s2",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "IqhFi",
+                          "name": "Name",
+                          "fill": "$text-primary",
+                          "content": "tokyo-b1",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "wJBB0",
+                      "name": "Cell",
+                      "width": 110,
+                      "gap": "$s2",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "qwzSP",
+                          "name": "Version",
+                          "fill": "$text-primary",
+                          "content": "0.1.1",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "K8e66s",
+                      "name": "Cell",
+                      "width": 100,
+                      "gap": "$s2",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "UGAjb",
+                          "name": "Status online",
+                          "gap": 6,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "vFSqJ",
+                              "name": "Dot",
+                              "fill": "$status-online",
+                              "width": 7,
+                              "height": 7
+                            },
+                            {
+                              "type": "text",
+                              "id": "WiC9j",
+                              "name": "Status label",
+                              "fill": "$text-secondary",
+                              "content": "online",
+                              "fontFamily": "Geist Mono",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "otlA3",
+                      "name": "Cell",
+                      "width": 150,
+                      "gap": "$s2",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "tSViN",
+                          "name": "Auto",
+                          "fill": "$text-tertiary",
+                          "content": "daily 21:05",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "MrhA1",
+                      "name": "Cell",
+                      "width": 230,
+                      "gap": "$s2",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "SCxi7",
+                          "name": "Updating",
+                          "gap": 6,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "A5sjwX",
+                              "name": "Dot",
+                              "fill": "$status-warn",
+                              "width": 7,
+                              "height": 7
+                            },
+                            {
+                              "type": "text",
+                              "id": "T1loD",
+                              "name": "State",
+                              "fill": "$text-secondary",
+                              "content": "updating to 0.1.2…",
+                              "fontFamily": "Geist Mono",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "GZnHz",
+                  "name": "Row",
+                  "width": "fill_container",
+                  "gap": "$s4",
+                  "padding": [
+                    "$s3",
+                    "$s4"
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "MEYXG",
+                      "name": "Cell",
+                      "width": "fill_container",
+                      "gap": "$s2",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "hBMbr",
+                          "name": "Name",
+                          "fill": "$text-primary",
+                          "content": "edge-arm-01",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "zCCqr",
+                      "name": "Cell",
+                      "width": 110,
+                      "gap": "$s2",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "XV6wb",
+                          "name": "Version",
+                          "fill": "$text-primary",
+                          "content": "0.1.0",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "RilwC",
+                      "name": "Cell",
+                      "width": 100,
+                      "gap": "$s2",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "f4NoB",
+                          "name": "Status offline",
+                          "gap": 6,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "H7xgMK",
+                              "name": "Dot",
+                              "fill": "$status-error",
+                              "width": 7,
+                              "height": 7
+                            },
+                            {
+                              "type": "text",
+                              "id": "uB6Ed",
+                              "name": "Status label",
+                              "fill": "$text-secondary",
+                              "content": "offline",
+                              "fontFamily": "Geist Mono",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "RJ4w1",
+                      "name": "Cell",
+                      "width": 150,
+                      "gap": "$s2",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "RuQ5a",
+                          "name": "Auto",
+                          "fill": "$text-tertiary",
+                          "content": "—",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "K2T4x4",
+                      "name": "Cell",
+                      "width": 230,
+                      "gap": "$s2",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "xrWtl",
+                          "name": "State",
+                          "fill": "$text-tertiary",
+                          "content": "not installed by the script",
+                          "fontFamily": "Geist Mono",
+                          "fontSize": 12,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "F7Pmi",
+              "name": "Update log",
+              "clip": true,
+              "width": "fill_container",
+              "cornerRadius": "$radius",
+              "stroke": "$border",
+              "strokeWidth": 1,
+              "layout": "vertical",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "UX5kP",
+                  "name": "Panel header",
+                  "width": "fill_container",
+                  "fill": "$surface",
+                  "stroke": "$border",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "padding": [
+                    "$s3",
+                    "$s4"
+                  ],
+                  "justifyContent": "space_between",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "fTRPj",
+                      "name": "Panel title",
+                      "fill": "$text-tertiary",
+                      "content": "UPDATE LOG",
+                      "fontFamily": "Geist Mono",
+                      "fontSize": 11,
+                      "fontWeight": "normal",
+                      "letterSpacing": 0.5
+                    },
+                    {
+                      "type": "text",
+                      "id": "nQ19H",
+                      "name": "Panel meta",
+                      "fill": "$text-tertiary",
+                      "content": "~/genesis-x/update/update.log",
+                      "fontFamily": "Geist Mono",
+                      "fontSize": 11,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "oj2F4",
+                  "name": "Code",
+                  "width": "fill_container",
+                  "fill": "#050505",
+                  "layout": "vertical",
+                  "gap": 4,
+                  "padding": [
+                    "$s3",
+                    "$s4"
+                  ],
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "JORLu",
+                      "name": "Line",
+                      "fill": "$text-tertiary",
+                      "content": "2026-12-08T14:39:02Z",
+                      "fontFamily": "Geist Mono",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "text",
+                      "id": "OiIvO",
+                      "name": "Line",
+                      "fill": "$text-secondary",
+                      "content": "==> Genesis X 0.1.1 is up to date (stable channel, newest 0.1.1)",
+                      "fontFamily": "Geist Mono",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "text",
+                      "id": "RuaK2",
+                      "name": "Line",
+                      "fill": "$text-tertiary",
+                      "content": "2026-12-09T09:12:44Z",
+                      "fontFamily": "Geist Mono",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "text",
+                      "id": "ZDWD7",
+                      "name": "Line",
+                      "fill": "$text-secondary",
+                      "content": "==> Updating Genesis X 0.1.0 -> 0.1.1",
+                      "fontFamily": "Geist Mono",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "text",
+                      "id": "lYT8s",
+                      "name": "Line",
+                      "fill": "$text-secondary",
+                      "content": "==> Genesis X 0.1.1 is running at https://genesis.acme.dev",
+                      "fontFamily": "Geist Mono",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
                     }
                   ]
                 }

@@ -9,6 +9,7 @@ pub struct Config {
     pub desktop_image: String,
     pub node_image: String,
     pub release: Option<String>,
+    pub update_dir: std::path::PathBuf,
     pub secure_cookies: bool,
 }
 

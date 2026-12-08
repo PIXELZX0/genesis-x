@@ -27,8 +27,12 @@
 # daily cron job running "install.sh update". That finds the newest release on the
 # channel and, when it is newer than the installed one, runs that release's installer.
 # It never moves to an older release, so switching from beta to stable waits until
-# stable catches up. "install.sh update" also works by hand. Its output goes to
-# $GX_DIR/update.log.
+# stable catches up. "install.sh update" also works by hand.
+#
+# The panel: $GX_DIR/update/ is mounted into the containers. The installer writes
+# update/info there (channel, schedule), the updater writes update/status and
+# update/update.log, and the panel's "Update" button writes update/request. A cron job
+# running "install.sh watch" every minute starts the update when that file appears.
 set -eu
 
 REPO=PIXELZX0/genesis-x
@@ -36,7 +40,7 @@ MODE=${1:-server}
 case "$MODE" in
 server) DIR=${GX_DIR:-$HOME/genesis-x} ;;
 node) DIR=${GX_DIR:-$HOME/genesis-x-node} ;;
-update) DIR=${GX_DIR:-$(cd "$(dirname "$0")" && pwd)} ;;
+update | watch) DIR=${GX_DIR:-$(cd "$(dirname "$0")" && pwd)} ;;
 *) printf 'usage: install.sh [server|node|update]\n' >&2; exit 2 ;;
 esac
 
@@ -114,9 +118,30 @@ newer() {
 	BEGIN { exit !(cmp(a, b) > 0) }'
 }
 
+# write_status <state> <from> <to> [message]: what the panel shows about the last update.
+write_status() {
+	mkdir -p "$DIR/update"
+	printf 'state=%s\nfrom=%s\nto=%s\nat=%s\nmessage=%s\n' "$1" "$2" "$3" \
+		"$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(printf '%s' "${4:-}" | tr '\n' ' ')" > "$DIR/update/status.tmp"
+	mv "$DIR/update/status.tmp" "$DIR/update/status"
+}
+
+# --- watch: run an update the panel asked for -----------------------------
+if [ "$MODE" = watch ]; then
+	[ -f "$DIR/update/request" ] || exit 0
+	rm -f "$DIR/update/request"
+	echo "update requested from the panel"
+	MODE=update
+fi
+
 # --- update ---------------------------------------------------------------
 if [ "$MODE" = update ]; then
 	cd "$DIR" 2>/dev/null && [ -f .env ] || die "nothing is installed in $DIR (set GX_DIR)."
+	# Keep the log from growing without end.
+	log=update/update.log
+	if [ -f "$log" ] && [ "$(wc -c < "$log")" -gt 1048576 ]; then
+		tail -n 2000 "$log" > "$log.tmp" && mv "$log.tmp" "$log"
+	fi
 	# One update at a time; a lock left by a run that died is taken over.
 	if ! mkdir .update.lock 2>/dev/null; then
 		pid=$(cat .update.lock/pid 2>/dev/null || true)
@@ -125,7 +150,9 @@ if [ "$MODE" = update ]; then
 		mkdir .update.lock
 	fi
 	echo $$ > .update.lock/pid
-	trap 'rm -rf "$DIR/.update.lock"' EXIT
+	running=
+	# A run that dies midway is reported as failed, not left "running".
+	trap 'if [ -n "$running" ]; then write_status failed "$current" "$latest" "the update stopped midway; see update.log"; fi; rm -rf "$DIR/.update.lock"' EXIT
 	trap 'exit 1' INT TERM HUP
 	printf '\n%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 	current=$(get_env GX_VERSION)
@@ -134,15 +161,37 @@ if [ "$MODE" = update ]; then
 		if [ -n "$(get_env POSTGRES_PASSWORD)" ]; then mode=server; else mode=node; fi
 	fi
 	latest=$(newest_release)
-	[ -n "$latest" ] || die "could not find the newest $CHANNEL release."
-	if [ -n "$current" ] && ! newer "$latest" "$current"; then
+	if [ -z "$latest" ]; then
+		write_status failed "$current" "" "could not find the newest $CHANNEL release"
+		die "could not find the newest $CHANNEL release."
+	fi
+	# A failed update already wrote the new version to .env; try it again.
+	last=$(sed -n 's/^state=//p' update/status 2>/dev/null || true)
+	if [ "$last" = failed ]; then
+		prev=$(sed -n 's/^from=//p' update/status)
+		[ -z "$prev" ] || current=$prev
+	fi
+	if [ -n "$current" ] && ! newer "$latest" "$current" && [ "$last" != failed ]; then
 		say "Genesis X $current is up to date ($CHANNEL channel, newest $latest)"
+		write_status current "$current" "$latest"
 		exit 0
 	fi
 	say "Updating Genesis X $current -> $latest"
-	fetch "https://raw.githubusercontent.com/$REPO/v$latest/install.sh" install.sh.next \
-		|| die "could not download the installer of v$latest."
-	GX_DIR="$DIR" GX_VERSION="$latest" GX_CHANNEL="$CHANNEL" sh install.sh.next "$mode"
+	running=1
+	write_status running "$current" "$latest"
+	if ! fetch "https://raw.githubusercontent.com/$REPO/v$latest/install.sh" install.sh.next; then
+		running=
+		write_status failed "$current" "$latest" "could not download the installer of v$latest"
+		die "could not download the installer of v$latest."
+	fi
+	if GX_DIR="$DIR" GX_VERSION="$latest" GX_CHANNEL="$CHANNEL" sh install.sh.next "$mode"; then
+		running=
+		write_status done "$current" "$latest"
+	else
+		code=$?
+		running=
+		write_status failed "$current" "$latest" "the installer of v$latest exited with $code; see update.log"
+	fi
 	rm -f install.sh.next
 	exit 0
 fi
@@ -150,7 +199,17 @@ fi
 # --- checks ---------------------------------------------------------------
 have docker || die "Docker is not installed. See https://docs.docker.com/engine/install/"
 docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is not installed (docker compose)."
-docker info >/dev/null 2>&1 || die "cannot talk to Docker. Start it, or run this as a user in the docker group (or with sudo)."
+if ! err=$(docker info 2>&1 >/dev/null); then
+	case "$err" in
+	*"permission denied"* | *"Permission denied"*)
+		die "$(id -un) may not use Docker. Run the script as root, with sudo in front of sh (not curl):
+  curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sudo sh
+or add yourself to the docker group, log in again, and rerun:
+  sudo usermod -aG docker $(id -un)" ;;
+	*) die "cannot talk to Docker; is it running? (sudo systemctl start docker)
+$err" ;;
+	esac
+fi
 
 if [ "$MODE" = node ]; then
 	[ -n "${GX_SERVER:-}" ] || [ -n "$(cd "$DIR" 2>/dev/null && get_env GX_SERVER)" ] \
@@ -176,23 +235,30 @@ if [ "$MODE" = node ]; then what="a Genesis X $VERSION node"; else what="Genesis
 say "Installing $what into $DIR"
 
 # --- auto-update ----------------------------------------------------------
-# setup_auto_update: keep this release's installer in $DIR and (un)schedule the daily
-# "install.sh update". Runs in $DIR after a successful install.
+# setup_auto_update: keep this release's installer in $DIR, schedule "install.sh watch"
+# (updates asked for in the panel) and, unless GX_AUTO_UPDATE=0, the daily
+# "install.sh update", and write update/info for the panel. Runs in $DIR after a
+# successful install.
 setup_auto_update() {
 	want=${GX_AUTO_UPDATE:-$(get_env GX_AUTO_UPDATE)}
 	[ "$want" = 0 ] || want=1
 	set_env GX_AUTO_UPDATE "$want"
-	tag="# genesis-x auto-update $DIR"
-	if [ "$want" = 0 ]; then
-		if have crontab; then
-			(crontab -l 2>/dev/null | grep -vF "$tag" || true) | crontab -
-		fi
-		AUTO="off (GX_AUTO_UPDATE=0)"
-		return 0
-	fi
+	tag="# genesis-x auto-update <$DIR>"
+	# drop_ours: crontab lines without this install's jobs (including those of
+	# installers that tagged them without the brackets).
+	drop_ours() {
+		crontab -l 2>/dev/null | awk -v a="# genesis-x auto-update $DIR" -v b="$tag" '
+			{ n = length($0) - length(a) + 1 }
+			n > 0 && substr($0, n) == a { next }
+			index($0, b) { next }
+			{ print }' || true
+	}
+	unschedule() { if have crontab; then drop_ours | crontab -; fi; }
+	rm -f update/info
 	if ! fetch "https://raw.githubusercontent.com/$REPO/v$VERSION/install.sh" install.sh.new 2>/dev/null \
-		|| ! grep -q "GX_AUTO_UPDATE" install.sh.new; then
+		|| ! grep -q "install.sh watch" install.sh.new; then
 		rm -f install.sh.new
+		unschedule
 		AUTO="off: the installer of v$VERSION cannot update itself"
 		return 0
 	fi
@@ -202,13 +268,25 @@ setup_auto_update() {
 		AUTO="off: crontab not found; run \"$DIR/install.sh update\" from a timer instead"
 		return 0
 	fi
-	# A random time of day, so hosts do not all update at once.
-	n=$(od -An -tu2 -N2 /dev/urandom | tr -d ' ')
-	min=$((n % 60))
-	hour=$((n / 60 % 24))
-	line="$min $hour * * * PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin GX_DIR='$DIR' sh '$DIR/install.sh' update >> '$DIR/update.log' 2>&1 $tag"
-	(crontab -l 2>/dev/null | grep -vF "$tag" || true; echo "$line") | crontab -
-	AUTO=$(printf 'daily at %02d:%02d, %s channel (cron); GX_AUTO_UPDATE=0 turns it off' "$hour" "$min" "$CHANNEL")
+	cron="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin GX_DIR='$DIR' sh '$DIR/install.sh'"
+	logto=">> '$DIR/update/update.log' 2>&1 $tag"
+	lines="* * * * * $cron watch $logto"
+	schedule=
+	if [ "$want" = 1 ]; then
+		# A random time of day, so hosts do not all update at once.
+		n=$(od -An -tu2 -N2 /dev/urandom | tr -d ' ')
+		min=$((n % 60))
+		hour=$((n / 60 % 24))
+		schedule=$(printf '%02d:%02d' "$hour" "$min")
+		lines="$lines
+$min $hour * * * $cron update $logto"
+		AUTO="daily at $schedule, $CHANNEL channel (cron); GX_AUTO_UPDATE=0 turns it off"
+	else
+		AUTO="off (GX_AUTO_UPDATE=0); the panel can still update"
+	fi
+	(drop_ours; echo "$lines") | crontab -
+	printf 'channel=%s\nauto_update=%s\nschedule=%s\nmode=%s\nversion=%s\n' \
+		"$CHANNEL" "$want" "$schedule" "$MODE" "$VERSION" > update/info
 }
 
 # --- node -----------------------------------------------------------------
@@ -231,9 +309,13 @@ services:
       GX_NODE_PROVIDER: docker
       GX_NODE_NETWORK: gx-net
       GX_NODE_DATA: /var/lib/genesis-x/node
+      GX_VERSION: ${GX_VERSION:-}
+      # The panel asks for updates through this folder (see install.sh).
+      GX_UPDATE_DIR: /var/lib/genesis-x/update
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - node:/var/lib/genesis-x/node
+      - ./update:/var/lib/genesis-x/update
     networks: [gx-net]
     restart: unless-stopped
 
@@ -250,6 +332,7 @@ install_node() {
 	mkdir -p "$DIR"
 	cd "$DIR"
 	node_compose > docker-compose.yml
+	mkdir -p update
 	touch .env
 	chmod 600 .env
 	set_env GX_MODE node
@@ -318,6 +401,7 @@ fetch "https://raw.githubusercontent.com/$REPO/v$VERSION/deploy/docker-compose.y
 sed '/^ *build: /d' docker-compose.yml.new > docker-compose.yml
 rm -f docker-compose.yml.new
 
+mkdir -p update
 touch .env
 chmod 600 .env
 # Secrets are made once and kept on upgrade: changing them later locks you out of the

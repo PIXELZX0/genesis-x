@@ -51,6 +51,9 @@ struct Args {
     /// install command then installs nodes of the same release.
     #[arg(long, env = "GX_VERSION")]
     release: Option<String>,
+    /// The install script's update folder; when present, the panel can update this server.
+    #[arg(long, env = "GX_UPDATE_DIR", default_value = gx_proto::update::DEFAULT_DIR)]
+    update_dir: PathBuf,
     /// Agent runs executed concurrently by this server.
     #[arg(long, env = "GX_WORKERS", default_value_t = 32)]
     workers: usize,
@@ -84,6 +87,7 @@ async fn main() -> anyhow::Result<()> {
             desktop_image: args.desktop_image,
             node_image: args.node_image,
             release: args.release.filter(|v| !v.is_empty() && v != "latest"),
+            update_dir: args.update_dir,
         },
     }));
     runtime::spawn_workers(st.clone(), args.workers.max(1));

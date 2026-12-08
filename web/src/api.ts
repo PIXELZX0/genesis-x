@@ -300,3 +300,30 @@ export interface SessionListItem {
   created_by: string | null
   updated_at: string
 }
+
+/** What an install-script install reports about updates (see gx_proto::update). */
+export type UpdateInfo = {
+  channel: string
+  auto_update: boolean
+  schedule: string | null
+  state: 'running' | 'done' | 'failed' | 'current' | null
+  from: string | null
+  to: string | null
+  at: string | null
+  message: string | null
+  /** Unix seconds of a request the host has not picked up yet. */
+  requested_at: number | null
+}
+export type NodeUpdate = { id: string; name: string; status: string; version: string | null; update: UpdateInfo | null; newer: boolean; can_update: boolean }
+export type Updates = {
+  version: string
+  channel: string
+  managed: boolean
+  update: UpdateInfo | null
+  latest: { version: string; url: string; published_at: string | null } | null
+  newer: boolean
+  checked_at: string
+  check_error: string | null
+  log: string[]
+  nodes: NodeUpdate[]
+}

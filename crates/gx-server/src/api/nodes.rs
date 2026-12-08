@@ -148,7 +148,7 @@ async fn node_session(st: AppState, mut ws: WebSocket) -> anyhow::Result<()> {
         }
     })
     .await??;
-    let NodeToServer::Hello { token, name, version, provider, capacity, labels } = hello else {
+    let NodeToServer::Hello { token, name, version, provider, capacity, labels, update } = hello else {
         anyhow::bail!("expected hello");
     };
     let node: Option<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM nodes WHERE token_hash = $1")
@@ -159,12 +159,13 @@ async fn node_session(st: AppState, mut ws: WebSocket) -> anyhow::Result<()> {
         send(&mut ws, &ServerToNode::Rejected { reason: "unknown join token".into() }).await?;
         anyhow::bail!("node {name} presented an unknown token");
     };
-    sqlx::query("UPDATE nodes SET status = 'online', last_seen_at = now(), version = $2, provider = $3, capacity = $4, labels = $5 WHERE id = $1")
+    sqlx::query("UPDATE nodes SET status = 'online', last_seen_at = now(), version = $2, provider = $3, capacity = $4, labels = $5, update_info = $6 WHERE id = $1")
         .bind(node_id)
         .bind(&version)
         .bind(&provider)
         .bind(serde_json::to_value(capacity)?)
         .bind(serde_json::to_value(&labels)?)
+        .bind(update.map(serde_json::to_value).transpose()?)
         .execute(&st.db)
         .await?;
     send(&mut ws, &ServerToNode::Welcome { node_id }).await?;
@@ -198,8 +199,12 @@ async fn node_session(st: AppState, mut ws: WebSocket) -> anyhow::Result<()> {
                     }
                 }
                 Ok(NodeToServer::StreamClosed { stream_id, reason }) => st.hub.stream_closed(stream_id, reason),
-                Ok(NodeToServer::Heartbeat { vms }) => {
-                    sqlx::query("UPDATE nodes SET last_seen_at = now(), status = 'online' WHERE id = $1").bind(node_id).execute(&st.db).await?;
+                Ok(NodeToServer::Heartbeat { vms, update }) => {
+                    sqlx::query("UPDATE nodes SET last_seen_at = now(), status = 'online', update_info = $2 WHERE id = $1")
+                        .bind(node_id)
+                        .bind(update.map(serde_json::to_value).transpose()?)
+                        .execute(&st.db)
+                        .await?;
                     for r in vms {
                         let (status, err) = match r.state {
                             VmState::Running => ("running", None),

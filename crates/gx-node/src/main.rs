@@ -45,6 +45,12 @@ pub struct Args {
     /// Maximum number of VMs this node accepts (0 = unlimited).
     #[arg(long, env = "GX_NODE_MAX_VMS", default_value_t = 0)]
     max_vms: u32,
+    /// Release this node runs, e.g. 0.1.1 (the installer sets it); defaults to the build's version.
+    #[arg(long, env = "GX_VERSION")]
+    release: Option<String>,
+    /// The install script's update folder; when present, the panel can update this node.
+    #[arg(long, env = "GX_UPDATE_DIR", default_value = gx_proto::update::DEFAULT_DIR)]
+    update_dir: PathBuf,
 }
 
 #[tokio::main]
@@ -74,7 +80,18 @@ async fn main() -> anyhow::Result<()> {
     });
     let mut capacity = provider::host_capacity();
     capacity.vms = args.max_vms;
-    conn::run(conn::Config { server: args.server, token: args.token, name, labels, capacity }, provider).await
+    let version =
+        args.release.filter(|v| !v.is_empty() && v != "latest").unwrap_or_else(|| env!("CARGO_PKG_VERSION").into());
+    let cfg = conn::Config {
+        server: args.server,
+        token: args.token,
+        name,
+        labels,
+        capacity,
+        version,
+        update_dir: args.update_dir,
+    };
+    conn::run(cfg, provider).await
 }
 
 /// Prefer a gx-vm next to this binary when a bare name is given.

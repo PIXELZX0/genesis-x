@@ -38,9 +38,11 @@ services:
       # The release; the panel's "Add node" commands install nodes of the same one.
       GX_VERSION: ${GX_VERSION:-}
       GX_NODE_IMAGE: ghcr.io/pixelzx0/genesis-x:${GX_VERSION:-latest}
+      # The panel's Updates page talks to the install script through this folder.
+      GX_UPDATE_DIR: /var/lib/genesis-x/update
       RUST_LOG: info
     ports: ["8080:8080"]
-    volumes: [data:/data]
+    volumes: [data:/data, ./update:/var/lib/genesis-x/update]
     restart: unless-stopped
 
   node:
@@ -54,9 +56,12 @@ services:
       GX_NODE_PROVIDER: docker
       GX_NODE_NETWORK: gx-net
       GX_NODE_DATA: /var/lib/genesis-x/node
+      GX_VERSION: ${GX_VERSION:-}
+      GX_UPDATE_DIR: /var/lib/genesis-x/update
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - node:/var/lib/genesis-x/node
+      - ./update:/var/lib/genesis-x/update
     # The node reaches VMs by their address on gx-net, so it joins that network too.
     networks: [default, gx-net]
     restart: unless-stopped

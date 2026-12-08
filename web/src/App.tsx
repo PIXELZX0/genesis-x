@@ -11,6 +11,7 @@ import Chat from './pages/Chat'
 import Login from './pages/Login'
 import Members from './pages/Members'
 import Nodes from './pages/Nodes'
+import Updates from './pages/Updates'
 import Overview from './pages/Overview'
 import Providers from './pages/Providers'
 import VmDetail from './pages/VmDetail'
@@ -53,6 +54,7 @@ export default function App() {
         <Route path="keys" element={<ApiKeys />} />
         <Route path="nodes" element={<Nodes />} />
         <Route path="audit" element={<AuditLog />} />
+        <Route path="updates" element={<Updates />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

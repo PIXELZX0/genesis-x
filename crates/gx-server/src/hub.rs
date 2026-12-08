@@ -106,7 +106,7 @@ impl NodeHub {
         }
     }
 
-    fn send(&self, node: Uuid, msg: ServerToNode) -> Result<(), HubError> {
+    pub fn send(&self, node: Uuid, msg: ServerToNode) -> Result<(), HubError> {
         let g = self.inner.lock().expect("hub lock");
         let c = g.nodes.get(&node).ok_or(HubError::Offline)?;
         c.tx.send(msg).map_err(|_| HubError::Offline)

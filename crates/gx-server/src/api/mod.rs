@@ -6,6 +6,7 @@ pub mod nodes;
 pub mod orgs;
 pub mod providers;
 pub mod sessions;
+pub mod system;
 pub mod vms;
 
 use crate::state::AppState;
@@ -83,6 +84,8 @@ pub fn router() -> Router<AppState> {
         // Nodes
         .route("/api/nodes", get(nodes::list).post(nodes::create))
         .route("/api/nodes/{id}", delete(nodes::delete))
+        .route("/api/nodes/{id}/update", post(system::request_node))
+        .route("/api/system/updates", get(system::get).post(system::request))
         .route("/api/node/connect", get(nodes::connect))
         .route("/api/healthz", get(|| async { "ok" }))
 }

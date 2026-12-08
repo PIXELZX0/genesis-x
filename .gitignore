@@ -4,3 +4,4 @@
 /data
 .env
 /web/*.tsbuildinfo
+/deploy/update

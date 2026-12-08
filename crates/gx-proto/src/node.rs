@@ -76,9 +76,14 @@ pub enum NodeToServer {
         capacity: Capacity,
         #[serde(default)]
         labels: HashMap<String, String>,
+        /// Present when the node was installed by the install script, which can update it.
+        #[serde(default)]
+        update: Option<crate::update::UpdateInfo>,
     },
     Heartbeat {
         vms: Vec<VmReport>,
+        #[serde(default)]
+        update: Option<crate::update::UpdateInfo>,
     },
     Reply {
         req_id: u64,
@@ -126,4 +131,7 @@ pub enum ServerToNode {
     StreamClose {
         stream_id: u64,
     },
+    /// Install the newest release on the node's channel (only sent to nodes that
+    /// reported `update` info).
+    Update,
 }

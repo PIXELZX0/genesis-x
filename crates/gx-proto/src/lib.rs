@@ -6,6 +6,7 @@
 //!   [`vm::VmOutput`]; plus WebSocket streams at `/pty` and `/vnc`.
 
 pub mod node;
+pub mod update;
 pub mod vm;
 
 /// Header carrying the per-VM token on every node -> VM daemon call.

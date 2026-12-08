@@ -17,6 +17,10 @@ pub struct Config {
     pub name: String,
     pub labels: HashMap<String, String>,
     pub capacity: Capacity,
+    /// Release reported to the control plane.
+    pub version: String,
+    /// The install script's update folder, when mounted.
+    pub update_dir: std::path::PathBuf,
 }
 
 enum StreamIn {
@@ -60,10 +64,11 @@ async fn session(cfg: &Config, provider: Arc<dyn VmProvider>) -> anyhow::Result<
     let hello = NodeToServer::Hello {
         token: cfg.token.clone(),
         name: cfg.name.clone(),
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: cfg.version.clone(),
         provider: provider.name().into(),
         capacity: cfg.capacity,
         labels: cfg.labels.clone(),
+        update: gx_proto::update::read(&cfg.update_dir),
     };
     sink.send(Message::text(serde_json::to_string(&hello)?)).await?;
     // Wait for Welcome.
@@ -102,13 +107,15 @@ async fn session(cfg: &Config, provider: Arc<dyn VmProvider>) -> anyhow::Result<
 
     let hb_tx = out_tx.clone();
     let hb_provider = provider.clone();
+    let hb_update = cfg.update_dir.clone();
     let heartbeat = tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(5));
         loop {
             tick.tick().await;
             match hb_provider.list().await {
                 Ok(vms) => {
-                    if hb_tx.send(NodeToServer::Heartbeat { vms }).is_err() {
+                    let update = gx_proto::update::read(&hb_update);
+                    if hb_tx.send(NodeToServer::Heartbeat { vms, update }).is_err() {
                         break;
                     }
                 }
@@ -166,6 +173,10 @@ async fn session(cfg: &Config, provider: Arc<dyn VmProvider>) -> anyhow::Result<
             ServerToNode::StreamClose { stream_id } => {
                 streams.lock().await.remove(&stream_id);
             }
+            ServerToNode::Update => match gx_proto::update::request(&cfg.update_dir, "control plane") {
+                Ok(()) => tracing::info!("update requested; the host installs it within a minute"),
+                Err(e) => tracing::warn!("cannot request an update: {e}"),
+            },
             ServerToNode::Welcome { .. } | ServerToNode::Rejected { .. } => {}
         }
     }
