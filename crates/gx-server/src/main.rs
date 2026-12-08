@@ -47,6 +47,10 @@ struct Args {
     /// Image that contains gx-node, shown in the "Add node" command.
     #[arg(long, env = "GX_NODE_IMAGE", default_value = "ghcr.io/pixelzx0/genesis-x:latest")]
     node_image: String,
+    /// Release this server runs, e.g. 0.1.0-beta.1 (the installer sets it). The "Add node"
+    /// install command then installs nodes of the same release.
+    #[arg(long, env = "GX_VERSION")]
+    release: Option<String>,
     /// Agent runs executed concurrently by this server.
     #[arg(long, env = "GX_WORKERS", default_value_t = 32)]
     workers: usize,
@@ -79,6 +83,7 @@ async fn main() -> anyhow::Result<()> {
             default_image: args.default_image,
             desktop_image: args.desktop_image,
             node_image: args.node_image,
+            release: args.release.filter(|v| !v.is_empty() && v != "latest"),
         },
     }));
     runtime::spawn_workers(st.clone(), args.workers.max(1));

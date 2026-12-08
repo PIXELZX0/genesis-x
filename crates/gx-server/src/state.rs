@@ -8,6 +8,7 @@ pub struct Config {
     pub default_image: String,
     pub desktop_image: String,
     pub node_image: String,
+    pub release: Option<String>,
     pub secure_cookies: bool,
 }
 

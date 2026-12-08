@@ -73,6 +73,17 @@ Optional settings go in front of `sh`:
 
 For example: `curl -fsSL …/install.sh | GX_PUBLIC_URL=https://genesis.example.com sh`. Run the script again to upgrade; it keeps `.env`.
 
+### Adding a node on another host
+
+**Admin › Nodes › Add node** makes a join token and shows the command for it. On a host with Docker, run:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/PIXELZX0/genesis-x/main/install.sh |
+  GX_SERVER=https://genesis.example.com GX_NODE_TOKEN=gxn_… sh -s node
+```
+
+This installs gx-node with Docker Compose into `~/genesis-x-node` and waits until it registers with the control plane. `GX_SERVER` must be an address this host can reach, not `localhost`. The node takes the host's name unless you set `GX_NODE_NAME`; `GX_NODE_LABELS` (for example `region=seoul,gpu=a10`) and `GX_NODE_MAX_VMS` are optional. Run the same command again to upgrade. A control plane installed by the script tells the panel its release, so the command it shows installs nodes of the same release.
+
 ## Quick start (Docker)
 
 ```bash
@@ -103,7 +114,7 @@ docker compose -f deploy/docker-compose.yml up -d server
 
 Once everything works, you can remove the old volume with `docker volume rm deploy_pg` (`docker volume ls` shows its exact name).
 
-To add another host as a node, run one of the commands the panel shows:
+To add a node without the install script, run the container yourself:
 ```bash
 docker network create gx-net 2>/dev/null; docker run -d --name gx-node --restart unless-stopped --network gx-net \
   -v /var/run/docker.sock:/var/run/docker.sock -v gx-node:/var/lib/genesis-x/node \

@@ -27781,7 +27781,7 @@
               "id": "u7dPS",
               "name": "Dialog",
               "clip": true,
-              "width": 560,
+              "width": 680,
               "fill": "#111111",
               "cornerRadius": 10,
               "stroke": "$border-strong",
@@ -27973,7 +27973,7 @@
                           "id": "QVcav",
                           "name": "Run on the host",
                           "fill": "$text-secondary",
-                          "content": "Run on the host",
+                          "content": "Install with the script",
                           "fontFamily": "Geist",
                           "fontSize": 12,
                           "fontWeight": "normal"
@@ -27996,30 +27996,172 @@
                           "children": [
                             {
                               "type": "text",
-                              "id": "qdnRQ",
+                              "id": "DCyKV",
                               "name": "Line",
                               "fill": "$text-secondary",
-                              "content": "curl -fsSL https://genesis.acme.dev/install-node.sh | sh",
+                              "textGrowth": "fixed-width",
+                              "width": "fill_container",
+                              "content": "curl -fsSL https://raw.githubusercontent.com/PIXELZX0/genesis-x/main/install.sh |",
                               "fontFamily": "Geist Mono",
                               "fontSize": 12,
                               "fontWeight": "normal"
                             },
                             {
                               "type": "text",
-                              "id": "T6y9e",
+                              "id": "cMFYy",
                               "name": "Line",
                               "fill": "$text-primary",
-                              "content": "gx-node --server wss://genesis.acme.dev \\",
+                              "textGrowth": "fixed-width",
+                              "width": "fill_container",
+                              "content": "  GX_SERVER=https://genesis.acme.dev GX_NODE_TOKEN=gxn_Lm4QpW8sKe2rTz7YvB1n \\",
                               "fontFamily": "Geist Mono",
                               "fontSize": 12,
                               "fontWeight": "normal"
                             },
                             {
                               "type": "text",
-                              "id": "TiW9v",
+                              "id": "quP6M",
                               "name": "Line",
                               "fill": "$text-primary",
-                              "content": "        --token gxn_Lm4QpW8sKe2rTz7YvB1n",
+                              "textGrowth": "fixed-width",
+                              "width": "fill_container",
+                              "content": "  GX_NODE_NAME=seoul-a3 sh -s node",
+                              "fontFamily": "Geist Mono",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "eobws",
+                          "name": "Hint",
+                          "fill": "$text-tertiary",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "Installs Docker Compose files in ~/genesis-x-node and starts gx-node. Run it again to upgrade.",
+                          "fontFamily": "Geist",
+                          "fontSize": 12,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "BRkEa",
+                      "name": "Field Container",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 6,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "wveWC",
+                          "name": "Field label",
+                          "fill": "$text-secondary",
+                          "content": "Or run the node as a container",
+                          "fontFamily": "Geist",
+                          "fontSize": 12,
+                          "fontWeight": "normal"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "WzRWU",
+                          "name": "Code",
+                          "width": "fill_container",
+                          "fill": "#050505",
+                          "cornerRadius": "$radius",
+                          "stroke": "$border",
+                          "strokeWidth": 1,
+                          "layout": "vertical",
+                          "gap": 4,
+                          "padding": [
+                            "$s3",
+                            "$s4"
+                          ],
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "tAAdr",
+                              "name": "Line",
+                              "fill": "$text-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": "fill_container",
+                              "content": "docker run -d --name gx-node --restart unless-stopped --network gx-net \\",
+                              "fontFamily": "Geist Mono",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "sqyyM",
+                              "name": "Line",
+                              "fill": "$text-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": "fill_container",
+                              "content": "  -v /var/run/docker.sock:/var/run/docker.sock -v gx-node:/var/lib/genesis-x/node \\",
+                              "fontFamily": "Geist Mono",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "A0roSg",
+                              "name": "Line",
+                              "fill": "$text-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": "fill_container",
+                              "content": "  -e GX_SERVER=… -e GX_NODE_TOKEN=gxn_Lm4Q… ghcr.io/pixelzx0/genesis-x:latest gx-node",
+                              "fontFamily": "Geist Mono",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "X43ko",
+                      "name": "Field Binary",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 6,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "GkTvI",
+                          "name": "Field label",
+                          "fill": "$text-secondary",
+                          "content": "Or run the gx-node binary",
+                          "fontFamily": "Geist",
+                          "fontSize": 12,
+                          "fontWeight": "normal"
+                        },
+                        {
+                          "type": "frame",
+                          "id": "N5VoGh",
+                          "name": "Code",
+                          "width": "fill_container",
+                          "fill": "#050505",
+                          "cornerRadius": "$radius",
+                          "stroke": "$border",
+                          "strokeWidth": 1,
+                          "layout": "vertical",
+                          "gap": 4,
+                          "padding": [
+                            "$s3",
+                            "$s4"
+                          ],
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "K4q5a",
+                              "name": "Line",
+                              "fill": "$text-secondary",
+                              "textGrowth": "fixed-width",
+                              "width": "fill_container",
+                              "content": "gx-node --server https://genesis.acme.dev --token gxn_Lm4Q… --name seoul-a3",
                               "fontFamily": "Geist Mono",
                               "fontSize": 12,
                               "fontWeight": "normal"
@@ -28127,7 +28269,7 @@
                           "id": "h4bM6w",
                           "name": "Label",
                           "fill": "$on-ink",
-                          "content": "Copy command",
+                          "content": "Copy install command",
                           "fontFamily": "Geist",
                           "fontSize": 13,
                           "fontWeight": "500"

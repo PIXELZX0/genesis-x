@@ -1,21 +1,34 @@
 #!/bin/sh
-# Genesis X installer: runs PostgreSQL, the control plane and (optionally) a node on
-# this host with Docker Compose.
+# Genesis X installer, with Docker Compose.
 #
+# Control plane (PostgreSQL + server, and a node when GX_NODE_TOKEN is set):
 #   curl -fsSL https://raw.githubusercontent.com/PIXELZX0/genesis-x/main/install.sh | sh
 #
-# Settings (environment variables, all optional):
-#   GX_DIR         where to install                     default: ~/genesis-x
-#   GX_VERSION     release to install, e.g. 0.1.0-beta.1  default: the newest release
-#   GX_PUBLIC_URL  URL people open the panel at          default: http://localhost:8080
-#   GX_NODE_TOKEN  node join token; when set, also starts a node on this host
+# A node on another host (the panel's Admin > Nodes > Add node shows this command):
+#   curl -fsSL https://raw.githubusercontent.com/PIXELZX0/genesis-x/main/install.sh |
+#     GX_SERVER=https://genesis.example.com GX_NODE_TOKEN=gxn_... sh -s node
 #
-# Run it again to upgrade: it keeps deploy settings and secrets in $GX_DIR/.env,
-# replaces docker-compose.yml with the one from the chosen release and restarts.
+# Settings (environment variables):
+#   GX_DIR          where to install          default: ~/genesis-x (node: ~/genesis-x-node)
+#   GX_VERSION      release, e.g. 0.1.0-beta.1  default: the newest release
+#   GX_PUBLIC_URL   URL people open the panel at (control plane)  default: http://localhost:8080
+#   GX_NODE_TOKEN   node join token (required for a node; optional for the control plane)
+#   GX_SERVER       control plane URL the node dials (node, required)
+#   GX_NODE_NAME    node name                 default: this host's name
+#   GX_NODE_LABELS  placement labels, e.g. region=seoul,gpu=a10 (node)
+#   GX_NODE_MAX_VMS most VMs this node accepts, 0 = no limit (node)
+#
+# Run it again to upgrade: it keeps settings and secrets in $GX_DIR/.env, replaces
+# docker-compose.yml with the one for the chosen release and restarts.
 set -eu
 
 REPO=PIXELZX0/genesis-x
-DIR=${GX_DIR:-$HOME/genesis-x}
+MODE=${1:-server}
+case "$MODE" in
+server | node) ;;
+*) printf 'usage: install.sh [server|node]\n' >&2; exit 2 ;;
+esac
+if [ "$MODE" = node ]; then DIR=${GX_DIR:-$HOME/genesis-x-node}; else DIR=${GX_DIR:-$HOME/genesis-x}; fi
 
 say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -23,9 +36,9 @@ have() { command -v "$1" >/dev/null 2>&1; }
 
 fetch() { # fetch <url> [file]
 	if have curl; then
-		if [ $# -eq 2 ]; then curl -fsSL "$1" -o "$2"; else curl -fsSL "$1"; fi
+		if [ $# -eq 2 ]; then curl -fsSL --connect-timeout 15 "$1" -o "$2"; else curl -fsSL --connect-timeout 15 "$1"; fi
 	elif have wget; then
-		if [ $# -eq 2 ]; then wget -qO "$2" "$1"; else wget -qO- "$1"; fi
+		if [ $# -eq 2 ]; then wget -qT 15 -O "$2" "$1"; else wget -qT 15 -O- "$1"; fi
 	else
 		die "curl or wget is needed"
 	fi
@@ -51,6 +64,13 @@ have docker || die "Docker is not installed. See https://docs.docker.com/engine/
 docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is not installed (docker compose)."
 docker info >/dev/null 2>&1 || die "cannot talk to Docker. Start it, or run this as a user in the docker group (or with sudo)."
 
+if [ "$MODE" = node ]; then
+	[ -n "${GX_SERVER:-}" ] || [ -n "$(cd "$DIR" 2>/dev/null && get_env GX_SERVER)" ] \
+		|| die "set GX_SERVER to the control plane URL, e.g. GX_SERVER=https://genesis.example.com"
+	[ -n "${GX_NODE_TOKEN:-}" ] || [ -n "$(cd "$DIR" 2>/dev/null && get_env GX_NODE_TOKEN)" ] \
+		|| die "set GX_NODE_TOKEN to a join token from Admin > Nodes > Add node"
+fi
+
 # --- version --------------------------------------------------------------
 if [ -n "${GX_VERSION:-}" ]; then
 	VERSION=${GX_VERSION#v}
@@ -59,7 +79,102 @@ else
 		| sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -n 1)
 	[ -n "$VERSION" ] || die "could not find the newest release; set GX_VERSION."
 fi
-say "Installing Genesis X $VERSION into $DIR"
+if [ "$MODE" = node ]; then what="a Genesis X $VERSION node"; else what="Genesis X $VERSION"; fi
+say "Installing $what into $DIR"
+
+# --- node -----------------------------------------------------------------
+# The node's compose file. The node joins gx-net, the network its VMs run on, so it
+# reaches them by address; the network is made outside compose so a control plane on
+# the same host can share it.
+node_compose() {
+	cat <<'EOF'
+# Written by install.sh: a Genesis X node. Settings live in .env.
+services:
+  node:
+    image: ghcr.io/pixelzx0/genesis-x:${GX_VERSION:-latest}
+    command: ["gx-node"]
+    environment:
+      GX_SERVER: ${GX_SERVER}
+      GX_NODE_TOKEN: ${GX_NODE_TOKEN}
+      GX_NODE_NAME: ${GX_NODE_NAME:-}
+      GX_NODE_LABELS: ${GX_NODE_LABELS:-}
+      GX_NODE_MAX_VMS: ${GX_NODE_MAX_VMS:-0}
+      GX_NODE_PROVIDER: docker
+      GX_NODE_NETWORK: gx-net
+      GX_NODE_DATA: /var/lib/genesis-x/node
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - node:/var/lib/genesis-x/node
+    networks: [gx-net]
+    restart: unless-stopped
+
+networks:
+  gx-net:
+    external: true
+
+volumes:
+  node:
+EOF
+}
+
+install_node() {
+	mkdir -p "$DIR"
+	cd "$DIR"
+	node_compose > docker-compose.yml
+	touch .env
+	chmod 600 .env
+	set_env GX_VERSION "$VERSION"
+	[ -z "${GX_SERVER:-}" ] || set_env GX_SERVER "${GX_SERVER%/}"
+	[ -z "${GX_NODE_TOKEN:-}" ] || set_env GX_NODE_TOKEN "$GX_NODE_TOKEN"
+	if [ -n "${GX_NODE_NAME:-}" ]; then
+		set_env GX_NODE_NAME "$GX_NODE_NAME"
+	elif [ -z "$(get_env GX_NODE_NAME)" ]; then
+		# Inside the container the hostname is the container id, so name it after this host.
+		set_env GX_NODE_NAME "$(hostname 2>/dev/null || uname -n)"
+	fi
+	[ -z "${GX_NODE_LABELS:-}" ] || set_env GX_NODE_LABELS "$GX_NODE_LABELS"
+	[ -z "${GX_NODE_MAX_VMS:-}" ] || set_env GX_NODE_MAX_VMS "$GX_NODE_MAX_VMS"
+
+	server=$(get_env GX_SERVER)
+	case "$server" in
+	*://localhost* | *://127.*) die "GX_SERVER=$server would point at the node container itself; use an address other hosts can reach." ;;
+	esac
+	fetch "$server/api/healthz" >/dev/null 2>&1 \
+		|| die "cannot reach the control plane at $server/api/healthz from this host."
+
+	docker network inspect gx-net >/dev/null 2>&1 || docker network create gx-net >/dev/null
+	say "Pulling the node image"
+	docker compose pull node
+	say "Starting the node"
+	start=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+	docker compose up -d node
+
+	say "Waiting for the node to register"
+	i=0
+	until docker compose logs --since "$start" node 2>/dev/null | grep -q "registered with control plane"; do
+		i=$((i + 1))
+		if [ "$i" -ge 30 ]; then
+			docker compose logs --tail 20 node >&2 || true
+			die "the node did not register; check GX_SERVER and GX_NODE_TOKEN in $DIR/.env, then run: cd $DIR && docker compose up -d"
+		fi
+		sleep 2
+	done
+	say "Node $(get_env GX_NODE_NAME) is connected to $server"
+	cat <<EOF
+
+  It shows as online under Admin > Nodes. VM images are pulled the first time a VM starts here.
+
+  Settings: $DIR/.env
+  Logs:     cd $DIR && docker compose logs -f node
+  Upgrade:  run this installer again with "sh -s node" (GX_VERSION=<version> to pick one)
+  Stop:     cd $DIR && docker compose down
+EOF
+}
+
+if [ "$MODE" = node ]; then
+	install_node
+	exit 0
+fi
 
 # --- files ----------------------------------------------------------------
 mkdir -p "$DIR"

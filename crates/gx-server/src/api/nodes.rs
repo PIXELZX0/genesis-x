@@ -69,6 +69,9 @@ pub struct Body {
     name: String,
 }
 
+/// The installer; `sh -s node` installs a node with Docker Compose.
+const INSTALL_SCRIPT: &str = "https://raw.githubusercontent.com/PIXELZX0/genesis-x/main/install.sh";
+
 pub async fn create(State(st): State<AppState>, actor: Actor, Json(b): Json<Body>) -> ApiResult<Json<Value>> {
     require_su(&actor)?;
     let name = b.name.trim();
@@ -89,8 +92,13 @@ pub async fn create(State(st): State<AppState>, actor: Actor, Json(b): Json<Body
         "docker network create gx-net 2>/dev/null; docker run -d --name gx-node --restart unless-stopped --network gx-net \\\n  -v /var/run/docker.sock:/var/run/docker.sock -v gx-node:/var/lib/genesis-x/node \\\n  -e GX_SERVER={server} -e GX_NODE_TOKEN={tok} -e GX_NODE_NAME={name} \\\n  {} gx-node",
         st.cfg.node_image
     );
+    let version = st.cfg.release.as_deref().map(|v| format!(" GX_VERSION={v}")).unwrap_or_default();
+    let install = format!(
+        "curl -fsSL {INSTALL_SCRIPT} |\n  GX_SERVER={server} GX_NODE_TOKEN={tok} \\\n  GX_NODE_NAME={name}{version} sh -s node"
+    );
     Ok(Json(json!({
         "id": id, "token": tok,
+        "install_command": install,
         "command": format!("gx-node --server {server} --token {tok} --name {name} --provider docker"),
         "docker_command": docker,
         "note": "The join token is shown only once.",

@@ -101,7 +101,7 @@ function AddNode({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient()
   const [name, setName] = useState('')
   const create = useMutation({
-    mutationFn: () => post<{ token: string; command: string; docker_command: string }>('/api/nodes', { name }),
+    mutationFn: () => post<{ token: string; command: string; docker_command: string; install_command: string }>('/api/nodes', { name }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['nodes'] }),
   })
   return (
@@ -109,7 +109,7 @@ function AddNode({ onClose }: { onClose: () => void }) {
       title={t('nodes.add')}
       subtitle={t('nodes.addSubtitle')}
       onClose={onClose}
-      width={600}
+      width={680}
       footer={
         create.data ? (
           <Button variant="primary" onClick={onClose}>
@@ -135,6 +135,9 @@ function AddNode({ onClose }: { onClose: () => void }) {
       ) : (
         <>
           <p className="text-[13px] text-fg-2">{t('nodes.runOne')}</p>
+          <Field label={t('nodes.asScript')} hint={t('nodes.asScriptHint')}>
+            <Copyable value={create.data.install_command} />
+          </Field>
           <Field label={t('nodes.asContainer')} hint={t('nodes.asContainerHint')}>
             <Copyable value={create.data.docker_command} />
           </Field>

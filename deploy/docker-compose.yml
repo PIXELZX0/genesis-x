@@ -35,6 +35,9 @@ services:
       GX_PUBLIC_URL: ${GX_PUBLIC_URL:-http://localhost:8080}
       # Set a fixed key in production (32 random bytes, base64): openssl rand -base64 32
       GX_MASTER_KEY: ${GX_MASTER_KEY:-}
+      # The release; the panel's "Add node" commands install nodes of the same one.
+      GX_VERSION: ${GX_VERSION:-}
+      GX_NODE_IMAGE: ghcr.io/pixelzx0/genesis-x:${GX_VERSION:-latest}
       RUST_LOG: info
     ports: ["8080:8080"]
     volumes: [data:/data]
