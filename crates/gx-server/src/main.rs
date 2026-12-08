@@ -13,6 +13,7 @@ mod scheduler;
 mod state;
 mod vmops;
 mod web;
+mod webauthn;
 
 use clap::Parser;
 use state::{AppState, Config, Inner};

@@ -48,6 +48,25 @@ fn cookie_value<'a>(parts: &'a Parts, name: &str) -> Option<&'a str> {
     })
 }
 
+/// The Origin of a browser request, checked to be this panel: its host must be the Host
+/// the request came to, or the host of the public URL. `None` when there is no Origin
+/// header (not a browser, or a same-origin GET).
+pub fn own_origin<'a>(st: &AppState, headers: &'a axum::http::HeaderMap) -> Result<Option<&'a str>, AppError> {
+    let Some(origin) = headers.get(axum::http::header::ORIGIN).and_then(|v| v.to_str().ok()) else {
+        return Ok(None);
+    };
+    let host = headers.get(axum::http::header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let origin_host = origin.split_once("://").map_or(origin, |(_, h)| h);
+    let public = st.cfg.public_url.split_once("://").map_or(st.cfg.public_url.as_str(), |(_, h)| h);
+    let public_host = public.split('/').next().unwrap_or("");
+    if origin_host.is_empty()
+        || (!origin_host.eq_ignore_ascii_case(host) && !origin_host.eq_ignore_ascii_case(public_host))
+    {
+        return Err(AppError::Forbidden("cross-origin request rejected".into()));
+    }
+    Ok(Some(origin))
+}
+
 /// What an API key's scopes allow. `*` = everything the user can do, `read` = GET only,
 /// `run` = read + start tasks / send messages / cancel.
 fn scope_allows(scopes: &[String], method: &axum::http::Method, path: &str) -> bool {
@@ -107,13 +126,7 @@ impl FromRequestParts<AppState> for Actor {
                 .get(axum::http::header::UPGRADE)
                 .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket"));
             if parts.method != axum::http::Method::GET || is_ws {
-                if let Some(origin) = parts.headers.get(axum::http::header::ORIGIN).and_then(|v| v.to_str().ok()) {
-                    let host = parts.headers.get(axum::http::header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
-                    let origin_host = origin.split("://").nth(1).unwrap_or(origin);
-                    if origin_host != host && !st.cfg.public_url.trim_end_matches('/').ends_with(origin_host) {
-                        return Err(AppError::Forbidden("cross-origin request rejected".into()));
-                    }
-                }
+                own_origin(st, &parts.headers)?;
             }
             Actor { user_id: u.id, name: u.name, email: u.email, is_superadmin: u.is_superadmin, key: None }
         };

@@ -33,7 +33,7 @@ fn session_cookie(st: &AppState, tok: &str, max_age: i64) -> HeaderValue {
         .expect("cookie")
 }
 
-async fn new_session(st: &AppState, user: Uuid) -> ApiResult<HeaderMap> {
+pub(crate) async fn new_session(st: &AppState, user: Uuid) -> ApiResult<HeaderMap> {
     let tok = token("gxs_");
     sqlx::query("INSERT INTO user_sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + make_interval(days => $3))")
         .bind(sha256_hex(&tok))

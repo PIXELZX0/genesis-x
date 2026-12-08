@@ -4,6 +4,7 @@ pub mod automation;
 pub mod keys;
 pub mod nodes;
 pub mod orgs;
+pub mod passkeys;
 pub mod providers;
 pub mod sessions;
 pub mod system;
@@ -22,6 +23,12 @@ pub fn router() -> Router<AppState> {
         .route("/api/auth/login", post(auth::login))
         .route("/api/auth/logout", post(auth::logout))
         .route("/api/me", get(auth::me))
+        .route("/api/auth/passkey/login/begin", post(passkeys::login_begin))
+        .route("/api/auth/passkey/login/finish", post(passkeys::login_finish))
+        .route("/api/auth/passkeys", get(passkeys::list))
+        .route("/api/auth/passkeys/register/begin", post(passkeys::register_begin))
+        .route("/api/auth/passkeys/register/finish", post(passkeys::register_finish))
+        .route("/api/auth/passkeys/{id}", axum::routing::patch(passkeys::rename).delete(passkeys::delete))
         // Organizations, members, teams
         .route("/api/orgs", get(orgs::list).post(orgs::create))
         .route("/api/orgs/{org}", axum::routing::patch(orgs::rename))

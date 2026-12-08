@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Bot, ChevronsUpDown, CircleArrowUp, FileClock, HardDrive, KeyRound, LayoutGrid, LogOut, MessageCircle, Plus, Server, Timer, Users, Wrench, Check, Languages } from 'lucide-react'
+import { Bot, ChevronsUpDown, CircleArrowUp, FileClock, HardDrive, KeyRound, LayoutGrid, LogOut, MessageCircle, Plus, Server, Timer, Users, Wrench, Check, Languages, KeyRound as PasskeyIcon } from 'lucide-react'
 import { useState } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import { post } from '../api'
@@ -7,6 +7,7 @@ import { useOrg } from '../ctx'
 import { cx, Segmented } from './ui'
 import { LANGS, t, tr, useLang } from '../i18n'
 import { LogoMark } from './Logo'
+import { Passkeys } from './Passkeys'
 
 function Item({ to, icon, label, end }: { to: string; icon: React.ReactNode; label: string; end?: boolean }) {
   return (
@@ -23,6 +24,7 @@ export function Sidebar() {
   const { me, org, setOrg } = useOrg()
   const { lang, setLang } = useLang()
   const [open, setOpen] = useState(false)
+  const [passkeys, setPasskeys] = useState(false)
   const qc = useQueryClient()
   const nav = useNavigate()
 
@@ -82,6 +84,9 @@ export function Sidebar() {
               <Segmented value={lang} onChange={setLang} options={LANGS} className="!p-[2px] [&>button]:!px-2 [&>button]:!py-0.5 [&>button]:!text-[12px]" />
             </div>
             <div className="my-1 border-t border-line" />
+            <button onClick={() => (setPasskeys(true), setOpen(false))} className="flex w-full cursor-pointer items-center gap-2 rounded-[4px] px-3 py-2 text-[13px] text-fg-2 hover:bg-raised">
+              <PasskeyIcon size={14} /> {t('menu.passkeys')}
+            </button>
             <button onClick={logout} className="flex w-full cursor-pointer items-center gap-2 rounded-[4px] px-3 py-2 text-[13px] text-fg-2 hover:bg-raised">
               <LogOut size={14} /> {t('menu.signOut')}
             </button>
@@ -98,6 +103,7 @@ export function Sidebar() {
           <ChevronsUpDown size={14} className="text-fg-3" />
         </button>
       </div>
+      {passkeys && <Passkeys onClose={() => setPasskeys(false)} />}
     </aside>
   )
 }

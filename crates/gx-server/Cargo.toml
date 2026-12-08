@@ -33,3 +33,9 @@ rust-embed = { version = "8", features = ["include-exclude"] }
 mime_guess = "2"
 cron = "0.15"
 eventsource-stream = "0.2"
+# Passkeys (WebAuthn): CBOR for attestation objects and COSE keys, and the signature
+# algorithms authenticators use (ES256, EdDSA, RS256).
+ciborium = "0.2"
+p256 = { version = "0.13", features = ["ecdsa"] }
+ed25519-dalek = "2"
+rsa = { version = "0.9", default-features = false, features = ["std", "sha2"] }

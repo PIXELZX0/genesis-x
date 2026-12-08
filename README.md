@@ -115,6 +115,10 @@ docker compose -f deploy/docker-compose.yml up -d postgres server
 
 The compose file runs PostgreSQL 19 with pgvector (`pgvector/pgvector:pg19`).
 
+### Passkeys
+
+After signing in with a password, add a passkey under the account menu › **Passkeys**. From then on, **Sign in with a passkey** on the login page (or the email field's autofill) signs in with a fingerprint, face or device PIN. Browsers allow passkeys only on HTTPS or `localhost`, and only at a domain name, not an IP address, so open the panel at its HTTPS domain to use them. A passkey works only at the host name it was added on.
+
 ### Upgrading PostgreSQL
 
 Compose files before PostgreSQL 19 kept the database in a volume named `pg` on PostgreSQL 17. PostgreSQL 19 cannot open that data directly, so the new compose file uses a new volume, `pg19`, and leaves `pg` alone. To move your data over, dump it before you switch and restore it after:
