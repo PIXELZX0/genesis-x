@@ -1,7 +1,7 @@
 #!/bin/sh
 # Genesis X installer, with Docker Compose.
 #
-# Control plane (PostgreSQL + server, and a node when GX_NODE_TOKEN is set):
+# Control plane (PostgreSQL + server, and a node when GX_LOCAL_NODE=1 or GX_NODE_TOKEN is set):
 #   curl -fsSL https://raw.githubusercontent.com/PIXELZX0/genesis-x/main/install.sh | sh
 #
 # A node on another host (the panel's Admin > Nodes > Add node shows this command):
@@ -15,8 +15,9 @@
 #   GX_PORT         host port the panel listens on (control plane)  default: 8080
 #   GX_PUBLIC_URL   URL people open the panel at (control plane)  default: http://localhost:$GX_PORT
 #
-# On a terminal, a first install asks for the address, port and URL; settings given
-# above are not asked. Works with "curl ... | sh" too: the answers are read from the terminal.
+# On a terminal, a first install asks for the address, port and URL and whether to run a
+# node on this host; settings given above are not asked. Works with "curl ... | sh" too: the answers are read from the terminal.
+#   GX_LOCAL_NODE   1: also run a node on this host (control plane; asked on a terminal)  0: not
 #   GX_NODE_TOKEN   node join token (required for a node; optional for the control plane)
 #   GX_SERVER       control plane URL the node dials (node, required)
 #   GX_NODE_NAME    node name                 default: this host's name
@@ -78,6 +79,11 @@ set_env() {
 }
 
 get_env() { sed -n "s/^$1=//p" .env 2>/dev/null | tail -n 1; }
+unset_env() {
+	grep -v "^$1=" .env > .env.tmp || true
+	cat .env.tmp > .env
+	rm -f .env.tmp
+}
 # installed <key>: a setting of the existing install in $DIR, if any.
 installed() { sed -n "s/^$1=//p" "$DIR/.env" 2>/dev/null | tail -n 1; }
 
@@ -544,6 +550,49 @@ elif [ -z "$OLD_URL" ] || [ "$OLD_URL" = "http://localhost:${OLD_PORT:-8080}" ];
 	set_env GX_PUBLIC_URL "http://localhost:$PORT"
 fi
 [ -z "${GX_NODE_TOKEN:-}" ] || set_env GX_NODE_TOKEN "$GX_NODE_TOKEN"
+[ -z "${GX_NODE_NAME:-}" ] || set_env GX_NODE_NAME "$GX_NODE_NAME"
+
+# A node on this host: GX_LOCAL_NODE, else the install's choice, else asked on a terminal.
+# The installer makes its join token, and the server registers it when it starts, so the
+# node joins before anyone has signed in. Compose files before 0.1.4 cannot do that.
+LOCAL=${GX_LOCAL_NODE:-$(get_env GX_LOCAL_NODE)}
+grep -q GX_LOCAL_NODE_TOKEN docker-compose.yml && CAN_LOCAL=1 || CAN_LOCAL=
+if [ -z "$LOCAL" ] && [ -n "$CAN_LOCAL" ] && [ -z "$(get_env GX_NODE_TOKEN)" ] \
+	&& [ -z "${GX_UPDATING:-}" ] && (: </dev/tty) 2>/dev/null; then
+	say "Run a node on this host too? VMs then run here, in Docker. (Nodes on other hosts can be added later.)"
+	while :; do
+		ask "Node on this host (y/n)" y
+		case "$ANSWER" in
+		y | Y | yes) LOCAL=1 && break ;;
+		n | N | no) LOCAL=0 && break ;;
+		esac
+		tell "Answer y or n."
+	done
+fi
+case "$LOCAL" in
+"" | 0 | 1) ;;
+*) die "GX_LOCAL_NODE must be 1 or 0, not '$LOCAL'." ;;
+esac
+LOCAL_TOKEN=$(get_env GX_LOCAL_NODE_TOKEN)
+if [ "$LOCAL" = 1 ] && [ -z "$LOCAL_TOKEN" ] && [ -z "$(get_env GX_NODE_TOKEN)" ]; then
+	[ -n "$CAN_LOCAL" ] || die "release $VERSION cannot set up a node by itself (0.1.4 and later can).
+Add one from Admin > Nodes > Add node instead, or install without GX_LOCAL_NODE."
+	LOCAL_TOKEN=gxn_$(random_hex 24)
+	set_env GX_LOCAL_NODE_TOKEN "$LOCAL_TOKEN"
+	set_env GX_NODE_TOKEN "$LOCAL_TOKEN"
+	if [ -z "$(get_env GX_NODE_NAME)" ]; then
+		name=$(hostname 2>/dev/null || uname -n)
+		name=$(printf '%s' "$name" | tr -c 'A-Za-z0-9._-' '-')
+		set_env GX_NODE_NAME "${name:-local-docker}"
+	fi
+elif [ "$LOCAL" = 0 ] && [ -n "$LOCAL_TOKEN" ]; then
+	# Turned off: stop the node this installer set up. It stays listed as offline
+	# under Admin > Nodes until it is deleted there.
+	[ "$(get_env GX_NODE_TOKEN)" != "$LOCAL_TOKEN" ] || unset_env GX_NODE_TOKEN
+	unset_env GX_LOCAL_NODE_TOKEN
+	if [ -f docker-compose.yml ]; then docker compose rm -sf node >/dev/null 2>&1 || true; fi
+fi
+[ -z "$LOCAL" ] || set_env GX_LOCAL_NODE "$LOCAL"
 
 # --- start ----------------------------------------------------------------
 SERVICES="postgres server"
@@ -580,10 +629,16 @@ cat <<EOF
 
   1. Open $PUBLIC and sign up. The first account becomes the system administrator.
 EOF
-if [ -z "$(get_env GX_NODE_TOKEN)" ]; then
+if [ -n "$(get_env GX_LOCAL_NODE_TOKEN)" ]; then
 	cat <<EOF
-  2. Get a join token from Admin > Nodes > Add node, then start a node on this host:
-       cd $DIR && echo GX_NODE_TOKEN=gxn_... >> .env && docker compose up -d node
+  2. Node $(get_env GX_NODE_NAME) runs on this host; it shows under Admin > Nodes. Add nodes on
+     other hosts there too (Add node).
+EOF
+elif [ -z "$(get_env GX_NODE_TOKEN)" ]; then
+	echo "  2. Add a node to run VMs on: Admin > Nodes > Add node."
+	[ -z "$CAN_LOCAL" ] || cat <<EOF
+     For one on this host, run:
+       curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sudo GX_LOCAL_NODE=1 sh
 EOF
 fi
 cat <<EOF

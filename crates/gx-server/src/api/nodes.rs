@@ -105,6 +105,37 @@ pub async fn create(State(st): State<AppState>, actor: Actor, Json(b): Json<Body
     })))
 }
 
+/// Registers the node the installer set up on the control plane's host (`GX_LOCAL_NODE_TOKEN`),
+/// unless its token is known already. Its name is `name`, or `name-2`, … when taken.
+pub async fn register_local(db: &sqlx::PgPool, tok: &str, name: &str) -> anyhow::Result<()> {
+    if tok.len() < 16 {
+        anyhow::bail!("GX_LOCAL_NODE_TOKEN is too short");
+    }
+    let hash = sha256_hex(tok);
+    let known: Option<(Uuid,)> =
+        sqlx::query_as("SELECT id FROM nodes WHERE token_hash = $1").bind(&hash).fetch_optional(db).await?;
+    if known.is_some() {
+        return Ok(());
+    }
+    let base = if crate::vmops::valid_name(name) { name } else { "local-docker" };
+    for i in 1..=100 {
+        let candidate = if i == 1 { base.to_string() } else { format!("{base}-{i}") };
+        let added = sqlx::query("INSERT INTO nodes (id, name, token_hash) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING")
+            .bind(Uuid::new_v4())
+            .bind(&candidate)
+            .bind(&hash)
+            .execute(db)
+            .await?
+            .rows_affected();
+        if added == 1 {
+            audit::record(db, None, By::System("installer"), "node.create", &candidate).await;
+            tracing::info!(node = %candidate, "registered the node on this host");
+            return Ok(());
+        }
+    }
+    anyhow::bail!("could not register the node on this host: the names {base} to {base}-100 are taken")
+}
+
 pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     require_su(&actor)?;
     let (vms,): (i64,) =

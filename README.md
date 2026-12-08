@@ -62,7 +62,7 @@ curl -fsSL https://raw.githubusercontent.com/PIXELZX0/genesis-x/main/install.sh 
 
 The script installs the newest release into `~/genesis-x` and starts PostgreSQL and the control plane on port 8080 (`GX_PORT` picks another). It writes `docker-compose.yml` and a `.env` holding the generated database password and `GX_MASTER_KEY`, the key that encrypts stored provider keys; keep that file. Then open the panel, sign up (the first account becomes the administrator), and follow the node step the script prints.
 
-Run from a terminal, a first install asks where the panel listens (address and port; a port already in use is refused, with the next free one suggested) and the URL people open it at. Settings given as variables are not asked, and reruns keep the answers in `.env`. Optional settings go in front of `sh` (after `sudo` when you use it):
+Run from a terminal, a first install asks where the panel listens (address and port; a port already in use is refused, with the next free one suggested), the URL people open it at, and whether to run a node on this host too. Settings given as variables are not asked, and reruns keep the answers in `.env`. Optional settings go in front of `sh` (after `sudo` when you use it):
 
 | Variable | Default | |
 |---|---|---|
@@ -71,6 +71,7 @@ Run from a terminal, a first install asks where the panel listens (address and p
 | `GX_ADDRESS` | every address | The host address the panel listens on, such as `127.0.0.1` behind a reverse proxy |
 | `GX_PORT` | `8080` | The host port the panel listens on |
 | `GX_PUBLIC_URL` | `http://localhost:<GX_PORT>` | The URL people open the panel at |
+| `GX_LOCAL_NODE` | asked | `1` also runs a node on this host, joined without a token from the panel; `0` does not (and stops one set up before) |
 | `GX_NODE_TOKEN` | | A join token from **Admin › Nodes › Add node**; also starts a node on this host |
 | `GX_AUTO_UPDATE` | `1` | `0` turns off automatic updates |
 | `GX_CHANNEL` | `stable` | Update channel: `stable` for stable releases only, `beta` for betas too |

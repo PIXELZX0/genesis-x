@@ -54,6 +54,13 @@ struct Args {
     /// The install script's update folder; when present, the panel can update this server.
     #[arg(long, env = "GX_UPDATE_DIR", default_value = gx_proto::update::DEFAULT_DIR)]
     update_dir: PathBuf,
+    /// Join token of a node on this host that the installer set up; the server registers
+    /// it on start, so that node can join before anyone has signed in.
+    #[arg(long, env = "GX_LOCAL_NODE_TOKEN", hide_env_values = true)]
+    local_node_token: Option<String>,
+    /// Name of that node.
+    #[arg(long, env = "GX_LOCAL_NODE_NAME", default_value = "local-docker")]
+    local_node_name: String,
     /// Agent runs executed concurrently by this server.
     #[arg(long, env = "GX_WORKERS", default_value_t = 32)]
     workers: usize,
@@ -73,6 +80,9 @@ async fn main() -> anyhow::Result<()> {
     // Nothing is connected yet.
     sqlx::query("UPDATE nodes SET status = 'offline' WHERE status = 'online'").execute(&db).await?;
     // Sessions left running by a previous process are re-queued through their task leases.
+    if let Some(tok) = args.local_node_token.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        api::nodes::register_local(&db, tok, args.local_node_name.trim()).await?;
+    }
 
     let st = AppState(Arc::new(Inner {
         db,

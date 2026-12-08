@@ -40,6 +40,9 @@ services:
       GX_NODE_IMAGE: ghcr.io/pixelzx0/genesis-x:${GX_VERSION:-latest}
       # The panel's Updates page talks to the install script through this folder.
       GX_UPDATE_DIR: /var/lib/genesis-x/update
+      # A node on this host set up by the installer: registered when the server starts.
+      GX_LOCAL_NODE_TOKEN: ${GX_LOCAL_NODE_TOKEN:-}
+      GX_LOCAL_NODE_NAME: ${GX_NODE_NAME:-local-docker}
       RUST_LOG: info
     # GX_PUBLISH: where the panel listens on the host, "<port>" or "<address>:<port>".
     ports: ["${GX_PUBLISH:-8080}:8080"]
