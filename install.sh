@@ -17,21 +17,29 @@
 #   GX_NODE_NAME    node name                 default: this host's name
 #   GX_NODE_LABELS  placement labels, e.g. region=seoul,gpu=a10 (node)
 #   GX_NODE_MAX_VMS most VMs this node accepts, 0 = no limit (node)
+#   GX_AUTO_UPDATE  1 (default) checks for a new release once a day and installs it; 0 turns it off
 #
 # Run it again to upgrade: it keeps settings and secrets in $GX_DIR/.env, replaces
 # docker-compose.yml with the one for the chosen release and restarts.
+#
+# Auto-update: the installer keeps a copy of itself in $GX_DIR/install.sh and adds a
+# daily cron job running "install.sh update". That finds the newest release and, when
+# it differs from the installed one, runs that release's installer. "install.sh update"
+# also works by hand. Its output goes to $GX_DIR/update.log.
 set -eu
 
 REPO=PIXELZX0/genesis-x
 MODE=${1:-server}
 case "$MODE" in
-server | node) ;;
-*) printf 'usage: install.sh [server|node]\n' >&2; exit 2 ;;
+server) DIR=${GX_DIR:-$HOME/genesis-x} ;;
+node) DIR=${GX_DIR:-$HOME/genesis-x-node} ;;
+update) DIR=${GX_DIR:-$(cd "$(dirname "$0")" && pwd)} ;;
+*) printf 'usage: install.sh [server|node|update]\n' >&2; exit 2 ;;
 esac
-if [ "$MODE" = node ]; then DIR=${GX_DIR:-$HOME/genesis-x-node}; else DIR=${GX_DIR:-$HOME/genesis-x}; fi
 
-say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
-die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+if [ -t 1 ]; then B='\033[1m' R='\033[31m' N='\033[0m'; else B='' R='' N=''; fi
+say() { printf "$B==>$N %s\n" "$*"; }
+die() { printf "${R}error:$N %s\n" "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
 fetch() { # fetch <url> [file]
@@ -59,6 +67,44 @@ set_env() {
 
 get_env() { sed -n "s/^$1=//p" .env 2>/dev/null | tail -n 1; }
 
+newest_release() {
+	fetch "https://api.github.com/repos/$REPO/releases?per_page=1" \
+		| sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -n 1
+}
+
+# --- update ---------------------------------------------------------------
+if [ "$MODE" = update ]; then
+	cd "$DIR" 2>/dev/null && [ -f .env ] || die "nothing is installed in $DIR (set GX_DIR)."
+	# One update at a time; a lock left by a run that died is taken over.
+	if ! mkdir .update.lock 2>/dev/null; then
+		pid=$(cat .update.lock/pid 2>/dev/null || true)
+		if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then die "another update is running (pid $pid)."; fi
+		rm -rf .update.lock
+		mkdir .update.lock
+	fi
+	echo $$ > .update.lock/pid
+	trap 'rm -rf "$DIR/.update.lock"' EXIT
+	trap 'exit 1' INT TERM HUP
+	printf '\n%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+	current=$(get_env GX_VERSION)
+	mode=$(get_env GX_MODE)
+	if [ -z "$mode" ]; then
+		if [ -n "$(get_env POSTGRES_PASSWORD)" ]; then mode=server; else mode=node; fi
+	fi
+	latest=$(newest_release)
+	[ -n "$latest" ] || die "could not find the newest release."
+	if [ "$latest" = "$current" ]; then
+		say "Genesis X $current is up to date"
+		exit 0
+	fi
+	say "Updating Genesis X $current -> $latest"
+	fetch "https://raw.githubusercontent.com/$REPO/v$latest/install.sh" install.sh.next \
+		|| die "could not download the installer of v$latest."
+	GX_DIR="$DIR" GX_VERSION="$latest" sh install.sh.next "$mode"
+	rm -f install.sh.next
+	exit 0
+fi
+
 # --- checks ---------------------------------------------------------------
 have docker || die "Docker is not installed. See https://docs.docker.com/engine/install/"
 docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is not installed (docker compose)."
@@ -75,12 +121,47 @@ fi
 if [ -n "${GX_VERSION:-}" ]; then
 	VERSION=${GX_VERSION#v}
 else
-	VERSION=$(fetch "https://api.github.com/repos/$REPO/releases?per_page=1" \
-		| sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -n 1)
+	VERSION=$(newest_release)
 	[ -n "$VERSION" ] || die "could not find the newest release; set GX_VERSION."
 fi
 if [ "$MODE" = node ]; then what="a Genesis X $VERSION node"; else what="Genesis X $VERSION"; fi
 say "Installing $what into $DIR"
+
+# --- auto-update ----------------------------------------------------------
+# setup_auto_update: keep this release's installer in $DIR and (un)schedule the daily
+# "install.sh update". Runs in $DIR after a successful install.
+setup_auto_update() {
+	want=${GX_AUTO_UPDATE:-$(get_env GX_AUTO_UPDATE)}
+	[ "$want" = 0 ] || want=1
+	set_env GX_AUTO_UPDATE "$want"
+	tag="# genesis-x auto-update $DIR"
+	if [ "$want" = 0 ]; then
+		if have crontab; then
+			(crontab -l 2>/dev/null | grep -vF "$tag" || true) | crontab -
+		fi
+		AUTO="off (GX_AUTO_UPDATE=0)"
+		return 0
+	fi
+	if ! fetch "https://raw.githubusercontent.com/$REPO/v$VERSION/install.sh" install.sh.new 2>/dev/null \
+		|| ! grep -q "GX_AUTO_UPDATE" install.sh.new; then
+		rm -f install.sh.new
+		AUTO="off: the installer of v$VERSION cannot update itself"
+		return 0
+	fi
+	mv install.sh.new install.sh
+	chmod 700 install.sh
+	if ! have crontab; then
+		AUTO="off: crontab not found; run \"$DIR/install.sh update\" from a timer instead"
+		return 0
+	fi
+	# A random time of day, so hosts do not all update at once.
+	n=$(od -An -tu2 -N2 /dev/urandom | tr -d ' ')
+	min=$((n % 60))
+	hour=$((n / 60 % 24))
+	line="$min $hour * * * PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin GX_DIR='$DIR' sh '$DIR/install.sh' update >> '$DIR/update.log' 2>&1 $tag"
+	(crontab -l 2>/dev/null | grep -vF "$tag" || true; echo "$line") | crontab -
+	AUTO=$(printf 'daily at %02d:%02d (cron); GX_AUTO_UPDATE=0 turns it off' "$hour" "$min")
+}
 
 # --- node -----------------------------------------------------------------
 # The node's compose file. The node joins gx-net, the network its VMs run on, so it
@@ -123,6 +204,7 @@ install_node() {
 	node_compose > docker-compose.yml
 	touch .env
 	chmod 600 .env
+	set_env GX_MODE node
 	set_env GX_VERSION "$VERSION"
 	[ -z "${GX_SERVER:-}" ] || set_env GX_SERVER "${GX_SERVER%/}"
 	[ -z "${GX_NODE_TOKEN:-}" ] || set_env GX_NODE_TOKEN "$GX_NODE_TOKEN"
@@ -160,14 +242,16 @@ install_node() {
 		sleep 2
 	done
 	say "Node $(get_env GX_NODE_NAME) is connected to $server"
+	setup_auto_update
 	cat <<EOF
 
   It shows as online under Admin > Nodes. VM images are pulled the first time a VM starts here.
 
-  Settings: $DIR/.env
-  Logs:     cd $DIR && docker compose logs -f node
-  Upgrade:  run this installer again with "sh -s node" (GX_VERSION=<version> to pick one)
-  Stop:     cd $DIR && docker compose down
+  Settings:    $DIR/.env
+  Logs:        cd $DIR && docker compose logs -f node
+  Auto-update: $AUTO
+  Upgrade now: $DIR/install.sh update
+  Stop:        cd $DIR && docker compose down
 EOF
 }
 
@@ -191,6 +275,7 @@ chmod 600 .env
 # database (POSTGRES_PASSWORD) or of stored provider keys (GX_MASTER_KEY).
 [ -n "$(get_env POSTGRES_PASSWORD)" ] || set_env POSTGRES_PASSWORD "$(random_hex 24)"
 [ -n "$(get_env GX_MASTER_KEY)" ] || set_env GX_MASTER_KEY "$(random_b64 32)"
+set_env GX_MODE server
 set_env GX_VERSION "$VERSION"
 if [ -n "${GX_PUBLIC_URL:-}" ]; then
 	set_env GX_PUBLIC_URL "$GX_PUBLIC_URL"
@@ -218,6 +303,7 @@ until fetch "$url" >/dev/null 2>&1; do
 	sleep 2
 done
 
+setup_auto_update
 PUBLIC=$(get_env GX_PUBLIC_URL)
 say "Genesis X $VERSION is running at $PUBLIC"
 cat <<EOF
@@ -233,7 +319,8 @@ fi
 cat <<EOF
 
   Settings and secrets: $DIR/.env (keep GX_MASTER_KEY; it encrypts stored provider keys)
-  Logs:     cd $DIR && docker compose logs -f server
-  Upgrade:  run this installer again (GX_VERSION=<version> to pick one)
-  Stop:     cd $DIR && docker compose down
+  Logs:        cd $DIR && docker compose logs -f server
+  Auto-update: $AUTO
+  Upgrade now: $DIR/install.sh update
+  Stop:        cd $DIR && docker compose down
 EOF

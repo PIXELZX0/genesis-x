@@ -70,8 +70,11 @@ Optional settings go in front of `sh`:
 | `GX_VERSION` | newest release | A release such as `0.1.0-beta.1` |
 | `GX_PUBLIC_URL` | `http://localhost:8080` | The URL people open the panel at |
 | `GX_NODE_TOKEN` | | A join token from **Admin › Nodes › Add node**; also starts a node on this host |
+| `GX_AUTO_UPDATE` | `1` | `0` turns off automatic updates |
 
 For example: `curl -fsSL …/install.sh | GX_PUBLIC_URL=https://genesis.example.com sh`. Run the script again to upgrade; it keeps `.env`.
+
+**Automatic updates.** The script keeps a copy of itself in the install folder and adds a cron job that runs `install.sh update` once a day, at a random time. When a newer release is out, including a beta, it runs that release's installer, which pulls the new images and restarts; database migrations run when the server starts. Output goes to `update.log` in the install folder. Run `~/genesis-x/install.sh update` to update right away. To stay on one release, install with `GX_AUTO_UPDATE=0` (this removes the cron job). Nodes installed by the script update themselves the same way. Hosts update at different times of day, so the control plane and its nodes can run different releases for up to a day. Installs from 0.1.0-beta.1 get automatic updates once you run the install command again.
 
 ### Adding a node on another host
 
