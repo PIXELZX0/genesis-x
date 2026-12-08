@@ -7,6 +7,7 @@ mod auth;
 mod crypto;
 mod error;
 mod hub;
+mod mail;
 mod rbac;
 mod runtime;
 mod scheduler;

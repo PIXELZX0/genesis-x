@@ -2,6 +2,7 @@ pub mod agents;
 pub mod auth;
 pub mod automation;
 pub mod keys;
+pub mod mail;
 pub mod nodes;
 pub mod orgs;
 pub mod passkeys;
@@ -23,6 +24,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/auth/login", post(auth::login))
         .route("/api/auth/logout", post(auth::logout))
         .route("/api/me", get(auth::me))
+        .route("/api/auth/options", get(auth::options))
+        .route("/api/auth/invite", get(auth::invite_info))
+        .route("/api/auth/password/forgot", post(auth::forgot))
+        .route("/api/auth/password/reset", post(auth::reset))
         .route("/api/auth/passkey/login/begin", post(passkeys::login_begin))
         .route("/api/auth/passkey/login/finish", post(passkeys::login_finish))
         .route("/api/auth/passkeys", get(passkeys::list))
@@ -37,6 +42,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/orgs/{org}/sessions", get(orgs::sessions))
         .route("/api/orgs/{org}/members", get(orgs::members).post(orgs::add_member))
         .route("/api/orgs/{org}/members/{user}", put(orgs::set_role).delete(orgs::remove_member))
+        .route("/api/orgs/{org}/invites", get(orgs::invites))
+        .route("/api/orgs/{org}/invites/{id}", delete(orgs::delete_invite))
         .route("/api/orgs/{org}/teams", get(orgs::teams).post(orgs::create_team))
         .route("/api/orgs/{org}/teams/{team}", axum::routing::patch(orgs::update_team).delete(orgs::delete_team))
         .route(
@@ -50,6 +57,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/orgs/{org}/providers/chatgpt/device/poll", post(providers::chatgpt_device_poll))
         .route("/api/providers/{id}", axum::routing::patch(providers::update).delete(providers::delete))
         .route("/api/providers/{id}/test", post(providers::test))
+        // Mail servers (agents send email through them)
+        .route("/api/orgs/{org}/mail-servers", get(mail::list).post(mail::create))
+        .route("/api/mail-servers/{id}", axum::routing::patch(mail::update).delete(mail::delete))
+        .route("/api/mail-servers/{id}/test", post(mail::test))
         // API keys
         .route("/api/orgs/{org}/keys", get(keys::list).post(keys::create))
         .route("/api/keys/{id}", delete(keys::delete))
@@ -93,6 +104,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/nodes/{id}", delete(nodes::delete))
         .route("/api/nodes/{id}/update", post(system::request_node))
         .route("/api/system/updates", get(system::get).post(system::request))
+        .route("/api/system/email", get(mail::get_system).put(mail::put_system).delete(mail::delete_system))
+        .route("/api/system/email/test", post(mail::test_system))
         .route("/api/node/connect", get(nodes::connect))
         .route("/api/healthz", get(|| async { "ok" }))
 }

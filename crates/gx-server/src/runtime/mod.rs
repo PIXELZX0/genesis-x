@@ -3,6 +3,7 @@
 //! Every way of running an agent (chat, task, schedule, webhook, API) appends a user
 //! message to a session and enqueues a task; workers claim tasks with
 //! `FOR UPDATE SKIP LOCKED` and run the session until the model stops calling tools.
+pub mod email;
 pub mod history;
 pub mod mcp;
 pub mod memory;

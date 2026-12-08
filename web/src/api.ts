@@ -87,6 +87,9 @@ export interface Agent {
   created_at: string
   vms: { id: string; name: string; status: string; is_default: boolean; node: string | null }[]
   provider: { name: string; kind: string } | null
+  /** Organization mail server the Email tool sends through. */
+  mail_server_id: string | null
+  mail_server: { name: string; from_address: string } | null
   last_active: string | null
   status: 'running' | 'idle'
   can_manage?: boolean
@@ -103,6 +106,47 @@ export interface Provider {
   created_at: string
   agent_count: number
   embeds: boolean
+}
+
+export type SmtpSecurity = 'starttls' | 'tls' | 'none'
+
+/** SMTP settings as the server returns them; the password is never sent back. */
+export interface SmtpSettings {
+  host: string
+  port: number
+  security: SmtpSecurity
+  username: string | null
+  has_password: boolean
+  from_address: string
+  from_name: string | null
+}
+
+export interface MailServer extends SmtpSettings {
+  id: string
+  name: string
+  /** Addresses and domains agents may send to; empty allows any. */
+  allowed_recipients: string[]
+  created_at: string
+  agent_count: number
+}
+
+export type SystemEmail = { public_url: string } & ({ configured: false } | ({ configured: true; updated_at: string } & SmtpSettings))
+
+export interface MailTest {
+  ok: boolean
+  to?: string
+  latency_ms?: number
+  error?: string
+}
+
+export interface Invite {
+  id: string
+  email: string
+  role: OrgRole
+  invited_by: string | null
+  created_at: string
+  expires_at: string
+  expired: boolean
 }
 
 export interface Memory {

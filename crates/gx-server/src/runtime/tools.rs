@@ -10,7 +10,7 @@ use tokio::sync::RwLock;
 use uuid::Uuid;
 
 /// Tool groups an agent can enable.
-pub const TOOL_GROUPS: &[&str] = &["shell", "files", "browser", "desktop", "mcp", "memory"];
+pub const TOOL_GROUPS: &[&str] = &["shell", "files", "browser", "desktop", "mcp", "memory", "email"];
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 pub struct AgentRow {
@@ -28,9 +28,11 @@ pub struct AgentRow {
     pub created_by: Option<Uuid>,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: chrono::DateTime<chrono::Utc>,
+    /// The organization mail server the `email` tool group sends through.
+    pub mail_server_id: Option<Uuid>,
 }
 
-pub const AGENT_COLS: &str = "id, org_id, team_id, name, description, system_prompt, credential_id, model, effort, tools, permissions, created_by, created_at, updated_at";
+pub const AGENT_COLS: &str = "id, org_id, team_id, name, description, system_prompt, credential_id, model, effort, tools, permissions, created_by, created_at, updated_at, mail_server_id";
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
 pub struct Perms {
@@ -81,6 +83,7 @@ pub struct AgentCtx {
     perms: Perms,
     vms: RwLock<Vec<Attached>>,
     mcp: McpSet,
+    mail: Option<crate::mail::Server>,
 }
 
 fn schema(props: Value, required: &[&str]) -> Value {
@@ -111,7 +114,11 @@ impl AgentCtx {
             vms[0].is_default = true;
         }
         let mcp = if agent.has("mcp") { McpSet::load(st, &agent).await } else { McpSet::default() };
-        Ok(Self { st: st.clone(), perms: agent.perms(), agent, session, vms: RwLock::new(vms), mcp })
+        let mail = match agent.mail_server_id.filter(|_| agent.has("email")) {
+            Some(id) => crate::mail::server(st, id).await.map_err(re)?,
+            None => None,
+        };
+        Ok(Self { st: st.clone(), perms: agent.perms(), agent, session, vms: RwLock::new(vms), mcp, mail })
     }
 
     pub async fn specs(&self) -> Vec<ToolSpec> {
@@ -198,6 +205,9 @@ impl AgentCtx {
             v.push(super::memory::spec());
             v.push(super::history::spec());
         }
+        if let Some(m) = &self.mail {
+            v.push(super::email::spec(m));
+        }
         if !self.mcp.is_empty() {
             v.push(ToolSpec {
                 name: "mcp".into(),
@@ -254,6 +264,9 @@ impl AgentCtx {
                 "You may create additional computers with create_computer when the task benefits from a separate machine.\n",
             );
         }
+        if let Some(m) = &self.mail {
+            s.push_str(&super::email::prompt(m));
+        }
         if !self.mcp.is_empty() {
             s.push_str(&format!("MCP servers, used through the `mcp` tool: {}.\n", self.mcp.server_names().join(", ")));
         }
@@ -295,7 +308,8 @@ impl AgentCtx {
     pub async fn execute(&self, id: String, name: String, input: Value) -> ContentBlock {
         let started = Instant::now();
         let st = &self.st;
-        let vm_for_log = if ["mcp", "memory", "long_term_memory", "session_history"].contains(&name.as_str())
+        let vm_for_log = if ["mcp", "memory", "long_term_memory", "session_history", "send_email"]
+            .contains(&name.as_str())
             || computer_tool(&name).is_some()
         {
             None
@@ -397,6 +411,10 @@ impl AgentCtx {
             }
             "session_history" if self.agent.has("memory") => {
                 return super::history::run(&self.st, &self.agent, self.session, &args).await;
+            }
+            "send_email" if self.mail.is_some() => {
+                let m = self.mail.as_ref().expect("checked");
+                return super::email::run(&self.st, &self.agent, m, &args).await;
             }
             "mcp" if self.agent.has("mcp") => {
                 // stdio servers always run on the default computer.

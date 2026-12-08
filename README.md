@@ -37,7 +37,7 @@ Browser (React panel) ──HTTP/WS──► gx-server ─ PostgreSQL
   - `vm_create`: creates new container computers within the team quota (`create_computer`) and attaches them to itself.
   - `vm_destroy`: deletes only computers it created (`destroy_computer`).
   - Without these permissions the `computer` parameter is hidden and every tool runs on the default computer.
-- Tool groups: `shell` (bash), `files` (read/write/edit/glob/grep), `browser`, `desktop` (computer), `mcp`, `memory`.
+- Tool groups: `shell` (bash), `files` (read/write/edit/glob/grep), `browser`, `desktop` (computer), `mcp`, `memory`, `email` (`send_email` through an organization mail server, see [Email (SMTP)](#email-smtp)).
 - Memory (the `memory` tool group) gives an agent three things that last across sessions:
   - **Long-term memory**: one document of at most 10,000 characters, placed whole in the system prompt. The agent edits it with `long_term_memory` (`view`, `write`, `edit`, `append`); people edit it in the agent's **Memory** tab. The memory section of the system prompt is built when a session's first run starts and kept for the whole session, so changes apply from the next session.
   - **Memos**: named notes with no limit on how many (`memory`: `search`, `list`, `read`, `write`, `delete`). The system prompt names the 30 most recently updated. When the organization has an embedding model (**Providers › Embeddings**), memos are embedded into pgvector, `search` is semantic, and up to 3 memos related to each new user message are attached to it automatically. Without one, `search` matches keywords. People browse, search and delete memos in the **Memory** tab.
@@ -130,6 +130,25 @@ The compose file runs PostgreSQL 19 with pgvector (`pgvector/pgvector:pg19`).
 ### Passkeys
 
 After signing in with a password, add a passkey under the account menu › **Passkeys**. From then on, **Sign in with a passkey** on the login page (or the email field's autofill) signs in with a fingerprint, face or device PIN. Browsers allow passkeys only on HTTPS or `localhost`, and only at a domain name, not an IP address, so open the panel at its HTTPS domain to use them. A passkey works only at the host name it was added on.
+
+### Email (SMTP)
+
+Genesis X sends email through SMTP servers you set up in the panel. Passwords are encrypted at rest with `GX_MASTER_KEY`. Each server has a host, a port, a security mode and a sender:
+
+| Security | Usual port | |
+|---|---|---|
+| STARTTLS | 587 | Connects in plain text and upgrades with STARTTLS. The upgrade is required. |
+| TLS | 465 | TLS from the first byte (SMTPS). |
+| None | 25 | No encryption. Use it only for a relay on your own network. |
+
+TLS checks the server's certificate against the public web roots (webpki), so a relay with a self-signed certificate works only with None.
+
+There are two kinds of mail server:
+
+- **System email** (**Admin › System email**, system administrators only) is the server's own mail. With it set up, the sign-in page offers **Forgot password?**, which mails a reset link that works once, for one hour. Setting a new password signs that account out everywhere else. **Members › Add member** with an address that has no account mails an invitation instead of failing. The link works for 7 days and lets the person create an account and join the organization, even when `GX_ALLOW_SIGNUP=false`. Pending invitations are listed on the Members page, where they can be withdrawn. Links point to `GX_PUBLIC_URL`, so set it to the address people open the panel at. Emails are written in Korean when the person's browser asks for Korean, otherwise in English.
+- **Email** (organization admins) lists the organization's mail servers. An agent sends email when its settings turn on the **Email** tool and pick one of these servers. It then gets a `send_email` tool (to, cc, bcc, reply_to, subject, a plain-text body and optional HTML, at most 50 recipients). **Allowed recipients** limits where a server sends: addresses (`boss@partner.io`) and domains (`example.com`, including its subdomains). Leave it empty to allow any address. Every email an agent sends is recorded in the audit log.
+
+**Send test** (organization servers) and **Send test email** (system email) send a message to your own address and show the server's error when it fails.
 
 ### Upgrading PostgreSQL
 
