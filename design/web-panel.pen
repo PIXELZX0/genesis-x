@@ -74,13 +74,48 @@
           "alignItems": "center",
           "children": [
             {
-              "type": "rectangle",
-              "cornerRadius": "$radius",
-              "id": "ab3i2",
+              "type": "frame",
+              "id": "eVBc6",
               "name": "Logo",
-              "fill": "$ink",
               "width": 24,
-              "height": 24
+              "height": 24,
+              "layout": "none",
+              "children": [
+                {
+                  "type": "path",
+                  "id": "mgBBe",
+                  "x": 0,
+                  "y": 0,
+                  "name": "Under",
+                  "geometry": "M10.969 17.933l-7.969 10.067 7 0 4.469-5.646z m18.031-13.933l-7 0-4.469 5.646 3.5 4.421z",
+                  "viewBox": [
+                    0,
+                    0,
+                    32,
+                    32
+                  ],
+                  "fill": "$ink",
+                  "width": 24,
+                  "height": 24
+                },
+                {
+                  "type": "path",
+                  "id": "bOSHH",
+                  "x": 0,
+                  "y": 0,
+                  "name": "Over",
+                  "geometry": "M3 4l7 0 19 24-7 0z",
+                  "viewBox": [
+                    0,
+                    0,
+                    32,
+                    32
+                  ],
+                  "fill": "#F5402C",
+                  "width": 24,
+                  "height": 24
+                }
+              ]
             },
             {
               "type": "text",
@@ -20793,13 +20828,48 @@
               "alignItems": "center",
               "children": [
                 {
-                  "type": "rectangle",
-                  "cornerRadius": "$radius",
-                  "id": "Zui96",
+                  "type": "frame",
+                  "id": "OQY5x",
                   "name": "Logo",
-                  "fill": "$ink",
                   "width": 28,
-                  "height": 28
+                  "height": 28,
+                  "layout": "none",
+                  "children": [
+                    {
+                      "type": "path",
+                      "id": "d8wIGC",
+                      "x": 0,
+                      "y": 0,
+                      "name": "Under",
+                      "geometry": "M10.969 17.933l-7.969 10.067 7 0 4.469-5.646z m18.031-13.933l-7 0-4.469 5.646 3.5 4.421z",
+                      "viewBox": [
+                        0,
+                        0,
+                        32,
+                        32
+                      ],
+                      "fill": "$ink",
+                      "width": 28,
+                      "height": 28
+                    },
+                    {
+                      "type": "path",
+                      "id": "lQFTq",
+                      "x": 0,
+                      "y": 0,
+                      "name": "Over",
+                      "geometry": "M3 4l7 0 19 24-7 0z",
+                      "viewBox": [
+                        0,
+                        0,
+                        32,
+                        32
+                      ],
+                      "fill": "#F5402C",
+                      "width": 28,
+                      "height": 28
+                    }
+                  ]
                 },
                 {
                   "type": "text",
@@ -38965,6 +39035,449 @@
                   ]
                 }
               ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "frame",
+      "id": "xny5T",
+      "x": 30240,
+      "y": 0,
+      "name": "Genesis X — Logo",
+      "width": 1280,
+      "height": 832,
+      "fill": "$bg",
+      "layout": "vertical",
+      "gap": 40,
+      "padding": 64,
+      "children": [
+        {
+          "type": "text",
+          "id": "bamYI",
+          "fill": "$text-tertiary",
+          "content": "LOGO",
+          "fontFamily": "Geist Mono",
+          "fontSize": 11,
+          "fontWeight": "normal",
+          "letterSpacing": 1.2
+        },
+        {
+          "type": "frame",
+          "id": "F3AJKt",
+          "name": "Lockup",
+          "gap": 24,
+          "alignItems": "center",
+          "children": [
+            {
+              "type": "frame",
+              "id": "armW2",
+              "name": "Mark",
+              "width": 88,
+              "height": 88,
+              "layout": "none",
+              "children": [
+                {
+                  "type": "path",
+                  "id": "i3YjdF",
+                  "x": 0,
+                  "y": 0,
+                  "name": "Under",
+                  "geometry": "M10.969 17.933l-7.969 10.067 7 0 4.469-5.646z m18.031-13.933l-7 0-4.469 5.646 3.5 4.421z",
+                  "viewBox": [
+                    0,
+                    0,
+                    32,
+                    32
+                  ],
+                  "fill": "$ink",
+                  "width": 88,
+                  "height": 88
+                },
+                {
+                  "type": "path",
+                  "id": "xkGpT",
+                  "x": 0,
+                  "y": 0,
+                  "name": "Over",
+                  "geometry": "M3 4l7 0 19 24-7 0z",
+                  "viewBox": [
+                    0,
+                    0,
+                    32,
+                    32
+                  ],
+                  "fill": "#F5402C",
+                  "width": 88,
+                  "height": 88
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "Jglh4",
+              "fill": "$ink",
+              "content": "Genesis X",
+              "fontFamily": "Geist",
+              "fontSize": 66,
+              "fontWeight": "600",
+              "letterSpacing": -1.3
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "KD7pA",
+          "name": "Variants",
+          "width": "fill_container",
+          "gap": 24,
+          "children": [
+            {
+              "type": "frame",
+              "id": "KvAL6",
+              "name": "On light",
+              "width": "fill_container",
+              "fill": "#F4F4F5",
+              "cornerRadius": 8,
+              "gap": 14,
+              "padding": 32,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "jJzZD",
+                  "name": "Mark",
+                  "width": 40,
+                  "height": 40,
+                  "layout": "none",
+                  "children": [
+                    {
+                      "type": "path",
+                      "id": "O7V4J",
+                      "x": 0,
+                      "y": 0,
+                      "name": "Under",
+                      "geometry": "M10.969 17.933l-7.969 10.067 7 0 4.469-5.646z m18.031-13.933l-7 0-4.469 5.646 3.5 4.421z",
+                      "viewBox": [
+                        0,
+                        0,
+                        32,
+                        32
+                      ],
+                      "fill": "#0A0A0A",
+                      "width": 40,
+                      "height": 40
+                    },
+                    {
+                      "type": "path",
+                      "id": "Xkiyr",
+                      "x": 0,
+                      "y": 0,
+                      "name": "Over",
+                      "geometry": "M3 4l7 0 19 24-7 0z",
+                      "viewBox": [
+                        0,
+                        0,
+                        32,
+                        32
+                      ],
+                      "fill": "#F5402C",
+                      "width": 40,
+                      "height": 40
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "QSVlB",
+                  "fill": "#0A0A0A",
+                  "content": "Genesis X",
+                  "fontFamily": "Geist",
+                  "fontSize": 30,
+                  "fontWeight": "600",
+                  "letterSpacing": -0.6
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "Y2fqs",
+              "name": "App icon",
+              "width": "fill_container",
+              "fill": "$surface",
+              "cornerRadius": 8,
+              "stroke": "$border",
+              "strokeWidth": 1,
+              "gap": 20,
+              "padding": 32,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "X4jD4",
+                  "name": "Tile 96",
+                  "width": 96,
+                  "height": 96,
+                  "fill": "#0A0A0A",
+                  "cornerRadius": 22.5,
+                  "stroke": "$border",
+                  "strokeWidth": 1,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "lg0tH",
+                      "name": "Mark",
+                      "width": 96,
+                      "height": 96,
+                      "layout": "none",
+                      "children": [
+                        {
+                          "type": "path",
+                          "id": "biuU6",
+                          "x": 0,
+                          "y": 0,
+                          "name": "Under",
+                          "geometry": "M12.68 17.276l-5.26 6.644 4.62 0 2.95-3.726z m11.9-9.196l-4.62 0-2.95 3.726 2.31 2.918z",
+                          "viewBox": [
+                            0,
+                            0,
+                            32,
+                            32
+                          ],
+                          "fill": "$ink",
+                          "width": 96,
+                          "height": 96
+                        },
+                        {
+                          "type": "path",
+                          "id": "qyXLQ",
+                          "x": 0,
+                          "y": 0,
+                          "name": "Over",
+                          "geometry": "M7.42 8.08l4.62 0 12.54 15.84-4.62 0z",
+                          "viewBox": [
+                            0,
+                            0,
+                            32,
+                            32
+                          ],
+                          "fill": "#F5402C",
+                          "width": 96,
+                          "height": 96
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "SIGm6",
+                  "name": "Tile 48",
+                  "width": 48,
+                  "height": 48,
+                  "fill": "#0A0A0A",
+                  "cornerRadius": 11.25,
+                  "stroke": "$border",
+                  "strokeWidth": 1,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "ufvyF",
+                      "name": "Mark",
+                      "width": 48,
+                      "height": 48,
+                      "layout": "none",
+                      "children": [
+                        {
+                          "type": "path",
+                          "id": "Swq6d",
+                          "x": 0,
+                          "y": 0,
+                          "name": "Under",
+                          "geometry": "M12.68 17.276l-5.26 6.644 4.62 0 2.95-3.726z m11.9-9.196l-4.62 0-2.95 3.726 2.31 2.918z",
+                          "viewBox": [
+                            0,
+                            0,
+                            32,
+                            32
+                          ],
+                          "fill": "$ink",
+                          "width": 48,
+                          "height": 48
+                        },
+                        {
+                          "type": "path",
+                          "id": "pkxJE",
+                          "x": 0,
+                          "y": 0,
+                          "name": "Over",
+                          "geometry": "M7.42 8.08l4.62 0 12.54 15.84-4.62 0z",
+                          "viewBox": [
+                            0,
+                            0,
+                            32,
+                            32
+                          ],
+                          "fill": "#F5402C",
+                          "width": 48,
+                          "height": 48
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "LtOvw",
+                  "name": "Tile 32",
+                  "width": 32,
+                  "height": 32,
+                  "fill": "#0A0A0A",
+                  "cornerRadius": 7.5,
+                  "stroke": "$border",
+                  "strokeWidth": 1,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "D0X1R",
+                      "name": "Mark",
+                      "width": 32,
+                      "height": 32,
+                      "layout": "none",
+                      "children": [
+                        {
+                          "type": "path",
+                          "id": "sRZ9b",
+                          "x": 0,
+                          "y": 0,
+                          "name": "Under",
+                          "geometry": "M12.68 17.276l-5.26 6.644 4.62 0 2.95-3.726z m11.9-9.196l-4.62 0-2.95 3.726 2.31 2.918z",
+                          "viewBox": [
+                            0,
+                            0,
+                            32,
+                            32
+                          ],
+                          "fill": "$ink",
+                          "width": 32,
+                          "height": 32
+                        },
+                        {
+                          "type": "path",
+                          "id": "l0bHW",
+                          "x": 0,
+                          "y": 0,
+                          "name": "Over",
+                          "geometry": "M7.42 8.08l4.62 0 12.54 15.84-4.62 0z",
+                          "viewBox": [
+                            0,
+                            0,
+                            32,
+                            32
+                          ],
+                          "fill": "#F5402C",
+                          "width": 32,
+                          "height": 32
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "F4H5lz",
+                  "name": "Tile 16",
+                  "width": 16,
+                  "height": 16,
+                  "fill": "#0A0A0A",
+                  "cornerRadius": 3.75,
+                  "stroke": "$border",
+                  "strokeWidth": 1,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "CwsJe",
+                      "name": "Mark",
+                      "width": 16,
+                      "height": 16,
+                      "layout": "none",
+                      "children": [
+                        {
+                          "type": "path",
+                          "id": "Z6k4Qd",
+                          "x": 0,
+                          "y": 0,
+                          "name": "Under",
+                          "geometry": "M12.68 17.276l-5.26 6.644 4.62 0 2.95-3.726z m11.9-9.196l-4.62 0-2.95 3.726 2.31 2.918z",
+                          "viewBox": [
+                            0,
+                            0,
+                            32,
+                            32
+                          ],
+                          "fill": "$ink",
+                          "width": 16,
+                          "height": 16
+                        },
+                        {
+                          "type": "path",
+                          "id": "xTqE6",
+                          "x": 0,
+                          "y": 0,
+                          "name": "Over",
+                          "geometry": "M7.42 8.08l4.62 0 12.54 15.84-4.62 0z",
+                          "viewBox": [
+                            0,
+                            0,
+                            32,
+                            32
+                          ],
+                          "fill": "#F5402C",
+                          "width": 16,
+                          "height": 16
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "KIKB9",
+          "name": "Notes",
+          "layout": "vertical",
+          "gap": 10,
+          "children": [
+            {
+              "type": "text",
+              "id": "ZbGYp",
+              "fill": "$text-secondary",
+              "content": "The mark: an X whose red stroke passes over the other, like agents running on top of machines. Red (#F5402C) is the point colour.",
+              "fontFamily": "Geist",
+              "fontSize": 14,
+              "fontWeight": "normal"
+            },
+            {
+              "type": "text",
+              "id": "BWBtn",
+              "fill": "$text-secondary",
+              "content": "Wordmark: Geist 600, tracking -2%. The mark is as tall as the wordmark's line, set 9/32 of its height apart.",
+              "fontFamily": "Geist",
+              "fontSize": 14,
+              "fontWeight": "normal"
+            },
+            {
+              "type": "text",
+              "id": "K2Se4",
+              "fill": "$text-secondary",
+              "content": "Ink on dark (#FAFAFA on #0A0A0A) or black on light; the red stroke stays #F5402C on both. The app icon and favicon use the dark tile.",
+              "fontFamily": "Geist",
+              "fontSize": 14,
+              "fontWeight": "normal"
             }
           ]
         }

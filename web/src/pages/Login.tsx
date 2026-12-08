@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { post } from '../api'
 import { Button, ErrorText, Field, Input } from '../components/ui'
 import { t } from '../i18n'
+import { LogoMark } from '../components/Logo'
 
 export default function Login() {
   const [mode, setMode] = useState<'login' | 'register'>('login')
@@ -32,7 +33,7 @@ export default function Login() {
     <div className="flex h-full items-center justify-center p-6">
       <form onSubmit={submit} className="flex w-[380px] flex-col gap-5">
         <div className="mb-2 flex flex-col items-center gap-4 text-center">
-          <div className="size-10 rounded-[8px] bg-ink" />
+          <LogoMark size={40} className="text-ink" />
           <div>
             <h1 className="text-[22px] font-semibold tracking-tight">{mode === 'login' ? t('login.title') : t('login.registerTitle')}</h1>
             <p className="mt-1 text-[14px] text-fg-2">{t('login.tagline')}</p>

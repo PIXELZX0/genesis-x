@@ -6,6 +6,7 @@ import { post } from '../api'
 import { useOrg } from '../ctx'
 import { cx, Segmented } from './ui'
 import { LANGS, t, tr, useLang } from '../i18n'
+import { LogoMark } from './Logo'
 
 function Item({ to, icon, label, end }: { to: string; icon: React.ReactNode; label: string; end?: boolean }) {
   return (
@@ -42,7 +43,7 @@ export function Sidebar() {
   return (
     <aside className="flex w-[240px] shrink-0 flex-col border-r border-line px-4 pt-7 pb-4">
       <div className="mb-7 flex items-center gap-3 px-2">
-        <div className="size-6 rounded-[5px] bg-ink" />
+        <LogoMark className="text-ink" />
         <span className="text-[16px] font-semibold tracking-tight">Genesis X</span>
       </div>
       <nav className="flex flex-col gap-1">
