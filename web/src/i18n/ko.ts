@@ -20,6 +20,8 @@ export const ko: Record<Key, string> = {
 
   'common.name': '이름',
   'common.copy': '복사',
+  'common.copied': '복사됨',
+  'common.copyManual': 'Ctrl+C로 복사',
   'common.newVm': '새 VM',
   'common.newAgent': '새 에이전트',
   'common.untitled': '제목 없음',

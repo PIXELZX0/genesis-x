@@ -18,6 +18,8 @@ export const en = {
 
   'common.name': 'Name',
   'common.copy': 'Copy',
+  'common.copied': 'Copied',
+  'common.copyManual': 'Press Ctrl+C',
   'common.newVm': 'New VM',
   'common.newAgent': 'New agent',
   'common.untitled': 'Untitled',

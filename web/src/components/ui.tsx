@@ -1,5 +1,5 @@
 import { ChevronDown, X, Search } from 'lucide-react'
-import { useEffect, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
 import { t, tr } from '../i18n'
 
 export function cx(...c: (string | false | null | undefined)[]) {
@@ -269,13 +269,87 @@ export function Td({ children, className }: { children?: ReactNode; className?: 
   return <td className={cx('h-[48px] border-b border-line px-4 text-[14px]', className)}>{children}</td>
 }
 
+/**
+ * Copies text to the clipboard. The Clipboard API exists only in secure contexts (HTTPS or localhost),
+ * so a panel opened at http://<address> falls back to a selected textarea and the copy command.
+ */
+export async function copyText(text: string): Promise<boolean> {
+  if (window.isSecureContext && navigator.clipboard) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      // Denied: try the fallback.
+    }
+  }
+  const ta = document.createElement('textarea')
+  ta.value = text
+  ta.setAttribute('readonly', '')
+  ta.style.position = 'fixed'
+  ta.style.top = '0'
+  ta.style.left = '0'
+  ta.style.opacity = '0'
+  // Inside an open <dialog>, only its own subtree can take focus and selection.
+  const host = (document.activeElement?.closest('dialog') as HTMLElement | null) ?? document.body
+  host.appendChild(ta)
+  ta.focus()
+  ta.select()
+  let ok = false
+  try {
+    ok = document.execCommand('copy')
+  } catch {
+    ok = false
+  }
+  ta.remove()
+  return ok
+}
+
+/** Selects the text inside an element, for copying by hand when copying failed. */
+function selectContents(el: HTMLElement) {
+  const range = document.createRange()
+  range.selectNodeContents(el)
+  const sel = window.getSelection()
+  sel?.removeAllRanges()
+  sel?.addRange(range)
+}
+
+/** A copy button that says whether it worked; on failure the text is selected for Ctrl+C. */
+export function CopyButton({ value, target, className, children }: { value: string; target?: () => HTMLElement | null; className?: string; children?: ReactNode }) {
+  const [state, setState] = useState<'idle' | 'copied' | 'manual'>('idle')
+  useEffect(() => {
+    if (state === 'idle') return
+    const id = setTimeout(() => setState('idle'), state === 'copied' ? 1500 : 4000)
+    return () => clearTimeout(id)
+  }, [state])
+  async function copy() {
+    if (await copyText(value)) {
+      setState('copied')
+    } else {
+      const el = target?.()
+      if (el) selectContents(el)
+      setState('manual')
+    }
+  }
+  if (children !== undefined) {
+    return (
+      <button type="button" title={state === 'copied' ? t('common.copied') : state === 'manual' ? t('common.copyManual') : undefined} className={className} onClick={copy}>
+        {state === 'copied' ? t('common.copied') : children}
+      </button>
+    )
+  }
+  return (
+    <Button size="sm" variant="ghost" className={className} onClick={copy}>
+      {state === 'copied' ? t('common.copied') : state === 'manual' ? t('common.copyManual') : t('common.copy')}
+    </Button>
+  )
+}
+
 export function Copyable({ value }: { value: string }) {
+  const code = useRef<HTMLElement>(null)
   return (
     <div className="flex items-center gap-2 rounded-ui border border-line-strong bg-bg px-3 py-2">
-      <code className="min-w-0 flex-1 font-mono text-[12.5px] break-all whitespace-pre-wrap text-fg">{value}</code>
-      <Button size="sm" variant="ghost" onClick={() => navigator.clipboard.writeText(value)}>
-        {t('common.copy')}
-      </Button>
+      <code ref={code} className="min-w-0 flex-1 font-mono text-[12.5px] break-all whitespace-pre-wrap text-fg">{value}</code>
+      <CopyButton value={value} target={() => code.current} className="shrink-0" />
     </div>
   )
 }

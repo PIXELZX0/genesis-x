@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, del, post, put, type EmbeddingConfig, type Provider } from '../api'
 import { Choice } from '../components/Choice'
 import { Page } from '../components/Page'
-import { Button, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Select, Tag, Td, Textarea, Th } from '../components/ui'
+import { Button, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Select, Tag, Td, Textarea, Th, CopyButton } from '../components/ui'
 import { useOrg } from '../ctx'
 import { kindInfo, kindLabel, kinds, type ProviderKind } from '../providers'
 import { t } from '../i18n'
@@ -276,9 +276,9 @@ function AddProvider({ onClose }: { onClose: () => void }) {
               </span>
               <span className="flex items-center gap-3">
                 <span className="font-mono text-[22px] font-medium tracking-[0.12em]">{signIn.code.user_code}</span>
-                <button type="button" title={t('providers.copyCode')} className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => navigator.clipboard?.writeText(signIn.code!.user_code)}>
-                  <Copy size={15} />
-                </button>
+                <CopyButton value={signIn.code.user_code} className="cursor-pointer text-[12px] text-fg-3 hover:text-fg">
+                  <Copy size={15} aria-label={t('providers.copyCode')} />
+                </CopyButton>
               </span>
               <span className="flex items-center gap-1.5 text-[12px] text-fg-3">
                 <Dot status="pending" /> {t('providers.waitingSignIn')}
