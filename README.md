@@ -52,6 +52,27 @@ Browser (React panel) ──HTTP/WS──► gx-server ─ PostgreSQL
 Everything is built for `linux/amd64` and `linux/arm64`. A push to `main` makes `.github/workflows/images.yml` publish commit tags only (`sha-<commit>`, `server-sha-<commit>`, `desktop-sha-<commit>`). `latest`, `server`, `desktop` and the version tags (`1.2.3`, `server-1.2.3`, `desktop-1.2.3`) move only when a release is tagged `v*`.
 Nodes pull the image automatically the first time they create a VM.
 
+## Install
+
+On a Linux host with Docker and the Docker Compose plugin:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/PIXELZX0/genesis-x/main/install.sh | sh
+```
+
+The script installs the newest release into `~/genesis-x` and starts PostgreSQL and the control plane on port 8080. It writes `docker-compose.yml` and a `.env` holding the generated database password and `GX_MASTER_KEY`, the key that encrypts stored provider keys; keep that file. Then open the panel, sign up (the first account becomes the administrator), and follow the node step the script prints.
+
+Optional settings go in front of `sh`:
+
+| Variable | Default | |
+|---|---|---|
+| `GX_DIR` | `~/genesis-x` | Where to install |
+| `GX_VERSION` | newest release | A release such as `0.1.0-beta.1` |
+| `GX_PUBLIC_URL` | `http://localhost:8080` | The URL people open the panel at |
+| `GX_NODE_TOKEN` | | A join token from **Admin › Nodes › Add node**; also starts a node on this host |
+
+For example: `curl -fsSL …/install.sh | GX_PUBLIC_URL=https://genesis.example.com sh`. Run the script again to upgrade; it keeps `.env`.
+
 ## Quick start (Docker)
 
 ```bash
