@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="design/logo/logo.svg">
+  <img alt="Genesis X" src="design/logo/logo-dark.svg" height="48">
+</picture>
+
 # Genesis X
 
 A Rust platform for building and running many AI agents. **Every tool an agent uses runs on a VM.**
@@ -54,7 +59,7 @@ Nodes pull the image automatically the first time they create a VM.
 
 ## Install
 
-On a Linux host with Docker and the Docker Compose plugin:
+On a Linux host (Docker is installed if it is missing):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/PIXELZX0/genesis-x/main/install.sh | sh
@@ -75,8 +80,9 @@ Run from a terminal, a first install asks where the panel listens (address and p
 | `GX_NODE_TOKEN` | | A join token from **Admin › Nodes › Add node**; also starts a node on this host |
 | `GX_AUTO_UPDATE` | `1` | `0` turns off automatic updates |
 | `GX_CHANNEL` | `stable` | Update channel: `stable` for stable releases only, `beta` for betas too |
+| `GX_INSTALL_DOCKER` | `1` | Installs Docker with Docker's script (get.docker.com), or only the Compose plugin, when missing; `0` stops instead |
 
-For example: `curl -fsSL …/install.sh | GX_PUBLIC_URL=https://genesis.example.com sh`. Run the script again to upgrade; it keeps `.env`.
+For example: `curl -fsSL …/install.sh | GX_PUBLIC_URL=https://genesis.example.com sh`. Without Docker, the script installs it through sudo (or directly as root) and starts it; when it was run by a user outside the `docker` group, it adds that user to the group, which takes effect at the next login. Run the script again to upgrade; it keeps `.env`.
 
 **Automatic updates.** The script keeps a copy of itself in the install folder and adds a cron job that runs `install.sh update` once a day, at a random time. When a newer release is out on the install's channel, it runs that release's installer, which pulls the new images and restarts; database migrations run when the server starts. Output goes to `update/update.log` in the install folder. Run `~/genesis-x/install.sh update` to update right away. To stay on one release, install with `GX_AUTO_UPDATE=0` (this removes the cron job).
 

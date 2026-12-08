@@ -25,6 +25,7 @@
 #   GX_NODE_MAX_VMS most VMs this node accepts, 0 = no limit (node)
 #   GX_AUTO_UPDATE  1 (default) checks for a new release once a day and installs it; 0 turns it off
 #   GX_CHANNEL      stable (default): stable releases only; beta: betas too
+#   GX_INSTALL_DOCKER 1 (default): install Docker (get.docker.com) or its Compose plugin when missing; 0: do not
 #
 # Run it again to upgrade: it keeps settings and secrets in $GX_DIR/.env, replaces
 # docker-compose.yml with the one for the chosen release and restarts.
@@ -208,17 +209,88 @@ if [ "$MODE" = update ]; then
 fi
 
 # --- checks ---------------------------------------------------------------
-have docker || die "Docker is not installed. See https://docs.docker.com/engine/install/"
+# as_root <command...>: run a command as root, through sudo when this is not root.
+as_root() {
+	if [ "$(id -u)" = 0 ]; then
+		"$@"
+	elif have sudo; then
+		sudo "$@"
+	else
+		die "this needs root: run the script as root, or install sudo."
+	fi
+}
+start_docker() {
+	if have systemctl && [ -d /run/systemd/system ]; then
+		as_root systemctl enable --now docker >/dev/null 2>&1 || as_root systemctl start docker
+	elif have service; then
+		as_root service docker start
+	fi
+}
+# install_docker: Docker Engine and the Compose plugin, with Docker's install script.
+install_docker() {
+	[ "$(uname -s)" = Linux ] || die "Docker is not installed. Install Docker Desktop and run this again: https://docs.docker.com/get-docker/"
+	[ "${GX_INSTALL_DOCKER:-1}" != 0 ] || die "Docker is not installed. Install it (https://docs.docker.com/engine/install/), or run this without GX_INSTALL_DOCKER=0."
+	say "Docker is not installed; installing it with Docker's script (https://get.docker.com)"
+	script=$(mktemp)
+	fetch https://get.docker.com "$script" || { rm -f "$script"; die "could not download Docker's install script."; }
+	if ! as_root sh "$script"; then
+		rm -f "$script"
+		die "Docker's install script failed (see above). Install Docker by hand: https://docs.docker.com/engine/install/"
+	fi
+	rm -f "$script"
+	start_docker || true
+	have docker || die "Docker was installed but the docker command is not on PATH; open a new shell and run this again."
+	INSTALLED_DOCKER=1
+}
+# install_compose: only the Compose plugin, for a Docker without it (such as distribution packages).
+install_compose() {
+	[ "$(uname -s)" = Linux ] || die "the Docker Compose plugin is not installed (docker compose)."
+	[ "${GX_INSTALL_DOCKER:-1}" != 0 ] || die "the Docker Compose plugin is not installed (docker compose)."
+	case "$(uname -m)" in
+	x86_64 | amd64) arch=x86_64 ;;
+	aarch64 | arm64) arch=aarch64 ;;
+	armv7l | armv7*) arch=armv7 ;;
+	*) die "the Docker Compose plugin is not installed, and there is no build for $(uname -m); see https://docs.docker.com/compose/install/" ;;
+	esac
+	say "Installing the Docker Compose plugin"
+	plugin=$(mktemp)
+	fetch "https://github.com/docker/compose/releases/latest/download/docker-compose-linux-$arch" "$plugin" \
+		|| { rm -f "$plugin"; die "could not download the Docker Compose plugin."; }
+	as_root mkdir -p /usr/local/lib/docker/cli-plugins
+	as_root install -m 0755 "$plugin" /usr/local/lib/docker/cli-plugins/docker-compose
+	rm -f "$plugin"
+}
+
+INSTALLED_DOCKER=
+have docker || install_docker
+docker compose version >/dev/null 2>&1 || install_compose
 docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is not installed (docker compose)."
 if ! err=$(docker info 2>&1 >/dev/null); then
 	case "$err" in
 	*"permission denied"* | *"Permission denied"*)
-		die "$(id -un) may not use Docker. Run the script as root, with sudo in front of sh (not curl):
+		if [ -n "$INSTALLED_DOCKER" ] && [ "$(id -u)" != 0 ] && have sudo; then
+			# Docker was just installed. This user gets the docker group, which takes effect at
+			# the next login (and in the update cron jobs); until then this run uses sudo.
+			as_root usermod -aG docker "$(id -un)" || true
+			docker() { sudo docker "$@"; }
+			docker info >/dev/null 2>&1 || die "cannot talk to Docker; see: sudo systemctl status docker"
+			say "Added $(id -un) to the docker group; it takes effect at your next login."
+		else
+			die "$(id -un) may not use Docker. Run the script as root, with sudo in front of sh (not curl):
   curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sudo sh
 or add yourself to the docker group, log in again, and rerun:
-  sudo usermod -aG docker $(id -un)" ;;
-	*) die "cannot talk to Docker; is it running? (sudo systemctl start docker)
-$err" ;;
+  sudo usermod -aG docker $(id -un)"
+		fi ;;
+	*)
+		# Installed but stopped: start it once.
+		start_docker >/dev/null 2>&1 || true
+		i=0
+		until docker info >/dev/null 2>&1; do
+			i=$((i + 1))
+			[ "$i" -lt 10 ] || die "cannot talk to Docker; is it running? (sudo systemctl start docker)
+$err"
+			sleep 1
+		done ;;
 	esac
 fi
 
