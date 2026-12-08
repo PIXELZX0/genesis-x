@@ -80,7 +80,9 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid
     .await?;
     let mut out = Vec::with_capacity(rows.len());
     for r in &rows {
-        out.push(agent_json(&st, r).await?);
+        let mut v = agent_json(&st, r).await?;
+        v["can_manage"] = json!(acc.can_manage(r.team_id, r.created_by));
+        out.push(v);
     }
     Ok(Json(json!(out)))
 }

@@ -1,11 +1,14 @@
 //! The tools an agent sees, and their execution on the agent's VMs.
-use super::{mcp::McpSet, re, RunError};
+use super::{mcp::McpSet, plugins::PluginSet, re, RunError};
 use crate::{audit, state::AppState, vmops};
 use gx_llm::{ContentBlock, ToolResultPart, ToolSpec, INVALID_JSON_KEY};
 use gx_proto::vm::{DesktopAction, VmOutput, VmRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
@@ -81,6 +84,7 @@ pub struct AgentCtx {
     perms: Perms,
     vms: RwLock<Vec<Attached>>,
     mcp: McpSet,
+    plugins: Arc<PluginSet>,
 }
 
 fn schema(props: Value, required: &[&str]) -> Value {
@@ -110,8 +114,9 @@ impl AgentCtx {
         if !vms.iter().any(|v| v.is_default) {
             vms[0].is_default = true;
         }
-        let mcp = if agent.has("mcp") { McpSet::load(st, &agent).await } else { McpSet::default() };
-        Ok(Self { st: st.clone(), perms: agent.perms(), agent, session, vms: RwLock::new(vms), mcp })
+        let plugins = Arc::new(PluginSet::load(st, agent_id).await);
+        let mcp = if agent.has("mcp") { McpSet::load(st, &agent, plugins.clone()).await } else { McpSet::default() };
+        Ok(Self { st: st.clone(), perms: agent.perms(), agent, session, vms: RwLock::new(vms), mcp, plugins })
     }
 
     pub async fn specs(&self) -> Vec<ToolSpec> {
@@ -194,6 +199,11 @@ impl AgentCtx {
             v.push(super::memory::spec());
             v.push(super::history::spec());
         }
+        if self.plugins.has_skills() {
+            let mut s = self.plugins.spec();
+            s.input_schema = with_vm(s.input_schema);
+            v.push(s);
+        }
         if !self.mcp.is_empty() {
             v.push(ToolSpec {
                 name: "mcp".into(),
@@ -248,6 +258,7 @@ impl AgentCtx {
             "Files persist on each VM between tool calls. Today is {}.",
             chrono::Utc::now().format("%Y-%m-%d")
         ));
+        s.push_str(&self.plugins.prompt());
         if self.agent.has("memory") {
             s.push_str(&super::memory::session_prompt(&self.st, &self.agent, self.session).await);
         }
@@ -373,6 +384,10 @@ impl AgentCtx {
             }
             "session_history" if self.agent.has("memory") => {
                 return super::history::run(&self.st, &self.agent, self.session, &args).await;
+            }
+            "skill" if self.plugins.has_skills() => {
+                let vm = self.pick_vm(input).await?;
+                return self.plugins.run(&self.st, &vm, &args).await;
             }
             "mcp" if self.agent.has("mcp") => {
                 // stdio servers always run on the default VM.

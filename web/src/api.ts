@@ -327,3 +327,61 @@ export type Updates = {
   log: string[]
   nodes: NodeUpdate[]
 }
+
+export interface PluginVar {
+  name: string
+  required: boolean
+}
+
+/** A plugin as its repository lists it. */
+export interface CatalogPlugin {
+  name: string
+  version: string | null
+  description: string
+  author: string | null
+  homepage: string | null
+  category: string | null
+  skills: { name: string; description: string }[]
+  mcp: { name: string; transport: string }[]
+  vars: PluginVar[]
+  files?: number
+  size?: number
+  digest?: string
+  /** Hosted in another GitHub repository; its contents are read on install. */
+  external?: string
+  /** Why the plugin cannot be installed. */
+  error?: string
+  installed_on: { id: string; name: string }[]
+}
+
+export interface PluginRepo {
+  id: string
+  source: string
+  url: string
+  is_default: boolean
+  name: string
+  description: string
+  plugins: CatalogPlugin[]
+  synced_at: string | null
+  error: string | null
+  created_at: string
+}
+
+/** A plugin installed on an agent. */
+export interface InstalledPlugin {
+  id: string
+  repo_id: string | null
+  source: string
+  name: string
+  version: string | null
+  description: string
+  digest: string
+  enabled: boolean
+  installed_at: string
+  updated_at: string
+  skills: { name: string; description: string }[]
+  mcp: { name: string; transport: string }[]
+  vars: (PluginVar & { set: boolean })[]
+  update: { version: string | null } | null
+  repo_removed: boolean
+}

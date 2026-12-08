@@ -13,6 +13,7 @@ import Members from './pages/Members'
 import Nodes from './pages/Nodes'
 import Updates from './pages/Updates'
 import Overview from './pages/Overview'
+import Plugins from './pages/Plugins'
 import Providers from './pages/Providers'
 import VmDetail from './pages/VmDetail'
 import Vms from './pages/Vms'
@@ -51,6 +52,7 @@ export default function App() {
         <Route path="automation" element={<Automation />} />
         <Route path="members" element={<Members />} />
         <Route path="providers" element={<Providers />} />
+        <Route path="plugins" element={<Plugins />} />
         <Route path="keys" element={<ApiKeys />} />
         <Route path="nodes" element={<Nodes />} />
         <Route path="audit" element={<AuditLog />} />
