@@ -33,7 +33,7 @@ fn require_su(actor: &Actor) -> ApiResult<()> {
 
 pub async fn list(State(st): State<AppState>, actor: Actor) -> ApiResult<Json<Value>> {
     require_su(&actor)?;
-    let rows: Vec<(
+    type Row = (
         Uuid,
         String,
         Value,
@@ -42,24 +42,30 @@ pub async fn list(State(st): State<AppState>, actor: Actor) -> ApiResult<Json<Va
         Option<String>,
         String,
         Option<chrono::DateTime<chrono::Utc>>,
+        Vec<String>,
         f64,
         i64,
         i64,
-    )> = sqlx::query_as(
-        "SELECT n.id, n.name, n.labels, n.provider, n.capacity, n.version, n.status, n.last_seen_at,
+        Option<Value>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT n.id, n.name, n.labels, n.provider, n.capacity, n.version, n.status, n.last_seen_at, n.features,
                 COALESCE(SUM(v.cpus) FILTER (WHERE v.status = 'running'), 0)::float8,
                 COALESCE(SUM(v.memory_mb) FILTER (WHERE v.status = 'running'), 0)::int8,
-                COUNT(v.id)
+                COUNT(v.id),
+                (SELECT json_build_object('id', h.id, 'name', h.name, 'status', h.status)
+                 FROM vms h WHERE h.node_id = n.id AND h.kind = 'host')
          FROM nodes n LEFT JOIN vms v ON v.node_id = n.id GROUP BY n.id ORDER BY n.name",
     )
     .fetch_all(&st.db)
     .await?;
     Ok(Json(json!(rows
         .into_iter()
-        .map(|(id, name, labels, provider, cap, version, status, seen, cpu, mem, vms)| json!({
+        .map(|(id, name, labels, provider, cap, version, status, seen, features, cpu, mem, vms, host)| json!({
             "id": id, "name": name, "labels": labels, "provider": provider, "capacity": cap, "version": version,
             "status": if st.hub.is_online(id) { "online".to_string() } else { status }, "last_seen_at": seen,
             "used": { "cpus": cpu, "memory_mb": mem }, "vm_count": vms,
+            "features": features, "host_computer": host,
         }))
         .collect::<Vec<_>>())))
 }
@@ -141,7 +147,7 @@ pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uui
     let (vms,): (i64,) =
         sqlx::query_as("SELECT COUNT(*) FROM vms WHERE node_id = $1").bind(id).fetch_one(&st.db).await?;
     if vms > 0 {
-        return Err(AppError::Conflict(format!("{vms} VMs still live on this node; delete or move them first")));
+        return Err(AppError::Conflict(format!("{vms} computer(s) still live on this node; delete them first")));
     }
     let (name,): (String,) = sqlx::query_as("DELETE FROM nodes WHERE id = $1 RETURNING name")
         .bind(id)
@@ -179,7 +185,7 @@ async fn node_session(st: AppState, mut ws: WebSocket) -> anyhow::Result<()> {
         }
     })
     .await??;
-    let NodeToServer::Hello { token, name, version, provider, capacity, labels, update } = hello else {
+    let NodeToServer::Hello { token, name, version, provider, capacity, labels, update, features } = hello else {
         anyhow::bail!("expected hello");
     };
     let node: Option<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM nodes WHERE token_hash = $1")
@@ -190,13 +196,14 @@ async fn node_session(st: AppState, mut ws: WebSocket) -> anyhow::Result<()> {
         send(&mut ws, &ServerToNode::Rejected { reason: "unknown join token".into() }).await?;
         anyhow::bail!("node {name} presented an unknown token");
     };
-    sqlx::query("UPDATE nodes SET status = 'online', last_seen_at = now(), version = $2, provider = $3, capacity = $4, labels = $5, update_info = $6 WHERE id = $1")
+    sqlx::query("UPDATE nodes SET status = 'online', last_seen_at = now(), version = $2, provider = $3, capacity = $4, labels = $5, update_info = $6, features = $7 WHERE id = $1")
         .bind(node_id)
         .bind(&version)
         .bind(&provider)
         .bind(serde_json::to_value(capacity)?)
         .bind(serde_json::to_value(&labels)?)
         .bind(update.map(serde_json::to_value).transpose()?)
+        .bind(&features)
         .execute(&st.db)
         .await?;
     send(&mut ws, &ServerToNode::Welcome { node_id }).await?;
@@ -240,8 +247,8 @@ async fn node_session(st: AppState, mut ws: WebSocket) -> anyhow::Result<()> {
                         let (status, err) = match r.state {
                             VmState::Running => ("running", None),
                             VmState::Stopped => ("stopped", None),
-                            VmState::Error => ("error", Some("the VM failed on its node")),
-                            VmState::Missing => ("error", Some("the VM no longer exists on its node")),
+                            VmState::Error => ("error", Some("the computer failed on its node")),
+                            VmState::Missing => ("error", Some("the computer no longer exists on its node")),
                             VmState::Creating => continue,
                         };
                         // Rows still being provisioned are owned by the provisioning task.

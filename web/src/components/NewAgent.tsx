@@ -52,7 +52,7 @@ export function NewAgentModal({ onClose }: { onClose: () => void }) {
         credential_id: provider?.id,
         model: effectiveModel,
         system_prompt: prompt,
-        ...(source === 'new' ? { new_vm: { name: `${name.trim()}-vm`, cpus: 1, memory_mb: 2048 } } : { vm_ids: picked }),
+        ...(source === 'new' ? { new_vm: { name: `${name.trim()}-pc`, cpus: 1, memory_mb: 2048 } } : { vm_ids: picked }),
       }),
     onSuccess: (a) => {
       qc.invalidateQueries({ queryKey: ['agents'] })

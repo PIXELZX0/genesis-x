@@ -22,7 +22,7 @@
 #   GX_SERVER       control plane URL the node dials (node, required)
 #   GX_NODE_NAME    node name                 default: this host's name
 #   GX_NODE_LABELS  placement labels, e.g. region=seoul,gpu=a10 (node)
-#   GX_NODE_MAX_VMS most VMs this node accepts, 0 = no limit (node)
+#   GX_NODE_MAX_VMS most computers this node accepts, 0 = no limit (node)
 #   GX_AUTO_UPDATE  1 (default) checks for a new release once a day and installs it; 0 turns it off
 #   GX_CHANNEL      stable (default): stable releases only; beta: betas too
 #   GX_INSTALL_DOCKER 1 (default): install Docker (get.docker.com) or its Compose plugin when missing; 0: do not
@@ -373,7 +373,7 @@ $min $hour * * * $cron update $logto"
 }
 
 # --- node -----------------------------------------------------------------
-# The node's compose file. The node joins gx-net, the network its VMs run on, so it
+# The node's compose file. The node joins gx-net, the network its computers run on, so it
 # reaches them by address; the network is made outside compose so a control plane on
 # the same host can share it.
 node_compose() {
@@ -460,7 +460,7 @@ install_node() {
 	setup_auto_update
 	cat <<EOF
 
-  It shows as online under Admin > Nodes. VM images are pulled the first time a VM starts here.
+  It shows as online under Admin > Nodes. Computer images are pulled the first time a computer starts here.
 
   Settings:    $DIR/.env
   Logs:        cd $DIR && docker compose logs -f node
@@ -631,7 +631,7 @@ LOCAL=${GX_LOCAL_NODE:-$(get_env GX_LOCAL_NODE)}
 grep -q GX_LOCAL_NODE_TOKEN docker-compose.yml && CAN_LOCAL=1 || CAN_LOCAL=
 if [ -z "$LOCAL" ] && [ -n "$CAN_LOCAL" ] && [ -z "$(get_env GX_NODE_TOKEN)" ] \
 	&& [ -z "${GX_UPDATING:-}" ] && (: </dev/tty) 2>/dev/null; then
-	say "Run a node on this host too? VMs then run here, in Docker. (Nodes on other hosts can be added later.)"
+	say "Run a node on this host too? Computers then run here, in Docker. (Nodes on other hosts can be added later.)"
 	while :; do
 		ask "Node on this host (y/n)" y
 		case "$ANSWER" in
@@ -707,7 +707,7 @@ if [ -n "$(get_env GX_LOCAL_NODE_TOKEN)" ]; then
      other hosts there too (Add node).
 EOF
 elif [ -z "$(get_env GX_NODE_TOKEN)" ]; then
-	echo "  2. Add a node to run VMs on: Admin > Nodes > Add node."
+	echo "  2. Add a node to run computers on: Admin > Nodes > Add node."
 	[ -z "$CAN_LOCAL" ] || cat <<EOF
      For one on this host, run:
        curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sudo GX_LOCAL_NODE=1 sh

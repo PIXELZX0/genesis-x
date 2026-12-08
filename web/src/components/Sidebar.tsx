@@ -52,7 +52,7 @@ export function Sidebar() {
         <Item to="/" end icon={<LayoutGrid size={I} />} label={t('nav.overview')} />
         <Item to="/agents" icon={<Bot size={I} />} label={t('nav.agents')} />
         <Item to="/chat" icon={<MessageCircle size={I} />} label={t('nav.chat')} />
-        <Item to="/vms" icon={<Server size={I} />} label={t('nav.vms')} />
+        <Item to="/computers" icon={<Server size={I} />} label={t('nav.vms')} />
         <Item to="/automation" icon={<Timer size={I} />} label={t('nav.automation')} />
         <p className="label-caps mt-5 mb-1.5 px-3 !text-[10.5px]">{t('nav.workspace')}</p>
         <Item to="/members" icon={<Users size={I} />} label={t('nav.members')} />

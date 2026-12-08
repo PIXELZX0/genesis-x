@@ -150,7 +150,7 @@ async fn check_credential(st: &AppState, org: Uuid, cred: Uuid) -> ApiResult<()>
     }
 }
 
-/// VMs an agent may be attached to: same org, visible to the user, and in the agent's team
+/// Computers an agent may be attached to: same org, visible to the user, and in the agent's team
 /// (or org-wide).
 async fn check_vms(st: &AppState, acc: &Access, team: Option<Uuid>, ids: &[Uuid]) -> ApiResult<()> {
     let rows: Vec<(Uuid, Option<Uuid>)> =
@@ -160,11 +160,11 @@ async fn check_vms(st: &AppState, acc: &Access, team: Option<Uuid>, ids: &[Uuid]
             .fetch_all(&st.db)
             .await?;
     if rows.len() != ids.len() {
-        return Err(bad("unknown VM"));
+        return Err(bad("unknown computer"));
     }
     for (_, vt) in rows {
         if !acc.can_view(vt) || (vt.is_some() && vt != team) {
-            return Err(bad("a VM from another team cannot be attached to this agent"));
+            return Err(bad("a computer from another team cannot be attached to this agent"));
         }
     }
     Ok(())
@@ -206,7 +206,7 @@ pub async fn create(
     let mut vm_ids = b.vm_ids.clone().unwrap_or_default();
     vm_ids.dedup();
     if vm_ids.is_empty() && b.new_vm.is_none() {
-        return Err(bad("an agent needs at least one VM: attach an existing VM or create a new one"));
+        return Err(bad("an agent needs at least one computer: attach an existing computer or create a new one"));
     }
     check_vms(&st, &acc, team, &vm_ids).await?;
     let tools = b.tools.clone().unwrap_or_else(|| vec!["shell".into(), "files".into()]);
@@ -241,6 +241,7 @@ pub async fn create(
                 cpus: nv.cpus,
                 memory_mb: nv.memory_mb,
                 node_id: None,
+                kind: None,
             },
         )
         .await;
@@ -345,7 +346,7 @@ pub async fn set_vms(
     ids.sort();
     ids.dedup();
     if ids.is_empty() {
-        return Err(bad("an agent needs at least one VM"));
+        return Err(bad("an agent needs at least one computer"));
     }
     check_vms(&st, &acc, a.team_id, &ids).await?;
     let default = b.default.filter(|d| ids.contains(d)).unwrap_or(ids[0]);
@@ -360,8 +361,14 @@ pub async fn set_vms(
             .await?;
     }
     tx.commit().await?;
-    audit::record(&st.db, Some(a.org_id), By::User(&actor), "agent.vms", &format!("{} · {} VMs", a.name, ids.len()))
-        .await;
+    audit::record(
+        &st.db,
+        Some(a.org_id),
+        By::User(&actor),
+        "agent.vms",
+        &format!("{} · {} computers", a.name, ids.len()),
+    )
+    .await;
     let (a, _) = load(&st, &actor, id).await?;
     Ok(Json(agent_json(&st, &a).await?))
 }

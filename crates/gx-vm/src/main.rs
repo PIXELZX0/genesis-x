@@ -2,6 +2,7 @@ mod browser;
 mod desktop;
 mod exec;
 mod fs;
+mod host;
 mod mcp;
 mod streams;
 
@@ -18,7 +19,7 @@ use gx_proto::vm::{VmOutput, VmRequest};
 use std::{path::PathBuf, sync::Arc};
 
 #[derive(Parser, Debug)]
-#[command(about = "Genesis X VM daemon (runs inside a VM)")]
+#[command(about = "Genesis X computer daemon (runs on each computer)")]
 struct Args {
     /// Address to listen on.
     #[arg(long, env = "GX_VM_LISTEN", default_value = "0.0.0.0:7070")]
@@ -29,6 +30,11 @@ struct Args {
     /// Shared secret the node must present. Empty disables auth (development only).
     #[arg(long, env = "GX_VM_TOKEN", default_value = "", hide_env_values = true)]
     token: String,
+    /// Run on the host instead of in this container: after binding the listener, move into
+    /// the network, mount, UTS and IPC namespaces of PID 1. The container must share the
+    /// host's PID namespace and be privileged (the node starts it so for whole-node computers).
+    #[arg(long)]
+    enter_host: bool,
 }
 
 pub struct Daemon {
@@ -52,19 +58,30 @@ impl Daemon {
     }
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
     let args = Args::parse();
+    // Bind before entering the host: the socket stays in the container's network, where the
+    // node reaches it, while everything the daemon starts runs on the host.
+    let listener = std::net::TcpListener::bind(&args.listen)?;
+    listener.set_nonblocking(true)?;
+    if args.enter_host {
+        // setns(2) moves only the calling thread, so this runs before the runtime starts any.
+        host::enter()?;
+    }
+    tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(serve(args, listener))
+}
+
+async fn serve(args: Args, listener: std::net::TcpListener) -> anyhow::Result<()> {
     let root = match args.root {
         Some(r) => r,
         None => std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into()),
     };
     std::fs::create_dir_all(&root)?;
     if args.token.is_empty() {
-        tracing::warn!("GX_VM_TOKEN is empty: VM API is unauthenticated");
+        tracing::warn!("GX_VM_TOKEN is empty: the daemon's API is unauthenticated");
     }
     let daemon = Arc::new(Daemon {
         root: root.clone(),
@@ -81,8 +98,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/healthz", get(|| async { "ok" }))
         .with_state(daemon);
 
-    let listener = tokio::net::TcpListener::bind(&args.listen).await?;
-    tracing::info!(listen = %args.listen, root = %root.display(), "gx-vm ready");
+    let listener = tokio::net::TcpListener::from_std(listener)?;
+    tracing::info!(listen = %args.listen, root = %root.display(), host = args.enter_host, "gx-vm ready");
     axum::serve(listener, app).await?;
     Ok(())
 }

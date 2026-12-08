@@ -4,7 +4,9 @@ import { useNavigate } from 'react-router-dom'
 import { api, post, put, type Agent, type NodeInfo, type Vm } from '../api'
 import { useOrg } from '../ctx'
 import { Choice, shortImage, SIZES } from './Choice'
+import { TriangleAlert } from 'lucide-react'
 import { Button, ErrorText, Field, Input, Modal, Select } from './ui'
+import { mem } from '../format'
 import { t } from '../i18n'
 
 export function TeamSelect({ value, onChange, allowNone }: { value: string; onChange: (v: string) => void; allowNone: boolean }) {
@@ -30,6 +32,7 @@ export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachT
   const [desktop, setDesktop] = useState(false)
   const [size, setSize] = useState<(typeof SIZES)[number]['id']>('medium')
   const [node, setNode] = useState('')
+  const [kind, setKind] = useState<'container' | 'host'>('container')
   const [agent, setAgent] = useState(attachTo ?? '')
   const nodes = useQuery({ queryKey: ['nodes'], queryFn: () => api<NodeInfo[]>('/api/nodes'), enabled: me.is_superadmin })
   const agents = useQuery({ queryKey: ['agents', org.id], queryFn: () => api<Agent[]>(`/api/orgs/${org.id}/agents`) })
@@ -40,7 +43,8 @@ export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachT
       const vm = await post<Vm>(`/api/orgs/${org.id}/vms`, {
         name: name.trim(),
         team_id: team || null,
-        image: desktop ? me.desktop_image : null,
+        kind,
+        image: kind === 'container' && desktop ? me.desktop_image : null,
         cpus: s.cpus,
         memory_mb: s.memory_mb,
         node_id: node || null,
@@ -57,21 +61,31 @@ export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachT
       qc.invalidateQueries({ queryKey: ['agent'] })
       qc.invalidateQueries({ queryKey: ['overview'] })
       onClose()
-      if (!attachTo) nav(`/vms/${vm.id}`)
+      if (!attachTo) nav(`/computers/${vm.id}`)
     },
   })
 
   const agentChoices = (agents.data ?? []).filter((a) => a.can_manage !== false && (a.team_id ?? '') === team)
+  const online = (nodes.data ?? []).filter((n) => n.status === 'online')
+  const host = kind === 'host'
+  // A whole-node computer needs a node that can be one and runs nothing yet.
+  const hostBlock = (n: NodeInfo) =>
+    n.host_computer ? t('newVm.nodeTaken', { name: n.name }) : !n.features?.includes('host_computer') ? t('newVm.nodeOld', { name: n.name }) : n.vm_count > 0 ? t('newVm.nodeBusy', { name: n.name, n: n.vm_count }) : null
+  const pickKind = (k: 'container' | 'host') => {
+    setKind(k)
+    setNode('')
+  }
+  const nodeName = online.find((n) => n.id === node)?.name
 
   return (
     <Modal
       title={t('common.newVm')}
-      subtitle={t('newVm.subtitle')}
+      subtitle={host ? t('newVm.hostSubtitle') : t('newVm.subtitle')}
       onClose={onClose}
       footer={
         <>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
-          <Button variant="primary" disabled={!name.trim() || create.isPending} onClick={() => create.mutate()}>
+          <Button variant="primary" disabled={!name.trim() || (host && !node) || create.isPending} onClick={() => create.mutate()}>
             {t('newVm.create')}
           </Button>
         </>
@@ -85,30 +99,45 @@ export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachT
           <TeamSelect value={team} onChange={setTeam} allowNone={isAdmin} />
         </Field>
       </div>
-      <Field label={t('newVm.image')}>
-        <div className="flex gap-3">
-          <Choice mono title={shortImage(null, me.default_image)} sub={t('newVm.imageServer')} active={!desktop} onClick={() => setDesktop(false)} />
-          <Choice mono title={shortImage(me.desktop_image, me.default_image)} sub={t('newVm.imageDesktop')} active={desktop} onClick={() => setDesktop(true)} />
-        </div>
-      </Field>
-      <Field label={t('newVm.size')}>
-        <div className="flex gap-3">
-          {SIZES.map((s) => (
-            <Choice key={s.id} title={t(`size.${s.id}`)} sub={`${s.cpus} vCPU · ${s.memory_mb / 1024} GB`} active={size === s.id} onClick={() => setSize(s.id)} />
-          ))}
-        </div>
-      </Field>
+      {me.is_superadmin && (
+        <Field label={t('newVm.kind')}>
+          <div className="flex gap-3">
+            <Choice title={t('newVm.kindContainer')} sub={t('newVm.kindContainerSub')} active={!host} onClick={() => pickKind('container')} />
+            <Choice title={t('newVm.kindHost')} sub={t('newVm.kindHostSub')} active={host} onClick={() => pickKind('host')} />
+          </div>
+        </Field>
+      )}
+      {!host && (
+        <>
+          <Field label={t('newVm.image')}>
+            <div className="flex gap-3">
+              <Choice mono title={shortImage(null, me.default_image)} sub={t('newVm.imageServer')} active={!desktop} onClick={() => setDesktop(false)} />
+              <Choice mono title={shortImage(me.desktop_image, me.default_image)} sub={t('newVm.imageDesktop')} active={desktop} onClick={() => setDesktop(true)} />
+            </div>
+          </Field>
+          <Field label={t('newVm.size')}>
+            <div className="flex gap-3">
+              {SIZES.map((s) => (
+                <Choice key={s.id} title={t(`size.${s.id}`)} sub={`${s.cpus} vCPU · ${s.memory_mb / 1024} GB`} active={size === s.id} onClick={() => setSize(s.id)} />
+              ))}
+            </div>
+          </Field>
+        </>
+      )}
       <div className="grid grid-cols-2 gap-4">
         <Field label={t('common.node')}>
           <Select value={node} onChange={(e) => setNode(e.target.value)} disabled={!me.is_superadmin}>
-            <option value="">{t('newVm.autoNode')}</option>
-            {nodes.data
-              ?.filter((n) => n.status === 'online')
-              .map((n) => (
-                <option key={n.id} value={n.id}>
-                  {n.name}
-                </option>
-              ))}
+            <option value="">{host ? t('newVm.pickNode') : t('newVm.autoNode')}</option>
+            {online
+              .filter((n) => host || !n.host_computer)
+              .map((n) => {
+                const block = host ? hostBlock(n) : null
+                return (
+                  <option key={n.id} value={n.id} disabled={!!block}>
+                    {block ?? (host ? `${n.name} · ${n.capacity.cpus ?? '?'} vCPU · ${mem(n.capacity.memory_mb ?? 0)}` : n.name)}
+                  </option>
+                )
+              })}
           </Select>
         </Field>
         <Field label={t('newVm.attach')}>
@@ -122,6 +151,12 @@ export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachT
           </Select>
         </Field>
       </div>
+      {host && (
+        <div className="flex gap-2 rounded-ui border border-line-strong px-3 py-2 text-[12.5px] leading-relaxed text-fg-2">
+          <TriangleAlert size={14} className="mt-0.5 shrink-0" />
+          <span>{t('newVm.hostNote', { node: nodeName ?? t('newVm.theNode') })}</span>
+        </div>
+      )}
       <ErrorText error={create.error} />
     </Modal>
   )

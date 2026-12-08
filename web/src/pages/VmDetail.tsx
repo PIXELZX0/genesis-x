@@ -35,7 +35,7 @@ export default function VmDetail() {
     mutationFn: () => del(`/api/vms/${id}`),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['vms'] })
-      nav('/vms')
+      nav('/computers')
     },
   })
   const v = vm.data
@@ -47,7 +47,7 @@ export default function VmDetail() {
   return (
     <Page className="flex flex-col">
       <PageHeader
-        crumbs={[{ label: t('nav.vms'), onClick: () => nav('/vms') }, { label: v.name }]}
+        crumbs={[{ label: t('nav.vms'), onClick: () => nav('/computers') }, { label: v.name }]}
         title={<span className="font-mono">{v.name}</span>}
         status={<Status status={v.status} />}
         actions={
@@ -111,7 +111,7 @@ export default function VmDetail() {
             {(
               [
                 [t('common.node'), v.node_name ?? '—'],
-                [t('newVm.image'), shortImage(v.image, me.default_image)],
+                v.kind === 'host' ? [t('vm.kind'), t('vm.kindHost')] : [t('newVm.image'), shortImage(v.image, me.default_image)],
                 [t('col.spec'), `${v.cpus} vCPU · ${mem(v.memory_mb)}`],
                 [t('common.team'), team],
                 [t('col.created'), `${clock(v.created_at)} · ${v.created_by_agent_name ? t('vm.createdByAgent', { name: v.created_by_agent_name }) : (v.created_by_name ?? '—')}`],

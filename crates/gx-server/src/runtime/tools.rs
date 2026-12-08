@@ -1,4 +1,4 @@
-//! The tools an agent sees, and their execution on the agent's VMs.
+//! The tools an agent sees, and their execution on the agent's computers (VMs in the code).
 use super::{mcp::McpSet, re, RunError};
 use crate::{audit, state::AppState, vmops};
 use gx_llm::{ContentBlock, ToolResultPart, ToolSpec, INVALID_JSON_KEY};
@@ -34,13 +34,13 @@ pub const AGENT_COLS: &str = "id, org_id, team_id, name, description, system_pro
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
 pub struct Perms {
-    /// Choose which attached VM each tool call runs on.
+    /// Choose which attached computer each tool call runs on.
     #[serde(default)]
     pub vm_select: bool,
-    /// Create new VMs (within the team quota); they are attached automatically.
+    /// Create new computers (within the team quota); they are attached automatically.
     #[serde(default)]
     pub vm_create: bool,
-    /// Destroy VMs this agent created.
+    /// Destroy computers this agent created.
     #[serde(default)]
     pub vm_destroy: bool,
 }
@@ -105,7 +105,7 @@ impl AgentCtx {
             .ok_or_else(|| RunError("agent was deleted".into()))?;
         let mut vms = attached_vms(st, agent_id).await.map_err(re)?;
         if vms.is_empty() {
-            return Err(RunError("this agent has no VM; attach at least one VM in its settings".into()));
+            return Err(RunError("this agent has no computer; attach at least one computer in its settings".into()));
         }
         if !vms.iter().any(|v| v.is_default) {
             vms[0].is_default = true;
@@ -115,10 +115,10 @@ impl AgentCtx {
     }
 
     pub async fn specs(&self) -> Vec<ToolSpec> {
-        let vm_prop = json!({ "type": "string", "description": "Name of the attached VM to run on. Omit to use the default VM." });
+        let vm_prop = json!({ "type": "string", "description": "Name of the attached computer to run on. Omit to use the default computer." });
         let with_vm = |mut s: Value| {
             if self.perms.vm_select {
-                s["properties"]["vm_id"] = vm_prop.clone();
+                s["properties"][COMPUTER_ARG] = vm_prop.clone();
             }
             s
         };
@@ -131,7 +131,7 @@ impl AgentCtx {
         if self.agent.has("shell") {
             v.push(spec(
                 "bash",
-                "Run a bash command on the VM and return stdout, stderr and the exit code. Each call is a fresh shell starting in the home directory; use absolute paths or `cd dir && ...`. Output over 30 KB is truncated.",
+                "Run a bash command on the computer and return stdout, stderr and the exit code. Each call is a fresh shell starting in the home directory; use absolute paths or `cd dir && ...`. Output over 30 KB is truncated.",
                 schema(json!({
                     "command": { "type": "string" },
                     "timeout_ms": { "type": "integer", "description": "Default 120000, max 600000." }
@@ -154,14 +154,14 @@ impl AgentCtx {
                 schema(json!({ "pattern": {"type":"string"}, "path": {"type":"string"}, "glob": {"type":"string","description":"Only files matching this glob, e.g. *.py"}, "case_insensitive": {"type":"boolean"} }), &["pattern"])));
         }
         if self.agent.has("browser") {
-            v.push(spec("browser", "Control a Chromium browser inside the VM. Actions: navigate(url), click(selector), type(selector, text), press(key: Enter|Tab|Escape|Backspace|Arrow*), screenshot, get_text(selector?), eval(script), back. Selectors are CSS selectors.",
+            v.push(spec("browser", "Control a Chromium browser on the computer. Actions: navigate(url), click(selector), type(selector, text), press(key: Enter|Tab|Escape|Backspace|Arrow*), screenshot, get_text(selector?), eval(script), back. Selectors are CSS selectors.",
                 schema(json!({
                     "action": { "type": "string", "enum": ["navigate","click","type","press","screenshot","get_text","eval","back"] },
                     "url": {"type":"string"}, "selector": {"type":"string"}, "text": {"type":"string"}, "key": {"type":"string"}, "script": {"type":"string"}
                 }), &["action"])));
         }
         if self.agent.has("desktop") {
-            v.push(spec("computer", "Use the VM's graphical desktop (1280x800). Actions: screenshot, click/double_click/right_click(x,y), mouse_move(x,y), drag(x,y,to_x,to_y), type(text), key(keys, xdotool syntax like ctrl+l or Return), scroll(x,y,direction up|down|left|right, amount). Actions other than screenshot return a screenshot afterwards.",
+            v.push(spec("computer", "Use the computer's graphical desktop (1280x800). Actions: screenshot, click/double_click/right_click(x,y), mouse_move(x,y), drag(x,y,to_x,to_y), type(text), key(keys, xdotool syntax like ctrl+l or Return), scroll(x,y,direction up|down|left|right, amount). Actions other than screenshot return a screenshot afterwards.",
                 schema(json!({
                     "action": { "type": "string", "enum": ["screenshot","click","double_click","right_click","mouse_move","drag","type","key","scroll"] },
                     "x": {"type":"integer"}, "y": {"type":"integer"}, "to_x": {"type":"integer"}, "to_y": {"type":"integer"},
@@ -170,23 +170,27 @@ impl AgentCtx {
         }
         if self.perms.vm_select || self.perms.vm_create {
             v.push(ToolSpec {
-                name: "list_vms".into(),
-                description: "List the VMs attached to you, their status and which is the default.".into(),
+                name: "list_computers".into(),
+                description: "List the computers attached to you, their status and which is the default.".into(),
                 input_schema: schema(json!({}), &[]),
             });
         }
         if self.perms.vm_create {
             v.push(ToolSpec {
-                name: "create_vm".into(),
-                description: "Create a new VM and attach it to yourself. Use when work needs a clean or separate machine. Sizes: small (1 vCPU, 2 GB), medium (2 vCPU, 4 GB), large (4 vCPU, 8 GB). desktop=true adds a graphical desktop and Chromium.".into(),
+                name: "create_computer".into(),
+                description: "Create a new computer (an isolated container) and attach it to yourself. Use when work needs a clean or separate machine. Sizes: small (1 vCPU, 2 GB), medium (2 vCPU, 4 GB), large (4 vCPU, 8 GB). desktop=true adds a graphical desktop and Chromium.".into(),
                 input_schema: schema(json!({ "name": {"type":"string","description":"letters, digits, '-'"}, "size": {"type":"string","enum":["small","medium","large"]}, "desktop": {"type":"boolean"} }), &["name"]),
             });
         }
         if self.perms.vm_destroy {
             v.push(ToolSpec {
-                name: "destroy_vm".into(),
-                description: "Permanently delete a VM that you created. You always keep at least one VM.".into(),
-                input_schema: schema(json!({ "vm_id": {"type":"string","description":"VM name"} }), &["vm_id"]),
+                name: "destroy_computer".into(),
+                description: "Permanently delete a computer that you created. You always keep at least one computer."
+                    .into(),
+                input_schema: schema(
+                    json!({ COMPUTER_ARG: {"type":"string","description":"Computer name"} }),
+                    &[COMPUTER_ARG],
+                ),
             });
         }
         if self.agent.has("memory") {
@@ -220,7 +224,9 @@ impl AgentCtx {
             s.push_str(self.agent.system_prompt.trim());
             s.push_str("\n\n");
         }
-        s.push_str("# Environment\nYour tools run on isolated Linux VMs, not on the user's computer. Attached VMs:\n");
+        s.push_str(
+            "# Environment\nYour tools run on Linux computers, not on the user's own device. Attached computers:\n",
+        );
         for a in vms.iter() {
             s.push_str(&format!(
                 "- {}{} · {} vCPU · {} MB · {}\n",
@@ -228,24 +234,31 @@ impl AgentCtx {
                 if a.is_default { " (default)" } else { "" },
                 a.vm.cpus,
                 a.vm.memory_mb,
-                a.vm.image.as_deref().unwrap_or("default image")
+                if a.vm.is_host() {
+                    format!(
+                        "the whole host {}: a real server, not a container, so what you change stays changed for everything on it",
+                        a.vm.node_name.as_deref().unwrap_or("node")
+                    )
+                } else {
+                    format!("isolated container, {}", a.vm.image.as_deref().unwrap_or("default image"))
+                }
             ));
         }
         if self.perms.vm_select {
-            s.push_str(
-                "Pass `vm_id` with a VM name to run a tool on a specific VM; without it the default VM is used.\n",
-            );
+            s.push_str(&format!(
+                "Pass `{COMPUTER_ARG}` with a computer name to run a tool on a specific computer; without it the default computer is used.\n"
+            ));
         }
         if self.perms.vm_create {
             s.push_str(
-                "You may create additional VMs with create_vm when the task benefits from a separate machine.\n",
+                "You may create additional computers with create_computer when the task benefits from a separate machine.\n",
             );
         }
         if !self.mcp.is_empty() {
             s.push_str(&format!("MCP servers, used through the `mcp` tool: {}.\n", self.mcp.server_names().join(", ")));
         }
         s.push_str(&format!(
-            "Files persist on each VM between tool calls. Today is {}.",
+            "Files persist on each computer between tool calls. Today is {}.",
             chrono::Utc::now().format("%Y-%m-%d")
         ));
         if self.agent.has("memory") {
@@ -257,20 +270,24 @@ impl AgentCtx {
     async fn pick_vm(&self, input: &Value) -> Result<vmops::Vm, String> {
         let vms = self.vms.read().await;
         if self.perms.vm_select {
-            if let Some(want) = input.get("vm_id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            if let Some(want) = computer_arg(input) {
                 return vms
                     .iter()
                     .find(|a| a.vm.name == want || a.vm.id.to_string() == want)
                     .map(|a| a.vm.clone())
                     .ok_or_else(|| {
                         format!(
-                            "VM {want:?} is not attached to you. Attached: {}",
+                            "computer {want:?} is not attached to you. Attached: {}",
                             vms.iter().map(|a| a.vm.name.as_str()).collect::<Vec<_>>().join(", ")
                         )
                     });
             }
         }
-        vms.iter().find(|a| a.is_default).or(vms.first()).map(|a| a.vm.clone()).ok_or_else(|| "no VM attached".into())
+        vms.iter()
+            .find(|a| a.is_default)
+            .or(vms.first())
+            .map(|a| a.vm.clone())
+            .ok_or_else(|| "no computer attached".into())
     }
 
     /// Execute one tool call and return its `tool_result` block. Never fails: errors
@@ -278,14 +295,13 @@ impl AgentCtx {
     pub async fn execute(&self, id: String, name: String, input: Value) -> ContentBlock {
         let started = Instant::now();
         let st = &self.st;
-        let vm_for_log =
-            if ["mcp", "memory", "long_term_memory", "session_history", "list_vms", "create_vm", "destroy_vm"]
-                .contains(&name.as_str())
-            {
-                None
-            } else {
-                self.pick_vm(&input).await.ok()
-            };
+        let vm_for_log = if ["mcp", "memory", "long_term_memory", "session_history"].contains(&name.as_str())
+            || computer_tool(&name).is_some()
+        {
+            None
+        } else {
+            self.pick_vm(&input).await.ok()
+        };
         st.runtime.emit(
             self.session,
             json!({ "type": "tool_call", "id": id, "name": name, "input": input, "vm": vm_for_log.as_ref().map(|v| v.name.clone()) }),
@@ -342,8 +358,10 @@ impl AgentCtx {
 
     async fn dispatch(&self, name: &str, input: &Value) -> Result<VmOutput, String> {
         let mut args = input.clone();
+        let computer = computer_arg(input).map(str::to_string);
         if let Some(o) = args.as_object_mut() {
-            o.remove("vm_id");
+            o.remove(COMPUTER_ARG);
+            o.remove(OLD_COMPUTER_ARG);
         }
         let vm_req = |op: &str, args: &Value| -> Result<VmRequest, String> {
             let mut v = args.clone();
@@ -362,9 +380,15 @@ impl AgentCtx {
             "computer" if self.agent.has("desktop") => {
                 (VmRequest::Desktop { action: desktop_action(&args)? }, Duration::from_secs(60))
             }
-            "list_vms" if self.perms.vm_select || self.perms.vm_create => return Ok(self.list_vms().await),
-            "create_vm" if self.perms.vm_create => return self.create_vm(&args).await,
-            "destroy_vm" if self.perms.vm_destroy => return self.destroy_vm(&args).await,
+            _ if computer_tool(name) == Some("list_computers") && (self.perms.vm_select || self.perms.vm_create) => {
+                return Ok(self.list_vms().await)
+            }
+            _ if computer_tool(name) == Some("create_computer") && self.perms.vm_create => {
+                return self.create_vm(&args).await
+            }
+            _ if computer_tool(name) == Some("destroy_computer") && self.perms.vm_destroy => {
+                return self.destroy_vm(computer.as_deref()).await
+            }
             "memory" if self.agent.has("memory") => {
                 return super::memory::run(&self.st, &self.agent, self.session, &args).await;
             }
@@ -375,7 +399,7 @@ impl AgentCtx {
                 return super::history::run(&self.st, &self.agent, self.session, &args).await;
             }
             "mcp" if self.agent.has("mcp") => {
-                // stdio servers always run on the default VM.
+                // stdio servers always run on the default computer.
                 let vm = self.pick_vm(&json!({})).await?;
                 return self.mcp.run(&self.st, &vm, &args).await;
             }
@@ -391,12 +415,13 @@ impl AgentCtx {
         for a in vms.iter() {
             let fresh = vmops::get(&self.st, a.vm.id).await.map(|v| v.status).unwrap_or_else(|_| "deleted".into());
             text.push_str(&format!(
-                "{}{}: {} · {} vCPU · {} MB{}\n",
+                "{}{}: {} · {} vCPU · {} MB{}{}\n",
                 a.vm.name,
                 if a.is_default { " (default)" } else { "" },
                 fresh,
                 a.vm.cpus,
                 a.vm.memory_mb,
+                if a.vm.is_host() { " · whole host" } else { "" },
                 if a.vm.created_by_agent == Some(self.agent.id) { " · created by you" } else { "" }
             ));
         }
@@ -417,6 +442,7 @@ impl AgentCtx {
                 org_id: self.agent.org_id,
                 team_id: self.agent.team_id,
                 name: name.clone(),
+                host: false,
                 image,
                 cpus,
                 memory_mb: mem,
@@ -426,7 +452,7 @@ impl AgentCtx {
             },
         )
         .await
-        .map_err(|e| format!("cannot create VM: {e}"))?;
+        .map_err(|e| format!("cannot create the computer: {e}"))?;
         audit::record(
             &self.st.db,
             Some(self.agent.org_id),
@@ -435,7 +461,7 @@ impl AgentCtx {
             &format!("{} · {} vCPU", vm.name, vm.cpus),
         )
         .await;
-        vmops::provision(&self.st, &vm).await.map_err(|e| format!("VM {name} failed to start: {e}"))?;
+        vmops::provision(&self.st, &vm).await.map_err(|e| format!("computer {name} failed to start: {e}"))?;
         sqlx::query("INSERT INTO agent_vms (agent_id, vm_id, is_default) VALUES ($1,$2,false) ON CONFLICT DO NOTHING")
             .bind(self.agent.id)
             .bind(vm.id)
@@ -446,23 +472,27 @@ impl AgentCtx {
         let node = vm.node_name.clone().unwrap_or_default();
         self.vms.write().await.push(Attached { vm, is_default: false });
         Ok(VmOutput::text(format!(
-            "Created VM {name} on node {node} and attached it to you.{}",
-            if self.perms.vm_select { " Use vm_id to run tools on it." } else { "" }
+            "Created computer {name} on node {node} and attached it to you.{}",
+            if self.perms.vm_select {
+                format!(" Pass {COMPUTER_ARG}={name:?} to run tools on it.")
+            } else {
+                String::new()
+            }
         )))
     }
 
-    async fn destroy_vm(&self, args: &Value) -> Result<VmOutput, String> {
-        let want = args["vm_id"].as_str().ok_or("vm_id is required")?;
+    async fn destroy_vm(&self, want: Option<&str>) -> Result<VmOutput, String> {
+        let want = want.ok_or(format!("{COMPUTER_ARG} is required"))?;
         let mut vms = self.vms.write().await;
         let idx = vms
             .iter()
             .position(|a| a.vm.name == want || a.vm.id.to_string() == want)
-            .ok_or_else(|| format!("VM {want:?} is not attached to you"))?;
+            .ok_or_else(|| format!("computer {want:?} is not attached to you"))?;
         if vms[idx].vm.created_by_agent != Some(self.agent.id) {
-            return Err("you can only destroy VMs you created".into());
+            return Err("you can only destroy computers you created".into());
         }
         if vms.len() <= 1 {
-            return Err("you must keep at least one VM".into());
+            return Err("you must keep at least one computer".into());
         }
         let vm = vms[idx].vm.clone();
         vmops::destroy(&self.st, &vm).await.map_err(|e| e.to_string())?;
@@ -484,7 +514,29 @@ impl AgentCtx {
             &vm.name,
         )
         .await;
-        Ok(VmOutput::text(format!("Destroyed VM {}", vm.name)))
+        Ok(VmOutput::text(format!("Destroyed computer {}", vm.name)))
+    }
+}
+
+/// The argument that picks a computer, and the one sessions before the rename used.
+const COMPUTER_ARG: &str = "computer";
+const OLD_COMPUTER_ARG: &str = "vm_id";
+
+fn computer_arg(input: &Value) -> Option<&str> {
+    [COMPUTER_ARG, OLD_COMPUTER_ARG]
+        .iter()
+        .find_map(|k| input.get(*k).and_then(Value::as_str))
+        .filter(|s| !s.is_empty())
+}
+
+/// The computer-management tool `name` stands for, accepting the names from before the
+/// rename (`list_vms`, …) that older sessions may still call.
+fn computer_tool(name: &str) -> Option<&'static str> {
+    match name {
+        "list_computers" | "list_vms" => Some("list_computers"),
+        "create_computer" | "create_vm" => Some("create_computer"),
+        "destroy_computer" | "destroy_vm" => Some("destroy_computer"),
+        _ => None,
     }
 }
 

@@ -49,6 +49,8 @@ export interface Vm {
   node_id: string | null
   node_name: string | null
   name: string
+  /** `host`: the whole node is this computer. */
+  kind: 'container' | 'host'
   image: string | null
   cpus: number
   memory_mb: number
@@ -213,6 +215,9 @@ export interface NodeInfo {
   last_seen_at: string | null
   used: { cpus: number; memory_mb: number }
   vm_count: number
+  features?: string[]
+  /** The computer this node is, when it is used whole. */
+  host_computer?: { id: string; name: string; status: string } | null
 }
 
 export interface Overview {

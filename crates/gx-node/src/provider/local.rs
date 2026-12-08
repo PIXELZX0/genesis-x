@@ -1,5 +1,6 @@
-//! DEVELOPMENT ONLY: "VMs" are gx-vm processes on the node host, each with its own
+//! DEVELOPMENT ONLY: computers are gx-vm processes on the node host, each with its own
 //! home directory. There is no isolation at all; use the docker provider in production.
+//! A whole-node computer is one such process working in the node user's real home.
 use super::*;
 use gx_proto::node::VmState;
 use tokio::process::Child;
@@ -13,7 +14,7 @@ pub struct Local {
 
 impl Local {
     pub fn new(vm_bin: PathBuf, data_dir: &std::path::Path) -> anyhow::Result<Self> {
-        tracing::warn!("local provider: VMs are plain processes without isolation (development only)");
+        tracing::warn!("local provider: computers are plain processes without isolation (development only)");
         Ok(Self {
             vm_bin,
             root: data_dir.join("vms"),
@@ -28,8 +29,13 @@ impl Local {
 
     async fn spawn(&self, vm_id: Uuid, rec: &VmRecord) -> anyhow::Result<()> {
         let port = rec.port.ok_or_else(|| anyhow::anyhow!("no port"))?;
-        let home = self.root.join(vm_id.to_string());
-        tokio::fs::create_dir_all(&home).await?;
+        let home = if rec.spec.host {
+            std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into())
+        } else {
+            let home = self.root.join(vm_id.to_string());
+            tokio::fs::create_dir_all(&home).await?;
+            home
+        };
         let child = tokio::process::Command::new(&self.vm_bin)
             .arg("--listen")
             .arg(format!("127.0.0.1:{port}"))
@@ -50,7 +56,7 @@ impl Local {
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
-        anyhow::bail!("VM daemon for {vm_id} did not become healthy")
+        anyhow::bail!("the daemon of computer {vm_id} did not become healthy")
     }
 }
 
@@ -58,6 +64,10 @@ impl Local {
 impl VmProvider for Local {
     fn name(&self) -> &'static str {
         "local"
+    }
+
+    fn features(&self) -> Vec<String> {
+        vec![gx_proto::node::FEATURE_HOST_COMPUTER.into()]
     }
 
     async fn create(&self, vm_id: Uuid, spec: &VmSpec, token: &str) -> anyhow::Result<()> {
@@ -69,7 +79,8 @@ impl VmProvider for Local {
     }
 
     async fn start(&self, vm_id: Uuid) -> anyhow::Result<()> {
-        let mut rec = self.state.vms.lock().await.get(&vm_id).cloned().ok_or_else(|| anyhow::anyhow!("unknown VM"))?;
+        let mut rec =
+            self.state.vms.lock().await.get(&vm_id).cloned().ok_or_else(|| anyhow::anyhow!("unknown computer"))?;
         if let Some(c) = self.procs.lock().await.get_mut(&vm_id) {
             if c.try_wait()?.is_none() {
                 return Ok(());
@@ -98,17 +109,20 @@ impl VmProvider for Local {
         if let Some(mut c) = self.procs.lock().await.remove(&vm_id) {
             let _ = c.kill().await;
         }
-        let _ = tokio::fs::remove_dir_all(self.root.join(vm_id.to_string())).await;
         let mut vms = self.state.vms.lock().await;
+        // A whole-node computer works in the real home directory: leave it alone.
+        if !vms.get(&vm_id).is_some_and(|r| r.spec.host) {
+            let _ = tokio::fs::remove_dir_all(self.root.join(vm_id.to_string())).await;
+        }
         vms.remove(&vm_id);
         self.state.save(&vms).await
     }
 
     async fn endpoint(&self, vm_id: Uuid) -> anyhow::Result<Endpoint> {
         let vms = self.state.vms.lock().await;
-        let r = vms.get(&vm_id).ok_or_else(|| anyhow::anyhow!("unknown VM {vm_id} on this node"))?;
+        let r = vms.get(&vm_id).ok_or_else(|| anyhow::anyhow!("unknown computer {vm_id} on this node"))?;
         if r.stopped {
-            anyhow::bail!("VM is stopped");
+            anyhow::bail!("the computer is stopped");
         }
         Ok(Endpoint { base: format!("http://127.0.0.1:{}", r.port.unwrap_or(0)), token: r.token.clone() })
     }
@@ -137,7 +151,7 @@ impl VmProvider for Local {
         for (id, rec) in vms {
             if !rec.stopped {
                 if let Err(e) = self.start(id).await {
-                    tracing::warn!(%id, "could not restart VM: {e:#}");
+                    tracing::warn!(%id, "could not restart computer: {e:#}");
                 }
             }
         }

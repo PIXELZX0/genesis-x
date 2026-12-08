@@ -10,12 +10,12 @@ enum ProviderArg {
     Docker,
     /// Containers via the podman CLI.
     Podman,
-    /// gx-vm processes on this host, no isolation (development only).
+    /// gx-vm processes on this host, no isolation (development only, or a whole-node computer).
     Local,
 }
 
 #[derive(Parser, Debug)]
-#[command(about = "Genesis X node: runs VMs for the control plane")]
+#[command(about = "Genesis X node: runs computers for the control plane")]
 pub struct Args {
     /// Control plane URL, e.g. https://genesis.example.com or http://127.0.0.1:8080
     #[arg(long, env = "GX_SERVER")]
@@ -33,16 +33,16 @@ pub struct Args {
     labels: String,
     #[arg(long, env = "GX_NODE_DATA", default_value = "/var/lib/genesis-x/node")]
     data_dir: PathBuf,
-    /// Default VM image (docker/podman).
+    /// Default computer image (docker/podman).
     #[arg(long, env = "GX_VM_IMAGE", default_value = "ghcr.io/pixelzx0/genesis-x-vm:server")]
     image: String,
-    /// Container network for VMs (docker/podman).
+    /// Container network for computers (docker/podman).
     #[arg(long, env = "GX_NODE_NETWORK", default_value = "gx-net")]
     network: String,
     /// gx-vm binary (local provider).
     #[arg(long, env = "GX_VM_BIN", default_value = "gx-vm")]
     vm_bin: PathBuf,
-    /// Maximum number of VMs this node accepts (0 = unlimited).
+    /// Maximum number of computers this node accepts (0 = unlimited).
     #[arg(long, env = "GX_NODE_MAX_VMS", default_value_t = 0)]
     max_vms: u32,
     /// Release this node runs, e.g. 0.1.1 (the installer sets it); defaults to the build's version.

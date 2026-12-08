@@ -60,6 +60,9 @@ pub struct CreateVm {
     pub cpus: Option<f32>,
     pub memory_mb: Option<i32>,
     pub node_id: Option<Uuid>,
+    /// `container` (default) or `host`: the whole node `node_id` becomes the computer.
+    #[serde(default)]
+    pub kind: Option<String>,
 }
 
 /// Create + provision in the background. Shared with agent creation.
@@ -67,7 +70,16 @@ pub async fn create_vm(st: &AppState, actor: &Actor, org: Uuid, b: CreateVm) -> 
     let a = org_access(&st.db, actor, org).await?;
     a.require_create(b.team_id)?;
     if b.node_id.is_some() && !actor.is_superadmin && !a.is_admin() {
-        return Err(AppError::Forbidden("only admins can pin a VM to a node".into()));
+        return Err(AppError::Forbidden("only admins can pin a computer to a node".into()));
+    }
+    let host = match b.kind.as_deref().unwrap_or(vmops::KIND_CONTAINER) {
+        vmops::KIND_CONTAINER => false,
+        vmops::KIND_HOST => true,
+        _ => return Err(bad("kind must be container or host")),
+    };
+    // A whole-node computer is root on that host, and nodes belong to the system administrator.
+    if host && !(actor.is_superadmin && actor.key.is_none()) {
+        return Err(AppError::Forbidden("only system administrators can use a whole node as a computer".into()));
     }
     let image = b.image.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let vm = vmops::create(
@@ -76,6 +88,7 @@ pub async fn create_vm(st: &AppState, actor: &Actor, org: Uuid, b: CreateVm) -> 
             org_id: org,
             team_id: b.team_id,
             name: b.name.trim().to_string(),
+            host,
             image,
             cpus: b.cpus.unwrap_or(2.0),
             memory_mb: b.memory_mb.unwrap_or(4096),
@@ -90,7 +103,11 @@ pub async fn create_vm(st: &AppState, actor: &Actor, org: Uuid, b: CreateVm) -> 
         Some(org),
         By::User(actor),
         "vm.create",
-        &format!("{} · {} vCPU · {} MB", vm.name, vm.cpus, vm.memory_mb),
+        &if vm.is_host() {
+            format!("{} · whole node {}", vm.name, vm.node_name.as_deref().unwrap_or("?"))
+        } else {
+            format!("{} · {} vCPU · {} MB", vm.name, vm.cpus, vm.memory_mb)
+        },
     )
     .await;
     let (st2, vm2) = (st.clone(), vm.clone());
@@ -172,7 +189,7 @@ pub async fn power(
 pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     let (vm, a) = load(&st, &actor, id).await?;
     a.require_manage(vm.team_id, vm.creator())?;
-    // An agent must keep at least one VM.
+    // An agent must keep at least one computer.
     let blocked: Vec<(String,)> = sqlx::query_as(
         "SELECT a.name FROM agent_vms av JOIN agents a ON a.id = av.agent_id
          WHERE av.vm_id = $1 AND (SELECT COUNT(*) FROM agent_vms o WHERE o.agent_id = av.agent_id) = 1",
@@ -183,12 +200,12 @@ pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uui
     if !blocked.is_empty() {
         let names: Vec<String> = blocked.into_iter().map(|r| r.0).collect();
         return Err(AppError::Conflict(format!(
-            "this is the only VM of {}; attach another VM to them first",
+            "this is the only computer of {}; attach another computer to them first",
             names.join(", ")
         )));
     }
     vmops::destroy(&st, &vm).await?;
-    // Keep a default VM for agents that lost theirs.
+    // Keep a default computer for agents that lost theirs.
     sqlx::query(
         "UPDATE agent_vms av SET is_default = true WHERE (av.agent_id, av.vm_id) IN (
             SELECT DISTINCT ON (agent_id) agent_id, vm_id FROM agent_vms
@@ -233,7 +250,7 @@ pub async fn read_file(
     Query(q): Query<PathQuery>,
 ) -> ApiResult<Json<Value>> {
     let (vm, a) = load(&st, &actor, id).await?;
-    // Reading files can expose secrets in the VM; require manage rights.
+    // Reading files can expose secrets on the computer; require manage rights.
     a.require_manage(vm.team_id, vm.creator())?;
     let path = q.path.ok_or_else(|| bad("path is required"))?;
     let out =
@@ -249,7 +266,7 @@ pub struct TermQuery {
     rows: Option<u16>,
 }
 
-/// Bridge a browser WebSocket to a byte stream inside the VM (terminal or VNC).
+/// Bridge a browser WebSocket to a byte stream on the computer (terminal or VNC).
 async fn bridge(st: AppState, mut ws: WebSocket, vm: Vm, target: StreamTarget) {
     let Some(node) = vm.node_id else { return };
     let (sid, mut rx) = match st.hub.open_stream(node, vm.id, target) {
