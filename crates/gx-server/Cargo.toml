@@ -43,3 +43,5 @@ rsa = { version = "0.9", default-features = false, features = ["std", "sha2"] }
 # tar.gz bundles that are unpacked on the VM.
 flate2 = "1"
 tar = { version = "0.4", default-features = false }
+# Email over SMTP with rustls (ring), like reqwest: no OpenSSL.
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "tokio1-rustls-tls", "builder", "hostname"] }

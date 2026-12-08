@@ -8,6 +8,7 @@ mod crypto;
 mod error;
 mod hub;
 mod plugins;
+mod mail;
 mod rbac;
 mod runtime;
 mod scheduler;

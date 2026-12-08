@@ -1,12 +1,15 @@
 use crate::{
     audit::{self, By},
     auth::Actor,
+    crypto::{sha256_hex, token},
     error::{bad, forbidden, ApiResult, AppError},
+    mail::{self, Outgoing},
     rbac::{org_access, OrgRole, TeamRole},
     state::AppState,
 };
 use axum::{
     extract::{Path, Query, State},
+    http::HeaderMap,
     Json,
 };
 use serde::Deserialize;
@@ -105,6 +108,7 @@ fn member() -> String {
 pub async fn add_member(
     State(st): State<AppState>,
     actor: Actor,
+    headers: HeaderMap,
     Path(org): Path<Uuid>,
     Json(b): Json<AddMember>,
 ) -> ApiResult<Json<Value>> {
@@ -114,13 +118,12 @@ pub async fn add_member(
     if role == OrgRole::Owner && a.role != OrgRole::Owner {
         return Err(forbidden());
     }
-    let user: Option<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM users WHERE email = $1")
-        .bind(b.email.trim().to_lowercase())
-        .fetch_optional(&st.db)
-        .await?;
-    let (uid, uname) = user.ok_or_else(|| {
-        AppError::NotFound("no account uses that email; ask them to sign up first, then add them".into())
-    })?;
+    let email = b.email.trim().to_lowercase();
+    let user: Option<(Uuid, String)> =
+        sqlx::query_as("SELECT id, name FROM users WHERE email = $1").bind(&email).fetch_optional(&st.db).await?;
+    let Some((uid, uname)) = user else {
+        return invite(&st, &actor, &headers, org, &email, &b.role).await;
+    };
     sqlx::query("INSERT INTO org_members (org_id, user_id, role) VALUES ($1,$2,$3)")
         .bind(org)
         .bind(uid)
@@ -133,6 +136,104 @@ pub async fn add_member(
         })?;
     audit::record(&st.db, Some(org), By::User(&actor), "member.add", &format!("{uname} → {}", b.role)).await;
     Ok(Json(json!({ "user_id": uid })))
+}
+
+/// How long an invitation link works.
+const INVITE_DAYS: i32 = 7;
+
+/// Mail an invitation to someone without an account. Inviting the same address again
+/// sends a new link and the old one stops working.
+async fn invite(
+    st: &AppState,
+    actor: &Actor,
+    headers: &HeaderMap,
+    org: Uuid,
+    email: &str,
+    role: &str,
+) -> ApiResult<Json<Value>> {
+    let Some(smtp) = mail::system(st).await? else {
+        return Err(AppError::NotFound(
+            "no account uses that email; ask them to sign up first, or have a system administrator set up email (Admin › Email) to invite them".into(),
+        ));
+    };
+    mail::address(email).map_err(bad)?;
+    let (org_name,): (String,) =
+        sqlx::query_as("SELECT name FROM organizations WHERE id = $1").bind(org).fetch_one(&st.db).await?;
+    let tok = token("gxi_");
+    let mut tx = st.db.begin().await?;
+    let (id,): (Uuid,) = sqlx::query_as(
+        "INSERT INTO org_invites (id, org_id, email, role, token_hash, invited_by, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(days => $7))
+         ON CONFLICT (org_id, email) DO UPDATE SET role = $4, token_hash = $5, invited_by = $6,
+             created_at = now(), expires_at = now() + make_interval(days => $7)
+         RETURNING id",
+    )
+    .bind(Uuid::new_v4())
+    .bind(org)
+    .bind(email)
+    .bind(role)
+    .bind(sha256_hex(&tok))
+    .bind(actor.user_id)
+    .bind(INVITE_DAYS)
+    .fetch_one(&mut *tx)
+    .await?;
+    let (subject, text) = mail::invite_mail(
+        mail::lang(headers),
+        &actor.name,
+        &org_name,
+        &mail::link(st, &format!("/login?invite={tok}")),
+    );
+    // Keep the invitation only if its email went out.
+    smtp.send(&Outgoing { to: vec![email.into()], subject, text, ..Default::default() })
+        .await
+        .map_err(|e| AppError::Unavailable(format!("cannot send the invitation email: {e}")))?;
+    tx.commit().await?;
+    audit::record(&st.db, Some(org), By::User(actor), "member.invite", &format!("{email} → {role}")).await;
+    Ok(Json(json!({ "invited": true, "invite_id": id, "email": email })))
+}
+
+/// `GET /api/orgs/{org}/invites`: invitations not yet accepted.
+pub async fn invites(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid>) -> ApiResult<Json<Value>> {
+    org_access(&st.db, &actor, org).await?.require_admin()?;
+    let rows: Vec<(
+        Uuid,
+        String,
+        String,
+        Option<String>,
+        chrono::DateTime<chrono::Utc>,
+        chrono::DateTime<chrono::Utc>,
+    )> = sqlx::query_as(
+        "SELECT i.id, i.email, i.role, u.name, i.created_at, i.expires_at FROM org_invites i
+             LEFT JOIN users u ON u.id = i.invited_by WHERE i.org_id = $1 ORDER BY i.created_at DESC",
+    )
+    .bind(org)
+    .fetch_all(&st.db)
+    .await?;
+    Ok(Json(json!(rows
+        .into_iter()
+        .map(|(id, email, role, by, at, exp)| json!({
+            "id": id, "email": email, "role": role, "invited_by": by, "created_at": at, "expires_at": exp,
+            "expired": exp < chrono::Utc::now(),
+        }))
+        .collect::<Vec<_>>())))
+}
+
+/// `DELETE /api/orgs/{org}/invites/{id}`: withdraw an invitation.
+pub async fn delete_invite(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path((org, id)): Path<(Uuid, Uuid)>,
+) -> ApiResult<Json<Value>> {
+    org_access(&st.db, &actor, org).await?.require_admin()?;
+    let row: Option<(String,)> =
+        sqlx::query_as("DELETE FROM org_invites WHERE id = $1 AND org_id = $2 RETURNING email")
+            .bind(id)
+            .bind(org)
+            .fetch_optional(&st.db)
+            .await?;
+    let (email,) = row.ok_or_else(|| AppError::NotFound("invitation".into()))?;
+    audit::record(&st.db, Some(org), By::User(&actor), "member.uninvite", &email).await;
+    Ok(Json(json!({ "ok": true })))
 }
 
 async fn owner_count(st: &AppState, org: Uuid) -> ApiResult<i64> {

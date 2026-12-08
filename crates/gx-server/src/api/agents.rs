@@ -51,6 +51,16 @@ async fn agent_json(st: &AppState, a: &AgentRow) -> ApiResult<Value> {
     v["permissions"] = json!(a.perms());
     v["vms"] = json!(vms.into_iter().map(|(id, name, status, d, node)| json!({ "id": id, "name": name, "status": status, "is_default": d, "node": node })).collect::<Vec<_>>());
     v["provider"] = json!(cred.map(|(n, k)| json!({ "name": n, "kind": k })));
+    let mail: Option<(String, String)> = match a.mail_server_id {
+        Some(m) => {
+            sqlx::query_as("SELECT name, from_address FROM mail_servers WHERE id = $1")
+                .bind(m)
+                .fetch_optional(&st.db)
+                .await?
+        }
+        None => None,
+    };
+    v["mail_server"] = json!(mail.map(|(n, f)| json!({ "name": n, "from_address": f })));
     v["last_active"] = json!(last.map(|l| l.0));
     v["status"] = json!(if running.0 > 0 { "running" } else { "idle" });
     Ok(v)
@@ -100,6 +110,9 @@ pub struct AgentBody {
     effort: Option<Option<String>>,
     tools: Option<Vec<String>>,
     permissions: Option<Perms>,
+    /// The organization mail server the `email` tool group sends through; null clears it.
+    #[serde(default, deserialize_with = "double")]
+    mail_server_id: Option<Option<Uuid>>,
     /// On create: VMs to attach (the first is the default) …
     vm_ids: Option<Vec<Uuid>>,
     /// … or a new VM to create for the agent.
@@ -136,6 +149,20 @@ fn validate(b: &AgentBody) -> ApiResult<()> {
         }
     }
     Ok(())
+}
+
+async fn check_mail_server(st: &AppState, org: Uuid, id: Option<Option<Uuid>>) -> ApiResult<()> {
+    let Some(Some(id)) = id else { return Ok(()) };
+    let ok: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM mail_servers WHERE id = $1 AND org_id = $2)")
+        .bind(id)
+        .bind(org)
+        .fetch_one(&st.db)
+        .await?;
+    if ok {
+        Ok(())
+    } else {
+        Err(bad("unknown mail server"))
+    }
 }
 
 async fn check_credential(st: &AppState, org: Uuid, cred: Uuid) -> ApiResult<()> {
@@ -192,6 +219,7 @@ pub async fn create(
         .to_string();
     let cred = b.credential_id.ok_or_else(|| bad("choose a provider"))?;
     check_credential(&st, org, cred).await?;
+    check_mail_server(&st, org, b.mail_server_id).await?;
     if let Some(t) = team {
         let q: (Option<i32>, i64) = sqlx::query_as("SELECT t.max_agents, (SELECT COUNT(*) FROM agents WHERE team_id = t.id) FROM teams t WHERE t.id = $1 AND t.org_id = $2")
             .bind(t)
@@ -214,8 +242,8 @@ pub async fn create(
     let tools = b.tools.clone().unwrap_or_else(|| vec!["shell".into(), "files".into()]);
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO agents (id, org_id, team_id, name, description, system_prompt, credential_id, model, effort, tools, permissions, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+        "INSERT INTO agents (id, org_id, team_id, name, description, system_prompt, credential_id, model, effort, tools, permissions, created_by, mail_server_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
     )
     .bind(id)
     .bind(org)
@@ -229,6 +257,7 @@ pub async fn create(
     .bind(&tools)
     .bind(json!(b.permissions.unwrap_or_default()))
     .bind(actor.user_id)
+    .bind(b.mail_server_id.flatten())
     .execute(&st.db)
     .await?;
     if let Some(nv) = b.new_vm {
@@ -287,6 +316,7 @@ pub async fn update(
     if let Some(c) = b.credential_id {
         check_credential(&st, a.org_id, c).await?;
     }
+    check_mail_server(&st, a.org_id, b.mail_server_id).await?;
     let team = match b.team_id {
         Some(t) if t != a.team_id => {
             acc.require_create(t)?;
@@ -300,7 +330,8 @@ pub async fn update(
             system_prompt = COALESCE($4, system_prompt), credential_id = COALESCE($5, credential_id),
             model = COALESCE($6, model), effort = CASE WHEN $7 THEN $8 ELSE effort END,
             tools = COALESCE($9, tools), permissions = COALESCE($10, permissions),
-            team_id = CASE WHEN $11 THEN $12 ELSE team_id END, updated_at = now()
+            team_id = CASE WHEN $11 THEN $12 ELSE team_id END,
+            mail_server_id = CASE WHEN $13 THEN $14 ELSE mail_server_id END, updated_at = now()
          WHERE id = $1",
     )
     .bind(id)
@@ -315,6 +346,8 @@ pub async fn update(
     .bind(b.permissions.map(|p| json!(p)))
     .bind(team.is_some())
     .bind(team.flatten())
+    .bind(b.mail_server_id.is_some())
+    .bind(b.mail_server_id.flatten())
     .execute(&st.db)
     .await?;
     audit::record(&st.db, Some(a.org_id), By::User(&actor), "agent.update", &a.name).await;

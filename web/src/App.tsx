@@ -11,6 +11,8 @@ import Chat from './pages/Chat'
 import Login from './pages/Login'
 import Members from './pages/Members'
 import Nodes from './pages/Nodes'
+import Email from './pages/Email'
+import SystemEmail from './pages/SystemEmail'
 import Updates from './pages/Updates'
 import Overview from './pages/Overview'
 import Plugins from './pages/Plugins'
@@ -61,10 +63,12 @@ export default function App() {
         <Route path="members" element={<Members />} />
         <Route path="providers" element={<Providers />} />
         <Route path="plugins" element={<Plugins />} />
+        <Route path="email" element={<Email />} />
         <Route path="keys" element={<ApiKeys />} />
         <Route path="nodes" element={<Nodes />} />
         <Route path="audit" element={<AuditLog />} />
         <Route path="updates" element={<Updates />} />
+        <Route path="system-email" element={<SystemEmail />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { Brain, ChevronDown, ChevronRight, MessageCircle, MoreHorizontal, Play, Plus, Search, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { api, del, patch, post, put, type Agent, type LongTermMemory, type McpServer, type MemoryList, type Perms, type Provider, type SessionSummary, type Vm, type Automation } from '../api'
+import { api, del, patch, post, put, type Agent, type LongTermMemory, type McpServer, type MemoryList, type Perms, type Provider, type SessionSummary, type Vm, type Automation, type MailServer } from '../api'
 import { AgentPlugins } from '../components/AgentPlugins'
 import { ModelSelect } from '../components/NewAgent'
 import { kindInfo } from '../providers'
@@ -112,6 +112,36 @@ function RunTaskModal({ agent, onClose }: { agent: Agent; onClose: () => void })
   )
 }
 
+/** The organization mail server the Email tool sends through. */
+function MailServerSelect({ value, onChange }: { value: string | null; onChange: (id: string | null) => void }) {
+  const { org } = useOrg()
+  const servers = useQuery({ queryKey: ['mail-servers', org.id], queryFn: () => api<MailServer[]>(`/api/orgs/${org.id}/mail-servers`) })
+  const picked = servers.data?.find((m) => m.id === value)
+  const hint = !servers.data
+    ? undefined
+    : servers.data.length === 0
+      ? t('agent.mailNone')
+      : !picked
+        ? t('agent.mailPick')
+        : picked.allowed_recipients.length
+          ? t('agent.mailOnly', { list: picked.allowed_recipients.join(', ') })
+          : t('agent.mailAny')
+  return (
+    <div className="grid grid-cols-2 gap-4">
+      <Field label={t('agent.mailServer')} hint={hint}>
+        <Select value={value ?? ''} onChange={(e) => onChange(e.target.value || null)}>
+          <option value="">{t('common.none')}</option>
+          {servers.data?.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.name} · {m.from_name ? `${m.from_name} <${m.from_address}>` : m.from_address}
+            </option>
+          ))}
+        </Select>
+      </Field>
+    </div>
+  )
+}
+
 function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
   const { org, isAdmin } = useOrg()
   const qc = useQueryClient()
@@ -134,6 +164,7 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
         system_prompt: f.system_prompt,
         tools: f.tools,
         permissions: f.permissions,
+        mail_server_id: f.mail_server_id,
       }),
     onSuccess: () => {
       onSaved()
@@ -207,11 +238,12 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
                     <Checkbox checked={f.tools.includes(k)} onChange={(v) => !ro && toggleTool(k, v)} />
                   </div>
                   <span className="mt-2 text-[14px]">{m.label}</span>
-                  <span className="mt-1 font-mono text-[11px] leading-tight text-fg-3">{m.sub}</span>
+                  <span className="mt-1 font-mono text-[11px] leading-tight text-fg-3">{k === 'email' && agent.mail_server ? `send_email · ${agent.mail_server.name}` : m.sub}</span>
                 </div>
               ))}
             </div>
           </div>
+          {f.tools.includes('email') && <MailServerSelect value={f.mail_server_id} onChange={(id) => setF({ ...f, mail_server_id: id })} />}
         </fieldset>
         <ErrorText error={save.error} />
         {save.isSuccess && !save.isPending && <p className="text-[13px] text-ok">{t('agent.saved')}</p>}

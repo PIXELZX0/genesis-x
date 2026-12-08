@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, Trash2, UserPlus } from 'lucide-react'
+import { MailCheck, Plus, Trash2, UserPlus, X } from 'lucide-react'
 import { useState } from 'react'
-import { api, del, patch, post, put, type Member, type Team } from '../api'
+import { api, del, patch, post, put, type Invite, type Member, type Team } from '../api'
 import { Page } from '../components/Page'
 import { Button, ErrorText, Field, Input, Modal, PageHeader, Panel, Select, Tag, Td, Th } from '../components/ui'
 import { useOrg } from '../ctx'
-import { ago } from '../format'
+import { ago, until } from '../format'
 import { t, tr } from '../i18n'
 
 export default function Members() {
@@ -15,8 +15,10 @@ export default function Members() {
   const [newTeam, setNewTeam] = useState(false)
   const members = useQuery({ queryKey: ['members', org.id], queryFn: () => api<Member[]>(`/api/orgs/${org.id}/members`) })
   const teams = useQuery({ queryKey: ['teams', org.id], queryFn: () => api<Team[]>(`/api/orgs/${org.id}/teams`) })
+  const invites = useQuery({ queryKey: ['invites', org.id], queryFn: () => api<Invite[]>(`/api/orgs/${org.id}/invites`), enabled: isAdmin })
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ['members', org.id] })
+    qc.invalidateQueries({ queryKey: ['invites', org.id] })
     qc.invalidateQueries({ queryKey: ['teams', org.id] })
     qc.invalidateQueries({ queryKey: ['me'] })
   }
@@ -25,7 +27,8 @@ export default function Members() {
   const setTeamMember = useMutation({ mutationFn: ({ team, user, role }: { team: string; user: string; role: string }) => put(`/api/orgs/${org.id}/teams/${team}/members/${user}`, { role }), onSuccess: refresh })
   const removeTeamMember = useMutation({ mutationFn: ({ team, user }: { team: string; user: string }) => del(`/api/orgs/${org.id}/teams/${team}/members/${user}`), onSuccess: refresh })
   const deleteTeam = useMutation({ mutationFn: (team: string) => del(`/api/orgs/${org.id}/teams/${team}`), onSuccess: refresh })
-  const err = setRole.error ?? remove.error ?? setTeamMember.error ?? removeTeamMember.error ?? deleteTeam.error
+  const uninvite = useMutation({ mutationFn: (id: string) => del(`/api/orgs/${org.id}/invites/${id}`), onSuccess: refresh })
+  const err = setRole.error ?? remove.error ?? setTeamMember.error ?? removeTeamMember.error ?? deleteTeam.error ?? uninvite.error
 
   return (
     <Page>
@@ -111,6 +114,24 @@ export default function Members() {
           </table>
         </Panel>
         <div className="flex flex-col gap-6">
+          {invites.data && invites.data.length > 0 && (
+            <Panel title={t('members.invites')} action={<span className="font-mono text-[11px] text-fg-3">{invites.data.length}</span>}>
+              {invites.data.map((i) => (
+                <div key={i.id} className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0">
+                  <MailCheck size={15} className="shrink-0 text-fg-3" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13.5px]">{i.email}</div>
+                    <div className="truncate text-[12px] text-fg-3">
+                      {tr('role', i.role)} · {i.expired ? t('members.inviteExpired') : t('members.inviteExpires', { in: until(i.expires_at) })}
+                    </div>
+                  </div>
+                  <button title={t('members.uninvite')} className="cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('members.uninviteConfirm', { email: i.email })) && uninvite.mutate(i.id)}>
+                    <X size={15} />
+                  </button>
+                </div>
+              ))}
+            </Panel>
+          )}
           {teams.data?.length === 0 && (
             <Panel title={t('members.teams')} bodyClass="px-4 py-4 text-[13px] text-fg-2">
               {t('members.noTeams')}
@@ -210,13 +231,24 @@ function AddMember({ onClose, onDone }: { onClose: () => void; onDone: () => voi
   const { org } = useOrg()
   const [email, setEmail] = useState('')
   const [role, setRole] = useState('member')
+  const [invited, setInvited] = useState<string | null>(null)
   const add = useMutation({
-    mutationFn: () => post(`/api/orgs/${org.id}/members`, { email, role }),
-    onSuccess: () => {
+    mutationFn: () => post<{ invited?: boolean; email?: string }>(`/api/orgs/${org.id}/members`, { email, role }),
+    onSuccess: (r) => {
       onDone()
-      onClose()
+      if (r.invited) setInvited(r.email ?? email)
+      else onClose()
     },
   })
+  if (invited)
+    return (
+      <Modal title={t('members.invited')} onClose={onClose} footer={<Button variant="primary" onClick={onClose}>{t('common.done')}</Button>}>
+        <div className="flex gap-3 text-[13.5px] leading-relaxed text-fg-2">
+          <MailCheck size={18} className="mt-0.5 shrink-0 text-ok" />
+          <span>{t('members.invitedBody', { email: invited })}</span>
+        </div>
+      </Modal>
+    )
   return (
     <Modal
       title={t('members.add')}

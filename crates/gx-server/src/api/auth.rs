@@ -1,11 +1,13 @@
 use crate::{
+    audit::{self, By},
     auth::{Actor, SESSION_COOKIE, SESSION_DAYS},
     crypto::{hash_password, sha256_hex, token, verify_password},
     error::{bad, ApiResult, AppError},
+    mail::{self, Outgoing},
     state::AppState,
 };
 use axum::{
-    extract::State,
+    extract::{Query, State},
     http::{header, HeaderMap, HeaderValue},
     response::IntoResponse,
     Json,
@@ -19,6 +21,10 @@ pub struct Register {
     email: String,
     name: String,
     password: String,
+    /// Token from an invitation email: joins the inviting organizations, even when
+    /// sign-up is closed.
+    #[serde(default)]
+    invite: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -46,8 +52,22 @@ pub(crate) async fn new_session(st: &AppState, user: Uuid) -> ApiResult<HeaderMa
     Ok(h)
 }
 
+/// A pending invitation: (org, email, role).
+async fn invite_for(st: &AppState, tok: &str) -> ApiResult<(Uuid, String, String)> {
+    sqlx::query_as("SELECT org_id, email, role FROM org_invites WHERE token_hash = $1 AND expires_at > now()")
+        .bind(sha256_hex(tok.trim()))
+        .fetch_optional(&st.db)
+        .await?
+        .ok_or_else(|| bad("this invitation has expired or was withdrawn; ask for a new one"))
+}
+
 pub async fn register(State(st): State<AppState>, Json(r): Json<Register>) -> ApiResult<impl IntoResponse> {
-    let email = r.email.trim().to_lowercase();
+    let invite = match r.invite.as_deref().filter(|t| !t.trim().is_empty()) {
+        Some(t) => Some(invite_for(&st, t).await?),
+        None => None,
+    };
+    // The invitation was sent to this address, so it is the account's email.
+    let email = invite.as_ref().map_or_else(|| r.email.trim().to_lowercase(), |i| i.1.clone());
     let name = r.name.trim().to_string();
     if !email.contains('@') || email.len() > 200 {
         return Err(bad("enter a valid email address"));
@@ -59,11 +79,10 @@ pub async fn register(State(st): State<AppState>, Json(r): Json<Register>) -> Ap
         return Err(bad("passwords need at least 8 characters"));
     }
     let (users,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users").fetch_one(&st.db).await?;
-    if users > 0 && !st.cfg.allow_signup {
+    if users > 0 && !st.cfg.allow_signup && invite.is_none() {
         return Err(AppError::Forbidden("sign-up is disabled; ask an admin to add you".into()));
     }
     let id = Uuid::new_v4();
-    let org = Uuid::new_v4();
     let hash = hash_password(&r.password)?;
     let mut tx = st.db.begin().await?;
     sqlx::query("INSERT INTO users (id, email, name, password_hash, is_superadmin) VALUES ($1,$2,$3,$4,$5)")
@@ -78,19 +97,140 @@ pub async fn register(State(st): State<AppState>, Json(r): Json<Register>) -> Ap
             AppError::Conflict(_) => AppError::Conflict("an account with this email already exists".into()),
             o => o,
         })?;
-    sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, $2)")
-        .bind(org)
-        .bind(format!("{name}'s workspace"))
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("INSERT INTO org_members (org_id, user_id, role) VALUES ($1, $2, 'owner')")
-        .bind(org)
+    let joined: Vec<(Uuid, String)> = if invite.is_some() {
+        // Every organization that invited this address, not only the link's.
+        sqlx::query_as(
+            "WITH i AS (DELETE FROM org_invites WHERE email = $1 AND expires_at > now() RETURNING org_id, role)
+             INSERT INTO org_members (org_id, user_id, role) SELECT org_id, $2, role FROM i
+             ON CONFLICT DO NOTHING RETURNING org_id, role",
+        )
+        .bind(&email)
         .bind(id)
-        .execute(&mut *tx)
-        .await?;
+        .fetch_all(&mut *tx)
+        .await?
+    } else {
+        let org = Uuid::new_v4();
+        sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, $2)")
+            .bind(org)
+            .bind(format!("{name}'s workspace"))
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO org_members (org_id, user_id, role) VALUES ($1, $2, 'owner')")
+            .bind(org)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        vec![]
+    };
     tx.commit().await?;
+    for (org, role) in &joined {
+        audit::record(&st.db, Some(*org), By::System(&name), "member.join", &format!("{email} → {role}")).await;
+    }
     let headers = new_session(&st, id).await?;
     Ok((headers, Json(json!({ "id": id, "superadmin": users == 0 }))))
+}
+
+/// `GET /api/auth/options`: what the sign-in page can offer.
+pub async fn options(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+    let (users,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users").fetch_one(&st.db).await?;
+    Ok(Json(json!({
+        "signup": users == 0 || st.cfg.allow_signup,
+        "password_reset": mail::system_configured(&st).await,
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct TokenQuery {
+    token: String,
+}
+
+/// `GET /api/auth/invite?token=`: who invited the holder of an invitation link.
+pub async fn invite_info(State(st): State<AppState>, Query(q): Query<TokenQuery>) -> ApiResult<Json<Value>> {
+    let row: Option<(String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT i.email, i.role, o.name, u.name FROM org_invites i JOIN organizations o ON o.id = i.org_id
+         LEFT JOIN users u ON u.id = i.invited_by WHERE i.token_hash = $1 AND i.expires_at > now()",
+    )
+    .bind(sha256_hex(q.token.trim()))
+    .fetch_optional(&st.db)
+    .await?;
+    let (email, role, org, by) =
+        row.ok_or_else(|| bad("this invitation has expired or was withdrawn; ask for a new one"))?;
+    Ok(Json(json!({ "email": email, "role": role, "org": org, "invited_by": by })))
+}
+
+#[derive(Deserialize)]
+pub struct Forgot {
+    email: String,
+}
+
+/// How long a password reset link works.
+const RESET_MINUTES: i32 = 60;
+
+/// `POST /api/auth/password/forgot`: mails a reset link when an account uses the
+/// address. The answer is the same either way, so it does not reveal accounts.
+pub async fn forgot(State(st): State<AppState>, headers: HeaderMap, Json(b): Json<Forgot>) -> ApiResult<Json<Value>> {
+    let Some(smtp) = mail::system(&st).await? else {
+        return Err(AppError::Unavailable(
+            "this server cannot send email; ask an administrator to reset your password".into(),
+        ));
+    };
+    let email = b.email.trim().to_lowercase();
+    let user: Option<(Uuid, String, bool)> = sqlx::query_as(
+        "SELECT u.id, u.name, EXISTS (SELECT 1 FROM password_resets r WHERE r.user_id = u.id
+                                      AND r.created_at > now() - interval '1 minute')
+         FROM users u WHERE u.email = $1",
+    )
+    .bind(&email)
+    .fetch_optional(&st.db)
+    .await?;
+    // At most one link a minute per account, so the form cannot flood an inbox.
+    if let Some((uid, name, false)) = user {
+        let tok = token("gxr_");
+        sqlx::query(
+            "INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES ($1, $2, now() + make_interval(mins => $3))",
+        )
+        .bind(sha256_hex(&tok))
+        .bind(uid)
+        .bind(RESET_MINUTES)
+        .execute(&st.db)
+        .await?;
+        let (subject, text) =
+            mail::reset_mail(mail::lang(&headers), &name, &mail::link(&st, &format!("/login?reset={tok}")));
+        // Sent in the background, so how long it takes does not reveal the account either.
+        tokio::spawn(async move {
+            if let Err(e) = smtp.send(&Outgoing { to: vec![email], subject, text, ..Default::default() }).await {
+                tracing::warn!("password reset email failed: {e}");
+            }
+        });
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct Reset {
+    token: String,
+    password: String,
+}
+
+/// `POST /api/auth/password/reset`: sets the password from a reset link, signs out
+/// everywhere else and signs in here.
+pub async fn reset(State(st): State<AppState>, Json(b): Json<Reset>) -> ApiResult<impl IntoResponse> {
+    if b.password.len() < 8 {
+        return Err(bad("passwords need at least 8 characters"));
+    }
+    let hash = hash_password(&b.password)?;
+    let mut tx = st.db.begin().await?;
+    let user: Option<(Uuid,)> =
+        sqlx::query_as("DELETE FROM password_resets WHERE token_hash = $1 AND expires_at > now() RETURNING user_id")
+            .bind(sha256_hex(b.token.trim()))
+            .fetch_optional(&mut *tx)
+            .await?;
+    let (uid,) = user.ok_or_else(|| bad("this link has expired or was already used; ask for a new one"))?;
+    sqlx::query("UPDATE users SET password_hash = $2 WHERE id = $1").bind(uid).bind(hash).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM password_resets WHERE user_id = $1").bind(uid).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM user_sessions WHERE user_id = $1").bind(uid).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok((new_session(&st, uid).await?, Json(json!({ "id": uid }))))
 }
 
 pub async fn login(State(st): State<AppState>, Json(r): Json<Login>) -> ApiResult<impl IntoResponse> {
