@@ -211,6 +211,8 @@ impl Accumulator {
         }
         if let Some(u) = v.get("usageMetadata") {
             self.usage.input_tokens = u["promptTokenCount"].as_u64().unwrap_or(self.usage.input_tokens);
+            self.usage.cache_read_tokens =
+                u["cachedContentTokenCount"].as_u64().unwrap_or(self.usage.cache_read_tokens);
             let out = u["candidatesTokenCount"].as_u64().unwrap_or(0) + u["thoughtsTokenCount"].as_u64().unwrap_or(0);
             if out > 0 {
                 self.usage.output_tokens = out;
@@ -295,7 +297,7 @@ mod tests {
         assert_eq!(evs[0], StreamEvent::TextDelta("Let me ".into()));
         let StreamEvent::Done { content, stop_reason, usage } = evs.last().unwrap() else { panic!() };
         assert_eq!(*stop_reason, StopReason::ToolUse);
-        assert_eq!(*usage, Usage { input_tokens: 11, output_tokens: 7 });
+        assert_eq!(*usage, Usage { input_tokens: 11, output_tokens: 7, ..Default::default() });
         assert_eq!(content[0], ContentBlock::Text { text: "Let me look.".into() });
         assert!(matches!(&content[1], ContentBlock::Opaque { raw, .. } if raw["thought_signature"] == "SIG"));
         assert!(matches!(&content[2], ContentBlock::ToolUse { id, .. } if id.starts_with(LOCAL_ID)));
@@ -344,6 +346,7 @@ mod tests {
             max_tokens: 100,
             effort: Some("xhigh".into()),
             session_id: None,
+            long_cache: false,
         };
         let b = request_body(&req);
         let c = b["contents"].as_array().unwrap();

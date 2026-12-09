@@ -65,6 +65,14 @@ async fn agent_json(st: &AppState, a: &AgentRow) -> ApiResult<Value> {
     .await?;
     let (i, o) = today.unwrap_or_default();
     v["usage_today"] = json!({ "input_tokens": i, "output_tokens": o });
+    let (wi, wr, ww): (i64, i64, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(input_tokens), 0)::int8, COALESCE(SUM(cache_read_tokens), 0)::int8, COALESCE(SUM(cache_write_tokens), 0)::int8
+         FROM agent_usage_daily WHERE agent_id = $1 AND day > (now() AT TIME ZONE 'UTC')::date - 7",
+    )
+    .bind(a.id)
+    .fetch_one(&st.db)
+    .await?;
+    v["usage_week"] = json!({ "input_tokens": wi, "cache_read_tokens": wr, "cache_write_tokens": ww });
     v["vms"] = json!(vms.into_iter().map(|(id, name, status, d, node)| json!({ "id": id, "name": name, "status": status, "is_default": d, "node": node })).collect::<Vec<_>>());
     v["provider"] = json!(cred.map(|(n, k)| json!({ "name": n, "kind": k })));
     let mail: Option<(String, String)> = match a.mail_server_id {
@@ -679,8 +687,21 @@ pub async fn list_sessions(
         None => Vec::new(),
     };
     let ids: Vec<Uuid> = hits.iter().map(|h| h.id).collect();
-    let rows: Vec<(Uuid, String, String, String, Option<String>, Option<String>, i64, i64, chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
-        "SELECT s.id, s.kind, s.title, s.status, s.error, u.name, s.input_tokens, s.output_tokens, s.created_at, s.updated_at
+    type Row = (
+        Uuid,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        i64,
+        i64,
+        i64,
+        chrono::DateTime<chrono::Utc>,
+        chrono::DateTime<chrono::Utc>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT s.id, s.kind, s.title, s.status, s.error, u.name, s.input_tokens, s.output_tokens, s.cache_read_tokens, s.created_at, s.updated_at
          FROM sessions s LEFT JOIN users u ON u.id = s.created_by
          WHERE s.agent_id = $1 AND ($2::text IS NULL OR s.kind = $2) AND (NOT $4 OR s.id = ANY($5))
          ORDER BY s.updated_at DESC LIMIT $3",
@@ -694,10 +715,10 @@ pub async fn list_sessions(
     .await?;
     let mut out: Vec<Value> = rows
         .into_iter()
-        .map(|(id, kind, title, status, error, by, it, ot, c, u)| {
+        .map(|(id, kind, title, status, error, by, it, ot, cr, c, u)| {
             json!({
                 "id": id, "kind": kind, "title": title, "status": status, "error": error, "created_by": by,
-                "input_tokens": it, "output_tokens": ot, "created_at": c, "updated_at": u,
+                "input_tokens": it, "output_tokens": ot, "cache_read_tokens": cr, "created_at": c, "updated_at": u,
             })
         })
         .collect();

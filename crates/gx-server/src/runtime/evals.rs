@@ -321,6 +321,7 @@ async fn judge(
         max_tokens: 300,
         effort: None,
         session_id: None,
+        long_cache: false,
     };
     match provider.complete(req).await {
         Ok((content, _, usage)) => {

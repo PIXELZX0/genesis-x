@@ -79,9 +79,12 @@ pub(crate) fn request_body(req: &ChatRequest) -> Value {
     });
     // Prompt caching: an explicit breakpoint on the static system prompt plus top-level
     // automatic caching, which follows the growing conversation tail.
-    body["cache_control"] = json!({ "type": "ephemeral" });
+    // The 1-hour lifetime goes on both markers: a longer entry may not follow a shorter one.
+    let marker =
+        if req.long_cache { json!({ "type": "ephemeral", "ttl": "1h" }) } else { json!({ "type": "ephemeral" }) };
+    body["cache_control"] = marker.clone();
     if !req.system.is_empty() {
-        body["system"] = json!([{ "type": "text", "text": req.system, "cache_control": { "type": "ephemeral" } }]);
+        body["system"] = json!([{ "type": "text", "text": req.system, "cache_control": marker }]);
     }
     if !tools.is_empty() {
         body["tools"] = json!(tools);
@@ -202,9 +205,12 @@ impl Accumulator {
         let mut out = Vec::new();
         match v["type"].as_str().unwrap_or("") {
             "message_start" => {
-                self.usage.input_tokens = v["message"]["usage"]["input_tokens"].as_u64().unwrap_or(0)
-                    + v["message"]["usage"]["cache_read_input_tokens"].as_u64().unwrap_or(0)
-                    + v["message"]["usage"]["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+                let u = &v["message"]["usage"];
+                self.usage.cache_read_tokens = u["cache_read_input_tokens"].as_u64().unwrap_or(0);
+                self.usage.cache_write_tokens = u["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+                self.usage.input_tokens = u["input_tokens"].as_u64().unwrap_or(0)
+                    + self.usage.cache_read_tokens
+                    + self.usage.cache_write_tokens;
             }
             "content_block_start" => {
                 let i = v["index"].as_u64().unwrap_or(0) as usize;
@@ -354,7 +360,7 @@ mod tests {
         assert!(events.contains(&StreamEvent::ToolUseStart { id: "toolu_1".into(), name: "bash".into() }));
         let StreamEvent::Done { content, stop_reason, usage } = events.last().unwrap().clone() else { panic!() };
         assert_eq!(stop_reason, StopReason::ToolUse);
-        assert_eq!(usage, Usage { input_tokens: 12, output_tokens: 30 });
+        assert_eq!(usage, Usage { input_tokens: 12, output_tokens: 30, ..Default::default() });
         assert_eq!(content.len(), 3);
         assert!(matches!(&content[0], ContentBlock::Opaque { raw, .. } if raw["signature"] == "sig"));
         assert_eq!(content[1], ContentBlock::Text { text: "Let me check.".into() });
@@ -390,6 +396,7 @@ mod tests {
             max_tokens: 10,
             effort: None,
             session_id: None,
+            long_cache: false,
         };
         let first = body_for(&req, Flavor::FirstParty);
         assert!(first.get("cache_control").is_some() && first.get("fallbacks").is_some());
@@ -436,6 +443,7 @@ mod tests {
             max_tokens: 64000,
             effort: Some("high".into()),
             session_id: None,
+            long_cache: false,
         };
         let b = request_body(&req);
         assert_eq!(b["messages"][1]["content"].as_array().unwrap().len(), 2, "foreign opaque block dropped");
@@ -445,5 +453,10 @@ mod tests {
         assert_eq!(b["fallbacks"], "default");
         assert_eq!(b["cache_control"]["type"], "ephemeral");
         assert_eq!(b["system"][0]["cache_control"]["type"], "ephemeral");
+        assert!(b["cache_control"].get("ttl").is_none());
+        // An hour on both markers: a longer entry may not follow a shorter one.
+        let b = request_body(&ChatRequest { long_cache: true, ..req });
+        assert_eq!(b["cache_control"]["ttl"], "1h");
+        assert_eq!(b["system"][0]["cache_control"]["ttl"], "1h");
     }
 }

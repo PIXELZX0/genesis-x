@@ -86,6 +86,9 @@ pub struct ChatRequest {
     pub effort: Option<String>,
     /// Stable id of the conversation, for providers that key caching or metering on it.
     pub session_id: Option<String>,
+    /// Keep prompt cache entries for an hour instead of five minutes (providers whose
+    /// cache markers take a lifetime). Writes cost more; worth it when turns are minutes apart.
+    pub long_cache: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,8 +104,15 @@ pub enum StopReason {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
+    /// All prompt tokens, cached or not.
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// Of `input_tokens`, those read from the provider's prompt cache.
+    #[serde(default)]
+    pub cache_read_tokens: u64,
+    /// Of `input_tokens`, those written to the prompt cache (providers that report it).
+    #[serde(default)]
+    pub cache_write_tokens: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -42,8 +42,9 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
     .bind(id)
     .fetch_all(&st.db)
     .await?;
-    let extra: (Option<String>, i64, i64, chrono::DateTime<chrono::Utc>) =
-        sqlx::query_as("SELECT error, input_tokens, output_tokens, created_at FROM sessions WHERE id = $1")
+    let extra: (Option<String>, i64, i64, chrono::DateTime<chrono::Utc>, i64, i64) = sqlx::query_as(
+        "SELECT error, input_tokens, output_tokens, created_at, cache_read_tokens, cache_write_tokens FROM sessions WHERE id = $1",
+    )
             .bind(id)
             .fetch_one(&st.db)
             .await?;
@@ -96,6 +97,7 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
         "id": s.id, "agent": { "id": agent.id, "name": agent.name, "model": agent.model },
         "kind": s.kind, "title": s.title, "status": s.status, "error": extra.0,
         "input_tokens": extra.1, "output_tokens": extra.2, "created_at": extra.3,
+        "cache_read_tokens": extra.4, "cache_write_tokens": extra.5,
         "result": result,
         "messages": history.into_iter().map(|(mid, m)| json!({ "id": mid, "role": m.role, "content": m.content })).collect::<Vec<_>>(),
         "approvals": approvals,
@@ -301,13 +303,16 @@ pub async fn fork(
     .await?;
     let mut ids = std::collections::HashMap::new();
     for (mid, m) in &keep {
-        let new: i64 =
-            sqlx::query_scalar("INSERT INTO messages (session_id, role, content) VALUES ($1,$2,$3) RETURNING id")
-                .bind(fid)
-                .bind(if m.role == Role::User { "user" } else { "assistant" })
-                .bind(serde_json::to_value(&m.content).map_err(|e| AppError::Internal(e.into()))?)
-                .fetch_one(&mut *tx)
-                .await?;
+        let new: i64 = sqlx::query_scalar(
+            "INSERT INTO messages (session_id, role, content, recall)
+                 VALUES ($1, $2, $3, (SELECT recall FROM messages WHERE id = $4)) RETURNING id",
+        )
+        .bind(fid)
+        .bind(if m.role == Role::User { "user" } else { "assistant" })
+        .bind(serde_json::to_value(&m.content).map_err(|e| AppError::Internal(e.into()))?)
+        .bind(mid)
+        .fetch_one(&mut *tx)
+        .await?;
         ids.insert(*mid, new);
     }
     sqlx::query(

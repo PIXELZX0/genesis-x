@@ -180,6 +180,7 @@ pub async fn summarize(
         max_tokens: SUMMARY_TOKENS,
         effort: None,
         session_id: None,
+        long_cache: false,
     };
     let (content, _, usage) = provider.complete(req).await.map_err(|e| e.to_string())?;
     let summary = Message { role: Role::Assistant, content }.text();

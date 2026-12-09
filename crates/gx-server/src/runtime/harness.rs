@@ -36,6 +36,17 @@ pub enum MemoryReview {
     Auto,
 }
 
+/// Prompt cache lifetime. An hour costs more to write (2x input instead of 1.25x) and
+/// pays off when turns are more than five minutes apart, as in chats and approvals.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CacheTtl {
+    #[default]
+    #[serde(rename = "5m")]
+    Minutes,
+    #[serde(rename = "1h")]
+    Hour,
+}
+
 /// Turns a subagent may take when the agent sets no limit.
 pub const DEFAULT_DELEGATE_TURNS: u32 = 30;
 
@@ -112,9 +123,17 @@ pub struct Harness {
     /// Review finished sessions for things to remember.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_review: Option<MemoryReview>,
+    /// How long the provider keeps the prompt cache: 5 minutes (the default) or an hour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_ttl: Option<CacheTtl>,
 }
 
 impl Harness {
+    /// Ask for the 1-hour prompt cache.
+    pub fn long_cache(&self) -> bool {
+        self.cache_ttl == Some(CacheTtl::Hour)
+    }
+
     pub fn from_json(v: &serde_json::Value) -> Self {
         serde_json::from_value(v.clone()).unwrap_or_default()
     }

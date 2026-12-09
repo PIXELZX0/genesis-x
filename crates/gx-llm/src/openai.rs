@@ -9,8 +9,21 @@ fn data_url(media_type: &str, data: &str) -> String {
 
 pub(crate) fn request_body(req: &ChatRequest) -> Value {
     let mut msgs = Vec::new();
+    let model = req.model.to_ascii_lowercase();
     if !req.system.is_empty() {
-        msgs.push(json!({ "role": "system", "content": req.system }));
+        if model.contains("claude") {
+            // Claude through a gateway caches only where marked: mark the system prompt.
+            let ttl = if req.long_cache {
+                json!({ "type": "ephemeral", "ttl": "1h" })
+            } else {
+                json!({ "type": "ephemeral" })
+            };
+            msgs.push(
+                json!({ "role": "system", "content": [{ "type": "text", "text": req.system, "cache_control": ttl }] }),
+            );
+        } else {
+            msgs.push(json!({ "role": "system", "content": req.system }));
+        }
     }
     for m in &req.messages {
         match m.role {
@@ -95,6 +108,10 @@ pub(crate) fn request_body(req: &ChatRequest) -> Value {
         "stream_options": { "include_usage": true },
         "max_tokens": req.max_tokens,
     });
+    // OpenAI models: requests with the same key share a cache machine.
+    if let Some(s) = req.session_id.as_ref().filter(|_| model.contains("gpt") || model.starts_with("openai/")) {
+        body["prompt_cache_key"] = json!(s);
+    }
     if !req.tools.is_empty() {
         body["tools"] = json!(req
             .tools
@@ -153,6 +170,10 @@ impl Accumulator {
         if let Some(u) = v.get("usage").filter(|u| u.is_object()) {
             self.usage.input_tokens = u["prompt_tokens"].as_u64().unwrap_or(self.usage.input_tokens);
             self.usage.output_tokens = u["completion_tokens"].as_u64().unwrap_or(self.usage.output_tokens);
+            self.usage.cache_read_tokens =
+                u["prompt_tokens_details"]["cached_tokens"].as_u64().unwrap_or(self.usage.cache_read_tokens);
+            self.usage.cache_write_tokens =
+                u["prompt_tokens_details"]["cache_write_tokens"].as_u64().unwrap_or(self.usage.cache_write_tokens);
         }
         let mut out = Vec::new();
         let Some(choice) = v["choices"].get(0) else { return Ok(out) };
@@ -271,6 +292,7 @@ mod tests {
             max_tokens: 100,
             effort: None,
             session_id: None,
+            long_cache: false,
         };
         let b = request_body(&req);
         let m = b["messages"].as_array().unwrap();

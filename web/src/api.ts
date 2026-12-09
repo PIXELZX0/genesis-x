@@ -97,6 +97,7 @@ export interface Agent {
   /** What the runtime uses for fields left unset. */
   harness_defaults: { context_window: number; compact_at: number; max_turns: number }
   usage_today: { input_tokens: number; output_tokens: number }
+  usage_week: { input_tokens: number; cache_read_tokens: number; cache_write_tokens: number }
 }
 
 /** Per-agent harness settings; unset fields use the defaults. */
@@ -116,6 +117,7 @@ export interface Harness {
   skill_writes?: 'off' | 'draft' | 'publish'
   delegation?: Delegation
   memory_review?: 'off' | 'suggest' | 'auto'
+  cache_ttl?: '5m' | '1h'
 }
 
 /** Set when the agent may hand tasks to subagents. */
@@ -302,6 +304,7 @@ export interface SessionSummary {
   created_by: string | null
   input_tokens: number
   output_tokens: number
+  cache_read_tokens?: number
   created_at: string
   updated_at: string
   /** Search results only: matching messages and where they matched. */
@@ -338,6 +341,8 @@ export interface SessionDetail {
   error: string | null
   input_tokens: number
   output_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
   created_at: string
   result: string | null
   messages: ChatMessage[]

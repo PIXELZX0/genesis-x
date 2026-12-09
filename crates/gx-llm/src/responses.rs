@@ -123,13 +123,12 @@ pub(crate) fn request_body(req: &ChatRequest, flavor: Flavor) -> Value {
     if let Some(e) = &req.effort {
         body["reasoning"] = json!({ "effort": effort(e), "summary": "auto" });
     }
-    match flavor {
-        Flavor::Api => body["max_output_tokens"] = json!(req.max_tokens),
-        Flavor::Codex => {
-            if let Some(s) = &req.session_id {
-                body["prompt_cache_key"] = json!(s);
-            }
-        }
+    if flavor == Flavor::Api {
+        body["max_output_tokens"] = json!(req.max_tokens);
+    }
+    // Requests with the same key go to the same cache: one key per conversation.
+    if let Some(s) = &req.session_id {
+        body["prompt_cache_key"] = json!(s);
     }
     body
 }
@@ -222,6 +221,7 @@ impl Accumulator {
                 let r = &v["response"];
                 if let Some(u) = r.get("usage").filter(|u| u.is_object()) {
                     self.usage.input_tokens = u["input_tokens"].as_u64().unwrap_or(0);
+                    self.usage.cache_read_tokens = u["input_tokens_details"]["cached_tokens"].as_u64().unwrap_or(0);
                     self.usage.output_tokens = u["output_tokens"].as_u64().unwrap_or(0);
                 }
                 if v["type"] == "response.incomplete" {
@@ -330,6 +330,7 @@ mod tests {
             max_tokens: 10,
             effort: Some("max".into()),
             session_id: Some("s1".into()),
+            long_cache: false,
         };
         let b = request_body(&req, Flavor::Codex);
         let input = b["input"].as_array().unwrap();

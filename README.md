@@ -98,6 +98,20 @@ A call that asks stops its turn before any of the turn's calls run. The session 
 
 The Harness tab shows how many tokens the agent used today.
 
+### Prompt caching
+
+Each request of a session starts with the same bytes: the agent's instructions, its tools, the memory it started with and the earlier turns. Memories recalled for a message are kept with that message, so later requests repeat them instead of dropping them, and the prefix only grows. Providers that cache prompts read that prefix back at a fraction of the input price:
+
+| Provider | How |
+|---|---|
+| Anthropic, Anthropic on Vertex | a cache marker on the instructions, plus automatic caching of the conversation on the first-party API |
+| Bedrock (Claude and Nova models) | cache points after the instructions and after the latest message |
+| Gateways, for Claude models | a cache marker on the instructions |
+| OpenAI models (Responses, ChatGPT, gateways) | `prompt_cache_key` set to the session, so its requests reach the same cache |
+| Gemini | implicit caching, nothing to send |
+
+**Keep cached prompts** on the Harness tab sets the cache lifetime where the marker takes one (Anthropic and gateways to Claude): 5 minutes (the default) or an hour. An hour costs more to write and pays off when turns are more than five minutes apart, as in chats, approvals and steering. Each session's details show the share of its input tokens read from cache, the Runs tab shows it per run, and the Harness tab shows the agent's last 7 days. The date in the instructions changes at midnight UTC, which starts a new cache once a day.
+
 ### Skills
 
 **Skills** (sidebar) is the organization's library of instructions for kinds of tasks, in the SKILL.md format: a name, a description saying when to use the skill, and Markdown instructions. An agent's prompt lists only the name and description of each skill it sees (about 40 tokens each); when a task matches, the agent loads the full text with the `skill` tool. Org admins write skills, import a SKILL.md file (front matter with `name` and `description`), export them, and delete them. Skills are single files; put scripts they need on the agent's computers.

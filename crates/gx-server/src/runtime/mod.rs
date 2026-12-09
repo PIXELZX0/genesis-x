@@ -442,15 +442,31 @@ fn error_results(ids: &[String], msg: &str) -> Message {
     }
 }
 
-/// Recall memories related to the user message that started this run. The recall is
-/// attached to that message in every request of the run but never stored.
+/// Memories recalled for messages of the session, by message id. Each is attached to
+/// its message in every later request too, so the prompt keeps the same bytes and the
+/// provider's prompt cache keeps matching.
+async fn recalls(st: &AppState, session: Uuid) -> HashMap<i64, String> {
+    sqlx::query_as::<_, (i64, String)>(
+        "SELECT id, recall FROM messages WHERE session_id = $1 AND recall IS NOT NULL AND recall <> ''",
+    )
+    .bind(session)
+    .fetch_all(&st.db)
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .collect()
+}
+
+/// Recall memories related to the user message that started this run, once, and keep
+/// them with the message ('' when nothing matched).
 async fn recall_for(
     st: &AppState,
     session: Uuid,
     agent: &tools::AgentRow,
     history: &[(i64, Message)],
-) -> Option<(i64, String)> {
-    let (idx, text) = history.iter().rev().find_map(|(i, m)| {
+    recalls: &mut HashMap<i64, String>,
+) {
+    let Some((idx, text)) = history.iter().rev().find_map(|(i, m)| {
         let text: Vec<&str> = m
             .content
             .iter()
@@ -460,10 +476,29 @@ async fn recall_for(
             })
             .collect();
         (m.role == Role::User && !text.is_empty()).then(|| (*i, text.join("\n")))
-    })?;
-    let (block, names) = memory::recall(st, agent, &text).await?;
-    st.runtime.emit(session, json!({ "type": "memory_recall", "memories": names }));
-    Some((idx, block))
+    }) else {
+        return;
+    };
+    let done: Option<Option<String>> = sqlx::query_scalar("SELECT recall FROM messages WHERE id = $1")
+        .bind(idx)
+        .fetch_optional(&st.db)
+        .await
+        .ok()
+        .flatten();
+    if !matches!(done, Some(None)) {
+        return; // Recalled before (or the message is gone).
+    }
+    let block = match memory::recall(st, agent, &text).await {
+        Some((block, names)) => {
+            st.runtime.emit(session, json!({ "type": "memory_recall", "memories": names }));
+            block
+        }
+        None => String::new(),
+    };
+    let _ = sqlx::query("UPDATE messages SET recall = $2 WHERE id = $1").bind(idx).bind(&block).execute(&st.db).await;
+    if !block.is_empty() {
+        recalls.insert(idx, block);
+    }
 }
 
 /// What the model is sent: the compaction summary (if any), then the messages after
@@ -471,7 +506,7 @@ async fn recall_for(
 fn request_messages(
     compaction: &Option<compact::Compaction>,
     history: &[(i64, Message)],
-    recall: &Option<(i64, String)>,
+    recalls: &HashMap<i64, String>,
 ) -> Vec<Message> {
     let mut out = Vec::with_capacity(history.len() + 1);
     if let Some(c) = compaction {
@@ -479,10 +514,8 @@ fn request_messages(
     }
     for (id, m) in history {
         let mut m = m.clone();
-        if let Some((rid, text)) = recall {
-            if rid == id {
-                m.content.push(ContentBlock::Text { text: text.clone() });
-            }
+        if let Some(text) = recalls.get(id) {
+            m.content.push(ContentBlock::Text { text: text.clone() });
         }
         out.push(m);
     }
@@ -513,11 +546,14 @@ fn normalize(history: Vec<Message>) -> Vec<Message> {
 
 async fn add_usage(st: &AppState, session: Uuid, agent: Uuid, usage: &gx_llm::Usage) {
     let _ = sqlx::query(
-        "UPDATE sessions SET input_tokens = input_tokens + $2, output_tokens = output_tokens + $3 WHERE id = $1",
+        "UPDATE sessions SET input_tokens = input_tokens + $2, output_tokens = output_tokens + $3,
+                cache_read_tokens = cache_read_tokens + $4, cache_write_tokens = cache_write_tokens + $5 WHERE id = $1",
     )
     .bind(session)
     .bind(usage.input_tokens as i64)
     .bind(usage.output_tokens as i64)
+    .bind(usage.cache_read_tokens as i64)
+    .bind(usage.cache_write_tokens as i64)
     .execute(&st.db)
     .await;
     add_agent_usage(st, agent, usage).await;
@@ -526,14 +562,18 @@ async fn add_usage(st: &AppState, session: Uuid, agent: Uuid, usage: &gx_llm::Us
 /// Count tokens toward the agent's daily budget.
 pub(crate) async fn add_agent_usage(st: &AppState, agent: Uuid, usage: &gx_llm::Usage) {
     let _ = sqlx::query(
-        "INSERT INTO agent_usage_daily (agent_id, day, input_tokens, output_tokens)
-         VALUES ($1, (now() AT TIME ZONE 'UTC')::date, $2, $3)
+        "INSERT INTO agent_usage_daily (agent_id, day, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
+         VALUES ($1, (now() AT TIME ZONE 'UTC')::date, $2, $3, $4, $5)
          ON CONFLICT (agent_id, day) DO UPDATE SET input_tokens = agent_usage_daily.input_tokens + EXCLUDED.input_tokens,
-             output_tokens = agent_usage_daily.output_tokens + EXCLUDED.output_tokens",
+             output_tokens = agent_usage_daily.output_tokens + EXCLUDED.output_tokens,
+             cache_read_tokens = agent_usage_daily.cache_read_tokens + EXCLUDED.cache_read_tokens,
+             cache_write_tokens = agent_usage_daily.cache_write_tokens + EXCLUDED.cache_write_tokens",
     )
     .bind(agent)
     .bind(usage.input_tokens as i64)
     .bind(usage.output_tokens as i64)
+    .bind(usage.cache_read_tokens as i64)
+    .bind(usage.cache_write_tokens as i64)
     .execute(&st.db)
     .await;
 }
@@ -733,7 +773,10 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
     }
     let specs = ctx.specs().await;
     let system = ctx.system_prompt().await;
-    let recall = if ctx.agent.has("memory") { recall_for(st, session, &ctx.agent, &history).await } else { None };
+    let mut recall = recalls(st, session).await;
+    if ctx.agent.has("memory") {
+        recall_for(st, session, &ctx.agent, &history, &mut recall).await;
+    }
     // Set when the provider said the request did not fit: compact, then retry once.
     let mut force_compact = false;
     let mut overflow_retried = false;
@@ -773,6 +816,7 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
                 max_tokens: MAX_TOKENS,
                 effort: ctx.agent.effort.clone(),
                 session_id: Some(session.to_string()),
+                long_cache: harness.long_cache(),
             };
             match model_turn(st, session, &provider, req, &step).await {
                 Ok(Some(t)) => break t,
@@ -1019,13 +1063,13 @@ mod tests {
             (5, Message { role: Role::Assistant, content: vec![ContentBlock::Text { text: "a".into() }] }),
             (6, Message::user_text("q")),
         ];
-        let m = request_messages(&c, &h, &Some((6, "R".into())));
+        let m = request_messages(&c, &h, &HashMap::from([(6, "R".to_string())]));
         assert_eq!(m.len(), 3);
         assert_eq!(m[0].role, Role::User);
         assert!(m[0].text().contains("S"));
         assert_eq!(m[2].text(), "qR");
         // Recall for a message that was compacted away is dropped.
-        let m = request_messages(&c, &h, &Some((1, "R".into())));
+        let m = request_messages(&c, &h, &HashMap::from([(1, "R".to_string())]));
         assert_eq!(m[2].text(), "q");
     }
 }

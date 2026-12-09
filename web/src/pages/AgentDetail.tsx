@@ -471,6 +471,7 @@ function Runs({ agentId, agentName, canExport }: { agentId: string; agentName: s
                   {!searching && (
                     <Td className="font-mono text-[12px] text-fg-2">
                       {t('chat.tokensInOut', { in: compact(r.input_tokens), out: compact(r.output_tokens) })}
+                      {!!r.cache_read_tokens && r.input_tokens > 0 && <span className="block text-fg-3">{t('runs.cached', { pct: Math.round((r.cache_read_tokens / r.input_tokens) * 100) })}</span>}
                     </Td>
                   )}
                   {!searching && <Td className="truncate text-fg-2">{r.created_by ?? tr('trigger', r.kind)}</Td>}

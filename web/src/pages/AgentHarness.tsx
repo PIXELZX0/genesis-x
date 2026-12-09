@@ -40,6 +40,7 @@ export function HarnessTab({ agent }: { agent: Agent }) {
             <FallbacksPanel agent={agent} h={h} set={set} />
             <BudgetsPanel agent={agent} h={h} set={set} />
             <HooksPanel agent={agent} />
+            <CachePanel agent={agent} h={h} set={set} />
           </div>
           <div className="flex flex-col gap-6">
             <PolicyPanel agent={agent} h={h} set={set} />
@@ -159,6 +160,35 @@ function PolicyPanel({ h, set }: PanelProps) {
         <span className="font-mono text-[11px] text-fg-3">{t('harness.firstMatch')}</span>
       </div>
       <p className="border-t border-line px-3 py-2.5 text-[12px] leading-relaxed text-fg-3">{t('harness.policyHelp')}</p>
+    </Panel>
+  )
+}
+
+function CachePanel({ agent, h, set }: PanelProps) {
+  const w = agent.usage_week
+  const p = w.input_tokens ? w.cache_read_tokens / w.input_tokens : 0
+  return (
+    <Panel title={t('harness.cache')}>
+      <div className="flex items-center justify-between gap-4 border-b border-line px-4 py-3">
+        <div>
+          <p className="text-[14px]">{t('harness.cacheTtl')}</p>
+          <p className="text-[12.5px] text-fg-3">{t('harness.cacheTtlSub')}</p>
+        </div>
+        <Segmented value={h.cache_ttl ?? '5m'} onChange={(v) => set({ cache_ttl: v === '5m' ? undefined : v })} options={[{ id: '5m', label: t('harness.cache5m') }, { id: '1h', label: t('harness.cache1h') }]} />
+      </div>
+      <div className="flex flex-col gap-2 border-b border-line px-4 py-3">
+        <div className="flex justify-between text-[13px]">
+          <span>{t('harness.cacheRead')}</span>
+          <span className="font-mono text-[12px] text-fg-2">{w.input_tokens ? `${Math.round(p * 100)}%` : '—'}</span>
+        </div>
+        <div className="h-[4px] overflow-hidden rounded-full bg-line-strong">
+          <div className="h-full rounded-full bg-ok" style={{ width: `${Math.round(p * 100)}%` }} />
+        </div>
+        <span className="font-mono text-[11.5px] text-fg-3">
+          {w.input_tokens ? t('harness.cacheStats', { read: compact(w.cache_read_tokens), input: compact(w.input_tokens), written: compact(w.cache_write_tokens) }) : t('harness.cacheNone')}
+        </span>
+      </div>
+      <p className="px-4 py-3 text-[12.5px] leading-relaxed text-fg-2">{t('harness.cacheHelp')}</p>
     </Panel>
   )
 }

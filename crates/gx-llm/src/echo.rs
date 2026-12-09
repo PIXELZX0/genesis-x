@@ -13,6 +13,9 @@
 //! * after tool results -> summarises the tool output as text
 //! * anything else -> echoes the text back
 //! * model `unavailable` -> fails with HTTP 503 before streaming, for testing fallbacks
+//!
+//! Usage counts a stand-in prompt cache: the prefix shared with the conversation's previous
+//! request is a cache read.
 use crate::*;
 
 /// Tool call ids must be unique within a conversation, also after older messages
@@ -23,6 +26,21 @@ fn call_id() -> String {
     format!("echo_{t:x}{}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
 }
 use futures::StreamExt;
+
+/// A stand-in prompt cache, like a real provider's: the part of this prompt that is a
+/// prefix of the previous prompt of the conversation is a cache read; the rest is written.
+fn cache(session: &str, prompt: &str) -> usize {
+    static LAST: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> = std::sync::Mutex::new(None);
+    let mut g = LAST.lock().expect("lock");
+    let map = g.get_or_insert_with(Default::default);
+    let shared =
+        map.get(session).map(|prev| prev.bytes().zip(prompt.bytes()).take_while(|(a, b)| a == b).count()).unwrap_or(0);
+    if map.len() > 1000 {
+        map.clear();
+    }
+    map.insert(session.to_string(), prompt.to_string());
+    shared
+}
 
 pub(crate) fn stream(req: ChatRequest) -> EventStream {
     if req.model == "unavailable" {
@@ -185,11 +203,15 @@ pub(crate) fn stream(req: ChatRequest) -> EventStream {
         }
     }
     // Roughly four characters per token, like a real model's count.
-    let input_chars = req.system.len()
-        + req.messages.iter().map(|m| serde_json::to_string(&m.content).map(|s| s.len()).unwrap_or(0)).sum::<usize>();
+    let prompt = format!("{}{}", req.system, serde_json::to_string(&req.messages).unwrap_or_default());
     let output_chars = serde_json::to_string(&content).map(|s| s.len()).unwrap_or(0);
-    let usage =
-        Usage { input_tokens: (input_chars as u64).div_ceil(4), output_tokens: (output_chars as u64).div_ceil(4) };
+    let cached = req.session_id.as_deref().map(|s| cache(s, &prompt)).unwrap_or(0);
+    let usage = Usage {
+        input_tokens: (prompt.len() as u64).div_ceil(4),
+        output_tokens: (output_chars as u64).div_ceil(4),
+        cache_read_tokens: cached as u64 / 4,
+        cache_write_tokens: (prompt.len() - cached) as u64 / 4,
+    };
     events.push(Ok(StreamEvent::Done { content, stop_reason: stop, usage }));
     futures::stream::iter(events).boxed()
 }

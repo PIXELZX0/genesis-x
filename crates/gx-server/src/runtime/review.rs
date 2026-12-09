@@ -164,6 +164,7 @@ async fn review(st: &AppState, session: Uuid, agent_id: Uuid, after: i64) -> Res
         max_tokens: REVIEW_TOKENS,
         effort: None,
         session_id: None,
+        long_cache: false,
     };
     let (content, _, usage) = provider.complete(req).await.map_err(|e| e.to_string())?;
     super::add_agent_usage(st, agent.id, &usage).await;

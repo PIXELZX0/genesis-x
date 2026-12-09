@@ -1070,6 +1070,18 @@ export const en = {
   'export.days': '{n} days',
   'export.download': 'Download',
   'export.note': 'Images are left out. Each session starts with the agent\'s instructions and the memory it ran with.',
+  'harness.cache': 'Prompt cache',
+  'harness.cacheTtl': 'Keep cached prompts',
+  'harness.cacheTtlSub': 'How long the provider keeps the instructions, tools and earlier turns',
+  'harness.cache5m': '5 min',
+  'harness.cache1h': '1 hour',
+  'harness.cacheRead': 'Read from cache · 7 days',
+  'harness.cacheStats': '{read} of {input} input tokens · {written} written',
+  'harness.cacheNone': 'No model calls in the last 7 days',
+  'harness.cacheHelp': 'Every request starts with the same instructions, tools and earlier turns, so providers that cache prompts read them back for a tenth of the price or less. An hour costs more to write and pays off when turns are more than five minutes apart, as in chats and approvals. Anthropic, Bedrock and gateways to Claude take the setting; OpenAI and Gemini cache on their own.',
+  'chat.cache': 'Cache',
+  'chat.cacheRead': '{pct}% read',
+  'runs.cached': '{pct}% cached',
 }
 
 export type Key = keyof typeof en

@@ -157,6 +157,12 @@ fn image(media_type: &str, data: &str) -> Value {
     json!({ "image": { "format": image_format(media_type), "source": { "bytes": data } } })
 }
 
+/// Models that accept `cachePoint` blocks: Claude and Nova. Others reject them.
+fn caches(model: &str) -> bool {
+    let m = model.to_ascii_lowercase();
+    m.contains("anthropic.claude") || m.contains("amazon.nova")
+}
+
 pub(crate) fn request_body(req: &ChatRequest) -> Value {
     let mut messages = Vec::new();
     for m in &req.messages {
@@ -199,9 +205,21 @@ pub(crate) fn request_body(req: &ChatRequest) -> Value {
         };
         messages.push(json!({ "role": role, "content": content }));
     }
+    // Prompt caching on models that take cache points: one after the system prompt (and
+    // the tools before it), one after the latest message for the growing conversation.
+    let cache = caches(&req.model);
+    if cache {
+        if let Some(last) = messages.last_mut().and_then(|m| m["content"].as_array_mut()) {
+            last.push(json!({ "cachePoint": { "type": "default" } }));
+        }
+    }
     let mut body = json!({ "messages": messages, "inferenceConfig": { "maxTokens": req.max_tokens } });
     if !req.system.is_empty() {
-        body["system"] = json!([{ "text": req.system }]);
+        body["system"] = if cache {
+            json!([{ "text": req.system }, { "cachePoint": { "type": "default" } }])
+        } else {
+            json!([{ "text": req.system }])
+        };
     }
     if !req.tools.is_empty() {
         body["toolConfig"] = json!({ "tools": req
@@ -420,9 +438,11 @@ impl Accumulator {
                 });
             }
             "metadata" => {
+                self.usage.cache_read_tokens = v["usage"]["cacheReadInputTokens"].as_u64().unwrap_or(0);
+                self.usage.cache_write_tokens = v["usage"]["cacheWriteInputTokens"].as_u64().unwrap_or(0);
                 self.usage.input_tokens = v["usage"]["inputTokens"].as_u64().unwrap_or(0)
-                    + v["usage"]["cacheReadInputTokens"].as_u64().unwrap_or(0)
-                    + v["usage"]["cacheWriteInputTokens"].as_u64().unwrap_or(0);
+                    + self.usage.cache_read_tokens
+                    + self.usage.cache_write_tokens;
                 self.usage.output_tokens = v["usage"]["outputTokens"].as_u64().unwrap_or(0);
                 out.push(self.finish());
             }
@@ -500,6 +520,26 @@ pub(crate) async fn list_models(http: &reqwest::Client, p: &Provider) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_points_only_for_models_that_take_them() {
+        let req = |model: &str| ChatRequest {
+            model: model.into(),
+            system: "sys".into(),
+            messages: vec![Message::user_text("hi")],
+            tools: Vec::new(),
+            max_tokens: 100,
+            effort: None,
+            session_id: None,
+            long_cache: false,
+        };
+        let b = request_body(&req("us.anthropic.claude-opus-5-5"));
+        assert_eq!(b["system"][1]["cachePoint"]["type"], "default");
+        assert_eq!(b["messages"][0]["content"].as_array().unwrap().last().unwrap()["cachePoint"]["type"], "default");
+        let b = request_body(&req("meta.llama4-maverick"));
+        assert_eq!(b["system"].as_array().unwrap().len(), 1);
+        assert!(b.to_string().find("cachePoint").is_none());
+    }
 
     fn frame(event: &str, payload: &str) -> Vec<u8> {
         let mut h = Vec::new();

@@ -686,6 +686,7 @@ function RunContext({ detail, agent, status, usedVms, toolCount }: { detail?: Se
         </div>
         {row(t('chat.toolCalls'), toolCount)}
         {row(t('col.tokens'), detail ? t('chat.tokensInOut', { in: compact(detail.input_tokens), out: compact(detail.output_tokens) }) : '—')}
+        {detail && detail.input_tokens > 0 && row(t('chat.cache'), t('chat.cacheRead', { pct: Math.round((detail.cache_read_tokens / detail.input_tokens) * 100) }))}
         {row(t('chat.elapsed'), detail ? duration(elapsed) : '—')}
         {row(t('col.trigger'), detail ? tr('trigger', detail.kind) : '—')}
       </div>
