@@ -1,0 +1,21 @@
+#!/bin/sh
+# Xcode Cloud runs this after cloning, before it resolves packages and builds.
+# The Xcode project is not committed: it is generated here from project.yml.
+#
+# Set GX_TEAM_ID and GX_BUNDLE_ID as environment variables of the Xcode Cloud workflow
+# (the same values you used to generate the project on your Mac). A build started by a
+# tag like v0.3.1 gets version 0.3.1; every build gets Xcode Cloud's build number.
+set -eu
+export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+command -v xcodegen >/dev/null || brew install xcodegen
+
+cd "$CI_PRIMARY_REPOSITORY_PATH/ios"
+version=""
+case "${CI_TAG:-}" in
+  v[0-9]*) version="${CI_TAG#v}"; version="${version%%-*}" ;;  # App Store versions are plain x.y.z
+esac
+GX_VERSION="${version:-${GX_VERSION:-}}" GX_BUILD_NUMBER="${CI_BUILD_NUMBER:-1}" ./scripts/generate.sh
+
+# Xcode Cloud builds with automatic package resolution turned off, so it needs a
+# Package.resolved; a freshly generated project has none until it is resolved here.
+xcodebuild -resolvePackageDependencies -project GenesisX.xcodeproj -scheme GenesisX

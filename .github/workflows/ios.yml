@@ -82,7 +82,7 @@ jobs:
       - name: Generate the project
         run: |
           node ios/scripts/gen-strings.mjs --check
-          cd ios && xcodegen generate
+          ios/scripts/generate.sh
       - name: Pick simulators
         run: |
           xcrun simctl list devices available -j > /tmp/devices.json

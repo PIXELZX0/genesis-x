@@ -6,3 +6,6 @@ GXKit/.swiftpm/
 build/
 DerivedData/
 *.xcresult
+.project.gen.yml
+# Written by ci_scripts/ci_post_xcodebuild.sh on Xcode Cloud
+TestFlight/
