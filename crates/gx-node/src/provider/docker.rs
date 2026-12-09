@@ -5,6 +5,10 @@
 //! A whole-node computer is such a container too, but privileged and in the host's PID
 //! namespace: gx-vm binds its port in the container's network, then joins the host's
 //! other namespaces (`gx-vm --enter-host`), so what it runs runs on the host.
+//!
+//! Images labelled `io.genesis-x.systemd=1` (ours) boot systemd as PID 1. They get
+//! CAP_SYS_ADMIN to make their cgroup namespace writable, and their init drops it again
+//! before systemd starts; other images never get it.
 use super::*;
 use gx_proto::node::VmState;
 
@@ -43,6 +47,17 @@ impl Docker {
             );
         }
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+
+    /// Whether `image` boots systemd and so needs CAP_SYS_ADMIN at start. Pulls it first
+    /// when it is not here yet, since `docker run` would pull it anyway.
+    async fn boots_systemd(&self, image: &str) -> bool {
+        let label = ["image", "inspect", "-f", "{{index .Config.Labels \"io.genesis-x.systemd\"}}", image];
+        let mut found = self.cli(&label).await;
+        if found.is_err() && self.cli(&["pull", "-q", image]).await.is_ok() {
+            found = self.cli(&label).await;
+        }
+        found.is_ok_and(|v| v == "1")
     }
 
     fn name_of(id: Uuid) -> String {
@@ -195,6 +210,9 @@ impl VmProvider for Docker {
         for (k, v) in &spec.env {
             args.push("-e".into());
             args.push(format!("{k}={v}"));
+        }
+        if self.boots_systemd(&image).await {
+            args.extend(["--cap-add".into(), "SYS_ADMIN".into()]);
         }
         args.push(image);
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
