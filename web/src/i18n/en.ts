@@ -989,6 +989,22 @@ export const en = {
   'channels.slackNextSub': '{name} is added. One step is left in the Slack app\'s settings.',
   'channels.requestUrl': 'Request URL',
   'channels.slackSetup': 'In Event Subscriptions, turn events on and paste this URL; Slack checks it right away. Then subscribe to the bot events app_mention and message.im, and reinstall the app. Genesis X must be reachable from the internet at this address.',
+  'review.title': 'Review after sessions',
+  'review.setting': 'Review finished sessions',
+  'review.settingSub': 'When a session has been quiet for 10 minutes, the agent\'s model reads it and proposes what to keep: lines for the long-term memory, memos to write.',
+  'review.off': 'Off',
+  'review.suggest': 'Suggest',
+  'review.auto': 'Automatic',
+  'review.suggested': 'Suggested by review',
+  'review.saved': 'Saved by review',
+  'review.apply': 'Apply',
+  'review.retry': 'Retry',
+  'review.reject': 'Reject',
+  'review.addLine': 'Add a line',
+  'review.changeLine': 'Change a line',
+  'review.removed': '(removed)',
+  'review.from': 'from “{title}”',
+  'review.fromDeleted': 'from a deleted session',
 }
 
 export type Key = keyof typeof en

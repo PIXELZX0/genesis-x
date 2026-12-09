@@ -948,3 +948,80 @@ pub async fn test_hook(
         Err(e) => json!({ "ok": false, "error": e }),
     }))
 }
+
+// ---- Memory review ----
+
+pub async fn memory_suggestions(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Value>> {
+    load(&st, &actor, id).await?;
+    type Row = (
+        Uuid,
+        String,
+        Value,
+        String,
+        String,
+        Option<String>,
+        Option<Uuid>,
+        Option<String>,
+        chrono::DateTime<chrono::Utc>,
+        Option<chrono::DateTime<chrono::Utc>>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT m.id, m.kind, m.change, m.reason, m.status, m.error, m.session_id, s.title, m.created_at, m.decided_at
+         FROM memory_suggestions m LEFT JOIN sessions s ON s.id = m.session_id
+         WHERE m.agent_id = $1 AND (m.status = 'pending' OR m.created_at > now() - interval '7 days')
+         ORDER BY (m.status = 'pending') DESC, m.created_at DESC LIMIT 50",
+    )
+    .bind(id)
+    .fetch_all(&st.db)
+    .await?;
+    Ok(Json(json!(rows
+        .into_iter()
+        .map(|(sid, kind, change, reason, status, error, session, title, at, decided)| json!({
+            "id": sid, "kind": kind, "change": change, "reason": reason, "status": status, "error": error,
+            "session": session.map(|s| json!({ "id": s, "title": title })), "created_at": at, "decided_at": decided,
+        }))
+        .collect::<Vec<_>>())))
+}
+
+#[derive(Deserialize)]
+pub struct DecideSuggestion {
+    apply: bool,
+}
+
+pub async fn decide_suggestion(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path((id, sid)): Path<(Uuid, Uuid)>,
+    Json(b): Json<DecideSuggestion>,
+) -> ApiResult<Json<Value>> {
+    let (a, acc) = load(&st, &actor, id).await?;
+    acc.require_manage(a.team_id, a.created_by)?;
+    let status: Option<String> =
+        sqlx::query_scalar("SELECT status FROM memory_suggestions WHERE id = $1 AND agent_id = $2")
+            .bind(sid)
+            .bind(id)
+            .fetch_optional(&st.db)
+            .await?;
+    match status.as_deref() {
+        None => return Err(AppError::NotFound("suggestion".into())),
+        Some("pending" | "failed") => {}
+        Some(_) => return Err(AppError::Conflict("this suggestion was already decided".into())),
+    }
+    if b.apply {
+        runtime::review::apply(&st, &a, sid, Some(actor.user_id)).await.map_err(bad)?;
+        audit::record(&st.db, Some(a.org_id), By::User(&actor), "agent.memory.apply", &a.name).await;
+    } else {
+        sqlx::query(
+            "UPDATE memory_suggestions SET status = 'rejected', decided_by = $2, decided_at = now() WHERE id = $1",
+        )
+        .bind(sid)
+        .bind(actor.user_id)
+        .execute(&st.db)
+        .await?;
+    }
+    Ok(Json(json!({ "ok": true })))
+}

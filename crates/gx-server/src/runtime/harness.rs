@@ -25,6 +25,17 @@ pub enum SkillWrites {
     Publish,
 }
 
+/// What happens after a session goes quiet: nothing, proposals for a person to apply,
+/// or changes saved at once.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemoryReview {
+    #[default]
+    Off,
+    Suggest,
+    Auto,
+}
+
 /// Turns a subagent may take when the agent sets no limit.
 pub const DEFAULT_DELEGATE_TURNS: u32 = 30;
 
@@ -98,6 +109,9 @@ pub struct Harness {
     /// Set when the agent may delegate tasks to subagents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegation: Option<Delegation>,
+    /// Review finished sessions for things to remember.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_review: Option<MemoryReview>,
 }
 
 impl Harness {

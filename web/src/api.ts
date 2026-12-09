@@ -115,6 +115,7 @@ export interface Harness {
   skills?: string[]
   skill_writes?: 'off' | 'draft' | 'publish'
   delegation?: Delegation
+  memory_review?: 'off' | 'suggest' | 'auto'
 }
 
 /** Set when the agent may hand tasks to subagents. */

@@ -13,6 +13,7 @@ pub mod hooks;
 pub mod mcp;
 pub mod memory;
 pub mod policy;
+pub mod review;
 pub mod skills;
 pub mod steer;
 pub mod tools;
@@ -518,6 +519,11 @@ async fn add_usage(st: &AppState, session: Uuid, agent: Uuid, usage: &gx_llm::Us
     .bind(usage.output_tokens as i64)
     .execute(&st.db)
     .await;
+    add_agent_usage(st, agent, usage).await;
+}
+
+/// Count tokens toward the agent's daily budget.
+pub(crate) async fn add_agent_usage(st: &AppState, agent: Uuid, usage: &gx_llm::Usage) {
     let _ = sqlx::query(
         "INSERT INTO agent_usage_daily (agent_id, day, input_tokens, output_tokens)
          VALUES ($1, (now() AT TIME ZONE 'UTC')::date, $2, $3)

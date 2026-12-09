@@ -10,6 +10,7 @@ import { Page } from '../components/Page'
 import { HARNESS_FORM, HarnessTab } from './AgentHarness'
 import { SKILLS_FORM, SkillsTab } from './AgentSkills'
 import { ChannelsTab } from './AgentChannels'
+import { MemoryReviewPanels } from './AgentMemoryReview'
 import { TOOL_META } from '../components/ToolIcons'
 import { Button, Checkbox, Copyable, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Segmented, Select, Status, Tabs, Tag, Td, Textarea, Th, Toggle, cx } from '../components/ui'
 import { useOrg } from '../ctx'
@@ -543,6 +544,7 @@ function Memories({ agent }: { agent: Agent }) {
   return (
     <div className="flex flex-col gap-4">
       <LongTermMemoryPanel agent={agent} />
+      <MemoryReviewPanels agent={agent} />
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           <div className="relative w-[360px]">

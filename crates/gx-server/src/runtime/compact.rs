@@ -94,7 +94,7 @@ pub fn tail_budget(window: u64, compact_at: f64) -> u64 {
     (window * 15 / 100).clamp(6_000, 50_000).min((window as f64 * compact_at / 2.0) as u64)
 }
 
-fn clip(s: &str, max: usize) -> String {
+pub(crate) fn clip(s: &str, max: usize) -> String {
     if s.len() <= max {
         return s.to_string();
     }

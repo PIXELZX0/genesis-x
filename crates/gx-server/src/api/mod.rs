@@ -82,6 +82,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/agents/{id}/mcp", get(agents::list_mcp).post(agents::add_mcp))
         .route("/api/agents/{id}/hooks", get(agents::list_hooks).post(agents::add_hook))
         .route("/api/agents/{id}/channels", get(channels::list).post(channels::create))
+        .route("/api/agents/{id}/memory-suggestions", get(agents::memory_suggestions))
+        .route("/api/agents/{id}/memory-suggestions/{sid}", post(agents::decide_suggestion))
         .route("/api/agents/{id}/channels/{cid}", axum::routing::patch(channels::update).delete(channels::delete))
         .route("/api/agents/{id}/channels/{cid}/allow", post(channels::allow))
         .route("/api/agents/{id}/channels/{cid}/dismiss", post(channels::dismiss))

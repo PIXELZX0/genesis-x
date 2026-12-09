@@ -6,6 +6,8 @@
 //! * user text `system?` -> the system prompt
 //! * user text holding a `<conversation>…</conversation>` block (a compaction request)
 //!   -> a summary listing the `[user]` lines of that block
+//! * a `<memory-review>` request -> JSON proposals from the transcript's `[user] remember: <line>`
+//!   (a long-term memory line) and `[user] memo: <name> | <description> | <content>` lines
 //! * a `<task>…</task>` block (a delegated task) -> handled like its contents
 //! * after tool results -> summarises the tool output as text
 //! * anything else -> echoes the text back
@@ -62,7 +64,25 @@ pub(crate) fn stream(req: ChatRequest) -> EventStream {
                 Some((task, _)) => task.to_string(),
                 None => text,
             };
-            if let Some(conv) = full.split_once("<conversation>").and_then(|(_, r)| r.split_once("</conversation>")) {
+            if let Some((_, review)) = full.split_once("<memory-review") {
+                let mut changes = Vec::new();
+                for line in review.lines() {
+                    if let Some(t) = line.strip_prefix("[user] remember:") {
+                        changes.push(serde_json::json!({ "type": "long_term_append", "text": t.trim(), "reason": "the user asked" }));
+                    } else if let Some(m) = line.strip_prefix("[user] memo:") {
+                        let p: Vec<&str> = m.split('|').map(str::trim).collect();
+                        if p.len() == 3 {
+                            changes.push(serde_json::json!({ "type": "memo_write", "name": p[0], "description": p[1], "content": p[2], "reason": "the user asked" }));
+                        }
+                    }
+                }
+                (
+                    vec![ContentBlock::Text { text: serde_json::json!({ "changes": changes }).to_string() }],
+                    StopReason::EndTurn,
+                )
+            } else if let Some(conv) =
+                full.split_once("<conversation>").and_then(|(_, r)| r.split_once("</conversation>"))
+            {
                 let asks: Vec<&str> = conv.0.lines().filter(|l| l.starts_with("[user]")).collect();
                 (
                     vec![ContentBlock::Text { text: format!("Echo summary. Requests:\n{}", asks.join("\n")) }],

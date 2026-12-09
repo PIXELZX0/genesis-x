@@ -124,6 +124,15 @@ In the chat a delegated task shows its progress and answer, with a link to the s
 
 You can keep writing while an agent works. A message sent during a run waits under the conversation as **Queued** and reaches the model at its next step: after the current model response, or after the tool calls running now. **Interrupt now** (or Ctrl/⌘+Enter in the message box) stops the current step for it instead: a response being written is dropped, and tool calls still running end with an "interrupted" result (a command may keep running on the computer). If the run ends before reading the message, the message starts the next run. **Stop** keeps queued messages in the conversation without starting a run. API callers get the same behavior: `POST /api/sessions/{id}/messages` with `"interrupt": true` interrupts, and `POST /api/sessions/{id}/interrupt` interrupts for what is already queued.
 
+### Memory review
+
+On an agent's **Memory** tab, **Review finished sessions** has the agent learn from its conversations without being told to. When a session has been quiet for 10 minutes, the agent's model reads what happened since the last review, with the long-term memory, the list of memos and the memos closest to the conversation, and proposes at most five changes: lines to add to or fix in the long-term memory, and memos to write. It is told to keep durable facts (preferences, decisions, names, conventions, lessons) and to leave out one-off details and secrets; most sessions yield nothing.
+
+- **Suggest**: proposals wait under **Suggested by review**, each with the session it came from; **Apply** saves it, × rejects it.
+- **Automatic**: proposals are saved at once and listed under **Saved by review**.
+
+Each session is reviewed once per new stretch of conversation. Review tokens count toward the agent's daily budget, not the session's. Subagent sessions are not reviewed.
+
 ### Channels: Telegram and Slack
 
 An agent's **Channels** tab connects it to Telegram bots and Slack apps, so people can talk to it where they already are. Each Telegram chat, Slack DM or Slack thread is its own session (kind `channel`, listed with the others in Chat); when a run ends, the agent's reply is posted back there. If a call waits for approval, the chat gets a link to the Approvals page. `/new` starts a new session for the chat, `/stop` stops the run, and a message sent while a run is going is read at its next step.
