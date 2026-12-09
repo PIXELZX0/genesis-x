@@ -3,6 +3,7 @@ pub mod approvals;
 pub mod auth;
 pub mod automation;
 pub mod channels;
+pub mod evals;
 pub mod keys;
 pub mod mail;
 pub mod nodes;
@@ -83,6 +84,12 @@ pub fn router() -> Router<AppState> {
         .route("/api/agents/{id}/hooks", get(agents::list_hooks).post(agents::add_hook))
         .route("/api/agents/{id}/channels", get(channels::list).post(channels::create))
         .route("/api/agents/{id}/memory-suggestions", get(agents::memory_suggestions))
+        .route("/api/agents/{id}/evals", get(evals::list).post(evals::create))
+        .route("/api/agents/{id}/export", get(evals::export))
+        .route("/api/evals/{sid}", axum::routing::put(evals::update).delete(evals::delete))
+        .route("/api/evals/{sid}/runs", get(evals::runs).post(evals::start))
+        .route("/api/eval-runs/{rid}", get(evals::run))
+        .route("/api/eval-runs/{rid}/cancel", post(evals::cancel))
         .route("/api/agents/{id}/memory-suggestions/{sid}", post(agents::decide_suggestion))
         .route("/api/agents/{id}/channels/{cid}", axum::routing::patch(channels::update).delete(channels::delete))
         .route("/api/agents/{id}/channels/{cid}/allow", post(channels::allow))

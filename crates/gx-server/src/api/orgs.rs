@@ -566,7 +566,7 @@ pub async fn sessions(
              WHERE s.org_id = $1 AND ($2 OR a.team_id IS NULL OR a.team_id = ANY($3))
                AND ($4::uuid IS NULL OR a.id = $4)
                AND (s.kind <> 'chat' OR s.created_by = $5 OR $2)
-               AND s.parent_session_id IS NULL
+               AND s.parent_session_id IS NULL AND s.kind <> 'eval'
                AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id)
              ORDER BY s.updated_at DESC LIMIT $6",
         )

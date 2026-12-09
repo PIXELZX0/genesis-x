@@ -124,6 +124,21 @@ In the chat a delegated task shows its progress and answer, with a link to the s
 
 You can keep writing while an agent works. A message sent during a run waits under the conversation as **Queued** and reaches the model at its next step: after the current model response, or after the tool calls running now. **Interrupt now** (or Ctrl/⌘+Enter in the message box) stops the current step for it instead: a response being written is dropped, and tool calls still running end with an "interrupted" result (a command may keep running on the computer). If the run ends before reading the message, the message starts the next run. **Stop** keeps queued messages in the conversation without starting a run. API callers get the same behavior: `POST /api/sessions/{id}/messages` with `"interrupt": true` interrupts, and `POST /api/sessions/{id}/interrupt` interrupts for what is already queued.
 
+### Evals and exporting runs
+
+An agent's **Evals** tab holds suites: named sets of cases, each a prompt with checks. **Run** sends every prompt to the agent in a new session (kind `eval`, two at a time, at most 15 minutes each) with its current model, instructions, tools and memory, then checks what happened:
+
+| Check | Passes when |
+|---|---|
+| contains / does not contain | the agent's replies contain (or lack) the text, ignoring case |
+| matches regex | a regular expression matches the replies |
+| calls tool / does not call tool | a tool name or glob was (or was not) called; `bash: push --force` also requires the text in its input |
+| judge | the agent's model, asked to grade strictly, answers PASS for the criterion |
+
+The tab shows each case's result with a link to its session, and each suite's pass rate over time with the model it ran on, so you can compare a model or prompt change. Cases run on the agent's computers and can change them; calls that need approval are refused. Eval sessions are left out of Chat and of memory review. Suites can be copied as JSON and imported (`{"name": …, "cases": [{"name", "prompt", "checks": [{"type", "value"}]}]}`); the API is under `/api/agents/{id}/evals`, `/api/evals/{id}` and `/api/eval-runs/{id}`.
+
+**Export** on the Runs tab downloads the agent's sessions as JSON Lines, one session per line (`GET /api/agents/{id}/export?format=openai|native&ok_only=true&days=30`). The `openai` format has chat messages with `tool_calls` and `tool` results, ready for fine-tuning and analysis tools; `native` has the stored content blocks with tool call timings and token usage. Each session starts with the agent's instructions and the memory it ran with; images are left out. Exporting needs the right to manage the agent and is recorded in the audit log.
+
 ### Memory review
 
 On an agent's **Memory** tab, **Review finished sessions** has the agent learn from its conversations without being told to. When a session has been quiet for 10 minutes, the agent's model reads what happened since the last review, with the long-term memory, the list of memos and the memos closest to the conversation, and proposes at most five changes: lines to add to or fix in the long-term memory, and memos to write. It is told to keep durable facts (preferences, decisions, names, conventions, lessons) and to leave out one-off details and secrets; most sessions yield nothing.

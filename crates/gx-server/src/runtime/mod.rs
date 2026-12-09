@@ -7,6 +7,7 @@ pub mod approvals;
 pub mod compact;
 pub mod delegate;
 pub mod email;
+pub mod evals;
 pub mod harness;
 pub mod history;
 pub mod hooks;
@@ -856,6 +857,8 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
                     });
                     Some(if sess.kind == "delegate" {
                         format!("This call needs a person's approval ({rule}), and a subagent cannot wait for one. Leave it out, and say in your result that it still needs doing.")
+                    } else if sess.kind == "eval" {
+                        format!("This call needs a person's approval ({rule}), and this is an evaluation run, which refuses such calls.")
                     } else {
                         format!("This call needs a person's approval ({rule}), and this agent refuses such calls in runs nobody watches.")
                     })
@@ -863,6 +866,7 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
             });
         }
         let auto_deny = sess.kind == "delegate"
+            || sess.kind == "eval"
             || (harness::unattended_kind(&sess.kind) && harness.unattended == Some(harness::Unattended::Deny));
         if !asks.is_empty() && !auto_deny {
             approvals::create(st, sess.org_id, sess.agent_id, session, &asks, harness.approval_timeout_mins())

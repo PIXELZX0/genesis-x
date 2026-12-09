@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Brain, ChevronDown, ChevronRight, MessageCircle, MoreHorizontal, Play, Plus, Search, Trash2 } from 'lucide-react'
+import { Brain, Download, ChevronDown, ChevronRight, MessageCircle, MoreHorizontal, Play, Plus, Search, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api, del, patch, post, put, type Agent, type LongTermMemory, type McpServer, type MemoryList, type Perms, type Provider, type SessionSummary, type Vm, type Automation, type MailServer } from '../api'
@@ -10,6 +10,7 @@ import { Page } from '../components/Page'
 import { HARNESS_FORM, HarnessTab } from './AgentHarness'
 import { SKILLS_FORM, SkillsTab } from './AgentSkills'
 import { ChannelsTab } from './AgentChannels'
+import { EvalsTab, ExportModal } from './AgentEvals'
 import { MemoryReviewPanels } from './AgentMemoryReview'
 import { TOOL_META } from '../components/ToolIcons'
 import { Button, Checkbox, Copyable, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Segmented, Select, Status, Tabs, Tag, Td, Textarea, Th, Toggle, cx } from '../components/ui'
@@ -17,7 +18,7 @@ import { useOrg } from '../ctx'
 import { ago, clock, compact, dateTime, mem, until } from '../format'
 import { t, tr } from '../i18n'
 
-type Tab = 'settings' | 'runs' | 'mcp' | 'memory' | 'skills' | 'harness' | 'schedules' | 'webhooks' | 'channels'
+type Tab = 'settings' | 'runs' | 'mcp' | 'memory' | 'skills' | 'harness' | 'schedules' | 'webhooks' | 'channels' | 'evals'
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 
 export default function AgentDetail() {
@@ -73,12 +74,13 @@ export default function AgentDetail() {
             { id: 'schedules', label: t('agent.tab.schedules') },
             { id: 'webhooks', label: t('agent.tab.webhooks') },
             { id: 'channels', label: t('agent.tab.channels') },
+            { id: 'evals', label: t('agent.tab.evals') },
           ]}
         />
       </div>
       <div className="mt-4">
         {tab === 'settings' && <Settings agent={a} onSaved={() => qc.invalidateQueries({ queryKey: ['agent', id] })} />}
-        {tab === 'runs' && <Runs agentId={a.id} />}
+        {tab === 'runs' && <Runs agentId={a.id} agentName={a.name} canExport={a.can_manage} />}
         {tab === 'mcp' && <Mcp agent={a} />}
         {tab === 'memory' && <Memories agent={a} />}
         {tab === 'skills' && <SkillsTab agent={a} />}
@@ -86,6 +88,7 @@ export default function AgentDetail() {
         {tab === 'schedules' && <Schedules agent={a} />}
         {tab === 'webhooks' && <Webhooks agent={a} />}
         {tab === 'channels' && <ChannelsTab agent={a} />}
+        {tab === 'evals' && <EvalsTab agent={a} />}
       </div>
       {taskOpen && <RunTaskModal agent={a} onClose={() => setTaskOpen(false)} />}
     </Page>
@@ -387,8 +390,9 @@ function AgentVms({ agent }: { agent: Agent }) {
   )
 }
 
-function Runs({ agentId }: { agentId: string }) {
+function Runs({ agentId, agentName, canExport }: { agentId: string; agentName: string; canExport?: boolean }) {
   const nav = useNavigate()
+  const [exporting, setExporting] = useState(false)
   const [q, setQ] = useState('')
   const [query, setQuery] = useState('')
   useEffect(() => {
@@ -412,12 +416,20 @@ function Runs({ agentId }: { agentId: string }) {
           </div>
           {searching && s.data && <span className="font-mono text-[11.5px] text-fg-3">{t('runs.keyword', { n: s.data.length })}</span>}
         </div>
-        {q && (
-          <button className="cursor-pointer font-mono text-[12px] text-fg-3 hover:text-fg-2" onClick={() => setQ('')}>
-            {t('runs.clear')}
-          </button>
-        )}
+        <div className="flex items-center gap-4">
+          {q && (
+            <button className="cursor-pointer font-mono text-[12px] text-fg-3 hover:text-fg-2" onClick={() => setQ('')}>
+              {t('runs.clear')}
+            </button>
+          )}
+          {canExport && (
+            <Button icon={<Download size={14} />} onClick={() => setExporting(true)}>
+              {t('export.button')}
+            </Button>
+          )}
+        </div>
       </div>
+      {exporting && <ExportModal agentId={agentId} agentName={agentName} onClose={() => setExporting(false)} />}
       <ErrorText error={s.error} />
       <Panel>
         {s.data?.length === 0 ? (

@@ -6,6 +6,7 @@
 //! * user text `system?` -> the system prompt
 //! * user text holding a `<conversation>…</conversation>` block (a compaction request)
 //!   -> a summary listing the `[user]` lines of that block
+//! * an `<eval-judge>` request -> PASS when the answer contains the criterion, else FAIL
 //! * a `<memory-review>` request -> JSON proposals from the transcript's `[user] remember: <line>`
 //!   (a long-term memory line) and `[user] memo: <name> | <description> | <content>` lines
 //! * a `<task>…</task>` block (a delegated task) -> handled like its contents
@@ -64,7 +65,18 @@ pub(crate) fn stream(req: ChatRequest) -> EventStream {
                 Some((task, _)) => task.to_string(),
                 None => text,
             };
-            if let Some((_, review)) = full.split_once("<memory-review") {
+            if let Some((_, judge)) = full.split_once("<eval-judge>") {
+                let part = |tag: &str| {
+                    judge
+                        .split_once(&format!("<{tag}>"))
+                        .and_then(|(_, r)| r.split_once(&format!("</{tag}>")))
+                        .map(|(x, _)| x.to_lowercase())
+                        .unwrap_or_default()
+                };
+                let pass = part("answer").contains(part("criterion").trim());
+                let verdict = if pass { "PASS\nThe answer says so." } else { "FAIL\nThe answer does not say so." };
+                (vec![ContentBlock::Text { text: verdict.to_string() }], StopReason::EndTurn)
+            } else if let Some((_, review)) = full.split_once("<memory-review") {
                 let mut changes = Vec::new();
                 for line in review.lines() {
                     if let Some(t) = line.strip_prefix("[user] remember:") {

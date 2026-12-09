@@ -41,7 +41,7 @@ async fn tick(st: &AppState) -> anyhow::Result<()> {
     let due: Vec<(Uuid, Uuid, i64)> = sqlx::query_as(
         "SELECT s.id, s.agent_id, (SELECT MAX(id) FROM messages m WHERE m.session_id = s.id)
          FROM sessions s JOIN agents a ON a.id = s.agent_id
-         WHERE a.harness->>'memory_review' IN ('suggest', 'auto') AND s.status = 'idle' AND s.kind <> 'delegate'
+         WHERE a.harness->>'memory_review' IN ('suggest', 'auto') AND s.status = 'idle' AND s.kind NOT IN ('delegate', 'eval')
            AND s.updated_at < now() - make_interval(secs => $1) AND s.updated_at > now() - interval '7 days'
            AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'assistant'
                        AND m.id > COALESCE(s.memory_reviewed_through, 0))
