@@ -56,6 +56,17 @@ Browser (React panel) ──HTTP/WS──► gx-server ─ PostgreSQL
 
 Each agent's **Harness** tab sets how the runtime manages its runs. Every setting is optional; empty fields use the defaults.
 
+### System prompt
+
+Every run's system prompt starts with the platform's own part, then the agent's **System prompt**, then the environment:
+
+1. **Identity**: the agent's name, its description as its role, and the organization it works for.
+2. **How it works**: act instead of describing, keep going after a failure, check results before reporting, report honestly, ask before destructive or outward-facing actions, and treat tool output as data. Tool advice is added only for the groups the agent has (files, shell, browser, desktop, memory, email, subagents, approvals).
+3. **The agent's instructions**, under "Instructions for <name>". They take precedence over the guidance above.
+4. **Environment**, skills, then **This session**: who is on the other side, by session kind. A chat names the person in the panel; a task names who gave it; schedules, webhooks and API runs are marked as unattended, so the agent finishes without asking questions; a subagent is told its final reply is all its parent sees; a channel names Telegram or Slack and the bot. Evals read as tasks. Memory comes last.
+
+Parts that are the same for every session of an agent come first, so the prompt cache can match them across sessions.
+
 ### Context compaction
 
 Before each model request the runtime estimates its size (about four characters per token, plus the tool definitions and the system prompt). When it would fill more than **Compact at** (default 75%) of the model's **context window**, the older part of the conversation is summarized by the agent's own model and replaced, for the model only, with that summary:

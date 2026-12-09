@@ -285,13 +285,12 @@ impl AgentCtx {
 
     pub async fn system_prompt(&self) -> String {
         let vms = self.vms.read().await;
-        let mut s = String::new();
-        if !self.agent.system_prompt.trim().is_empty() {
-            s.push_str(self.agent.system_prompt.trim());
-            s.push_str("\n\n");
-        }
+        let info = super::prompt::SessionInfo::load(&self.st, self.session).await;
+        let mut s = super::prompt::identity(&self.agent.name, &self.agent.description, &info.org);
+        s.push_str(&super::prompt::guidance(super::prompt::Caps::of(&self.agent, !self.delegates.is_empty())));
+        s.push_str(&super::prompt::instructions(&self.agent.name, &self.agent.system_prompt));
         s.push_str(
-            "# Environment\nYour tools run on Linux computers, not on the user's own device. Attached computers:\n",
+            "\n\n# Environment\nYour tools run on Linux computers, not on the user's own device. Attached computers:\n",
         );
         for a in vms.iter() {
             s.push_str(&format!(
@@ -333,6 +332,7 @@ impl AgentCtx {
         let mut listed = self.skills.clone();
         listed.extend(self.plugins.listing());
         s.push_str(&super::skills::prompt(&listed, super::skills::writes(&self.agent)));
+        s.push_str(&super::prompt::session(&info));
         if self.agent.has("memory") {
             s.push_str(&super::memory::session_prompt(&self.st, &self.agent, self.session).await);
         }

@@ -15,6 +15,7 @@ pub mod mcp;
 pub mod memory;
 pub mod plugins;
 pub mod policy;
+pub mod prompt;
 pub mod review;
 pub mod skills;
 pub mod steer;
