@@ -40,3 +40,38 @@ input, textarea, select, button { font: inherit; color: inherit; }
 .label-caps { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-fg-3); }
 .xterm { padding: 12px; height: 100%; }
 .xterm-viewport { background: transparent !important; }
+
+/* Markdown in chat replies (components/Markdown.tsx). */
+.md { font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p, .md ul, .md ol, .md pre, .md blockquote, .md .md-table, .md .katex-display, .md hr { margin: 0.75em 0; }
+.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { font-weight: 600; line-height: 1.3; margin: 1.25em 0 0.5em; }
+.md h1 { font-size: 20px; }
+.md h2 { font-size: 17px; }
+.md h3 { font-size: 15px; }
+.md h4, .md h5, .md h6 { font-size: 14px; }
+.md ul { list-style: disc; padding-left: 1.4em; }
+.md ol { list-style: decimal; padding-left: 1.6em; }
+.md li { margin: 0.25em 0; }
+.md li > ul, .md li > ol { margin: 0.25em 0; }
+.md li::marker { color: var(--color-fg-3); }
+.md ul.contains-task-list { list-style: none; padding-left: 0.2em; }
+.md .task-list-item input { margin-right: 0.5em; accent-color: var(--color-fg-2); vertical-align: -1px; }
+.md a { color: var(--color-fg); text-decoration: underline; text-decoration-color: var(--color-line-strong); text-underline-offset: 3px; }
+.md a:hover { text-decoration-color: var(--color-fg-2); }
+.md strong { font-weight: 600; }
+.md del { color: var(--color-fg-3); }
+.md blockquote { border-left: 2px solid var(--color-line-strong); padding-left: 0.9em; color: var(--color-fg-2); }
+.md hr { border: 0; border-top: 1px solid var(--color-line); }
+.md code { font-family: var(--font-mono); font-size: 12.5px; }
+.md :not(pre) > code { background: var(--color-raised); border: 1px solid var(--color-line); border-radius: 4px; padding: 0.1em 0.35em; }
+.md pre { background: var(--color-surface); border: 1px solid var(--color-line); border-radius: var(--radius-ui); padding: 10px 12px; overflow-x: auto; line-height: 1.55; }
+.md pre code { white-space: pre; overflow-wrap: normal; }
+.md .md-table { overflow-x: auto; }
+.md table { border-collapse: collapse; font-size: 13px; }
+.md th, .md td { border: 1px solid var(--color-line); padding: 6px 10px; text-align: left; vertical-align: top; }
+.md th { background: var(--color-surface); font-weight: 600; }
+.md img { max-width: 100%; border-radius: var(--radius-ui); }
+.md .katex { font-size: 1.08em; }
+.md .katex-display { overflow-x: auto; overflow-y: hidden; padding: 2px 0; }

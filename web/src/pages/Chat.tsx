@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUp, ArrowUpRight, Brain, Copy, GitBranch, GitFork, Hourglass, Layers, Check, History, ChevronDown, ChevronUp, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, X, Wrench } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, post, wsUrl, type Agent, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type SteerItem, type SubagentRun, type ToolResultPart } from '../api'
 import { TerminalView } from '../components/TerminalView'
@@ -11,6 +11,16 @@ import { clock, compact, duration, until } from '../format'
 import { toolSummary as summary } from '../toolSummary'
 import { DecideButtons, decisionLabel } from './Approvals'
 import { t, tr } from '../i18n'
+
+// The renderer and KaTeX load in their own chunk; replies show as plain text until it arrives.
+const MarkdownBody = lazy(() => import('../components/Markdown').then((m) => ({ default: m.Markdown })))
+function Markdown({ text }: { text: string }) {
+  return (
+    <Suspense fallback={<p className="text-[14px] leading-relaxed whitespace-pre-wrap">{text}</p>}>
+      <MarkdownBody text={text} />
+    </Suspense>
+  )
+}
 
 export default function Chat() {
   const { sessionId } = useParams()
@@ -287,7 +297,7 @@ function Conversation({ id }: { id: string }) {
                 {!d?.parent && turnEnd(messages, i) && !(busy && i === messages.length - 1) && <TurnActions sessionId={id} messages={messages} index={i} />}
               </div>
             ))}
-            {streaming && <p className="text-[14px] leading-relaxed whitespace-pre-wrap">{streaming}</p>}
+            {streaming && <Markdown text={streaming} />}
             {Object.entries(live)
               .filter(([tid, t]) => t.name && !messages.some((m) => m.content.some((b) => b.type === 'tool_use' && b.id === tid)))
               .map(([tid, t]) => (
@@ -425,7 +435,7 @@ function MessageView({ m, results, live, approvals, children }: { m: ChatMessage
   return (
     <>
       {m.content.map((b, i) => {
-        if (b.type === 'text') return b.text.trim() ? <p key={i} className="text-[14px] leading-relaxed whitespace-pre-wrap">{b.text}</p> : null
+        if (b.type === 'text') return b.text.trim() ? <Markdown key={i} text={b.text} /> : null
         if (b.type === 'tool_use' && b.name === 'delegate_task') return <DelegateCard key={b.id} input={b.input} result={results[b.id]} child={children[b.id]} />
         if (b.type === 'tool_use') return <ToolCard key={b.id} name={b.name} input={b.input} result={results[b.id]} live={live[b.id]} approval={approvals[b.id]} />
         return null
