@@ -109,17 +109,19 @@ jobs:
           echo "PHONE=$PHONE" >> "$GITHUB_ENV"
           echo "PAD=$PAD" >> "$GITHUB_ENV"
           echo "iPhone $PHONE, iPad $PAD"
+      # -skipPackagePluginValidation: SwiftTerm runs a build plugin, which xcodebuild
+      # otherwise refuses until someone trusts it in Xcode.
       - name: Build for devices (unsigned)
         working-directory: ios
         run: |
           set -o pipefail
           xcodebuild build -project GenesisX.xcodeproj -scheme GenesisX -destination 'generic/platform=iOS' \
-            CODE_SIGNING_ALLOWED=NO | tail -n 60
+            -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO | tail -n 60
       - name: Test on an iPhone and an iPad
         working-directory: ios
         run: |
           set -o pipefail
-          xcodebuild test -project GenesisX.xcodeproj -scheme GenesisX \
+          xcodebuild test -project GenesisX.xcodeproj -scheme GenesisX -skipPackagePluginValidation \
             -destination "id=$PHONE" -destination "id=$PAD" \
             -resultBundlePath /tmp/GenesisX.xcresult CODE_SIGNING_ALLOWED=NO | tail -n 120
       - uses: actions/upload-artifact@v4

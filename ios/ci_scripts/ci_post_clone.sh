@@ -8,6 +8,9 @@
 set -eu
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
 command -v xcodegen >/dev/null || brew install xcodegen
+# SwiftTerm runs a build plugin, which Xcode refuses until someone trusts it; Xcode Cloud
+# has no one to click "Trust". (The key's spelling is Xcode's own.)
+defaults write com.apple.dt.Xcode IDESkipPackagePluginFingerprintValidatation -bool YES
 
 cd "$CI_PRIMARY_REPOSITORY_PATH/ios"
 version=""
