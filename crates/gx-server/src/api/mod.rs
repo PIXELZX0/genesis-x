@@ -2,6 +2,7 @@ pub mod agents;
 pub mod approvals;
 pub mod auth;
 pub mod automation;
+pub mod channels;
 pub mod keys;
 pub mod mail;
 pub mod nodes;
@@ -80,6 +81,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/agents/{id}/vms", put(agents::set_vms))
         .route("/api/agents/{id}/mcp", get(agents::list_mcp).post(agents::add_mcp))
         .route("/api/agents/{id}/hooks", get(agents::list_hooks).post(agents::add_hook))
+        .route("/api/agents/{id}/channels", get(channels::list).post(channels::create))
+        .route("/api/agents/{id}/channels/{cid}", axum::routing::patch(channels::update).delete(channels::delete))
+        .route("/api/agents/{id}/channels/{cid}/allow", post(channels::allow))
+        .route("/api/agents/{id}/channels/{cid}/dismiss", post(channels::dismiss))
+        .route("/api/channels/{id}/slack", post(crate::channels::slack::events))
         .route("/api/agents/{id}/hooks/{hid}", axum::routing::patch(agents::update_hook).delete(agents::delete_hook))
         .route("/api/agents/{id}/hooks/{hid}/rotate", post(agents::rotate_hook))
         .route("/api/agents/{id}/hooks/{hid}/test", post(agents::test_hook))

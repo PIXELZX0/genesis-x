@@ -135,6 +135,32 @@ pub async fn submit(st: &AppState, session: Uuid, content: Vec<ContentBlock>) ->
     Ok(())
 }
 
+/// Stop a session: cancel its run, or drop it from the queue and deny what waits for
+/// approval. Messages it had not read yet are kept for the next run.
+pub async fn stop(st: &AppState, session: Uuid, by: Option<Uuid>) -> ApiResult<()> {
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM sessions WHERE id = $1").bind(session).fetch_one(&st.db).await?;
+    let running = st.runtime.cancel(session);
+    // Queued but not started: drop the task.
+    sqlx::query("UPDATE tasks SET status = 'cancelled' WHERE session_id = $1 AND status = 'queued'")
+        .bind(session)
+        .execute(&st.db)
+        .await?;
+    let denied = approvals::deny_pending(st, session, by, "Cancelled.").await?;
+    if !running {
+        sqlx::query(
+            "UPDATE sessions SET status = 'idle' WHERE id = $1 AND (status = 'queued' OR ($2 AND status = 'waiting'))",
+        )
+        .bind(session)
+        .bind(denied > 0 || status == "waiting")
+        .execute(&st.db)
+        .await?;
+        st.runtime.emit(session, json!({ "type": "status", "status": "idle" }));
+        steer::park(st, session).await?;
+    }
+    Ok(())
+}
+
 /// Queue a run of a session without a new message (to resume it), unless one is
 /// queued or running already.
 pub async fn enqueue(st: &AppState, session: Uuid) -> anyhow::Result<()> {
@@ -299,6 +325,7 @@ async fn finish(st: &AppState, session: Uuid, outcome: &Result<Outcome, RunError
     }
     st.runtime.emit(session, json!({ "type": "status", "status": sess_status }));
     st.runtime.emit(session, json!({ "type": "done" }));
+    crate::channels::run_ended(st, session, sess_status, err.clone());
     hooks::run_end(st, session, sess_status, err);
     sess_status
 }

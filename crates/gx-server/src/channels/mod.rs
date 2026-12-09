@@ -1,0 +1,351 @@
+//! Channels: people talk to an agent from Telegram (long polling) or Slack (Events
+//! API). Each Telegram chat, Slack DM or Slack thread is one session of kind `channel`;
+//! when a run ends, its reply is posted back where the message came from.
+pub mod slack;
+pub mod telegram;
+
+use crate::{runtime, state::AppState};
+use gx_llm::{ContentBlock, Role};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{sync::LazyLock, time::Duration};
+use uuid::Uuid;
+
+pub const KINDS: &[&str] = &["telegram", "slack"];
+/// Longest message accepted from a channel.
+const MAX_TEXT: usize = 20_000;
+
+pub(crate) static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .user_agent("GenesisX-Channels/1")
+        .timeout(Duration::from_secs(60))
+        .build()
+        .expect("http client")
+});
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Secrets {
+    pub bot_token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signing_secret: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Channel {
+    pub id: Uuid,
+    pub agent_id: Uuid,
+    pub kind: String,
+    pub secrets: Secrets,
+    pub allowed: Vec<String>,
+    pub groups: bool,
+    pub info: Value,
+}
+
+/// An enabled channel.
+pub async fn load(st: &AppState, id: Uuid) -> anyhow::Result<Option<Channel>> {
+    let row: Option<(Uuid, Uuid, String, Vec<u8>, Vec<String>, bool, Value)> = sqlx::query_as(
+        "SELECT id, agent_id, kind, secrets_enc, allowed, groups, info FROM agent_channels WHERE id = $1 AND enabled",
+    )
+    .bind(id)
+    .fetch_optional(&st.db)
+    .await?;
+    let Some((id, agent_id, kind, enc, allowed, groups, info)) = row else { return Ok(None) };
+    let secrets = serde_json::from_slice(&st.crypto.open(&enc)?)?;
+    Ok(Some(Channel { id, agent_id, kind, secrets, allowed, groups, info }))
+}
+
+/// A message someone sent the bot.
+pub struct Inbound {
+    /// The conversation: a Telegram chat, a Slack DM or thread.
+    pub key: String,
+    /// Where replies go.
+    pub target: Value,
+    pub user_id: String,
+    pub username: Option<String>,
+    pub display: String,
+    pub text: String,
+    /// From a group or channel, where several people may talk.
+    pub group: bool,
+}
+
+fn allowed(ch: &Channel, m: &Inbound) -> bool {
+    if ch.allowed.is_empty() {
+        // A Slack workspace is already a closed group; a Telegram bot is public.
+        return ch.kind == "slack";
+    }
+    let mut keys = vec![m.user_id.to_lowercase()];
+    if let Some(u) = &m.username {
+        keys.push(format!("@{}", u.to_lowercase()));
+    }
+    ch.allowed.iter().any(|a| keys.contains(&a.trim().to_lowercase()))
+}
+
+async fn reply(st: &AppState, ch: &Channel, target: &Value, text: &str) {
+    let res = match ch.kind.as_str() {
+        "telegram" => telegram::send(&ch.secrets.bot_token, target, text).await,
+        _ => slack::send(&ch.secrets.bot_token, target, text).await,
+    };
+    if let Err(e) = res {
+        tracing::warn!(channel = %ch.id, "could not post to the channel: {e:#}");
+        let _ = sqlx::query("UPDATE agent_channels SET last_error = $2 WHERE id = $1")
+            .bind(ch.id)
+            .bind(format!("sending: {e:#}"))
+            .execute(&st.db)
+            .await;
+    }
+}
+
+async fn thread_session(st: &AppState, ch: &Channel, key: &str) -> anyhow::Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar("SELECT session_id FROM channel_threads WHERE channel_id = $1 AND key = $2")
+        .bind(ch.id)
+        .bind(key)
+        .fetch_optional(&st.db)
+        .await?)
+}
+
+/// Handle a message: commands, or hand it to the conversation's session.
+pub async fn inbound(st: &AppState, ch: &Channel, m: Inbound) -> anyhow::Result<()> {
+    if !allowed(ch, &m) {
+        sqlx::query(
+            "INSERT INTO channel_refused (channel_id, user_key, display) VALUES ($1,$2,$3)
+             ON CONFLICT (channel_id, user_key) DO UPDATE SET display = EXCLUDED.display, at = now()",
+        )
+        .bind(ch.id)
+        .bind(&m.user_id)
+        .bind(&m.display)
+        .execute(&st.db)
+        .await?;
+        return Ok(());
+    }
+    sqlx::query("UPDATE agent_channels SET last_event_at = now(), status = 'connected' WHERE id = $1")
+        .bind(ch.id)
+        .execute(&st.db)
+        .await?;
+    let text: String = m.text.trim().chars().take(MAX_TEXT).collect();
+    if text.is_empty() {
+        return Ok(());
+    }
+    let command = text.split_whitespace().next().unwrap_or("").split('@').next().unwrap_or("");
+    match command {
+        "/start" | "/help" => {
+            let agent: String =
+                sqlx::query_scalar("SELECT name FROM agents WHERE id = $1").bind(ch.agent_id).fetch_one(&st.db).await?;
+            let hello = format!("This is {agent}, an agent on Genesis X. Write what you need and the answer comes here.\n/new starts a new conversation, /stop stops the current run.");
+            reply(st, ch, &m.target, &hello).await;
+            return Ok(());
+        }
+        "/new" => {
+            sqlx::query("DELETE FROM channel_threads WHERE channel_id = $1 AND key = $2")
+                .bind(ch.id)
+                .bind(&m.key)
+                .execute(&st.db)
+                .await?;
+            reply(st, ch, &m.target, "Started over: your next message starts a new conversation.").await;
+            return Ok(());
+        }
+        "/stop" => {
+            let msg = match thread_session(st, ch, &m.key).await? {
+                Some(s) => {
+                    runtime::stop(st, s, None).await?;
+                    "Stopped."
+                }
+                None => "Nothing is running.",
+            };
+            reply(st, ch, &m.target, msg).await;
+            return Ok(());
+        }
+        _ => {}
+    }
+    let session = match thread_session(st, ch, &m.key).await? {
+        Some(s) => s,
+        None => {
+            let sid = Uuid::new_v4();
+            let mut tx = st.db.begin().await?;
+            sqlx::query(
+                "INSERT INTO sessions (id, agent_id, org_id, kind, created_by)
+                 SELECT $1, a.id, a.org_id, 'channel', c.created_by FROM agents a JOIN agent_channels c ON c.agent_id = a.id
+                 WHERE c.id = $2",
+            )
+            .bind(sid)
+            .bind(ch.id)
+            .execute(&mut *tx)
+            .await?;
+            let n = sqlx::query(
+                "INSERT INTO channel_threads (channel_id, key, session_id, target) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+            )
+            .bind(ch.id)
+            .bind(&m.key)
+            .bind(sid)
+            .bind(&m.target)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+            if n == 0 {
+                // Another message of the same conversation got there first.
+                tx.rollback().await?;
+                thread_session(st, ch, &m.key).await?.ok_or_else(|| anyhow::anyhow!("lost the conversation"))?
+            } else {
+                tx.commit().await?;
+                sid
+            }
+        }
+    };
+    let body = if m.group { format!("{}: {text}", m.display) } else { text };
+    let content = vec![ContentBlock::Text { text: body }];
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM sessions WHERE id = $1").bind(session).fetch_one(&st.db).await?;
+    if status == "running" || status == "queued" {
+        // Read by the run at its next step, as when someone writes in the panel.
+        runtime::steer::queue(st, session, &content, false, None).await?;
+        let now: String =
+            sqlx::query_scalar("SELECT status FROM sessions WHERE id = $1").bind(session).fetch_one(&st.db).await?;
+        if !["running", "queued", "waiting"].contains(&now.as_str()) {
+            runtime::steer::deliver_leftover(st, session).await?;
+        }
+        return Ok(());
+    }
+    if status == "waiting" {
+        runtime::approvals::deny_pending(st, session, None, "The user replied instead of approving.").await?;
+    }
+    runtime::submit(st, session, content).await.map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    Ok(())
+}
+
+/// What the agent said since the person last wrote.
+async fn reply_text(st: &AppState, session: Uuid) -> String {
+    let history = runtime::load_history(st, session).await.unwrap_or_default();
+    let mut parts = Vec::new();
+    for (_, m) in history.iter().rev() {
+        let words = m.content.iter().any(|c| matches!(c, ContentBlock::Text { .. } | ContentBlock::Image { .. }));
+        if m.role == Role::User && words {
+            break;
+        }
+        if m.role == Role::Assistant {
+            let t = m.text();
+            if !t.trim().is_empty() {
+                parts.push(t.trim().to_string());
+            }
+        }
+    }
+    parts.reverse();
+    parts.join("\n\n")
+}
+
+/// Post how a run ended to the channel its session belongs to, if any.
+pub fn run_ended(st: &AppState, session: Uuid, status: &str, error: Option<String>) {
+    let (st, status) = (st.clone(), status.to_string());
+    tokio::spawn(async move {
+        let row: Option<(Uuid, Value)> =
+            sqlx::query_as("SELECT channel_id, target FROM channel_threads WHERE session_id = $1")
+                .bind(session)
+                .fetch_optional(&st.db)
+                .await
+                .ok()
+                .flatten();
+        let Some((channel, target)) = row else { return };
+        let Ok(Some(ch)) = load(&st, channel).await else { return };
+        let text = match status.as_str() {
+            "waiting" => format!(
+                "A tool call needs approval before I can go on. Decide in Genesis X: {}/approvals",
+                st.cfg.public_url.trim_end_matches('/')
+            ),
+            "error" => format!("The run failed: {}", error.unwrap_or_default()),
+            _ => reply_text(&st, session).await,
+        };
+        if !text.trim().is_empty() {
+            reply(&st, &ch, &target, &text).await;
+        }
+    });
+}
+
+/// Split text into pieces of at most `max` characters, at line breaks when possible.
+pub(crate) fn chunks(text: &str, max: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for line in text.split_inclusive('\n') {
+        if cur.chars().count() + line.chars().count() > max && !cur.is_empty() {
+            out.push(std::mem::take(&mut cur));
+        }
+        if line.chars().count() > max {
+            let cs: Vec<char> = line.chars().collect();
+            for piece in cs.chunks(max) {
+                out.push(piece.iter().collect());
+            }
+        } else {
+            cur.push_str(line);
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// Keep one Telegram poller running per enabled Telegram channel.
+pub fn spawn(st: AppState) {
+    tokio::spawn(async move {
+        let mut running: std::collections::HashMap<Uuid, (chrono::DateTime<chrono::Utc>, tokio::task::JoinHandle<()>)> =
+            Default::default();
+        loop {
+            let rows: Vec<(Uuid, chrono::DateTime<chrono::Utc>)> =
+                sqlx::query_as("SELECT id, updated_at FROM agent_channels WHERE kind = 'telegram' AND enabled")
+                    .fetch_all(&st.db)
+                    .await
+                    .unwrap_or_default();
+            running.retain(|id, (at, task)| {
+                let keep = rows.iter().any(|(i, a)| i == id && a == at) && !task.is_finished();
+                if !keep {
+                    task.abort();
+                }
+                keep
+            });
+            for (id, at) in rows {
+                running.entry(id).or_insert_with(|| (at, tokio::spawn(telegram::poll(st.clone(), id))));
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn chunks_split_at_lines_and_long_lines() {
+        assert_eq!(chunks("ab\ncd\n", 4), vec!["ab\n", "cd\n"]);
+        assert_eq!(chunks("abcdefghij", 4), vec!["abcd", "efgh", "ij"]);
+        assert_eq!(chunks("hi", 4000), vec!["hi"]);
+    }
+
+    #[test]
+    fn telegram_needs_a_list_and_slack_does_not() {
+        let mut ch = Channel {
+            id: Uuid::nil(),
+            agent_id: Uuid::nil(),
+            kind: "telegram".into(),
+            secrets: Secrets::default(),
+            allowed: vec![],
+            groups: true,
+            info: json!({}),
+        };
+        let m = Inbound {
+            key: "1".into(),
+            target: json!({}),
+            user_id: "42".into(),
+            username: Some("Mina".into()),
+            display: "Mina".into(),
+            text: "hi".into(),
+            group: false,
+        };
+        assert!(!allowed(&ch, &m));
+        ch.allowed = vec!["@mina".into()];
+        assert!(allowed(&ch, &m));
+        ch.allowed = vec!["42".into()];
+        assert!(allowed(&ch, &m));
+        ch.allowed = vec![];
+        ch.kind = "slack".into();
+        assert!(allowed(&ch, &m));
+    }
+}

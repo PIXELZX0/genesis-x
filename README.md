@@ -124,6 +124,15 @@ In the chat a delegated task shows its progress and answer, with a link to the s
 
 You can keep writing while an agent works. A message sent during a run waits under the conversation as **Queued** and reaches the model at its next step: after the current model response, or after the tool calls running now. **Interrupt now** (or Ctrl/⌘+Enter in the message box) stops the current step for it instead: a response being written is dropped, and tool calls still running end with an "interrupted" result (a command may keep running on the computer). If the run ends before reading the message, the message starts the next run. **Stop** keeps queued messages in the conversation without starting a run. API callers get the same behavior: `POST /api/sessions/{id}/messages` with `"interrupt": true` interrupts, and `POST /api/sessions/{id}/interrupt` interrupts for what is already queued.
 
+### Channels: Telegram and Slack
+
+An agent's **Channels** tab connects it to Telegram bots and Slack apps, so people can talk to it where they already are. Each Telegram chat, Slack DM or Slack thread is its own session (kind `channel`, listed with the others in Chat); when a run ends, the agent's reply is posted back there. If a call waits for approval, the chat gets a link to the Approvals page. `/new` starts a new session for the chat, `/stop` stops the run, and a message sent while a run is going is read at its next step.
+
+- **Telegram**: create a bot with @BotFather and paste its token. Genesis X long-polls Telegram (`getUpdates`), so it needs no public URL; it removes a webhook the bot may have. In groups it answers only when mentioned or replied to (or not at all, if you turn groups off).
+- **Slack**: create a Slack app with a bot user and the scopes `chat:write`, `app_mentions:read`, `im:history` and `users:read`. Paste its Bot User OAuth Token and signing secret. Genesis X then shows a request URL (`<public URL>/api/channels/<id>/slack`): turn on Event Subscriptions with it and subscribe to the bot events `app_mention` and `message.im`. Every event is checked against the signing secret and rejected after five minutes. In channels the agent answers mentions, in the thread of the message.
+
+Only allowed people get answers. On Telegram, list user ids or `@usernames`; an empty list allows nobody. On Slack, list member ids; an empty list allows anyone in the workspace. People who wrote but are not allowed are listed under **Not allowed yet**, with an **Allow** button. Runs from channels are unattended for approvals (Harness → Approvals → Unattended runs). Tokens are stored encrypted.
+
 ### Forks and snapshots
 
 **Fork from here**, under each of the agent's replies in a chat, starts a new chat with the same agent that holds the conversation up to that reply (with the results of its tool calls and any compaction summaries). The original stays as it was; the fork links back to it. Nothing runs until you write. `POST /api/sessions/{id}/fork` with `{"message_id": n}` does the same (leave `message_id` out to copy the whole session). Subagent sessions cannot be forked.

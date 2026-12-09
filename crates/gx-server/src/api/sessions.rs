@@ -72,6 +72,12 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
     .bind(id)
     .fetch_optional(&st.db)
     .await?;
+    let channel: Option<(String, String)> = sqlx::query_as(
+        "SELECT c.kind, c.name FROM channel_threads t JOIN agent_channels c ON c.id = t.channel_id WHERE t.session_id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&st.db)
+    .await?;
     let parent: Option<(Uuid, String, String, Option<Value>)> = sqlx::query_as(
         "SELECT p.id, a.name, p.title, s.limits FROM sessions s JOIN sessions p ON p.id = s.parent_session_id
          JOIN agents a ON a.id = p.agent_id WHERE s.id = $1",
@@ -97,6 +103,7 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
         "children": children.into_iter().map(|(cid, call, agent, status, error, tokens, turns)| json!({
             "id": cid, "tool_call_id": call, "agent": agent, "status": status, "error": error, "tokens": tokens, "turns": turns,
         })).collect::<Vec<_>>(),
+        "channel": channel.map(|(kind, name)| json!({ "kind": kind, "name": name })),
         "forked_from": forked.map(|(fid, title, mid)| json!({ "id": fid, "title": title, "message_id": mid })),
         "parent": parent.map(|(pid, agent, title, limits)| json!({ "id": pid, "agent": agent, "title": title, "limits": limits })),
         "compactions": compactions.into_iter().map(|(cid, through, summary, before, after, fallback, at)| json!({
@@ -175,25 +182,8 @@ pub async fn interrupt(State(st): State<AppState>, actor: Actor, Path(id): Path<
 }
 
 pub async fn cancel(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
-    let (s, _, _) = load(&st, &actor, id).await?;
-    let running = st.runtime.cancel(id);
-    // Queued but not started: drop the task.
-    sqlx::query("UPDATE tasks SET status = 'cancelled' WHERE session_id = $1 AND status = 'queued'")
-        .bind(id)
-        .execute(&st.db)
-        .await?;
-    let denied = runtime::approvals::deny_pending(&st, id, Some(actor.user_id), "Cancelled.").await?;
-    if !running {
-        sqlx::query(
-            "UPDATE sessions SET status = 'idle' WHERE id = $1 AND (status = 'queued' OR ($2 AND status = 'waiting'))",
-        )
-        .bind(id)
-        .bind(denied > 0 || s.status == "waiting")
-        .execute(&st.db)
-        .await?;
-        st.runtime.emit(id, json!({ "type": "status", "status": "idle" }));
-        runtime::steer::park(&st, id).await?;
-    }
+    load(&st, &actor, id).await?;
+    runtime::stop(&st, id, Some(actor.user_id)).await?;
     Ok(Json(json!({ "ok": true })))
 }
 

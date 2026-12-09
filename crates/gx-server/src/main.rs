@@ -4,6 +4,7 @@
 mod api;
 mod audit;
 mod auth;
+mod channels;
 mod crypto;
 mod error;
 mod hub;
@@ -104,6 +105,7 @@ async fn main() -> anyhow::Result<()> {
     }));
     runtime::spawn_workers(st.clone(), args.workers.max(1));
     scheduler::spawn(st.clone());
+    channels::spawn(st.clone());
 
     let app = api::router()
         .fallback(web::serve)

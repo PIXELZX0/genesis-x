@@ -54,7 +54,7 @@ pub enum Unattended {
 
 /// Session kinds nobody is watching as they run.
 pub fn unattended_kind(kind: &str) -> bool {
-    matches!(kind, "schedule" | "webhook" | "api" | "delegate")
+    matches!(kind, "schedule" | "webhook" | "api" | "delegate" | "channel")
 }
 
 /// Fraction of the context window at which the conversation is compacted.

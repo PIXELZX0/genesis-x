@@ -9,13 +9,14 @@ import { NewVmModal, TeamSelect } from '../components/NewVm'
 import { Page } from '../components/Page'
 import { HARNESS_FORM, HarnessTab } from './AgentHarness'
 import { SKILLS_FORM, SkillsTab } from './AgentSkills'
+import { ChannelsTab } from './AgentChannels'
 import { TOOL_META } from '../components/ToolIcons'
 import { Button, Checkbox, Copyable, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Segmented, Select, Status, Tabs, Tag, Td, Textarea, Th, Toggle, cx } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago, clock, compact, dateTime, mem, until } from '../format'
 import { t, tr } from '../i18n'
 
-type Tab = 'settings' | 'runs' | 'mcp' | 'memory' | 'skills' | 'harness' | 'schedules' | 'webhooks'
+type Tab = 'settings' | 'runs' | 'mcp' | 'memory' | 'skills' | 'harness' | 'schedules' | 'webhooks' | 'channels'
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 
 export default function AgentDetail() {
@@ -70,6 +71,7 @@ export default function AgentDetail() {
             { id: 'harness', label: t('agent.tab.harness') },
             { id: 'schedules', label: t('agent.tab.schedules') },
             { id: 'webhooks', label: t('agent.tab.webhooks') },
+            { id: 'channels', label: t('agent.tab.channels') },
           ]}
         />
       </div>
@@ -82,6 +84,7 @@ export default function AgentDetail() {
         {tab === 'harness' && <HarnessTab agent={a} />}
         {tab === 'schedules' && <Schedules agent={a} />}
         {tab === 'webhooks' && <Webhooks agent={a} />}
+        {tab === 'channels' && <ChannelsTab agent={a} />}
       </div>
       {taskOpen && <RunTaskModal agent={a} onClose={() => setTaskOpen(false)} />}
     </Page>

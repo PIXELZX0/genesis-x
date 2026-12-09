@@ -304,6 +304,8 @@ function Conversation({ id }: { id: string }) {
         </div>
         {d?.parent ? (
           <p className="border-t border-line px-6 py-4 text-center text-[12.5px] text-fg-3">{t('chat.subagentNoReply')}</p>
+        ) : d?.channel ? (
+          <p className="border-t border-line px-6 py-4 text-center text-[12.5px] text-fg-3">{t('chat.channelNoReply', { kind: d.channel.kind === 'slack' ? 'Slack' : 'Telegram', name: d.channel.name })}</p>
         ) : (
           <Composer sessionId={id} agentName={d?.agent.name ?? ''} busy={busy} vmLabel={defaultVm?.name} queued={inbox.length} />
         )}

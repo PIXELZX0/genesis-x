@@ -351,6 +351,8 @@ export interface SessionDetail {
   tool_calls: { id: string; vm: string | null; duration_ms: number | null; started_at: string }[]
   /** Set on a fork: the session it was copied from (id null once that is deleted). */
   forked_from: { id: string | null; title: string | null; message_id: number } | null
+  /** Set when people talk to the agent in this session from Telegram or Slack. */
+  channel: { kind: 'telegram' | 'slack'; name: string } | null
 }
 
 export interface SteerItem {
