@@ -1,8 +1,8 @@
 # Builds and publishes the container images to GHCR:
 #   ghcr.io/pixelzx0/genesis-x            control plane (gx-server + gx-node)   :latest, :<version>, :sha-<sha>
-#   ghcr.io/pixelzx0/genesis-x-vm      VM images                             :server, :desktop (+ -<version>, -sha-<sha>)
+#   ghcr.io/pixelzx0/genesis-x-vm      VM images                             :server, :desktop, :kali, :kali-desktop (+ -<version>, -sha-<sha>)
 # Pushes to main publish only the :sha-<sha> tags. The moving tags (:latest, :server,
-# :desktop) and version tags move only on a release, i.e. a v* tag.
+# :desktop, :kali, :kali-desktop) and version tags move only on a release, i.e. a v* tag.
 # Each architecture builds natively (amd64 and arm64 runners); a final job merges the
 # per-arch digests into multi-arch manifests.
 name: images
@@ -34,12 +34,14 @@ jobs:
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
-        image: [server, desktop, control-plane]
+        image: [server, desktop, kali, kali-desktop, control-plane]
         include:
           - { arch: amd64, runner: ubuntu-24.04 }
           - { arch: arm64, runner: ubuntu-24.04-arm }
           - { image: server, repo: genesis-x-vm, file: images/vm/Dockerfile, target: server }
           - { image: desktop, repo: genesis-x-vm, file: images/vm/Dockerfile, target: desktop }
+          - { image: kali, repo: genesis-x-vm, file: images/vm/Dockerfile, target: server, base: kalilinux/kali-rolling, distro: Kali, extra_packages: kali-linux-core kali-tools-top10 }
+          - { image: kali-desktop, repo: genesis-x-vm, file: images/vm/Dockerfile, target: desktop, base: kalilinux/kali-rolling, distro: Kali, extra_packages: kali-linux-core kali-tools-top10 }
           - { image: control-plane, repo: genesis-x, file: deploy/Dockerfile, target: '' }
     runs-on: ${{ matrix.runner }}
     steps:
@@ -58,6 +60,10 @@ jobs:
           context: .
           file: ${{ matrix.file }}
           target: ${{ matrix.target }}
+          build-args: |
+            BASE=${{ matrix.base || 'debian:bookworm-slim' }}
+            DISTRO=${{ matrix.distro || 'Debian' }}
+            EXTRA_PACKAGES=${{ matrix.extra_packages }}
           platforms: linux/${{ matrix.arch }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.arch }}
@@ -110,7 +116,7 @@ jobs:
             docker buildx imagetools create "${args[@]}" $(cd "/tmp/digests/$dir" && printf "$image@sha256:%s " *)
             docker buildx imagetools inspect "$image:$1"
           }
-          for v in server desktop; do
+          for v in server desktop kali kali-desktop; do
             tags=("$v-$short"); [ -n "$version" ] && tags+=("$v" "$v-$version")
             merge "$v" genesis-x-vm "${tags[@]}"
           done

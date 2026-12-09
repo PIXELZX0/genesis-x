@@ -217,8 +217,10 @@ ok = hmac.compare_digest(expected, request.headers["X-GX-Signature"]) and abs(ti
 | `ghcr.io/pixelzx0/genesis-x` | `latest`, `<version>` | Control plane (`gx-server`, panel embedded) + node daemon (`gx-node`) |
 | `ghcr.io/pixelzx0/genesis-x-vm` | `server` | Computer image: shell, dev tools, **headless Chromium**. bash/files/browser tools. Also starts whole-node computers |
 | `ghcr.io/pixelzx0/genesis-x-vm` | `desktop` | `server` + Xfce desktop, VNC, xdotool. The computer tool and the panel's Desktop view |
+| `ghcr.io/pixelzx0/genesis-x-vm` | `kali`, `kali-desktop` | The same two on Kali Linux (rolling) instead of Debian 12, with `kali-linux-core` and `kali-tools-top10` (nmap, Metasploit, sqlmap, Hydra, John, Wireshark, …) |
 
-Everything is built for `linux/amd64` and `linux/arm64`. A push to `main` makes `.github/workflows/images.yml` publish commit tags only (`sha-<commit>`, `server-sha-<commit>`, `desktop-sha-<commit>`). `latest`, `server`, `desktop` and the version tags (`1.2.3`, `server-1.2.3`, `desktop-1.2.3`) move only when a release is tagged `v*`.
+Everything is built for `linux/amd64` and `linux/arm64`. A push to `main` makes `.github/workflows/images.yml` publish commit tags only (`sha-<commit>`, `server-sha-<commit>`, `desktop-sha-<commit>`, `kali-sha-<commit>`, …). `latest`, `server`, `desktop`, `kali`, `kali-desktop` and the version tags (`1.2.3`, `server-1.2.3`, `kali-1.2.3`, …) move only when a release is tagged `v*`.
+Choose Kali under **OS** when creating a computer (agents pass `os: "kali"` to `create_computer`).
 Nodes pull the image automatically the first time they create a computer.
 
 ## Install
@@ -338,6 +340,10 @@ You can also build the computer images yourself:
 ```bash
 docker build -f images/vm/Dockerfile --target server  -t ghcr.io/pixelzx0/genesis-x-vm:server  .
 docker build -f images/vm/Dockerfile --target desktop -t ghcr.io/pixelzx0/genesis-x-vm:desktop .
+# Kali: the same targets on another base
+docker build -f images/vm/Dockerfile --target server -t ghcr.io/pixelzx0/genesis-x-vm:kali \
+  --build-arg BASE=kalilinux/kali-rolling --build-arg DISTRO=Kali \
+  --build-arg EXTRA_PACKAGES="kali-linux-core kali-tools-top10" .
 ```
 A custom image must run `gx-vm` on `0.0.0.0:7070` (the node provides `GX_VM_TOKEN`). The easiest start is `FROM ghcr.io/pixelzx0/genesis-x-vm:server`.
 
@@ -375,6 +381,8 @@ The panel is available in English and Korean. It follows the browser language, a
 | `GX_ALLOW_SIGNUP` | `true` | With `false`, sign-up is closed after the first account |
 | `GX_DEFAULT_IMAGE` | `ghcr.io/pixelzx0/genesis-x-vm:server` | Default computer image (headless) |
 | `GX_DESKTOP_IMAGE` | `ghcr.io/pixelzx0/genesis-x-vm:desktop` | Desktop computer image |
+| `GX_KALI_IMAGE` | `ghcr.io/pixelzx0/genesis-x-vm:kali` | Kali Linux computer image (OS choice "Kali Linux") |
+| `GX_KALI_DESKTOP_IMAGE` | `ghcr.io/pixelzx0/genesis-x-vm:kali-desktop` | Kali Linux desktop computer image |
 | `GX_NODE_IMAGE` | `ghcr.io/pixelzx0/genesis-x:latest` | Image used in the Add node screen's `docker run` command |
 | `GX_WORKERS` | `32` | Number of agents that run at the same time |
 | `GX_PLUGIN_REPO` | `PIXELZX0/genesis-x-plugins` | The official plugin repository, added to every organization (empty for none) |

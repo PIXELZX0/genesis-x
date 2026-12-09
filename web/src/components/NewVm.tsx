@@ -30,6 +30,7 @@ export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachT
   const [name, setName] = useState('')
   const [team, setTeam] = useState(isAdmin ? '' : (org.teams[0]?.id ?? ''))
   const [desktop, setDesktop] = useState(false)
+  const [kali, setKali] = useState(false)
   const [size, setSize] = useState<(typeof SIZES)[number]['id']>('medium')
   const [node, setNode] = useState('')
   const [kind, setKind] = useState<'container' | 'host'>('container')
@@ -44,7 +45,7 @@ export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachT
         name: name.trim(),
         team_id: team || null,
         kind,
-        image: kind === 'container' && desktop ? me.desktop_image : null,
+        image: kind !== 'container' ? null : kali ? (desktop ? me.kali_desktop_image : me.kali_image) : desktop ? me.desktop_image : null,
         cpus: s.cpus,
         memory_mb: s.memory_mb,
         node_id: node || null,
@@ -109,10 +110,16 @@ export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachT
       )}
       {!host && (
         <>
+          <Field label={t('newVm.os')}>
+            <div className="flex gap-3">
+              <Choice title={t('newVm.osDebian')} sub={t('newVm.osDebianSub')} active={!kali} onClick={() => setKali(false)} />
+              <Choice title={t('newVm.osKali')} sub={t('newVm.osKaliSub')} active={kali} onClick={() => setKali(true)} />
+            </div>
+          </Field>
           <Field label={t('newVm.image')}>
             <div className="flex gap-3">
-              <Choice mono title={shortImage(null, me.default_image)} sub={t('newVm.imageServer')} active={!desktop} onClick={() => setDesktop(false)} />
-              <Choice mono title={shortImage(me.desktop_image, me.default_image)} sub={t('newVm.imageDesktop')} active={desktop} onClick={() => setDesktop(true)} />
+              <Choice mono title={shortImage(kali ? me.kali_image : null, me.default_image)} sub={t('newVm.imageServer')} active={!desktop} onClick={() => setDesktop(false)} />
+              <Choice mono title={shortImage(kali ? me.kali_desktop_image : me.desktop_image, me.default_image)} sub={t('newVm.imageDesktop')} active={desktop} onClick={() => setDesktop(true)} />
             </div>
           </Field>
           <Field label={t('newVm.size')}>

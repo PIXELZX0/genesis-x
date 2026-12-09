@@ -295,5 +295,7 @@ pub async fn me(State(st): State<AppState>, actor: Actor) -> ApiResult<Json<Valu
         "is_superadmin": actor.is_superadmin, "orgs": orgs, "via_api_key": actor.key.is_some(),
         "default_image": st.cfg.default_image,
         "desktop_image": st.cfg.desktop_image,
+        "kali_image": st.cfg.kali_image,
+        "kali_desktop_image": st.cfg.kali_desktop_image,
     })))
 }

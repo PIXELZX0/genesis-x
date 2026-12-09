@@ -229,8 +229,8 @@ impl AgentCtx {
         if self.perms.vm_create {
             v.push(ToolSpec {
                 name: "create_computer".into(),
-                description: "Create a new computer (an isolated container) and attach it to yourself. Use when work needs a clean or separate machine. Sizes: small (1 vCPU, 2 GB), medium (2 vCPU, 4 GB), large (4 vCPU, 8 GB). desktop=true adds a graphical desktop and Chromium.".into(),
-                input_schema: schema(json!({ "name": {"type":"string","description":"letters, digits, '-'"}, "size": {"type":"string","enum":["small","medium","large"]}, "desktop": {"type":"boolean"} }), &["name"]),
+                description: "Create a new computer (an isolated container) and attach it to yourself. Use when work needs a clean or separate machine. Sizes: small (1 vCPU, 2 GB), medium (2 vCPU, 4 GB), large (4 vCPU, 8 GB). desktop=true adds a graphical desktop and Chromium. os=kali gives Kali Linux with its security tools (nmap, Metasploit, sqlmap, ...) instead of Debian 12; use it only for authorized security testing.".into(),
+                input_schema: schema(json!({ "name": {"type":"string","description":"letters, digits, '-'"}, "size": {"type":"string","enum":["small","medium","large"]}, "desktop": {"type":"boolean"}, "os": {"type":"string","enum":["debian","kali"],"description":"default debian"} }), &["name"]),
             });
         }
         if self.perms.vm_destroy {
@@ -555,7 +555,13 @@ impl AgentCtx {
             "large" => (4.0, 8192),
             _ => (1.0, 2048),
         };
-        let image = args["desktop"].as_bool().unwrap_or(false).then(|| self.st.cfg.desktop_image.clone());
+        let cfg = &self.st.cfg;
+        let image = match (args["os"].as_str() == Some("kali"), args["desktop"].as_bool().unwrap_or(false)) {
+            (true, true) => Some(cfg.kali_desktop_image.clone()),
+            (true, false) => Some(cfg.kali_image.clone()),
+            (false, true) => Some(cfg.desktop_image.clone()),
+            (false, false) => None,
+        };
         let vm = vmops::create(
             &self.st,
             vmops::NewVm {

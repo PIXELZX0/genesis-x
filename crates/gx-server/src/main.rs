@@ -48,6 +48,12 @@ struct Args {
     /// Image for VMs with a graphical desktop.
     #[arg(long, env = "GX_DESKTOP_IMAGE", default_value = "ghcr.io/pixelzx0/genesis-x-vm:desktop")]
     desktop_image: String,
+    /// Kali Linux image for new VMs, offered next to the default.
+    #[arg(long, env = "GX_KALI_IMAGE", default_value = "ghcr.io/pixelzx0/genesis-x-vm:kali")]
+    kali_image: String,
+    /// Kali Linux image for VMs with a graphical desktop.
+    #[arg(long, env = "GX_KALI_DESKTOP_IMAGE", default_value = "ghcr.io/pixelzx0/genesis-x-vm:kali-desktop")]
+    kali_desktop_image: String,
     /// Image that contains gx-node, shown in the "Add node" command.
     #[arg(long, env = "GX_NODE_IMAGE", default_value = "ghcr.io/pixelzx0/genesis-x:latest")]
     node_image: String,
@@ -104,6 +110,8 @@ async fn main() -> anyhow::Result<()> {
             allow_signup: args.allow_signup,
             default_image: args.default_image,
             desktop_image: args.desktop_image,
+            kali_image: args.kali_image,
+            kali_desktop_image: args.kali_desktop_image,
             node_image: args.node_image,
             release: args.release.filter(|v| !v.is_empty() && v != "latest"),
             update_dir: args.update_dir,

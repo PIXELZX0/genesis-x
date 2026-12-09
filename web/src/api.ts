@@ -39,6 +39,8 @@ export interface Me {
   is_superadmin: boolean
   default_image: string
   desktop_image: string
+  kali_image: string
+  kali_desktop_image: string
   orgs: { id: string; name: string; role: OrgRole; teams: { id: string; name: string; role: string }[] }[]
 }
 

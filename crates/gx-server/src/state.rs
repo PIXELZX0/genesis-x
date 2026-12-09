@@ -7,6 +7,8 @@ pub struct Config {
     pub allow_signup: bool,
     pub default_image: String,
     pub desktop_image: String,
+    pub kali_image: String,
+    pub kali_desktop_image: String,
     pub node_image: String,
     pub release: Option<String>,
     pub update_dir: std::path::PathBuf,
