@@ -3,7 +3,9 @@
 //! Every way of running an agent (chat, task, schedule, webhook, API) appends a user
 //! message to a session and enqueues a task; workers claim tasks with
 //! `FOR UPDATE SKIP LOCKED` and run the session until the model stops calling tools.
+pub mod compact;
 pub mod email;
+pub mod harness;
 pub mod history;
 pub mod mcp;
 pub mod memory;
@@ -292,9 +294,9 @@ async fn recall_for(
     st: &AppState,
     session: Uuid,
     agent: &tools::AgentRow,
-    history: &[Message],
-) -> Option<(usize, String)> {
-    let (idx, text) = history.iter().enumerate().rev().find_map(|(i, m)| {
+    history: &[(i64, Message)],
+) -> Option<(i64, String)> {
+    let (idx, text) = history.iter().rev().find_map(|(i, m)| {
         let text: Vec<&str> = m
             .content
             .iter()
@@ -303,34 +305,109 @@ async fn recall_for(
                 _ => None,
             })
             .collect();
-        (m.role == Role::User && !text.is_empty()).then(|| (i, text.join("\n")))
+        (m.role == Role::User && !text.is_empty()).then(|| (*i, text.join("\n")))
     })?;
     let (block, names) = memory::recall(st, agent, &text).await?;
     st.runtime.emit(session, json!({ "type": "memory_recall", "memories": names }));
     Some((idx, block))
 }
 
-fn with_recall(history: &[Message], recall: &Option<(usize, String)>) -> Vec<Message> {
-    let mut h = history.to_vec();
-    if let Some((idx, text)) = recall {
-        if let Some(m) = h.get_mut(*idx) {
-            m.content.push(ContentBlock::Text { text: text.clone() });
-        }
+/// What the model is sent: the compaction summary (if any), then the messages after
+/// it, with recalled memories attached to the message they were recalled for.
+fn request_messages(
+    compaction: &Option<compact::Compaction>,
+    history: &[(i64, Message)],
+    recall: &Option<(i64, String)>,
+) -> Vec<Message> {
+    let mut out = Vec::with_capacity(history.len() + 1);
+    if let Some(c) = compaction {
+        out.push(compact::summary_message(&c.summary));
     }
-    h
+    for (id, m) in history {
+        let mut m = m.clone();
+        if let Some((rid, text)) = recall {
+            if rid == id {
+                m.content.push(ContentBlock::Text { text: text.clone() });
+            }
+        }
+        out.push(m);
+    }
+    normalize(out)
 }
 
 /// Merge consecutive user messages (e.g. tool results followed by a new chat message)
-/// so the request alternates roles; tool results stay first in their message.
+/// so the request alternates roles. Tool results go first in a merged message, as
+/// providers require them right after the calls they answer.
 fn normalize(history: Vec<Message>) -> Vec<Message> {
     let mut out: Vec<Message> = Vec::new();
     for m in history {
         match out.last_mut() {
-            Some(last) if last.role == m.role => last.content.extend(m.content),
+            Some(last) if last.role == m.role => {
+                last.content.extend(m.content);
+                if last.role == Role::User {
+                    let (mut results, rest): (Vec<_>, Vec<_>) =
+                        last.content.drain(..).partition(|b| matches!(b, ContentBlock::ToolResult { .. }));
+                    results.extend(rest);
+                    last.content = results;
+                }
+            }
             _ => out.push(m),
         }
     }
     out
+}
+
+async fn add_usage(st: &AppState, session: Uuid, usage: &gx_llm::Usage) {
+    let _ = sqlx::query(
+        "UPDATE sessions SET input_tokens = input_tokens + $2, output_tokens = output_tokens + $3 WHERE id = $1",
+    )
+    .bind(session)
+    .bind(usage.input_tokens as i64)
+    .bind(usage.output_tokens as i64)
+    .execute(&st.db)
+    .await;
+}
+
+/// Summarize the older part of the conversation. Returns None when there is nothing
+/// to compact (the conversation is one long turn).
+#[allow(clippy::too_many_arguments)]
+async fn compact_now(
+    st: &AppState,
+    session: Uuid,
+    provider: &Provider,
+    model: &str,
+    harness: &harness::Harness,
+    previous: &Option<compact::Compaction>,
+    history: &[(i64, Message)],
+    before: u64,
+) -> Result<Option<compact::Compaction>, RunError> {
+    let window = harness.window(model);
+    let Some(i) = compact::split_point(history, compact::tail_budget(window, harness.compact_at())) else {
+        return Ok(None);
+    };
+    let older = &history[..i];
+    let prev = previous.as_ref().map(|c| c.summary.as_str());
+    let dropped: u64 = older.iter().map(|(_, m)| compact::message_tokens(m)).sum::<u64>()
+        + prev.map(|p| compact::message_tokens(&compact::summary_message(p))).unwrap_or(0);
+    // Not worth a model call when the recent turns are what fills the window.
+    if dropped < before / 10 {
+        return Ok(None);
+    }
+    st.runtime.emit(session, json!({ "type": "compacting" }));
+    let (summary, fallback) = match compact::summarize(provider, model, prev, older, window).await {
+        Ok((s, usage)) => {
+            add_usage(st, session, &usage).await;
+            (s, false)
+        }
+        Err(e) => {
+            tracing::warn!(%session, "summarizing for compaction failed: {e}");
+            (compact::fallback_summary(prev, older), true)
+        }
+    };
+    let after = before.saturating_sub(dropped) + compact::message_tokens(&compact::summary_message(&summary));
+    let c = compact::Compaction { through: history[i].0, summary };
+    compact::store(st, session, &c, before, after, fallback).await.map_err(re)?;
+    Ok(Some(c))
 }
 
 pub async fn provider_for(st: &AppState, credential: Option<Uuid>) -> Result<Provider, RunError> {
@@ -403,68 +480,73 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
 
     let ctx = tools::AgentCtx::load(st, sess.agent_id, session).await?;
     let provider = provider_for(st, ctx.agent.credential_id).await?;
+    let harness = ctx.agent.harness();
+    let window = harness.window(&ctx.agent.model);
 
-    let mut history: Vec<Message> = load_history(st, session).await.map_err(re)?.into_iter().map(|(_, m)| m).collect();
+    let mut compaction = compact::latest(st, session).await.map_err(re)?;
+    let mut history: Vec<(i64, Message)> = load_history(st, session).await.map_err(re)?;
+    if let Some(c) = &compaction {
+        history.retain(|(id, _)| *id >= c.through);
+    }
     // Repair a run that died between a tool call and its result.
-    if let Some(last) = history.last() {
+    if let Some((_, last)) = history.last() {
         if last.role == Role::Assistant {
             let ids = pending_tool_uses(last);
             if ids.is_empty() {
                 return Ok(Outcome::Done);
             }
             let fix = error_results(&ids, "The run was interrupted before this tool finished.");
-            save_message(st, session, &fix).await.map_err(re)?;
-            history.push(fix);
+            let id = save_message(st, session, &fix).await.map_err(re)?;
+            history.push((id, fix));
         }
     }
     let specs = ctx.specs().await;
     let system = ctx.system_prompt().await;
     let recall = if ctx.agent.has("memory") { recall_for(st, session, &ctx.agent, &history).await } else { None };
+    // Set when the provider said the request did not fit: compact, then retry once.
+    let mut force_compact = false;
+    let mut overflow_retried = false;
 
     for _ in 0..MAX_TURNS {
         if cancel.is_cancelled() {
             return Ok(Outcome::Cancelled);
         }
+        let est = compact::request_tokens(&system, &specs, &request_messages(&compaction, &history, &recall));
+        if force_compact || est as f64 > window as f64 * harness.compact_at() {
+            force_compact = false;
+            let done = tokio::select! {
+                r = compact_now(st, session, &provider, &ctx.agent.model, &harness, &compaction, &history, est) => r?,
+                _ = cancel.cancelled() => return Ok(Outcome::Cancelled),
+            };
+            if let Some(c) = done {
+                history.retain(|(id, _)| *id >= c.through);
+                compaction = Some(c);
+            }
+        }
         let req = ChatRequest {
             model: ctx.agent.model.clone(),
             system: system.clone(),
-            messages: normalize(with_recall(&history, &recall)),
+            messages: request_messages(&compaction, &history, &recall),
             tools: specs.clone(),
             max_tokens: MAX_TOKENS,
             effort: ctx.agent.effort.clone(),
             session_id: Some(session.to_string()),
         };
-        let mut stream = tokio::select! {
-            s = provider.stream(req) => s.map_err(re)?,
-            _ = cancel.cancelled() => return Ok(Outcome::Cancelled),
-        };
-        let (content, stop, usage) = loop {
-            let ev = tokio::select! {
-                ev = stream.next() => ev,
-                _ = cancel.cancelled() => return Ok(Outcome::Cancelled),
-            };
-            match ev {
-                Some(Ok(StreamEvent::TextDelta(t))) => {
-                    st.runtime.emit(session, json!({ "type": "text_delta", "text": t }))
-                }
-                Some(Ok(StreamEvent::ToolUseStart { id, name })) => {
-                    st.runtime.emit(session, json!({ "type": "tool_start", "id": id, "name": name }))
-                }
-                Some(Ok(StreamEvent::Done { content, stop_reason, usage })) => break (content, stop_reason, usage),
-                Some(Err(e)) => return Err(re(e)),
-                None => return Err(RunError("model stream ended unexpectedly".into())),
+        let (content, stop, usage) = match model_turn(st, session, &provider, req, cancel).await {
+            Ok(Some(t)) => t,
+            Ok(None) => return Ok(Outcome::Cancelled),
+            Err(e) if !overflow_retried && compact::is_context_overflow(&e.0) => {
+                tracing::warn!(%session, "context overflow, compacting: {}", e.0);
+                overflow_retried = true;
+                force_compact = true;
+                continue;
             }
+            Err(e) => return Err(e),
         };
-        let _ = sqlx::query(
-            "UPDATE sessions SET input_tokens = input_tokens + $2, output_tokens = output_tokens + $3 WHERE id = $1",
-        )
-        .bind(session)
-        .bind(usage.input_tokens as i64)
-        .bind(usage.output_tokens as i64)
-        .execute(&st.db)
-        .await;
+        overflow_retried = false;
+        add_usage(st, session, &usage).await;
         let assistant = Message { role: Role::Assistant, content };
-        save_message(st, session, &assistant).await.map_err(re)?;
+        let assistant_id = save_message(st, session, &assistant).await.map_err(re)?;
         let calls: Vec<(String, String, Value)> = assistant
             .content
             .iter()
@@ -473,7 +555,7 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
                 _ => None,
             })
             .collect();
-        history.push(assistant);
+        history.push((assistant_id, assistant));
         match stop {
             StopReason::PauseTurn => continue,
             StopReason::Refusal => return Err(RunError("the model declined this request".into())),
@@ -495,10 +577,44 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
             }
         };
         let m = Message { role: Role::User, content: results };
-        save_message(st, session, &m).await.map_err(re)?;
-        history.push(m);
+        let id = save_message(st, session, &m).await.map_err(re)?;
+        history.push((id, m));
     }
     Err(RunError(format!("stopped after {MAX_TURNS} model turns")))
+}
+
+type Turn = (Vec<ContentBlock>, StopReason, gx_llm::Usage);
+
+/// Stream one model response, forwarding text and tool starts as live events.
+/// None when the run was cancelled.
+async fn model_turn(
+    st: &AppState,
+    session: Uuid,
+    provider: &Provider,
+    req: ChatRequest,
+    cancel: &CancellationToken,
+) -> Result<Option<Turn>, RunError> {
+    let mut stream = tokio::select! {
+        s = provider.stream(req) => s.map_err(re)?,
+        _ = cancel.cancelled() => return Ok(None),
+    };
+    loop {
+        let ev = tokio::select! {
+            ev = stream.next() => ev,
+            _ = cancel.cancelled() => return Ok(None),
+        };
+        match ev {
+            Some(Ok(StreamEvent::TextDelta(t))) => st.runtime.emit(session, json!({ "type": "text_delta", "text": t })),
+            Some(Ok(StreamEvent::ToolUseStart { id, name })) => {
+                st.runtime.emit(session, json!({ "type": "tool_start", "id": id, "name": name }))
+            }
+            Some(Ok(StreamEvent::Done { content, stop_reason, usage })) => {
+                return Ok(Some((content, stop_reason, usage)))
+            }
+            Some(Err(e)) => return Err(re(e)),
+            None => return Err(RunError("model stream ended unexpectedly".into())),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -517,5 +633,30 @@ mod tests {
         let n = normalize(h);
         assert_eq!(n.len(), 3);
         assert_eq!(n[2].content[0], tr);
+        // A message queued before the tool results still puts the results first.
+        let n = normalize(vec![
+            Message { role: Role::Assistant, content: vec![] },
+            Message::user_text("wait"),
+            Message { role: Role::User, content: vec![tr.clone()] },
+        ]);
+        assert_eq!(n[1].content[0], tr);
+        assert_eq!(n[1].content[1], ContentBlock::Text { text: "wait".into() });
+    }
+
+    #[test]
+    fn request_messages_start_with_the_summary_and_attach_recall() {
+        let c = Some(compact::Compaction { through: 5, summary: "S".into() });
+        let h = vec![
+            (5, Message { role: Role::Assistant, content: vec![ContentBlock::Text { text: "a".into() }] }),
+            (6, Message::user_text("q")),
+        ];
+        let m = request_messages(&c, &h, &Some((6, "R".into())));
+        assert_eq!(m.len(), 3);
+        assert_eq!(m[0].role, Role::User);
+        assert!(m[0].text().contains("S"));
+        assert_eq!(m[2].text(), "qR");
+        // Recall for a message that was compacted away is dropped.
+        let m = request_messages(&c, &h, &Some((1, "R".into())));
+        assert_eq!(m[2].text(), "q");
     }
 }

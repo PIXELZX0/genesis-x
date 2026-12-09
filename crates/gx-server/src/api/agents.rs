@@ -6,6 +6,7 @@ use crate::{
     rbac::{org_access, Access},
     runtime::{
         self,
+        harness::Harness,
         tools::{AgentRow, Perms, AGENT_COLS, TOOL_GROUPS},
     },
     state::AppState,
@@ -49,6 +50,9 @@ async fn agent_json(st: &AppState, a: &AgentRow) -> ApiResult<Value> {
             .await?;
     let mut v = serde_json::to_value(a).map_err(anyhow::Error::from)?;
     v["permissions"] = json!(a.perms());
+    let h = a.harness();
+    v["harness"] = json!(h);
+    v["harness_defaults"] = json!({ "context_window": runtime::harness::guess_window(&a.model), "compact_at": runtime::harness::DEFAULT_COMPACT_AT });
     v["vms"] = json!(vms.into_iter().map(|(id, name, status, d, node)| json!({ "id": id, "name": name, "status": status, "is_default": d, "node": node })).collect::<Vec<_>>());
     v["provider"] = json!(cred.map(|(n, k)| json!({ "name": n, "kind": k })));
     let mail: Option<(String, String)> = match a.mail_server_id {
@@ -108,6 +112,7 @@ pub struct AgentBody {
     effort: Option<Option<String>>,
     tools: Option<Vec<String>>,
     permissions: Option<Perms>,
+    harness: Option<Harness>,
     /// The organization mail server the `email` tool group sends through; null clears it.
     #[serde(default, deserialize_with = "double")]
     mail_server_id: Option<Option<Uuid>>,
@@ -140,6 +145,9 @@ fn validate(b: &AgentBody) -> ApiResult<()> {
         if !EFFORTS.contains(&e.as_str()) {
             return Err(bad("effort must be low, medium, high, xhigh or max"));
         }
+    }
+    if let Some(h) = &b.harness {
+        h.validate().map_err(bad)?;
     }
     if let Some(t) = &b.tools {
         if let Some(bad_t) = t.iter().find(|t| !TOOL_GROUPS.contains(&t.as_str())) {
@@ -240,8 +248,8 @@ pub async fn create(
     let tools = b.tools.clone().unwrap_or_else(|| vec!["shell".into(), "files".into()]);
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO agents (id, org_id, team_id, name, description, system_prompt, credential_id, model, effort, tools, permissions, created_by, mail_server_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+        "INSERT INTO agents (id, org_id, team_id, name, description, system_prompt, credential_id, model, effort, tools, permissions, created_by, mail_server_id, harness)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
     )
     .bind(id)
     .bind(org)
@@ -256,6 +264,7 @@ pub async fn create(
     .bind(json!(b.permissions.unwrap_or_default()))
     .bind(actor.user_id)
     .bind(b.mail_server_id.flatten())
+    .bind(json!(b.harness.clone().unwrap_or_default()))
     .execute(&st.db)
     .await?;
     if let Some(nv) = b.new_vm {
@@ -329,7 +338,8 @@ pub async fn update(
             model = COALESCE($6, model), effort = CASE WHEN $7 THEN $8 ELSE effort END,
             tools = COALESCE($9, tools), permissions = COALESCE($10, permissions),
             team_id = CASE WHEN $11 THEN $12 ELSE team_id END,
-            mail_server_id = CASE WHEN $13 THEN $14 ELSE mail_server_id END, updated_at = now()
+            mail_server_id = CASE WHEN $13 THEN $14 ELSE mail_server_id END,
+            harness = COALESCE($15, harness), updated_at = now()
          WHERE id = $1",
     )
     .bind(id)
@@ -346,6 +356,7 @@ pub async fn update(
     .bind(team.flatten())
     .bind(b.mail_server_id.is_some())
     .bind(b.mail_server_id.flatten())
+    .bind(b.harness.as_ref().map(|h| json!(h)))
     .execute(&st.db)
     .await?;
     audit::record(&st.db, Some(a.org_id), By::User(&actor), "agent.update", &a.name).await;

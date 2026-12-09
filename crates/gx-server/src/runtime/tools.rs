@@ -30,9 +30,11 @@ pub struct AgentRow {
     pub updated_at: chrono::DateTime<chrono::Utc>,
     /// The organization mail server the `email` tool group sends through.
     pub mail_server_id: Option<Uuid>,
+    /// Harness settings (see [`super::harness::Harness`]).
+    pub harness: Value,
 }
 
-pub const AGENT_COLS: &str = "id, org_id, team_id, name, description, system_prompt, credential_id, model, effort, tools, permissions, created_by, created_at, updated_at, mail_server_id";
+pub const AGENT_COLS: &str = "id, org_id, team_id, name, description, system_prompt, credential_id, model, effort, tools, permissions, created_by, created_at, updated_at, mail_server_id, harness";
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
 pub struct Perms {
@@ -50,6 +52,9 @@ pub struct Perms {
 impl AgentRow {
     pub fn perms(&self) -> Perms {
         serde_json::from_value(self.permissions.clone()).unwrap_or_default()
+    }
+    pub fn harness(&self) -> super::harness::Harness {
+        super::harness::Harness::from_json(&self.harness)
     }
     pub fn has(&self, group: &str) -> bool {
         self.tools.iter().any(|t| t == group)

@@ -50,6 +50,22 @@ Browser (React panel) ──HTTP/WS──► gx-server ─ PostgreSQL
   - Members use and view resources, and manage the ones they created.
   - Nodes are managed only by the system administrator (the first account).
 
+## Agent harness
+
+Each agent's **Harness** tab sets how the runtime manages its runs. Every setting is optional; empty fields use the defaults.
+
+### Context compaction
+
+Before each model request the runtime estimates its size (about four characters per token, plus the tool definitions and the system prompt). When it would fill more than **Compact at** (default 75%) of the model's **context window**, the older part of the conversation is summarized by the agent's own model and replaced, for the model only, with that summary:
+
+- The most recent turns stay whole: 15% of the window (6k–50k tokens), and at most half of the threshold.
+- The cut always falls before an assistant message, so no tool result is separated from its call.
+- The summary keeps the user's requests, facts and decisions (exact paths, ids and commands), the work done, the current state and the next steps. A later compaction folds the earlier summary into the new one.
+- Nothing is deleted: the chat shows every message with a marker where the model's view starts, the marker opens the summary, and the agent can still read the original messages with `session_history`.
+- When the provider rejects a request as too long anyway, the runtime compacts and retries once. When summarizing fails, the model gets the user's messages from that part instead, and the run goes on.
+
+The context window is guessed from the model id (Claude 200k, GPT-5 400k, GPT-4.1 and Gemini 1M, others 128k); set it for models the panel does not know.
+
 ## Images (GHCR)
 
 | Image | Tags | Contents |

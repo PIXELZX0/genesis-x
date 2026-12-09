@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, Brain, Check, History, ChevronDown, ChevronUp, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, X, Wrench } from 'lucide-react'
+import { ArrowUp, Brain, Layers, Check, History, ChevronDown, ChevronUp, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, X, Wrench } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { api, post, wsUrl, type Agent, type Block, type ChatMessage, type SessionDetail, type SessionListItem, type ToolResultPart } from '../api'
+import { api, post, wsUrl, type Agent, type Block, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type ToolResultPart } from '../api'
 import { TerminalView } from '../components/TerminalView'
 import { Button, Dot, Empty, ErrorText, Modal, SearchBox, Segmented, Tag, cx } from '../components/ui'
 import { VncView } from '../components/VncView'
@@ -112,12 +112,15 @@ function Conversation({ id }: { id: string }) {
   const [streaming, setStreaming] = useState('')
   const [live, setLive] = useState<Record<string, LiveTool>>({})
   const [error, setError] = useState<string | null>(null)
+  const [compactions, setCompactions] = useState<Compaction[]>([])
+  const [compacting, setCompacting] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
 
   useEffect(() => {
     if (!s.data) return
     setMessages(s.data.messages)
+    setCompactions(s.data.compactions ?? [])
     setStatus(s.data.status)
     setError(s.data.error)
     setLive((prev) => {
@@ -156,12 +159,20 @@ function Conversation({ id }: { id: string }) {
           case 'tool_result':
             setLive((l) => ({ ...l, [ev.id]: { ...(l[ev.id] ?? { name: '' }), result: { text: ev.text, images: ev.images, is_error: ev.is_error, duration_ms: ev.duration_ms } } }))
             break
+          case 'compacting':
+            setCompacting(true)
+            break
+          case 'compaction':
+            setCompacting(false)
+            setCompactions((c) => (c.some((x) => x.id === ev.compaction.id) ? c : [...c, ev.compaction]))
+            break
           case 'error':
             setError(ev.message)
             break
           case 'done':
           case 'resync':
             setStreaming('')
+            setCompacting(false)
             qc.invalidateQueries({ queryKey: ['session', id] })
             qc.invalidateQueries({ queryKey: ['sessions-org'] })
             break
@@ -230,7 +241,14 @@ function Conversation({ id }: { id: string }) {
           <div className="mx-auto flex max-w-[760px] flex-col gap-4">
             {messages.length === 0 && d && <p className="py-10 text-center text-[14px] text-fg-3">{t('chat.sendToStart', { name: d.agent.name })}</p>}
             {messages.map((m) => (
-              <MessageView key={m.id} m={m} results={results} live={live} />
+              <div key={m.id} className="contents">
+                {compactions
+                  .filter((c) => c.through_message_id === m.id)
+                  .map((c) => (
+                    <CompactionMark key={c.id} c={c} />
+                  ))}
+                <MessageView m={m} results={results} live={live} />
+              </div>
             ))}
             {streaming && <p className="text-[14px] leading-relaxed whitespace-pre-wrap">{streaming}</p>}
             {Object.entries(live)
@@ -238,7 +256,7 @@ function Conversation({ id }: { id: string }) {
               .map(([tid, t]) => (
                 <ToolCard key={tid} name={t.name} input={t.input ?? {}} live={t} />
               ))}
-            {busy && !streaming && <p className="animate-pulse font-mono text-[12px] text-fg-3">{status === 'queued' ? t('chat.queued') : t('chat.working')}</p>}
+            {busy && !streaming && <p className="animate-pulse font-mono text-[12px] text-fg-3">{compacting ? t('chat.compacting') : status === 'queued' ? t('chat.queued') : t('chat.working')}</p>}
             {error && !busy && <ErrorText error={error} />}
           </div>
         </div>
@@ -246,6 +264,26 @@ function Conversation({ id }: { id: string }) {
       </div>
       <RunContext detail={d} agent={a} status={status} usedVms={usedVms} toolCount={Object.keys(live).length} />
     </>
+  )
+}
+
+/** Where the model's view of the conversation starts after a compaction. */
+function CompactionMark({ c }: { c: Compaction }) {
+  const [open, setOpen] = useState(false)
+  const vars = { before: compact(c.tokens_before), after: compact(c.tokens_after) }
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-3">
+        <span className="h-px flex-1 bg-line" />
+        <Layers size={12} className="text-fg-3" />
+        <span className="min-w-0 text-center font-mono text-[11px] text-fg-3">{c.fallback ? t('chat.compactionFallback', vars) : t('chat.compaction', vars)}</span>
+        <button type="button" className="shrink-0 cursor-pointer text-[12px] whitespace-nowrap text-fg-2 hover:text-fg" onClick={() => setOpen(!open)}>
+          {open ? t('chat.compactionHide') : t('chat.compactionShow')}
+        </button>
+        <span className="h-px flex-1 bg-line" />
+      </div>
+      {open && <div className="rounded-ui border border-line bg-surface/40 px-4 py-3 text-[13px] leading-relaxed whitespace-pre-wrap text-fg-2">{c.summary}</div>}
+    </div>
   )
 }
 

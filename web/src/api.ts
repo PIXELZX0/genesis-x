@@ -93,6 +93,26 @@ export interface Agent {
   last_active: string | null
   status: 'running' | 'idle'
   can_manage?: boolean
+  harness: Harness
+  /** What the runtime uses for fields left unset. */
+  harness_defaults: { context_window: number; compact_at: number }
+}
+
+/** Per-agent harness settings; unset fields use the defaults. */
+export interface Harness {
+  context_window?: number
+  compact_at?: number
+}
+
+export interface Compaction {
+  id: number
+  /** The model sees the summary instead of every message before this one. */
+  through_message_id: number
+  summary: string
+  tokens_before: number
+  tokens_after: number
+  fallback: boolean
+  created_at?: string
 }
 
 export interface Provider {
@@ -245,6 +265,7 @@ export interface SessionDetail {
   created_at: string
   result: string | null
   messages: ChatMessage[]
+  compactions: Compaction[]
   tool_calls: { id: string; vm: string | null; duration_ms: number | null; started_at: string }[]
 }
 

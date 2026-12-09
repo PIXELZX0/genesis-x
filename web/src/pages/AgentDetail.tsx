@@ -7,13 +7,14 @@ import { ModelSelect } from '../components/NewAgent'
 import { kindInfo } from '../providers'
 import { NewVmModal, TeamSelect } from '../components/NewVm'
 import { Page } from '../components/Page'
+import { HARNESS_FORM, HarnessTab } from './AgentHarness'
 import { TOOL_META } from '../components/ToolIcons'
 import { Button, Checkbox, Copyable, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Segmented, Select, Status, Tabs, Tag, Td, Textarea, Th, Toggle, cx } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago, clock, compact, dateTime, mem, until } from '../format'
 import { t, tr } from '../i18n'
 
-type Tab = 'settings' | 'runs' | 'mcp' | 'memory' | 'schedules' | 'webhooks'
+type Tab = 'settings' | 'runs' | 'mcp' | 'memory' | 'harness' | 'schedules' | 'webhooks'
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 
 export default function AgentDetail() {
@@ -47,8 +48,8 @@ export default function AgentDetail() {
             <Button icon={<MessageCircle size={15} />} onClick={() => openChat.mutate()}>
               {t('agent.openChat')}
             </Button>
-            {a.can_manage && tab === 'settings' && (
-              <Button variant="primary" type="submit" form="agent-settings">
+            {a.can_manage && (tab === 'settings' || tab === 'harness') && (
+              <Button variant="primary" type="submit" form={tab === 'settings' ? 'agent-settings' : HARNESS_FORM}>
                 {t('common.save')}
               </Button>
             )}
@@ -64,6 +65,7 @@ export default function AgentDetail() {
             { id: 'runs', label: t('agent.tab.runs') },
             { id: 'mcp', label: t('agent.tab.mcp') },
             { id: 'memory', label: t('agent.tab.memory') },
+            { id: 'harness', label: t('agent.tab.harness') },
             { id: 'schedules', label: t('agent.tab.schedules') },
             { id: 'webhooks', label: t('agent.tab.webhooks') },
           ]}
@@ -74,6 +76,7 @@ export default function AgentDetail() {
         {tab === 'runs' && <Runs agentId={a.id} />}
         {tab === 'mcp' && <Mcp agent={a} />}
         {tab === 'memory' && <Memories agent={a} />}
+        {tab === 'harness' && <HarnessTab agent={a} />}
         {tab === 'schedules' && <Schedules agent={a} />}
         {tab === 'webhooks' && <Webhooks agent={a} />}
       </div>

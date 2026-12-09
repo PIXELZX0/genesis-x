@@ -4,6 +4,8 @@
 //! * user text `memory: {json}` -> a `memory` tool call with that input
 //! * user text `tool: <name> {json}` -> a call of any offered tool with that input
 //! * user text `system?` -> the system prompt
+//! * user text holding a `<conversation>…</conversation>` block (a compaction request)
+//!   -> a summary listing the `[user]` lines of that block
 //! * after tool results -> summarises the tool output as text
 //! * anything else -> echoes the text back
 use crate::*;
@@ -41,7 +43,13 @@ pub(crate) fn stream(req: ChatRequest) -> EventStream {
                     _ => None,
                 })
                 .unwrap_or_default();
-            if !results.is_empty() {
+            if let Some(conv) = full.split_once("<conversation>").and_then(|(_, r)| r.split_once("</conversation>")) {
+                let asks: Vec<&str> = conv.0.lines().filter(|l| l.starts_with("[user]")).collect();
+                (
+                    vec![ContentBlock::Text { text: format!("Echo summary. Requests:\n{}", asks.join("\n")) }],
+                    StopReason::EndTurn,
+                )
+            } else if !results.is_empty() {
                 (
                     vec![ContentBlock::Text { text: format!("Tool output:\n{}", results.join("\n")) }],
                     StopReason::EndTurn,
@@ -134,10 +142,12 @@ pub(crate) fn stream(req: ChatRequest) -> EventStream {
             _ => {}
         }
     }
-    events.push(Ok(StreamEvent::Done {
-        content,
-        stop_reason: stop,
-        usage: Usage { input_tokens: 1, output_tokens: 1 },
-    }));
+    // Roughly four characters per token, like a real model's count.
+    let input_chars = req.system.len()
+        + req.messages.iter().map(|m| serde_json::to_string(&m.content).map(|s| s.len()).unwrap_or(0)).sum::<usize>();
+    let output_chars = serde_json::to_string(&content).map(|s| s.len()).unwrap_or(0);
+    let usage =
+        Usage { input_tokens: (input_chars as u64).div_ceil(4), output_tokens: (output_chars as u64).div_ceil(4) };
+    events.push(Ok(StreamEvent::Done { content, stop_reason: stop, usage }));
     futures::stream::iter(events).boxed()
 }

@@ -735,6 +735,17 @@ export const en = {
   'agent.mailPick': 'Pick the server the Email tool sends through.',
   'agent.mailOnly': 'It only sends to {list}.',
   'agent.mailAny': 'It sends to any address.',
+  'agent.tab.harness': 'Harness',
+  'harness.context': 'Context',
+  'harness.window': 'Context window (tokens)',
+  'harness.windowHint': 'Empty uses {n}, the guess for {model}. Set it for models the panel does not know.',
+  'harness.compactAt': 'Compact at',
+  'harness.compactBody': 'When a request would fill {pct}% of the window, older turns are summarized for the model. People still see every message, and the agent can read them with session_history.',
+  'chat.compaction': 'Summarized for the model · {before} → {after} tokens',
+  'chat.compactionFallback': 'Dropped for the model, summary failed · {before} → {after} tokens',
+  'chat.compactionShow': 'Show summary',
+  'chat.compactionHide': 'Hide summary',
+  'chat.compacting': 'compacting context…',
 }
 
 export type Key = keyof typeof en

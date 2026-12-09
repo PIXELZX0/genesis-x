@@ -47,6 +47,13 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
             .bind(id)
             .fetch_one(&st.db)
             .await?;
+    let compactions: Vec<(i64, i64, String, i64, i64, bool, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+        "SELECT id, through_message_id, summary, tokens_before, tokens_after, fallback, created_at
+         FROM session_compactions WHERE session_id = $1 ORDER BY id",
+    )
+    .bind(id)
+    .fetch_all(&st.db)
+    .await?;
     // The final answer, for API callers polling a task.
     let result = history
         .iter()
@@ -60,6 +67,10 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
         "input_tokens": extra.1, "output_tokens": extra.2, "created_at": extra.3,
         "result": result,
         "messages": history.into_iter().map(|(mid, m)| json!({ "id": mid, "role": m.role, "content": m.content })).collect::<Vec<_>>(),
+        "compactions": compactions.into_iter().map(|(cid, through, summary, before, after, fallback, at)| json!({
+            "id": cid, "through_message_id": through, "summary": summary, "tokens_before": before,
+            "tokens_after": after, "fallback": fallback, "created_at": at,
+        })).collect::<Vec<_>>(),
         "tool_calls": calls.into_iter().map(|(cid, vm, ms, at)| json!({ "id": cid, "vm": vm, "duration_ms": ms, "started_at": at })).collect::<Vec<_>>(),
     })))
 }
