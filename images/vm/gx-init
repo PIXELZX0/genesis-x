@@ -1,0 +1,62 @@
+#!/bin/bash
+# PID 1 of a Genesis X VM.
+#
+# With CAP_SYS_ADMIN (the docker provider adds it) this boots systemd: it makes the
+# container's own cgroup subtree writable, mounts /run, saves the container's
+# environment and command for gx-vm.service, drops CAP_SYS_ADMIN from the bounding set
+# so nothing below systemd (sudo included) gets it back, and execs systemd.
+# gx-vm.service then runs the command ("$@", gx-vm or desktop-entrypoint.sh) as agent.
+#
+# Without it (an older node, another runtime, GX_SYSTEMD=0) it runs the command as
+# agent under tini, as images without systemd did.
+#
+#   gx-init <command...>   boot (systemd or tini)
+#   gx-init --run          gx-vm.service's ExecStart: exec the saved command
+set -u
+STATE=/run/gx-vm
+
+if [ "${1:-}" = "--run" ]; then
+    mapfile -d '' cmd < "$STATE/cmd"
+    exec "${cmd[@]}"
+fi
+
+[ $# -gt 0 ] || set -- /usr/local/bin/gx-vm
+
+fallback() {
+    if [ "$(id -u)" = 0 ] && id agent >/dev/null 2>&1; then
+        exec /usr/bin/tini -- setpriv --reuid=agent --regid=agent --init-groups -- "$@"
+    fi
+    exec /usr/bin/tini -- "$@"
+}
+
+can_boot() {
+    [ "$$" = 1 ] && [ "$(id -u)" = 0 ] && [ "${GX_SYSTEMD:-1}" != 0 ] && [ -x /lib/systemd/systemd ] || return 1
+    [ "$(stat -fc %T /sys/fs/cgroup 2>/dev/null)" = cgroup2fs ] || return 1
+    # Docker mounts the cgroup namespace's root read-only; remounting needs CAP_SYS_ADMIN.
+    if ! [ -w /sys/fs/cgroup ] || ! touch /sys/fs/cgroup/.gx-probe 2>/dev/null; then
+        mount -o remount,rw /sys/fs/cgroup 2>/dev/null || return 1
+    fi
+    rm -f /sys/fs/cgroup/.gx-probe 2>/dev/null
+    mountpoint -q /run || mount -t tmpfs -o mode=755,nosuid,nodev tmpfs /run || return 1
+    mkdir -p /run/lock
+    mountpoint -q /run/lock || mount -t tmpfs -o mode=1777,nosuid,nodev,noexec tmpfs /run/lock || return 1
+    return 0
+}
+
+can_boot || fallback "$@"
+
+# Environment for gx-vm.service, in systemd's EnvironmentFile syntax.
+# The env file holds GX_VM_TOKEN: root only. systemd reads it; the command needn't be secret.
+mkdir -p "$STATE"
+( umask 077 && : > "$STATE/env" )
+while IFS= read -r -d '' kv; do
+    k=${kv%%=*} v=${kv#*=}
+    case "$k" in container | HOSTNAME | SHLVL | _ | PWD | OLDPWD) continue ;; esac
+    [[ "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && [[ "$v" != *$'\n'* ]] || continue
+    v=${v//\\/\\\\} v=${v//\"/\\\"} v=${v//\$/\\\$} v=${v//\`/\\\`}
+    printf '%s="%s"\n' "$k" "$v" >> "$STATE/env"
+done < <(env -0)
+printf '%s\0' "$@" > "$STATE/cmd"
+
+export container=docker
+exec setpriv --bounding-set=-sys_admin -- /lib/systemd/systemd --unit=multi-user.target

@@ -1,0 +1,17 @@
+[Unit]
+Description=Genesis X VM daemon
+After=basic.target
+StartLimitIntervalSec=0
+
+[Service]
+User=agent
+Group=agent
+WorkingDirectory=/home/agent
+# gx-init saved the container's environment (GX_VM_TOKEN, DISPLAY, ...) and command here.
+EnvironmentFile=/run/gx-vm/env
+ExecStart=/usr/local/bin/gx-init --run
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

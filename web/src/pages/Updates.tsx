@@ -3,7 +3,8 @@ import { ArrowUpRight, CircleArrowUp, RefreshCw } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
 import { api, post, type NodeUpdate, type UpdateInfo, type Updates as UpdatesData } from '../api'
 import { Page } from '../components/Page'
-import { Button, cx, Dot, Empty, ErrorText, PageHeader, Panel, Status, Td, Th } from '../components/ui'
+import { Button, cx, Dot, Empty, ErrorText, Panel, Status, Td, Th } from '../components/ui'
+import { SettingsShell } from './Settings'
 import { useOrg } from '../ctx'
 import { ago } from '../format'
 import { t } from '../i18n'
@@ -31,31 +32,32 @@ export default function Updates() {
   const check = async () => {
     setChecking(true)
     try {
-      qc.setQueryData(['updates'], await api<UpdatesData>('/api/system/updates?refresh=1'))
+      qc.setQueryData(['updates'], await api<UpdatesData>('/api/system/updates?refresh=true'))
     } finally {
       setChecking(false)
     }
   }
   const update = useMutation({ mutationFn: () => post('/api/system/updates', {}), onSuccess: () => qc.invalidateQueries({ queryKey: ['updates'] }) })
   const updateNode = useMutation({ mutationFn: (id: string) => post(`/api/nodes/${id}/update`, {}), onSuccess: () => qc.invalidateQueries({ queryKey: ['updates'] }) })
+  const updateAll = useMutation({ mutationFn: () => post<{ requested: string[] }>('/api/nodes/update', {}), onSuccess: () => qc.invalidateQueries({ queryKey: ['updates'] }) })
 
   if (!me.is_superadmin) return <Page><Empty title={t('common.adminsOnly')}>{t('updates.adminsOnly')}</Empty></Page>
   const d = q.data
   const inProgress = busy(d?.update)
+  const updatable = d?.nodes.filter((n) => n.can_update && !busy(n.update)).length ?? 0
 
   return (
-    <Page>
-      <PageHeader
-        title={t('nav.updates')}
-        subtitle={t('updates.subtitle')}
-        actions={
-          <Button icon={<RefreshCw size={15} className={cx(checking && 'animate-spin')} />} disabled={checking || !d} onClick={check}>
-            {t('updates.check')}
-          </Button>
-        }
-      />
+    <SettingsShell
+      tab="updates"
+      actions={
+        <Button icon={<RefreshCw size={15} className={cx(checking && 'animate-spin')} />} disabled={checking || !d} onClick={check}>
+          {t('updates.check')}
+        </Button>
+      }
+    >
+      <p className="mt-4 text-[13px] text-fg-2">{t('updates.subtitle')}</p>
       {!inProgress && <ErrorText error={q.error} />}
-      <ErrorText error={update.error ?? updateNode.error} />
+      <ErrorText error={update.error ?? updateNode.error ?? updateAll.error} />
       {d && firstVersion.current && d.version !== firstVersion.current && (
         <div className="mt-6 flex items-center justify-between gap-4 rounded-ui border border-ok/40 bg-ok/5 px-4 py-3 text-[13px]">
           <span>{t('updates.reloadBody', { v: d.version })}</span>
@@ -65,7 +67,7 @@ export default function Updates() {
         </div>
       )}
       {d && (
-        <div className="mt-6 flex flex-col gap-6">
+        <div className="mt-4 flex flex-col gap-6">
           <Panel
             title={t('updates.controlPlane')}
             action={<span className="font-mono text-[11px] text-fg-3">{d.managed ? t('updates.meta', { channel: d.channel }) : t('updates.metaUnmanaged')}</span>}
@@ -97,7 +99,19 @@ export default function Updates() {
             </div>
           </Panel>
 
-          <Panel title={t('nav.nodes')} action={<span className="font-mono text-[11px] text-fg-3">{t('updates.nodesMeta', { n: d.nodes.length, behind: d.nodes.filter((n) => n.newer).length })}</span>}>
+          <Panel
+            title={t('nav.nodes')}
+            action={
+              <span className="flex items-center gap-3">
+                <span className="font-mono text-[11px] text-fg-3">{t('updates.nodesMeta', { n: d.nodes.length, behind: d.nodes.filter((n) => n.newer).length })}</span>
+                {updatable > 0 && (
+                  <Button size="sm" icon={<CircleArrowUp size={13} />} disabled={updateAll.isPending} onClick={() => confirm(t('updates.updateAllConfirm', { n: updatable, v: d.latest?.version ?? '' })) && updateAll.mutate()}>
+                    {t('updates.updateAll', { n: updatable })}
+                  </Button>
+                )}
+              </span>
+            }
+          >
             {d.nodes.length === 0 ? (
               <Empty title={t('nodes.none')}>{t('nodes.noneBody')}</Empty>
             ) : (
@@ -139,7 +153,7 @@ export default function Updates() {
           )}
         </div>
       )}
-    </Page>
+    </SettingsShell>
   )
 }
 

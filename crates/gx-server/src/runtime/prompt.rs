@@ -132,7 +132,7 @@ pub fn guidance(c: Caps) -> String {
         s.push_str("\n- For files, use read_file, write_file, edit_file, glob and grep rather than shell commands such as cat, sed or find. Read a file before you change it, and prefer edit_file for changes to an existing file.");
     }
     if c.shell {
-        s.push_str("\n- Each bash call starts a fresh shell in the home directory: use absolute paths or `cd dir && …`, and nothing interactive (pass -y, use non-interactive flags). Run something that outlasts the timeout in the background with its output sent to a log file, then check the log.");
+        s.push_str("\n- Each bash call starts a fresh shell in the home directory: use absolute paths or `cd dir && …`, and nothing interactive (pass -y, use non-interactive flags). Run something that outlasts the timeout in the background with its output sent to a log file, then check the log.\n- For a service that should keep running (a web server, a database, a bot), use systemd when the computer runs it (`/run/systemd/system` exists): install or write a unit, start it with `sudo systemctl enable --now`, and read its logs with `journalctl -u`. Never stop gx-vm.service: it is how your tools reach the computer.");
     }
     if c.browser {
         s.push_str("\n- In the browser, read pages with get_text rather than screenshots when the text is what you need; take a screenshot to check layout or when a selector does not work.");

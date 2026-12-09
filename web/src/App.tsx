@@ -59,6 +59,7 @@ export default function App() {
         <Route path="skills/:id" element={<SkillPage />} />
         <Route path="chat" element={<Chat />} />
         <Route path="chat/:sessionId" element={<Chat />} />
+        <Route path="chat/room/:roomId" element={<Chat />} />
         <Route path="computers" element={<Vms />} />
         <Route path="computers/:id" element={<VmDetail />} />
         <Route path="vms" element={<Navigate to="/computers" replace />} />
@@ -72,8 +73,11 @@ export default function App() {
         <Route path="keys" element={<ApiKeys />} />
         <Route path="nodes" element={<Nodes />} />
         <Route path="audit" element={<AuditLog />} />
-        <Route path="updates" element={<Updates />} />
-        <Route path="system-email" element={<SystemEmail />} />
+        <Route path="settings" element={<Navigate to="/settings/email" replace />} />
+        <Route path="settings/email" element={<SystemEmail />} />
+        <Route path="settings/updates" element={<Updates />} />
+        <Route path="updates" element={<Navigate to="/settings/updates" replace />} />
+        <Route path="system-email" element={<Navigate to="/settings/email" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

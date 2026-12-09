@@ -17,6 +17,8 @@ pub struct Config {
 
 pub struct Inner {
     pub db: sqlx::PgPool,
+    /// Live messages of people's chats (see `api::rooms`).
+    pub rooms: RoomHub,
     pub crypto: Crypto,
     pub hub: NodeHub,
     pub runtime: Runtime,
@@ -30,5 +32,31 @@ impl Deref for AppState {
     type Target = Inner;
     fn deref(&self) -> &Inner {
         &self.0
+    }
+}
+
+/// A chat event and the people it goes to.
+pub struct RoomEvent {
+    pub users: Vec<uuid::Uuid>,
+    pub event: serde_json::Value,
+}
+
+/// Fans chat events out to every open chat connection; each keeps those for its user.
+pub struct RoomHub(tokio::sync::broadcast::Sender<Arc<RoomEvent>>);
+
+impl Default for RoomHub {
+    fn default() -> Self {
+        RoomHub(tokio::sync::broadcast::channel(1024).0)
+    }
+}
+
+impl RoomHub {
+    pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<Arc<RoomEvent>> {
+        self.0.subscribe()
+    }
+
+    pub fn send(&self, users: Vec<uuid::Uuid>, event: serde_json::Value) {
+        // Nobody connected is fine.
+        let _ = self.0.send(Arc::new(RoomEvent { users, event }));
     }
 }

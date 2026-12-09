@@ -548,6 +548,9 @@ pub async fn audit_log(
 pub struct SessionsQuery {
     agent: Option<Uuid>,
     limit: Option<i64>,
+    /// One session per agent: the caller's latest chat with it, or else its latest session.
+    #[serde(default)]
+    per_agent: bool,
 }
 
 /// Recent sessions across all agents the caller can see (the Chat sidebar).
@@ -559,17 +562,26 @@ pub async fn sessions(
 ) -> ApiResult<Json<Value>> {
     let a = org_access(&st.db, &actor, org).await?;
     let teams: Vec<Uuid> = a.teams.keys().copied().collect();
-    let rows: Vec<(Uuid, Uuid, String, String, String, String, Option<String>, chrono::DateTime<chrono::Utc>)> =
-        sqlx::query_as(
-            "SELECT s.id, a.id, a.name, s.kind, s.title, s.status, u.name, s.updated_at
-             FROM sessions s JOIN agents a ON a.id = s.agent_id LEFT JOIN users u ON u.id = s.created_by
-             WHERE s.org_id = $1 AND ($2 OR a.team_id IS NULL OR a.team_id = ANY($3))
-               AND ($4::uuid IS NULL OR a.id = $4)
-               AND (s.kind <> 'chat' OR s.created_by = $5 OR $2)
-               AND s.parent_session_id IS NULL AND s.kind <> 'eval'
-               AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id)
-             ORDER BY s.updated_at DESC LIMIT $6",
-        )
+    type Row = (Uuid, Uuid, String, String, String, String, Option<String>, chrono::DateTime<chrono::Utc>, bool);
+    let rows: Vec<Row> =
+        sqlx::query_as(&format!(
+            "SELECT * FROM (
+               SELECT {distinct} s.id, a.id AS agent_id, a.name, s.kind, s.title, s.status, u.name AS by_name, s.updated_at, s.created_by IS NOT DISTINCT FROM $5 AS mine
+               FROM sessions s JOIN agents a ON a.id = s.agent_id LEFT JOIN users u ON u.id = s.created_by
+               WHERE s.org_id = $1 AND ($2 OR a.team_id IS NULL OR a.team_id = ANY($3))
+                 AND ($4::uuid IS NULL OR a.id = $4)
+                 AND (s.kind <> 'chat' OR s.created_by = $5 OR $2)
+                 AND s.parent_session_id IS NULL AND s.kind <> 'eval'
+                 AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id)
+               ORDER BY {order}
+             ) x ORDER BY x.updated_at DESC LIMIT $6",
+            distinct = if q.per_agent { "DISTINCT ON (a.id)" } else { "" },
+            order = if q.per_agent {
+                "a.id, (s.kind = 'chat' AND s.created_by = $5) DESC, s.updated_at DESC"
+            } else {
+                "s.updated_at DESC"
+            },
+        ))
         .bind(org)
         .bind(a.is_admin())
         .bind(&teams)
@@ -580,8 +592,9 @@ pub async fn sessions(
         .await?;
     Ok(Json(json!(rows
         .into_iter()
-        .map(|(id, aid, an, kind, title, status, by, at)| json!({
+        .map(|(id, aid, an, kind, title, status, by, at, mine)| json!({
             "id": id, "agent_id": aid, "agent": an, "kind": kind, "title": title, "status": status, "created_by": by, "updated_at": at,
+            "mine": mine,
         }))
         .collect::<Vec<_>>())))
 }
