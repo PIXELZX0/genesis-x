@@ -111,6 +111,32 @@ export interface Harness {
   max_turns?: number
   session_tokens?: number
   daily_tokens?: number
+  /** Library skills the agent sees; unset means all published skills. */
+  skills?: string[]
+  skill_writes?: 'off' | 'draft' | 'publish'
+}
+
+export interface Skill {
+  id: string
+  name: string
+  description: string
+  status: 'active' | 'draft'
+  source: 'person' | 'agent' | 'import'
+  author: string | null
+  author_kind: 'person' | 'agent'
+  pending: { agent: string | null; at: string; body?: string; description?: string } | null
+  use_count: number
+  last_used_at: string | null
+  created_at: string
+  updated_at: string
+  agent_count: number
+  chars: number
+}
+
+export interface SkillDetail extends Skill {
+  body: string
+  agents: { id: string; name: string; all: boolean }[]
+  can_edit: boolean
 }
 
 /** Another provider and model tried when the agent's own fails. */

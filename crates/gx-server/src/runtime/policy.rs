@@ -127,6 +127,7 @@ pub fn subjects(tool: &str, input: &Value) -> Vec<String> {
             v
         }
         "create_computer" => vec![s("name")],
+        "skill" => vec![format!("{} {}", s("action"), s("name"))],
         "destroy_computer" => vec![s("computer")],
         _ => vec![input.to_string()],
     }

@@ -93,6 +93,8 @@ pub struct AgentCtx {
     vms: RwLock<Vec<Attached>>,
     mcp: McpSet,
     mail: Option<crate::mail::Server>,
+    /// Name and description of the skills this agent sees, read once per run.
+    skills: Vec<(String, String)>,
 }
 
 fn schema(props: Value, required: &[&str]) -> Value {
@@ -127,7 +129,8 @@ impl AgentCtx {
             Some(id) => crate::mail::server(st, id).await.map_err(re)?,
             None => None,
         };
-        Ok(Self { st: st.clone(), perms: agent.perms(), agent, session, vms: RwLock::new(vms), mcp, mail })
+        let skills = super::skills::visible(st, &agent).await;
+        Ok(Self { st: st.clone(), perms: agent.perms(), agent, session, vms: RwLock::new(vms), mcp, mail, skills })
     }
 
     pub async fn specs(&self) -> Vec<ToolSpec> {
@@ -217,6 +220,10 @@ impl AgentCtx {
         if let Some(m) = &self.mail {
             v.push(super::email::spec(m));
         }
+        let writes = super::skills::writes(&self.agent);
+        if !self.skills.is_empty() || writes != super::harness::SkillWrites::Off {
+            v.push(super::skills::spec(writes));
+        }
         if !self.mcp.is_empty() {
             v.push(ToolSpec {
                 name: "mcp".into(),
@@ -283,6 +290,7 @@ impl AgentCtx {
             "Files persist on each computer between tool calls. Today is {}.",
             chrono::Utc::now().format("%Y-%m-%d")
         ));
+        s.push_str(&super::skills::prompt(&self.skills, super::skills::writes(&self.agent)));
         if self.agent.has("memory") {
             s.push_str(&super::memory::session_prompt(&self.st, &self.agent, self.session).await);
         }
@@ -333,7 +341,7 @@ impl AgentCtx {
     pub async fn execute(&self, id: String, name: String, input: Value, refuse: Option<String>) -> ContentBlock {
         let started = Instant::now();
         let st = &self.st;
-        let vm_for_log = if ["mcp", "memory", "long_term_memory", "session_history", "send_email"]
+        let vm_for_log = if ["mcp", "memory", "long_term_memory", "session_history", "send_email", "skill"]
             .contains(&name.as_str())
             || computer_tool(&name).is_some()
         {
@@ -443,6 +451,7 @@ impl AgentCtx {
                 let m = self.mail.as_ref().expect("checked");
                 return super::email::run(&self.st, &self.agent, m, &args).await;
             }
+            "skill" => return super::skills::run(&self.st, &self.agent, &args).await,
             "mcp" if self.agent.has("mcp") => {
                 // stdio servers always run on the default computer.
                 let vm = self.pick_vm(&json!({})).await?;

@@ -9,6 +9,7 @@ pub mod orgs;
 pub mod passkeys;
 pub mod providers;
 pub mod sessions;
+pub mod skills;
 pub mod system;
 pub mod vms;
 
@@ -94,6 +95,11 @@ pub fn router() -> Router<AppState> {
         // Approvals
         .route("/api/orgs/{org}/approvals", get(approvals::list))
         .route("/api/approvals/{id}", post(approvals::decide))
+        .route("/api/orgs/{org}/skills", get(skills::list).post(skills::create))
+        .route("/api/skills/{id}", get(skills::get).patch(skills::update).delete(skills::delete))
+        .route("/api/skills/{id}/publish", post(skills::publish))
+        .route("/api/skills/{id}/discard", post(skills::discard))
+        .route("/api/skills/{id}/export", get(skills::export))
         // Automation
         .route("/api/orgs/{org}/automation", get(automation::org_schedules))
         .route(

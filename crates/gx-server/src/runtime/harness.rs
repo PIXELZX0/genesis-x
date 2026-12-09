@@ -15,6 +15,16 @@ pub struct Fallback {
     pub model: String,
 }
 
+/// Whether the agent may write skills, and whether they need a person to publish them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SkillWrites {
+    #[default]
+    Off,
+    Draft,
+    Publish,
+}
+
 /// Minutes a tool call waits for a person before it is denied.
 pub const DEFAULT_APPROVAL_TIMEOUT_MINS: u32 = 30;
 
@@ -65,6 +75,11 @@ pub struct Harness {
     /// Input plus output tokens the agent may use per UTC day.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub daily_tokens: Option<u64>,
+    /// The library skills this agent sees; unset means every published skill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skills: Option<Vec<uuid::Uuid>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_writes: Option<SkillWrites>,
 }
 
 impl Harness {

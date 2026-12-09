@@ -11,6 +11,7 @@ pub mod history;
 pub mod mcp;
 pub mod memory;
 pub mod policy;
+pub mod skills;
 pub mod tools;
 
 use crate::{error::ApiResult, state::AppState};

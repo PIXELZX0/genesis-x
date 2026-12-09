@@ -98,6 +98,20 @@ A call that asks stops its turn before any of the turn's calls run. The session 
 
 The Harness tab shows how many tokens the agent used today.
 
+### Skills
+
+**Skills** (sidebar) is the organization's library of instructions for kinds of tasks, in the SKILL.md format: a name, a description saying when to use the skill, and Markdown instructions. An agent's prompt lists only the name and description of each skill it sees (about 40 tokens each); when a task matches, the agent loads the full text with the `skill` tool. Org admins write skills, import a SKILL.md file (front matter with `name` and `description`), export them, and delete them. Skills are single files; put scripts they need on the agent's computers.
+
+On an agent's **Skills** tab, choose whether it sees **All** published skills or only the **Chosen** ones, and whether it may write skills:
+
+| Agent may write skills | What happens |
+|---|---|
+| Off (default) | The agent only reads skills. |
+| Draft | New skills are drafts, and changes to a published skill are proposals. Both wait under **Drafts** until an admin or someone who manages the agent publishes or discards them. |
+| Publish | New skills and changes take effect at once, for every agent that uses the skill. |
+
+The prompt asks such an agent to save what worked after a task that took several attempts or after a correction. Each load counts as a use; **Unused** lists published skills no agent loaded in 30 days, as candidates to update or delete. Skill changes by people and agents go to the audit log.
+
 ## Images (GHCR)
 
 | Image | Tags | Contents |

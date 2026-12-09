@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Bot, ChevronsUpDown, CircleArrowUp, FileClock, HardDrive, KeyRound, LayoutGrid, LogOut, Mail, MailCheck, MessageCircle, Plus, Server, ShieldCheck, Timer, Users, Wrench, Check, Languages, KeyRound as PasskeyIcon } from 'lucide-react'
+import { BookOpen, Bot, ChevronsUpDown, CircleArrowUp, FileClock, HardDrive, KeyRound, LayoutGrid, LogOut, Mail, MailCheck, MessageCircle, Plus, Server, ShieldCheck, Timer, Users, Wrench, Check, Languages, KeyRound as PasskeyIcon } from 'lucide-react'
 import { useState } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import { post } from '../api'
@@ -54,6 +54,7 @@ export function Sidebar() {
       <nav className="flex flex-col gap-1">
         <Item to="/" end icon={<LayoutGrid size={I} />} label={t('nav.overview')} />
         <Item to="/agents" icon={<Bot size={I} />} label={t('nav.agents')} />
+        <Item to="/skills" icon={<BookOpen size={I} />} label={t('nav.skills')} />
         <Item to="/chat" icon={<MessageCircle size={I} />} label={t('nav.chat')} />
         <Item to="/computers" icon={<Server size={I} />} label={t('nav.vms')} />
         <Item to="/automation" icon={<Timer size={I} />} label={t('nav.automation')} />
