@@ -114,16 +114,18 @@ jobs:
       - name: Build for devices (unsigned)
         working-directory: ios
         run: |
-          set -o pipefail
           xcodebuild build -project GenesisX.xcodeproj -scheme GenesisX -destination 'generic/platform=iOS' \
-            -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO | tail -n 60
+            -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO > /tmp/build.log 2>&1 \
+            || { grep -A4 -E "error:" /tmp/build.log | head -n 150; tail -n 30 /tmp/build.log; exit 1; }
+          tail -n 20 /tmp/build.log
       - name: Test on an iPhone and an iPad
         working-directory: ios
         run: |
-          set -o pipefail
           xcodebuild test -project GenesisX.xcodeproj -scheme GenesisX -skipPackagePluginValidation \
             -destination "id=$PHONE" -destination "id=$PAD" \
-            -resultBundlePath /tmp/GenesisX.xcresult CODE_SIGNING_ALLOWED=NO | tail -n 120
+            -resultBundlePath /tmp/GenesisX.xcresult CODE_SIGNING_ALLOWED=NO > /tmp/test.log 2>&1 \
+            || { grep -A4 -E "error:|failed \(" /tmp/test.log | head -n 150; tail -n 40 /tmp/test.log; exit 1; }
+          tail -n 40 /tmp/test.log
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

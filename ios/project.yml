@@ -19,7 +19,10 @@ packages:
     path: GXKit
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
-    from: "1.2.0"
+    # 1.99.x previews 2.0: its TerminalViewDelegate is main-actor isolated and asks for
+    # more methods than TerminalPane implements.
+    minVersion: "1.2.0"
+    maxVersion: "1.99.0"
 targets:
   GenesisX:
     type: application
