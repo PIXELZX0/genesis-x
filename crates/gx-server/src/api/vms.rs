@@ -323,3 +323,163 @@ pub async fn vnc(
     a.require_manage(vm.team_id, vm.creator())?;
     Ok(ws.protocols(["binary"]).on_upgrade(move |socket| bridge(st, socket, vm, StreamTarget::Vnc)))
 }
+
+// ---- Snapshots ----
+
+/// Whether the computer's node can take snapshots of it (not of whole-node computers).
+async fn snapshots_supported(st: &AppState, vm: &Vm) -> ApiResult<bool> {
+    let Some(node) = vm.node_id else { return Ok(false) };
+    let features: Vec<String> = sqlx::query_scalar("SELECT features FROM nodes WHERE id = $1")
+        .bind(node)
+        .fetch_optional(&st.db)
+        .await?
+        .unwrap_or_default();
+    Ok(!vm.is_host() && features.iter().any(|f| f == gx_proto::node::FEATURE_SNAPSHOTS))
+}
+
+pub async fn list_snapshots(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    let (vm, a) = load(&st, &actor, id).await?;
+    type Row = (Uuid, String, String, Option<String>, Option<i64>, Option<String>, chrono::DateTime<chrono::Utc>);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT s.id, s.name, s.status, s.error, s.size_bytes, u.name, s.created_at FROM vm_snapshots s
+         LEFT JOIN users u ON u.id = s.created_by WHERE s.vm_id = $1 ORDER BY s.created_at DESC",
+    )
+    .bind(id)
+    .fetch_all(&st.db)
+    .await?;
+    Ok(Json(json!({
+        "supported": snapshots_supported(&st, &vm).await?,
+        "can_manage": a.can_manage(vm.team_id, vm.creator()),
+        "snapshots": rows.into_iter().map(|(sid, name, status, error, size, by, at)| json!({
+            "id": sid, "name": name, "status": status, "error": error, "size_bytes": size, "created_by": by, "created_at": at,
+        })).collect::<Vec<_>>(),
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct SnapshotBody {
+    name: Option<String>,
+}
+
+pub async fn take_snapshot(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+    Json(b): Json<SnapshotBody>,
+) -> ApiResult<Json<Value>> {
+    let (vm, a) = load(&st, &actor, id).await?;
+    a.require_manage(vm.team_id, vm.creator())?;
+    if !snapshots_supported(&st, &vm).await? {
+        return Err(bad(if vm.is_host() {
+            "a whole-node computer cannot be snapshotted"
+        } else {
+            "this computer's node cannot take snapshots; update its gx-node"
+        }));
+    }
+    if !["running", "stopped"].contains(&vm.status.as_str()) {
+        return Err(bad("the computer must be running or stopped"));
+    }
+    let name = b
+        .name
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| chrono::Utc::now().format("snapshot-%Y%m%d-%H%M%S").to_string());
+    if name.len() > 64 || !name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) {
+        return Err(bad("snapshot names use letters, digits, '-', '_' or '.', up to 64"));
+    }
+    let busy: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM vm_snapshots WHERE vm_id = $1 AND status = 'creating')")
+            .bind(id)
+            .fetch_one(&st.db)
+            .await?;
+    if busy {
+        return Err(AppError::Conflict("a snapshot of this computer is already being taken".into()));
+    }
+    let sid = Uuid::new_v4();
+    let n = sqlx::query(
+        "INSERT INTO vm_snapshots (id, vm_id, name, created_by) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+    )
+    .bind(sid)
+    .bind(id)
+    .bind(&name)
+    .bind(actor.user_id)
+    .execute(&st.db)
+    .await?
+    .rows_affected();
+    if n == 0 {
+        return Err(AppError::Conflict(format!("this computer already has a snapshot named {name}")));
+    }
+    audit::record(&st.db, Some(vm.org_id), By::User(&actor), "vm.snapshot", &format!("{} · {name}", vm.name)).await;
+    // Saving a disk can take minutes: the list shows it as taking until the node answers.
+    let node = vm.node_id.expect("supported means placed");
+    tokio::spawn(async move {
+        let op = gx_proto::node::NodeOp::SnapshotVm { vm_id: id, snapshot_id: sid };
+        let (status, error, size) = match st.hub.request(node, op, Duration::from_secs(1800)).await {
+            Ok(v) => ("ready", None, v.get("size_bytes").and_then(Value::as_i64)),
+            Err(e) => ("error", Some(e.to_string()), None),
+        };
+        let _ = sqlx::query("UPDATE vm_snapshots SET status = $2, error = $3, size_bytes = $4 WHERE id = $1")
+            .bind(sid)
+            .bind(status)
+            .bind(error)
+            .bind(size)
+            .execute(&st.db)
+            .await;
+    });
+    Ok(Json(json!({ "id": sid, "name": name })))
+}
+
+async fn load_snapshot(st: &AppState, vm: Uuid, sid: Uuid) -> ApiResult<(String, String)> {
+    sqlx::query_as("SELECT name, status FROM vm_snapshots WHERE id = $1 AND vm_id = $2")
+        .bind(sid)
+        .bind(vm)
+        .fetch_optional(&st.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("snapshot".into()))
+}
+
+/// Replace the computer's disk with the snapshot and start it again.
+pub async fn restore_snapshot(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path((id, sid)): Path<(Uuid, Uuid)>,
+) -> ApiResult<Json<Value>> {
+    let (vm, a) = load(&st, &actor, id).await?;
+    a.require_manage(vm.team_id, vm.creator())?;
+    let (name, status) = load_snapshot(&st, id, sid).await?;
+    if status != "ready" {
+        return Err(bad("the snapshot is not ready"));
+    }
+    let node = vm.node_id.ok_or_else(|| bad("the computer has no node"))?;
+    let op = gx_proto::node::NodeOp::RestoreVm { vm_id: id, snapshot_id: sid };
+    if let Err(e) = st.hub.request(node, op, Duration::from_secs(1800)).await {
+        // The node may have removed the old disk before failing.
+        let _ = sqlx::query("UPDATE vms SET status = 'error', error = $2 WHERE id = $1")
+            .bind(id)
+            .bind(format!("restoring {name} failed: {e}"))
+            .execute(&st.db)
+            .await;
+        return Err(bad(format!("restoring {name} failed: {e}")));
+    }
+    sqlx::query("UPDATE vms SET status = 'running', error = NULL WHERE id = $1").bind(id).execute(&st.db).await?;
+    audit::record(&st.db, Some(vm.org_id), By::User(&actor), "vm.restore", &format!("{} · {name}", vm.name)).await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn delete_snapshot(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path((id, sid)): Path<(Uuid, Uuid)>,
+) -> ApiResult<Json<Value>> {
+    let (vm, a) = load(&st, &actor, id).await?;
+    a.require_manage(vm.team_id, vm.creator())?;
+    let (name, status) = load_snapshot(&st, id, sid).await?;
+    if status == "creating" {
+        return Err(bad("the snapshot is still being taken"));
+    }
+    vmops::delete_snapshot(&st, &vm, sid).await?;
+    sqlx::query("DELETE FROM vm_snapshots WHERE id = $1").bind(sid).execute(&st.db).await?;
+    audit::record(&st.db, Some(vm.org_id), By::User(&actor), "vm.snapshot.delete", &format!("{} · {name}", vm.name))
+        .await;
+    Ok(Json(json!({ "ok": true })))
+}

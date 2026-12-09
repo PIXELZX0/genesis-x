@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, File, Folder, Play, RotateCw, Square, SquareTerminal, Trash2, ArrowUp } from 'lucide-react'
+import { Bot, Camera, File, Folder, Play, RotateCw, Square, SquareTerminal, Trash2, ArrowUp } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, del, post, type Vm } from '../api'
@@ -11,8 +11,9 @@ import { VncView } from '../components/VncView'
 import { useOrg } from '../ctx'
 import { ago, clock, duration, mem } from '../format'
 import { t, tr } from '../i18n'
+import { Snapshots, TakeSnapshot } from './VmSnapshots'
 
-type Tab = 'terminal' | 'desktop' | 'files' | 'activity'
+type Tab = 'terminal' | 'desktop' | 'files' | 'activity' | 'snapshots'
 
 export default function VmDetail() {
   const { id } = useParams()
@@ -22,6 +23,7 @@ export default function VmDetail() {
   const nav = useNavigate()
   const qc = useQueryClient()
   const [size, setSize] = useState('')
+  const [snapping, setSnapping] = useState(false)
   const onSize = useCallback((s: string) => setSize(s), [])
   const vm = useQuery({ queryKey: ['vm', id], queryFn: () => api<Vm>(`/api/vms/${id}`), refetchInterval: 5000 })
   const power = useMutation({
@@ -53,6 +55,11 @@ export default function VmDetail() {
         actions={
           v.can_manage && (
             <>
+              {v.kind !== 'host' && (
+                <Button icon={<Camera size={15} />} disabled={!['running', 'stopped'].includes(v.status)} onClick={() => setSnapping(true)}>
+                  {t('snap.take')}
+                </Button>
+              )}
               <Button icon={<RotateCw size={15} />} disabled={power.isPending || v.status !== 'running'} onClick={() => power.mutate('restart')}>
                 {t('vm.restart')}
               </Button>
@@ -72,6 +79,7 @@ export default function VmDetail() {
           )
         }
       />
+      {snapping && <TakeSnapshot vm={v} onClose={() => setSnapping(false)} onTaken={() => (setSnapping(false), setParams({ tab: 'snapshots' }, { replace: true }))} />}
       {(power.error || remove.error || v.error) && (
         <div className="mt-4">
           <ErrorText error={power.error ?? remove.error ?? v.error} />
@@ -86,6 +94,7 @@ export default function VmDetail() {
             { id: 'desktop', label: t('vm.tab.desktop') },
             { id: 'files', label: t('vm.tab.files') },
             { id: 'activity', label: t('vm.tab.activity') },
+            { id: 'snapshots', label: t('vm.tab.snapshots') },
           ]}
         />
       </div>
@@ -105,6 +114,7 @@ export default function VmDetail() {
           {tab === 'desktop' && (canUse ? <VncView vmId={v.id} label={v.name} /> : <Unavailable vm={v} />)}
           {tab === 'files' && (canUse ? <Files vmId={v.id} /> : <Unavailable vm={v} />)}
           {tab === 'activity' && <Activity vm={v} />}
+          {tab === 'snapshots' && <Snapshots vm={v} />}
         </div>
         <div className="flex flex-col gap-6">
           <Panel title={t('vm.details')} bodyClass="px-4 py-2">

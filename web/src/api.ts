@@ -349,6 +349,8 @@ export interface SessionDetail {
   /** Set on a subagent's session: the session that started it. */
   parent: { id: string; agent: string; title: string; limits: { tools: string[]; max_turns: number; session_tokens?: number } | null } | null
   tool_calls: { id: string; vm: string | null; duration_ms: number | null; started_at: string }[]
+  /** Set on a fork: the session it was copied from (id null once that is deleted). */
+  forked_from: { id: string | null; title: string | null; message_id: number } | null
 }
 
 export interface SteerItem {

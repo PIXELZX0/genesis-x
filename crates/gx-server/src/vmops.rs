@@ -263,7 +263,24 @@ pub async fn power(st: &AppState, vm: &Vm, on: bool) -> ApiResult<()> {
     Ok(())
 }
 
+/// Remove a snapshot from the computer's node. A node that is gone took it along.
+pub async fn delete_snapshot(st: &AppState, vm: &Vm, snapshot: Uuid) -> ApiResult<()> {
+    let Some(node) = vm.node_id else { return Ok(()) };
+    match st.hub.request(node, NodeOp::DeleteSnapshot { snapshot_id: snapshot }, Duration::from_secs(300)).await {
+        Ok(_) | Err(HubError::Offline) => Ok(()),
+        Err(e) => Err(hub_err(e)),
+    }
+}
+
 pub async fn destroy(st: &AppState, vm: &Vm) -> ApiResult<()> {
+    // Its snapshots go with it.
+    let snapshots: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM vm_snapshots WHERE vm_id = $1").bind(vm.id).fetch_all(&st.db).await?;
+    for s in snapshots {
+        if let Err(e) = delete_snapshot(st, vm, s).await {
+            tracing::warn!(vm = %vm.id, snapshot = %s, "could not delete a snapshot: {e}");
+        }
+    }
     if let Some(node) = vm.node_id {
         match st.hub.request(node, NodeOp::DestroyVm { vm_id: vm.id }, Duration::from_secs(120)).await {
             Ok(_) => {}

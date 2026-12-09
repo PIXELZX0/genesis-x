@@ -49,6 +49,16 @@ impl Docker {
         format!("gx-vm-{id}")
     }
 
+    /// Snapshots are images; a computer restored from one runs its own tag of it, so
+    /// the snapshot can be deleted while the computer keeps running.
+    fn snapshot_tag(id: Uuid) -> String {
+        format!("gx-snapshot:{id}")
+    }
+
+    fn restored_tag(vm_id: Uuid) -> String {
+        format!("gx-restored:{vm_id}")
+    }
+
     async fn create_host(
         &self,
         vm_id: Uuid,
@@ -120,7 +130,31 @@ impl VmProvider for Docker {
     }
 
     fn features(&self) -> Vec<String> {
-        vec![gx_proto::node::FEATURE_HOST_COMPUTER.into()]
+        vec![gx_proto::node::FEATURE_HOST_COMPUTER.into(), gx_proto::node::FEATURE_SNAPSHOTS.into()]
+    }
+
+    async fn snapshot(&self, vm_id: Uuid, snapshot_id: Uuid) -> anyhow::Result<u64> {
+        snapshot_target(self.state.vms.lock().await.get(&vm_id), vm_id)?;
+        let tag = Self::snapshot_tag(snapshot_id);
+        self.cli(&["commit", "--pause=true", "-m", "Genesis X snapshot", &Self::name_of(vm_id), &tag]).await?;
+        let size = self.cli(&["image", "inspect", "-f", "{{.Size}}", &tag]).await?;
+        Ok(size.parse().unwrap_or(0))
+    }
+
+    async fn restore(&self, vm_id: Uuid, snapshot_id: Uuid) -> anyhow::Result<()> {
+        let rec = snapshot_target(self.state.vms.lock().await.get(&vm_id), vm_id)?;
+        let restored = Self::restored_tag(vm_id);
+        self.cli(&["tag", &Self::snapshot_tag(snapshot_id), &restored]).await?;
+        self.cli(&["rm", "-f", &Self::name_of(vm_id)]).await?;
+        let spec = VmSpec { image: Some(restored), ..rec.spec };
+        self.create(vm_id, &spec, &rec.token).await
+    }
+
+    async fn delete_snapshot(&self, snapshot_id: Uuid) -> anyhow::Result<()> {
+        match self.cli(&["rmi", &Self::snapshot_tag(snapshot_id)]).await {
+            Err(e) if e.to_string().contains("No such image") => Ok(()),
+            r => r.map(|_| ()),
+        }
     }
 
     async fn create(&self, vm_id: Uuid, spec: &VmSpec, token: &str) -> anyhow::Result<()> {
@@ -180,6 +214,7 @@ impl VmProvider for Docker {
 
     async fn destroy(&self, vm_id: Uuid) -> anyhow::Result<()> {
         let _ = self.cli(&["rm", "-f", &Self::name_of(vm_id)]).await;
+        let _ = self.cli(&["rmi", &Self::restored_tag(vm_id)]).await;
         let mut vms = self.state.vms.lock().await;
         vms.remove(&vm_id);
         self.state.save(&vms).await

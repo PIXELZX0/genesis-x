@@ -65,6 +65,13 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
     .bind(id)
     .fetch_all(&st.db)
     .await?;
+    let forked: Option<(Option<Uuid>, Option<String>, Option<i64>)> = sqlx::query_as(
+        "SELECT s.forked_from_session_id, o.title, s.forked_from_message_id FROM sessions s
+         LEFT JOIN sessions o ON o.id = s.forked_from_session_id WHERE s.id = $1 AND s.forked_from_message_id IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_optional(&st.db)
+    .await?;
     let parent: Option<(Uuid, String, String, Option<Value>)> = sqlx::query_as(
         "SELECT p.id, a.name, p.title, s.limits FROM sessions s JOIN sessions p ON p.id = s.parent_session_id
          JOIN agents a ON a.id = p.agent_id WHERE s.id = $1",
@@ -90,6 +97,7 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
         "children": children.into_iter().map(|(cid, call, agent, status, error, tokens, turns)| json!({
             "id": cid, "tool_call_id": call, "agent": agent, "status": status, "error": error, "tokens": tokens, "turns": turns,
         })).collect::<Vec<_>>(),
+        "forked_from": forked.map(|(fid, title, mid)| json!({ "id": fid, "title": title, "message_id": mid })),
         "parent": parent.map(|(pid, agent, title, limits)| json!({ "id": pid, "agent": agent, "title": title, "limits": limits })),
         "compactions": compactions.into_iter().map(|(cid, through, summary, before, after, fallback, at)| json!({
             "id": cid, "through_message_id": through, "summary": summary, "tokens_before": before,
@@ -233,4 +241,118 @@ async fn pump(st: AppState, mut ws: WebSocket, id: Uuid, status: String) {
             },
         }
     }
+}
+
+#[derive(Deserialize)]
+pub struct ForkBody {
+    /// The last message to keep; the whole session when left out.
+    message_id: Option<i64>,
+}
+
+/// A new chat with the agent that starts with this session's messages up to one of
+/// them. Nothing runs until the user writes.
+pub async fn fork(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+    Json(b): Json<ForkBody>,
+) -> ApiResult<Json<Value>> {
+    use gx_llm::{Message, Role};
+    let (s, agent, _) = load(&st, &actor, id).await?;
+    if s.kind == "delegate" {
+        return Err(bad("a subagent's session cannot be forked; fork the session that started it"));
+    }
+    let history = runtime::load_history(&st, id).await?;
+    let cut = match b.message_id {
+        Some(m) => {
+            history.iter().position(|(mid, _)| *mid == m).ok_or_else(|| bad("no such message in this session"))?
+        }
+        None => history.len().checked_sub(1).ok_or_else(|| bad("the session has no messages yet"))?,
+    };
+    let mut keep: Vec<(i64, Message)> = history[..=cut].to_vec();
+    // A fork that ends on tool calls keeps their results, without what was said with them.
+    if keep.last().is_some_and(|(_, m)| {
+        m.role == Role::Assistant && m.content.iter().any(|c| matches!(c, ContentBlock::ToolUse { .. }))
+    }) {
+        if let Some((nid, next)) = history.get(cut + 1) {
+            let results: Vec<ContentBlock> =
+                next.content.iter().filter(|c| matches!(c, ContentBlock::ToolResult { .. })).cloned().collect();
+            if !results.is_empty() {
+                keep.push((*nid, Message { role: Role::User, content: results }));
+            }
+        }
+    }
+    let through = keep.last().map(|(mid, _)| *mid);
+    let calls: Vec<String> = keep
+        .iter()
+        .flat_map(|(_, m)| m.content.iter())
+        .filter_map(|c| match c {
+            ContentBlock::ToolUse { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .collect();
+    let fid = Uuid::new_v4();
+    let kind = if actor.key.is_some() { "api" } else { "chat" };
+    let title = if s.title.is_empty() { String::new() } else { format!("{} (fork)", s.title) };
+    let mut tx = st.db.begin().await?;
+    sqlx::query(
+        "INSERT INTO sessions (id, agent_id, org_id, kind, title, created_by, forked_from_session_id, forked_from_message_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+    )
+    .bind(fid)
+    .bind(agent.id)
+    .bind(s.org_id)
+    .bind(kind)
+    .bind(&title)
+    .bind(actor.user_id)
+    .bind(id)
+    .bind(through)
+    .execute(&mut *tx)
+    .await?;
+    let mut ids = std::collections::HashMap::new();
+    for (mid, m) in &keep {
+        let new: i64 =
+            sqlx::query_scalar("INSERT INTO messages (session_id, role, content) VALUES ($1,$2,$3) RETURNING id")
+                .bind(fid)
+                .bind(if m.role == Role::User { "user" } else { "assistant" })
+                .bind(serde_json::to_value(&m.content).map_err(|e| AppError::Internal(e.into()))?)
+                .fetch_one(&mut *tx)
+                .await?;
+        ids.insert(*mid, new);
+    }
+    sqlx::query(
+        "INSERT INTO tool_calls (id, session_id, vm_id, name, input, output, is_error, started_at, duration_ms)
+         SELECT id, $2, vm_id, name, input, output, is_error, started_at, duration_ms FROM tool_calls
+         WHERE session_id = $1 AND id = ANY($3)",
+    )
+    .bind(id)
+    .bind(fid)
+    .bind(&calls)
+    .execute(&mut *tx)
+    .await?;
+    // Summaries of the kept part still stand in for what they summarized.
+    let compactions: Vec<(i64, String, i64, i64, bool)> = sqlx::query_as(
+        "SELECT through_message_id, summary, tokens_before, tokens_after, fallback FROM session_compactions
+         WHERE session_id = $1 ORDER BY id",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (t, summary, before, after, fallback) in compactions {
+        let Some(new) = ids.get(&t) else { continue };
+        sqlx::query(
+            "INSERT INTO session_compactions (session_id, through_message_id, summary, tokens_before, tokens_after, fallback)
+             VALUES ($1,$2,$3,$4,$5,$6)",
+        )
+        .bind(fid)
+        .bind(new)
+        .bind(summary)
+        .bind(before)
+        .bind(after)
+        .bind(fallback)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(Json(json!({ "id": fid, "kind": kind, "messages": keep.len() })))
 }

@@ -124,6 +124,12 @@ In the chat a delegated task shows its progress and answer, with a link to the s
 
 You can keep writing while an agent works. A message sent during a run waits under the conversation as **Queued** and reaches the model at its next step: after the current model response, or after the tool calls running now. **Interrupt now** (or Ctrl/⌘+Enter in the message box) stops the current step for it instead: a response being written is dropped, and tool calls still running end with an "interrupted" result (a command may keep running on the computer). If the run ends before reading the message, the message starts the next run. **Stop** keeps queued messages in the conversation without starting a run. API callers get the same behavior: `POST /api/sessions/{id}/messages` with `"interrupt": true` interrupts, and `POST /api/sessions/{id}/interrupt` interrupts for what is already queued.
 
+### Forks and snapshots
+
+**Fork from here**, under each of the agent's replies in a chat, starts a new chat with the same agent that holds the conversation up to that reply (with the results of its tool calls and any compaction summaries). The original stays as it was; the fork links back to it. Nothing runs until you write. `POST /api/sessions/{id}/fork` with `{"message_id": n}` does the same (leave `message_id` out to copy the whole session). Subagent sessions cannot be forked.
+
+A fork copies the conversation, not the computer. To try something on a computer and come back, take a **snapshot** first (computer page → **Take snapshot**, or `POST /api/vms/{id}/snapshots` with an optional `name`). A snapshot saves the computer's disk, not its memory or running processes: on the docker provider it is an image made with `docker commit` (the container is paused meanwhile). **Restore** (`POST /api/vms/{id}/snapshots/{sid}/restore`) replaces the disk with the snapshot and restarts the computer, so changes made since are lost. Snapshots stay on the computer's node, count toward its disk, and are deleted with the computer. Whole-node computers cannot be snapshotted, and nodes need a gx-node that supports snapshots.
+
 ### Hooks
 
 Hooks (Harness tab) post JSON to your URLs when an agent's run reaches an event:

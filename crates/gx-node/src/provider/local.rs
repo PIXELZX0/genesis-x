@@ -8,6 +8,7 @@ use tokio::process::Child;
 pub struct Local {
     vm_bin: PathBuf,
     root: PathBuf,
+    snapshots: PathBuf,
     state: StateFile,
     procs: Mutex<HashMap<Uuid, Child>>,
 }
@@ -18,6 +19,7 @@ impl Local {
         Ok(Self {
             vm_bin,
             root: data_dir.join("vms"),
+            snapshots: data_dir.join("snapshots"),
             state: StateFile::load(data_dir)?,
             procs: Mutex::new(HashMap::new()),
         })
@@ -67,7 +69,35 @@ impl VmProvider for Local {
     }
 
     fn features(&self) -> Vec<String> {
-        vec![gx_proto::node::FEATURE_HOST_COMPUTER.into()]
+        vec![gx_proto::node::FEATURE_HOST_COMPUTER.into(), gx_proto::node::FEATURE_SNAPSHOTS.into()]
+    }
+
+    async fn snapshot(&self, vm_id: Uuid, snapshot_id: Uuid) -> anyhow::Result<u64> {
+        snapshot_target(self.state.vms.lock().await.get(&vm_id), vm_id)?;
+        tokio::fs::create_dir_all(&self.snapshots).await?;
+        let to = self.snapshots.join(snapshot_id.to_string());
+        copy_dir(&self.root.join(vm_id.to_string()), &to).await?;
+        dir_size(&to).await
+    }
+
+    async fn restore(&self, vm_id: Uuid, snapshot_id: Uuid) -> anyhow::Result<()> {
+        snapshot_target(self.state.vms.lock().await.get(&vm_id), vm_id)?;
+        let from = self.snapshots.join(snapshot_id.to_string());
+        if !tokio::fs::try_exists(&from).await? {
+            anyhow::bail!("snapshot {snapshot_id} is not on this node");
+        }
+        self.stop(vm_id).await?;
+        let home = self.root.join(vm_id.to_string());
+        let _ = tokio::fs::remove_dir_all(&home).await;
+        copy_dir(&from, &home).await?;
+        self.start(vm_id).await
+    }
+
+    async fn delete_snapshot(&self, snapshot_id: Uuid) -> anyhow::Result<()> {
+        match tokio::fs::remove_dir_all(self.snapshots.join(snapshot_id.to_string())).await {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
     }
 
     async fn create(&self, vm_id: Uuid, spec: &VmSpec, token: &str) -> anyhow::Result<()> {
@@ -157,4 +187,29 @@ impl VmProvider for Local {
         }
         Ok(())
     }
+}
+
+async fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> anyhow::Result<()> {
+    let out = tokio::process::Command::new("cp").arg("-a").arg(from).arg(to).output().await?;
+    if !out.status.success() {
+        anyhow::bail!("copying {}: {}", from.display(), String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(())
+}
+
+async fn dir_size(dir: &std::path::Path) -> anyhow::Result<u64> {
+    let mut total = 0;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let mut rd = tokio::fs::read_dir(&d).await?;
+        while let Some(e) = rd.next_entry().await? {
+            let m = e.metadata().await?;
+            if m.is_dir() {
+                stack.push(e.path());
+            } else {
+                total += m.len();
+            }
+        }
+    }
+    Ok(total)
 }

@@ -31,6 +31,17 @@ pub trait VmProvider: Send + Sync {
     async fn destroy(&self, vm_id: Uuid) -> anyhow::Result<()>;
     async fn endpoint(&self, vm_id: Uuid) -> anyhow::Result<Endpoint>;
     async fn list(&self) -> anyhow::Result<Vec<VmReport>>;
+    /// Save the computer's disk as snapshot `snapshot_id`; returns its size in bytes.
+    async fn snapshot(&self, _vm_id: Uuid, _snapshot_id: Uuid) -> anyhow::Result<u64> {
+        anyhow::bail!("this node cannot take snapshots")
+    }
+    /// Replace the computer's disk with a snapshot and start the computer.
+    async fn restore(&self, _vm_id: Uuid, _snapshot_id: Uuid) -> anyhow::Result<()> {
+        anyhow::bail!("this node cannot restore snapshots")
+    }
+    async fn delete_snapshot(&self, _snapshot_id: Uuid) -> anyhow::Result<()> {
+        Ok(())
+    }
     /// Called once at startup to bring back VMs that should be running.
     async fn recover(&self) -> anyhow::Result<()> {
         Ok(())
@@ -38,6 +49,15 @@ pub trait VmProvider: Send + Sync {
 }
 
 /// Per-VM data the node keeps on disk (tokens are needed to reach VMs after restarts).
+/// The node's own copy of a computer: refuse snapshots of whole-node computers.
+pub(crate) fn snapshot_target(rec: Option<&VmRecord>, vm_id: Uuid) -> anyhow::Result<VmRecord> {
+    let rec = rec.cloned().ok_or_else(|| anyhow::anyhow!("unknown computer {vm_id} on this node"))?;
+    if rec.spec.host {
+        anyhow::bail!("a whole-node computer cannot be snapshotted");
+    }
+    Ok(rec)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VmRecord {
     pub token: String,

@@ -194,6 +194,13 @@ async fn handle_op(p: &dyn VmProvider, http: &reqwest::Client, op: NodeOp) -> an
         NodeOp::StartVm { vm_id } => p.start(vm_id).await.map(|_| serde_json::Value::Null),
         NodeOp::StopVm { vm_id } => p.stop(vm_id).await.map(|_| serde_json::Value::Null),
         NodeOp::DestroyVm { vm_id } => p.destroy(vm_id).await.map(|_| serde_json::Value::Null),
+        NodeOp::SnapshotVm { vm_id, snapshot_id } => {
+            p.snapshot(vm_id, snapshot_id).await.map(|size| serde_json::json!({ "size_bytes": size }))
+        }
+        NodeOp::RestoreVm { vm_id, snapshot_id } => {
+            p.restore(vm_id, snapshot_id).await.map(|_| serde_json::Value::Null)
+        }
+        NodeOp::DeleteSnapshot { snapshot_id } => p.delete_snapshot(snapshot_id).await.map(|_| serde_json::Value::Null),
         NodeOp::VmCall { vm_id, request } => {
             let out = vm_rpc(p, http, vm_id, &request).await?;
             Ok(serde_json::to_value(out)?)

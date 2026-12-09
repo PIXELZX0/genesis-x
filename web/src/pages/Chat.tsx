@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, ArrowUpRight, Brain, GitFork, Hourglass, Layers, Check, History, ChevronDown, ChevronUp, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, X, Wrench } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, Brain, Copy, GitBranch, GitFork, Hourglass, Layers, Check, History, ChevronDown, ChevronUp, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, X, Wrench } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, post, wsUrl, type Agent, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type SteerItem, type SubagentRun, type ToolResultPart } from '../api'
@@ -274,8 +274,9 @@ function Conversation({ id }: { id: string }) {
                 {d.parent.limits && <span className="ml-auto font-mono text-[11px] text-fg-3">{d.parent.limits.tools.join(' · ')} · {t('chat.maxTurns', { n: d.parent.limits.max_turns })}</span>}
               </Link>
             )}
+            {d?.forked_from && <ForkBanner from={d.forked_from} at={d.created_at} />}
             {messages.length === 0 && d && <p className="py-10 text-center text-[14px] text-fg-3">{t('chat.sendToStart', { name: d.agent.name })}</p>}
-            {messages.map((m) => (
+            {messages.map((m, i) => (
               <div key={m.id} className="contents">
                 {compactions
                   .filter((c) => c.through_message_id === m.id)
@@ -283,6 +284,7 @@ function Conversation({ id }: { id: string }) {
                     <CompactionMark key={c.id} c={c} />
                   ))}
                 <MessageView m={m} results={results} live={live} approvals={approvals} children={children} />
+                {!d?.parent && turnEnd(messages, i) && !(busy && i === messages.length - 1) && <TurnActions sessionId={id} messages={messages} index={i} />}
               </div>
             ))}
             {streaming && <p className="text-[14px] leading-relaxed whitespace-pre-wrap">{streaming}</p>}
@@ -312,6 +314,73 @@ function Conversation({ id }: { id: string }) {
 }
 
 /** Where the model's view of the conversation starts after a compaction. */
+const hasWords = (m: ChatMessage) => m.content.some((b) => b.type === 'text' || b.type === 'image')
+
+/** Whether message i ends an agent's turn: the next message is the user writing, or there is none. */
+function turnEnd(messages: ChatMessage[], i: number) {
+  const m = messages[i]
+  if (m.role === 'user' && hasWords(m)) return false
+  const next = messages[i + 1]
+  return !next || (next.role === 'user' && hasWords(next))
+}
+
+function TurnActions({ sessionId, messages, index }: { sessionId: string; messages: ChatMessage[]; index: number }) {
+  const nav = useNavigate()
+  const qc = useQueryClient()
+  const [copied, setCopied] = useState(false)
+  const fork = useMutation({
+    mutationFn: () => post<{ id: string }>(`/api/sessions/${sessionId}/fork`, { message_id: messages[index].id }),
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ['sessions-org'] })
+      nav(`/chat/${r.id}`)
+    },
+  })
+  let start = index
+  while (start > 0 && !(messages[start - 1].role === 'user' && hasWords(messages[start - 1]))) start--
+  const text = messages
+    .slice(start, index + 1)
+    .filter((m) => m.role === 'assistant')
+    .flatMap((m) => m.content.filter((b) => b.type === 'text').map((b) => (b as { text: string }).text.trim()))
+    .filter(Boolean)
+    .join('\n\n')
+  return (
+    <div className="-mt-1 flex items-center gap-3 text-[12px] text-fg-3">
+      {text && (
+        <button
+          type="button"
+          className="flex cursor-pointer items-center gap-1.5 hover:text-fg"
+          onClick={() => navigator.clipboard?.writeText(text).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)))}
+        >
+          {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? t('common.copied') : t('common.copy')}
+        </button>
+      )}
+      <button type="button" title={t('chat.forkHint')} disabled={fork.isPending} className="flex cursor-pointer items-center gap-1.5 hover:text-fg disabled:opacity-50" onClick={() => fork.mutate()}>
+        <GitBranch size={13} /> {t('chat.fork')}
+      </button>
+      {fork.error && <ErrorText error={fork.error} />}
+    </div>
+  )
+}
+
+function ForkBanner({ from, at }: { from: NonNullable<SessionDetail['forked_from']>; at: string }) {
+  const inner = (
+    <>
+      <GitBranch size={13} className="text-fg-3" />
+      {t('chat.forkedFrom')} <span className="text-fg">{from.title || t('chat.new')}</span>
+      <span className="text-fg-3">· {clock(at)}</span>
+      {from.id && <span className="ml-auto">{t('chat.openOriginal')}</span>}
+    </>
+  )
+  const cls = 'flex items-center gap-2 rounded-ui border border-line bg-surface px-3 py-2 text-[12.5px] text-fg-2'
+  return from.id ? (
+    <Link to={`/chat/${from.id}`} className={cx(cls, 'hover:text-fg')}>
+      {inner}
+    </Link>
+  ) : (
+    <div className={cls}>{inner}</div>
+  )
+}
+
 function CompactionMark({ c }: { c: Compaction }) {
   const [open, setOpen] = useState(false)
   const vars = { before: compact(c.tokens_before), after: compact(c.tokens_after) }

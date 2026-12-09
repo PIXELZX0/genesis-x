@@ -14,6 +14,10 @@ pub struct Capacity {
 /// whole node (`VmSpec::host`).
 pub const FEATURE_HOST_COMPUTER: &str = "host_computer";
 
+/// A node feature: it can snapshot a computer's disk and restore it (not whole-node
+/// computers).
+pub const FEATURE_SNAPSHOTS: &str = "snapshots";
+
 /// What the control plane asks a node to build. The protocol keeps the name VM; the
 /// panel calls these computers.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,11 +65,37 @@ pub struct VmReport {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum NodeOp {
-    CreateVm { vm_id: Uuid, spec: VmSpec, vm_token: String },
-    StartVm { vm_id: Uuid },
-    StopVm { vm_id: Uuid },
-    DestroyVm { vm_id: Uuid },
-    VmCall { vm_id: Uuid, request: VmRequest },
+    CreateVm {
+        vm_id: Uuid,
+        spec: VmSpec,
+        vm_token: String,
+    },
+    StartVm {
+        vm_id: Uuid,
+    },
+    StopVm {
+        vm_id: Uuid,
+    },
+    DestroyVm {
+        vm_id: Uuid,
+    },
+    VmCall {
+        vm_id: Uuid,
+        request: VmRequest,
+    },
+    /// Save the computer's disk; replies `{"size_bytes": n}`.
+    SnapshotVm {
+        vm_id: Uuid,
+        snapshot_id: Uuid,
+    },
+    /// Replace the computer's disk with a snapshot of it and start it again.
+    RestoreVm {
+        vm_id: Uuid,
+        snapshot_id: Uuid,
+    },
+    DeleteSnapshot {
+        snapshot_id: Uuid,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
