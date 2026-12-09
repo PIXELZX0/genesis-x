@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { ChevronDown, X, Search } from 'lucide-react'
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
 import { t, tr } from '../i18n'
@@ -219,7 +220,8 @@ export function Modal({ title, subtitle, onClose, children, footer, width = 520 
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
   }, [onClose])
-  return (
+  // In a portal, so a modal opened inside a form never submits that form.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="flex max-h-full flex-col rounded-[8px] border border-line-strong bg-surface shadow-2xl" style={{ width }}>
         <div className="flex items-start justify-between border-b border-line px-6 pt-5 pb-4">
@@ -234,7 +236,8 @@ export function Modal({ title, subtitle, onClose, children, footer, width = 520 
         <div className="flex flex-col gap-4 overflow-y-auto px-6 py-5">{children}</div>
         {footer && <div className="flex justify-end gap-2 border-t border-line px-6 py-4">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 

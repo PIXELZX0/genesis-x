@@ -9,6 +9,7 @@ pub mod delegate;
 pub mod email;
 pub mod harness;
 pub mod history;
+pub mod hooks;
 pub mod mcp;
 pub mod memory;
 pub mod policy;
@@ -298,6 +299,7 @@ async fn finish(st: &AppState, session: Uuid, outcome: &Result<Outcome, RunError
     }
     st.runtime.emit(session, json!({ "type": "status", "status": sess_status }));
     st.runtime.emit(session, json!({ "type": "done" }));
+    hooks::run_end(st, session, sess_status, err);
     sess_status
 }
 

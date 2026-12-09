@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, Bot, Lock, Plus, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, patch, type Agent, type Fallback, type Harness, type PolicyAction, type PolicyRule, type Provider } from '../api'
 import { ModelSelect } from '../components/NewAgent'
+import { HooksPanel } from './AgentHooks'
 import { useOrg } from '../ctx'
 import { compact } from '../format'
 import { ErrorText, Field, Input, Panel, Segmented, Select, Toggle, cx } from '../components/ui'
@@ -38,6 +39,7 @@ export function HarnessTab({ agent }: { agent: Agent }) {
             <ContextPanel agent={agent} h={h} set={set} />
             <FallbacksPanel agent={agent} h={h} set={set} />
             <BudgetsPanel agent={agent} h={h} set={set} />
+            <HooksPanel agent={agent} />
           </div>
           <div className="flex flex-col gap-6">
             <PolicyPanel agent={agent} h={h} set={set} />

@@ -755,3 +755,196 @@ pub async fn create_task(
     audit::record(&st.db, Some(a.org_id), By::User(&actor), "agent.task", &a.name).await;
     Ok(Json(json!({ "session_id": sid, "status": "queued" })))
 }
+
+// ---- Hooks ----
+
+pub async fn list_hooks(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    load(&st, &actor, id).await?;
+    type Row =
+        (Uuid, String, String, Vec<String>, bool, i32, bool, Option<String>, Option<chrono::DateTime<chrono::Utc>>);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT id, event, url, tools, blocking, timeout_ms, enabled, last_status, last_at FROM agent_hooks WHERE agent_id = $1 ORDER BY created_at",
+    )
+    .bind(id)
+    .fetch_all(&st.db)
+    .await?;
+    Ok(Json(json!(rows
+        .into_iter()
+        .map(|(id, event, url, tools, blocking, timeout_ms, enabled, status, at)| json!({
+            "id": id, "event": event, "url": url, "tools": tools, "blocking": blocking, "timeout_ms": timeout_ms,
+            "enabled": enabled, "last_status": status, "last_at": at,
+        }))
+        .collect::<Vec<_>>())))
+}
+
+#[derive(Deserialize)]
+pub struct HookBody {
+    event: Option<String>,
+    url: Option<String>,
+    tools: Option<Vec<String>>,
+    blocking: Option<bool>,
+    timeout_ms: Option<i32>,
+    enabled: Option<bool>,
+}
+
+fn check_hook(event: &str, url: &str, timeout_ms: i32, tools: &[String]) -> ApiResult<()> {
+    if !runtime::hooks::EVENTS.contains(&event) {
+        return Err(bad("event must be before_tool, after_tool or run_end"));
+    }
+    let ok = reqwest::Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host().is_some());
+    if !ok {
+        return Err(bad("a hook needs an http(s) URL"));
+    }
+    if !(500..=runtime::hooks::MAX_TIMEOUT_MS).contains(&timeout_ms) {
+        return Err(bad("the timeout is between 0.5 and 30 seconds"));
+    }
+    if tools.len() > 50 || tools.iter().any(|t| t.trim().is_empty() || t.len() > 100) {
+        return Err(bad("list up to 50 tool names or globs"));
+    }
+    Ok(())
+}
+
+pub async fn add_hook(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+    Json(b): Json<HookBody>,
+) -> ApiResult<Json<Value>> {
+    let (a, acc) = load(&st, &actor, id).await?;
+    acc.require_manage(a.team_id, a.created_by)?;
+    let event = b.event.unwrap_or_default();
+    let url = b.url.unwrap_or_default().trim().to_string();
+    let tools: Vec<String> = b.tools.unwrap_or_default().into_iter().map(|t| t.trim().to_string()).collect();
+    let timeout_ms = b.timeout_ms.unwrap_or(5000);
+    check_hook(&event, &url, timeout_ms, &tools)?;
+    let secret = crate::crypto::token("gxhook_");
+    let hid = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO agent_hooks (id, agent_id, event, url, tools, blocking, timeout_ms, secret_enc, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+    )
+    .bind(hid)
+    .bind(id)
+    .bind(&event)
+    .bind(&url)
+    .bind(&tools)
+    .bind(event == "before_tool" && b.blocking.unwrap_or(false))
+    .bind(timeout_ms)
+    .bind(st.crypto.seal(secret.as_bytes()))
+    .bind(actor.user_id)
+    .execute(&st.db)
+    .await?;
+    audit::record(&st.db, Some(a.org_id), By::User(&actor), "agent.hook.add", &format!("{} · {event} · {url}", a.name))
+        .await;
+    // The secret is shown once; rotate to get a new one.
+    Ok(Json(json!({ "id": hid, "secret": secret })))
+}
+
+pub async fn update_hook(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path((id, hid)): Path<(Uuid, Uuid)>,
+    Json(b): Json<HookBody>,
+) -> ApiResult<Json<Value>> {
+    let (a, acc) = load(&st, &actor, id).await?;
+    acc.require_manage(a.team_id, a.created_by)?;
+    let cur: (String, String, Vec<String>, bool, i32, bool) = sqlx::query_as(
+        "SELECT event, url, tools, blocking, timeout_ms, enabled FROM agent_hooks WHERE id = $1 AND agent_id = $2",
+    )
+    .bind(hid)
+    .bind(id)
+    .fetch_optional(&st.db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("hook".into()))?;
+    let event = b.event.unwrap_or(cur.0);
+    let url = b.url.map(|u| u.trim().to_string()).unwrap_or(cur.1);
+    let tools = b.tools.map(|t| t.into_iter().map(|x| x.trim().to_string()).collect()).unwrap_or(cur.2);
+    let timeout_ms = b.timeout_ms.unwrap_or(cur.4);
+    check_hook(&event, &url, timeout_ms, &tools)?;
+    let blocking = event == "before_tool" && b.blocking.unwrap_or(cur.3);
+    sqlx::query("UPDATE agent_hooks SET event = $3, url = $4, tools = $5, blocking = $6, timeout_ms = $7, enabled = $8 WHERE id = $1 AND agent_id = $2")
+        .bind(hid)
+        .bind(id)
+        .bind(&event)
+        .bind(&url)
+        .bind(&tools)
+        .bind(blocking)
+        .bind(timeout_ms)
+        .bind(b.enabled.unwrap_or(cur.5))
+        .execute(&st.db)
+        .await?;
+    audit::record(
+        &st.db,
+        Some(a.org_id),
+        By::User(&actor),
+        "agent.hook.update",
+        &format!("{} · {event} · {url}", a.name),
+    )
+    .await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn delete_hook(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path((id, hid)): Path<(Uuid, Uuid)>,
+) -> ApiResult<Json<Value>> {
+    let (a, acc) = load(&st, &actor, id).await?;
+    acc.require_manage(a.team_id, a.created_by)?;
+    let url: Option<String> =
+        sqlx::query_scalar("DELETE FROM agent_hooks WHERE id = $1 AND agent_id = $2 RETURNING url")
+            .bind(hid)
+            .bind(id)
+            .fetch_optional(&st.db)
+            .await?;
+    if let Some(u) = url {
+        audit::record(&st.db, Some(a.org_id), By::User(&actor), "agent.hook.delete", &format!("{} · {u}", a.name))
+            .await;
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// A new secret for the hook, shown once.
+pub async fn rotate_hook(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path((id, hid)): Path<(Uuid, Uuid)>,
+) -> ApiResult<Json<Value>> {
+    let (a, acc) = load(&st, &actor, id).await?;
+    acc.require_manage(a.team_id, a.created_by)?;
+    let secret = crate::crypto::token("gxhook_");
+    let n = sqlx::query("UPDATE agent_hooks SET secret_enc = $3 WHERE id = $1 AND agent_id = $2")
+        .bind(hid)
+        .bind(id)
+        .bind(st.crypto.seal(secret.as_bytes()))
+        .execute(&st.db)
+        .await?
+        .rows_affected();
+    if n == 0 {
+        return Err(AppError::NotFound("hook".into()));
+    }
+    audit::record(&st.db, Some(a.org_id), By::User(&actor), "agent.hook.rotate", &a.name).await;
+    Ok(Json(json!({ "secret": secret })))
+}
+
+/// Send a ping to the hook now.
+pub async fn test_hook(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path((id, hid)): Path<(Uuid, Uuid)>,
+) -> ApiResult<Json<Value>> {
+    let (a, acc) = load(&st, &actor, id).await?;
+    acc.require_manage(a.team_id, a.created_by)?;
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM agent_hooks WHERE id = $1 AND agent_id = $2)")
+        .bind(hid)
+        .bind(id)
+        .fetch_one(&st.db)
+        .await?;
+    if !exists {
+        return Err(AppError::NotFound("hook".into()));
+    }
+    Ok(Json(match runtime::hooks::test(&st, hid).await {
+        Ok(body) => json!({ "ok": true, "response": body }),
+        Err(e) => json!({ "ok": false, "error": e }),
+    }))
+}

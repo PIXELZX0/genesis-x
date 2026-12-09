@@ -392,6 +392,11 @@ impl AgentCtx {
             .execute(&st.db)
             .await;
 
+        // Blocking hooks may still refuse a call the policy allowed.
+        let refuse = match refuse {
+            Some(why) => Some(why),
+            None => super::hooks::before_tool(st, &self.agent, self.session, (&id, &name, &input)).await,
+        };
         let (parts, is_error) = if let Some(why) = refuse {
             (vec![ToolResultPart::Text { text: why }], true)
         } else if input.get(INVALID_JSON_KEY).is_some() {
@@ -428,6 +433,7 @@ impl AgentCtx {
         .bind(ms)
         .execute(&st.db)
         .await;
+        super::hooks::after_tool(st, &self.agent, self.session, (&id, &name, &input), &text, is_error, ms);
         st.runtime.emit(
             self.session,
             json!({ "type": "tool_result", "id": id, "text": text, "images": images, "is_error": is_error, "duration_ms": ms }),

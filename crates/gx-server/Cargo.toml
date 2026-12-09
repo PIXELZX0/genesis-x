@@ -26,6 +26,7 @@ base64.workspace = true
 rand.workspace = true
 sha2.workspace = true
 hex.workspace = true
+hmac.workspace = true
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "migrate", "macros"] }
 argon2 = "0.5"
 aes-gcm = "0.10"

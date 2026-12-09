@@ -124,6 +124,27 @@ In the chat a delegated task shows its progress and answer, with a link to the s
 
 You can keep writing while an agent works. A message sent during a run waits under the conversation as **Queued** and reaches the model at its next step: after the current model response, or after the tool calls running now. **Interrupt now** (or Ctrl/⌘+Enter in the message box) stops the current step for it instead: a response being written is dropped, and tool calls still running end with an "interrupted" result (a command may keep running on the computer). If the run ends before reading the message, the message starts the next run. **Stop** keeps queued messages in the conversation without starting a run. API callers get the same behavior: `POST /api/sessions/{id}/messages` with `"interrupt": true` interrupts, and `POST /api/sessions/{id}/interrupt` interrupts for what is already queued.
 
+### Hooks
+
+Hooks (Harness tab) post JSON to your URLs when an agent's run reaches an event:
+
+| Event | When | Payload |
+|---|---|---|
+| `before_tool` | before a tool call runs, for the tools listed (names or globs; empty for all) | `agent`, `session`, `call` (`id`, `tool`, `input`) |
+| `after_tool` | after a call finished | the same, plus `result` (`output` up to 10,000 characters, `is_error`, `duration_ms`) |
+| `run_end` | when a run stops: done, failed, stopped or waiting for approval | `agent`, `session` (with a link), `status`, `error`, `result`, `usage` |
+
+A **blocking** `before_tool` hook decides whether the call runs: answer `{"decision": "deny", "reason": "..."}` to refuse it (the agent sees the reason), anything else with a 2xx status to allow it. If the hook answers with another status or does not answer within its timeout (default 5 s, at most 30 s), the call is refused: blocking hooks fail closed. Other hooks do not delay the run.
+
+Every request carries `X-GX-Event`, `X-GX-Delivery` (a unique id), `X-GX-Timestamp` (Unix seconds) and `X-GX-Signature: sha256=<hex>`, the HMAC-SHA256 of `<timestamp>.<body>` with the hook's secret. The secret is shown once when the hook is created; **Rotate secret** replaces it. Check the signature and reject old timestamps:
+
+```python
+expected = "sha256=" + hmac.new(secret, f"{ts}.{body}".encode(), hashlib.sha256).hexdigest()
+ok = hmac.compare_digest(expected, request.headers["X-GX-Signature"]) and abs(time.time() - int(ts)) < 300
+```
+
+**Send test** posts a `ping` event. The panel shows each hook's last status.
+
 ## Images (GHCR)
 
 | Image | Tags | Contents |
