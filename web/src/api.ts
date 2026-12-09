@@ -342,11 +342,20 @@ export interface SessionDetail {
   messages: ChatMessage[]
   compactions: Compaction[]
   approvals: Approval[]
+  /** Messages sent while a run was going, not yet read by the agent. */
+  inbox: SteerItem[]
   /** Subagents this session started with delegate_task. */
   children: SubagentRun[]
   /** Set on a subagent's session: the session that started it. */
   parent: { id: string; agent: string; title: string; limits: { tools: string[]; max_turns: number; session_tokens?: number } | null } | null
   tool_calls: { id: string; vm: string | null; duration_ms: number | null; started_at: string }[]
+}
+
+export interface SteerItem {
+  id: number
+  content: Block[]
+  interrupt: boolean
+  created_at: string
 }
 
 export interface SubagentRun {

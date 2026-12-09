@@ -13,6 +13,7 @@ pub mod mcp;
 pub mod memory;
 pub mod policy;
 pub mod skills;
+pub mod steer;
 pub mod tools;
 
 use crate::{error::ApiResult, state::AppState};
@@ -35,6 +36,9 @@ pub struct Runtime {
     cancels: Mutex<HashMap<Uuid, CancellationToken>>,
     /// Subagents running per parent session.
     delegates: Mutex<HashMap<Uuid, usize>>,
+    /// Stops the current step (model response or tool calls) of a running session,
+    /// for a message that interrupts it.
+    steps: Mutex<HashMap<Uuid, CancellationToken>>,
     wake: Notify,
 }
 
@@ -51,6 +55,24 @@ impl Runtime {
                 g.remove(&session);
             }
         }
+    }
+
+    /// Interrupt the current step of a running session; false when none runs.
+    pub fn interrupt(&self, session: Uuid) -> bool {
+        match self.steps.lock().expect("lock").get(&session) {
+            Some(t) => {
+                t.cancel();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// A token for the next step of a run: cancelled by Stop and by an interrupt.
+    fn step(&self, session: Uuid, run: &CancellationToken) -> CancellationToken {
+        let t = run.child_token();
+        self.steps.lock().expect("lock").insert(session, t.clone());
+        t
     }
 
     pub fn cancel(&self, session: Uuid) -> bool {
@@ -237,10 +259,22 @@ async fn run_task(st: &AppState, task: Uuid, session: Uuid) {
     };
     let _ =
         sqlx::query("UPDATE tasks SET status = $2 WHERE id = $1").bind(task).bind(task_status).execute(&st.db).await;
+    st.runtime.steps.lock().expect("lock").remove(&session);
     if finish(st, session, &outcome).await == "waiting" {
         // Everything may have been decided before the session was marked waiting.
         if let Err(e) = approvals::resume_if_ready(st, session).await {
             tracing::warn!(%session, "resuming after approvals: {e:#}");
+        }
+    } else {
+        // A message sent while the run was ending starts the next run; after Stop
+        // it only joins the conversation.
+        let r = if matches!(outcome, Ok(Outcome::Cancelled)) {
+            steer::park(st, session).await
+        } else {
+            steer::deliver_leftover(st, session).await
+        };
+        if let Err(e) = r {
+            tracing::warn!(%session, "delivering queued messages: {e:#}");
         }
     }
 }
@@ -277,6 +311,7 @@ pub(crate) fn run_child(
     Box::pin(async move {
         let outcome = run_session(&st, session, &cancel).await;
         st.runtime.cancels.lock().expect("lock").remove(&session);
+        st.runtime.steps.lock().expect("lock").remove(&session);
         finish(&st, session, &outcome).await;
         match outcome {
             Ok(Outcome::Done) => Ok(()),
@@ -652,12 +687,12 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
                 }
             });
         }
-        let Some(m) = run_calls(st, session, &ctx, pending, refusals, cancel).await? else {
+        let Some(m) = run_calls(st, session, &ctx, pending, refusals, cancel, None).await? else {
             return Ok(Outcome::Cancelled);
         };
         let id = save_message(st, session, &m).await.map_err(re)?;
         history.push((id, m));
-    } else if history.last().is_some_and(|(_, m)| m.role == Role::Assistant) {
+    } else if history.last().is_some_and(|(_, m)| m.role == Role::Assistant) && !steer::has_pending(st, session).await {
         return Ok(Outcome::Done);
     }
     let specs = ctx.specs().await;
@@ -673,6 +708,14 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
             return Ok(Outcome::Cancelled);
         }
         check_budget(st, session, sess.agent_id, &harness).await?;
+        // Messages sent while the run was going reach the model now.
+        let steering = steer::take(st, session).await.map_err(re)?;
+        if !steering.is_empty() {
+            let m = Message { role: Role::User, content: steering };
+            let id = save_message(st, session, &m).await.map_err(re)?;
+            history.push((id, m));
+        }
+        let step = st.runtime.step(session, cancel);
         let est = compact::request_tokens(&system, &specs, &request_messages(&compaction, &history, &recall));
         if force_compact || est as f64 > window as f64 * harness.compact_at() {
             force_compact = false;
@@ -695,9 +738,14 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
                 effort: ctx.agent.effort.clone(),
                 session_id: Some(session.to_string()),
             };
-            match model_turn(st, session, &provider, req, cancel).await {
+            match model_turn(st, session, &provider, req, &step).await {
                 Ok(Some(t)) => break t,
-                Ok(None) => return Ok(Outcome::Cancelled),
+                Ok(None) if cancel.is_cancelled() => return Ok(Outcome::Cancelled),
+                Ok(None) => {
+                    // Interrupted by a message: drop the partial response and read it.
+                    st.runtime.emit(session, json!({ "type": "retry" }));
+                    continue 'turns;
+                }
                 Err(e) if !overflow_retried && compact::is_context_overflow(&e.message) => {
                     tracing::warn!(%session, "context overflow, compacting: {}", e.message);
                     overflow_retried = true;
@@ -748,7 +796,12 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
             StopReason::MaxTokens if calls.is_empty() => {
                 return Err(RunError("the reply hit the output token limit".into()));
             }
-            _ if calls.is_empty() => return Ok(Outcome::Done),
+            _ if calls.is_empty() => {
+                if steer::has_pending(st, session).await {
+                    continue;
+                }
+                return Ok(Outcome::Done);
+            }
             _ => {}
         }
         // Check every call against the tool policy. A call that needs a person stops
@@ -782,7 +835,7 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
                 .map_err(re)?;
             return Ok(Outcome::Waiting);
         }
-        let Some(m) = run_calls(st, session, &ctx, calls, refusals, cancel).await? else {
+        let Some(m) = run_calls(st, session, &ctx, calls, refusals, cancel, Some(&step)).await? else {
             return Ok(Outcome::Cancelled);
         };
         let id = save_message(st, session, &m).await.map_err(re)?;
@@ -797,7 +850,8 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
 
 /// Run a turn's tool calls in parallel and return every result in one message; a
 /// call with a refusal does not run and gets it as an error result. None when the run
-/// was cancelled (the cancellation is stored as the calls' results).
+/// was cancelled (the cancellation is stored as the calls' results). An interrupted
+/// step (`step`) ends the calls still running with an error result and keeps the rest.
 async fn run_calls(
     st: &AppState,
     session: Uuid,
@@ -805,11 +859,26 @@ async fn run_calls(
     calls: Vec<Call>,
     refusals: Vec<Option<String>>,
     cancel: &CancellationToken,
+    step: Option<&CancellationToken>,
 ) -> Result<Option<Message>, RunError> {
     let ids: Vec<String> = calls.iter().map(|c| c.0.clone()).collect();
-    let exec = futures::future::join_all(
-        calls.into_iter().zip(refusals).map(|((id, name, input), refuse)| ctx.execute(id, name, input, refuse)),
-    );
+    let exec = futures::future::join_all(calls.into_iter().zip(refusals).map(|((id, name, input), refuse)| async move {
+        let interrupted = async {
+            match step {
+                Some(t) => t.cancelled().await,
+                None => std::future::pending().await,
+            }
+        };
+        let tid = id.clone();
+        tokio::select! {
+            r = ctx.execute(id, name, input, refuse) => r,
+            _ = interrupted => {
+                let text = "Interrupted: the user sent a new message before this call finished (it may still be running on the computer).";
+                st.runtime.emit(session, json!({ "type": "tool_result", "id": tid, "text": text, "images": [], "is_error": true, "duration_ms": 0 }));
+                ContentBlock::ToolResult { tool_use_id: tid, content: vec![gx_llm::ToolResultPart::Text { text: text.into() }], is_error: true }
+            }
+        }
+    }));
     tokio::select! {
         r = exec => Ok(Some(Message { role: Role::User, content: r })),
         _ = cancel.cancelled() => {

@@ -120,6 +120,10 @@ A subagent gets only the tool groups the call asks for (never more than its agen
 
 In the chat a delegated task shows its progress and answer, with a link to the subagent's own session (read-only; subagent sessions are not listed under Conversations).
 
+### Steering a run
+
+You can keep writing while an agent works. A message sent during a run waits under the conversation as **Queued** and reaches the model at its next step: after the current model response, or after the tool calls running now. **Interrupt now** (or Ctrl/⌘+Enter in the message box) stops the current step for it instead: a response being written is dropped, and tool calls still running end with an "interrupted" result (a command may keep running on the computer). If the run ends before reading the message, the message starts the next run. **Stop** keeps queued messages in the conversation without starting a run. API callers get the same behavior: `POST /api/sessions/{id}/messages` with `"interrupt": true` interrupts, and `POST /api/sessions/{id}/interrupt` interrupts for what is already queued.
+
 ## Images (GHCR)
 
 | Image | Tags | Contents |

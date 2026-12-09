@@ -55,6 +55,7 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
     .fetch_all(&st.db)
     .await?;
     let approvals = super::approvals::for_session(&st, &actor, id).await?;
+    let inbox = runtime::steer::pending(&st, id).await?;
     // Subagents this session started, and the session that started this one.
     let children: Vec<(Uuid, Option<String>, String, String, Option<String>, i64, i64)> = sqlx::query_as(
         "SELECT s.id, s.parent_tool_call_id, a.name, s.status, s.error, s.input_tokens + s.output_tokens,
@@ -85,6 +86,7 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
         "result": result,
         "messages": history.into_iter().map(|(mid, m)| json!({ "id": mid, "role": m.role, "content": m.content })).collect::<Vec<_>>(),
         "approvals": approvals,
+        "inbox": inbox,
         "children": children.into_iter().map(|(cid, call, agent, status, error, tokens, turns)| json!({
             "id": cid, "tool_call_id": call, "agent": agent, "status": status, "error": error, "tokens": tokens, "turns": turns,
         })).collect::<Vec<_>>(),
@@ -103,6 +105,10 @@ pub struct SendBody {
     /// Optional images: [{ media_type, data(base64) }]
     #[serde(default)]
     images: Vec<ImageIn>,
+    /// While a run is going: stop its current step for this message instead of
+    /// waiting for the step to finish.
+    #[serde(default)]
+    interrupt: bool,
 }
 
 #[derive(Deserialize)]
@@ -124,14 +130,6 @@ pub async fn send(
     if s.kind == "delegate" {
         return Err(bad("this is a subagent's session; reply in the session that started it"));
     }
-    if s.status == "running" || s.status == "queued" {
-        return Err(AppError::Conflict("the agent is still working on this session; wait or cancel first".into()));
-    }
-    if s.status == "waiting" {
-        // Replying instead of deciding denies what waits; the agent sees the reply next.
-        runtime::approvals::deny_pending(&st, id, Some(actor.user_id), "The user replied instead of approving.")
-            .await?;
-    }
     let mut content: Vec<ContentBlock> = b
         .images
         .into_iter()
@@ -141,8 +139,31 @@ pub async fn send(
     if !b.text.trim().is_empty() {
         content.push(ContentBlock::Text { text: b.text });
     }
+    if s.status == "running" || s.status == "queued" {
+        // Steering: the run reads it at its next step, or now when it interrupts.
+        runtime::steer::queue(&st, id, &content, b.interrupt, Some(actor.user_id)).await?;
+        // The run may have ended in the meantime; then the message starts the next one.
+        let now: String =
+            sqlx::query_scalar("SELECT status FROM sessions WHERE id = $1").bind(id).fetch_one(&st.db).await?;
+        if !["running", "queued", "waiting"].contains(&now.as_str()) {
+            runtime::steer::deliver_leftover(&st, id).await?;
+        }
+        return Ok(Json(json!({ "ok": true, "status": "steering" })));
+    }
+    if s.status == "waiting" {
+        // Replying instead of deciding denies what waits; the agent sees the reply next.
+        runtime::approvals::deny_pending(&st, id, Some(actor.user_id), "The user replied instead of approving.")
+            .await?;
+    }
     runtime::submit(&st, id, content).await?;
     Ok(Json(json!({ "ok": true, "status": "queued" })))
+}
+
+/// Stop the current step for the messages waiting to be read.
+pub async fn interrupt(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    load(&st, &actor, id).await?;
+    let done = runtime::steer::interrupt(&st, id).await?;
+    Ok(Json(json!({ "ok": done })))
 }
 
 pub async fn cancel(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
@@ -163,6 +184,7 @@ pub async fn cancel(State(st): State<AppState>, actor: Actor, Path(id): Path<Uui
         .execute(&st.db)
         .await?;
         st.runtime.emit(id, json!({ "type": "status", "status": "idle" }));
+        runtime::steer::park(&st, id).await?;
     }
     Ok(Json(json!({ "ok": true })))
 }

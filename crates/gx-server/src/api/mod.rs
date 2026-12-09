@@ -91,6 +91,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/sessions/{id}", get(sessions::get).delete(sessions::delete))
         .route("/api/sessions/{id}/messages", post(sessions::send))
         .route("/api/sessions/{id}/cancel", post(sessions::cancel))
+        .route("/api/sessions/{id}/interrupt", post(sessions::interrupt))
         .route("/api/sessions/{id}/events", get(sessions::events))
         // Approvals
         .route("/api/orgs/{org}/approvals", get(approvals::list))

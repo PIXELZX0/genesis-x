@@ -881,6 +881,13 @@ export const en = {
   'subagent.idle': 'done',
   'trigger.delegate': 'subagent',
   'chat.turn': '1 turn',
+  'chat.steerPlaceholder': 'Message {name}… (read after the current step)',
+  'chat.steerHint': 'Enter queues for the next step · Ctrl/⌘+Enter interrupts',
+  'chat.queueTitle': 'Read after the current step',
+  'chat.queuedCount': '{n} queued',
+  'chat.queuedNext': 'Queued · read after this step',
+  'chat.interrupting': 'Interrupting…',
+  'chat.interruptNow': 'Interrupt now',
 }
 
 export type Key = keyof typeof en

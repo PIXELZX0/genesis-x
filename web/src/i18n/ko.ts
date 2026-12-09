@@ -883,4 +883,11 @@ export const ko: Record<Key, string> = {
   'subagent.idle': '완료',
   'trigger.delegate': '서브에이전트',
   'chat.turn': '1턴',
+  'chat.steerPlaceholder': '{name}에게 메시지… (현재 단계 뒤에 읽어요)',
+  'chat.steerHint': 'Enter는 다음 단계에 전달 · Ctrl/⌘+Enter는 중단하고 전달',
+  'chat.queueTitle': '현재 단계 뒤에 읽어요',
+  'chat.queuedCount': '대기 {n}개',
+  'chat.queuedNext': '대기 중 · 이 단계 뒤에 읽어요',
+  'chat.interrupting': '중단하는 중…',
+  'chat.interruptNow': '지금 중단',
 }

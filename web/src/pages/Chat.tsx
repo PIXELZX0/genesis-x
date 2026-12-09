@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUp, ArrowUpRight, Brain, GitFork, Hourglass, Layers, Check, History, ChevronDown, ChevronUp, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, X, Wrench } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api, post, wsUrl, type Agent, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type SubagentRun, type ToolResultPart } from '../api'
+import { api, post, wsUrl, type Agent, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type SteerItem, type SubagentRun, type ToolResultPart } from '../api'
 import { TerminalView } from '../components/TerminalView'
 import { Button, Dot, Empty, ErrorText, Modal, SearchBox, Segmented, Tag, cx } from '../components/ui'
 import { VncView } from '../components/VncView'
@@ -117,6 +117,8 @@ function Conversation({ id }: { id: string }) {
   const [compactions, setCompactions] = useState<Compaction[]>([])
   const [compacting, setCompacting] = useState(false)
   const [fallback, setFallback] = useState<string | null>(null)
+  const [inbox, setInbox] = useState<SteerItem[]>([])
+  useEffect(() => setInbox(s.data?.inbox ?? []), [s.data])
   const approvals = useMemo(() => Object.fromEntries((s.data?.approvals ?? []).map((a) => [a.tool_call_id, a])), [s.data])
   const children = useMemo(() => Object.fromEntries((s.data?.children ?? []).map((c) => [c.tool_call_id ?? c.id, c])), [s.data])
   const scroller = useRef<HTMLDivElement>(null)
@@ -163,6 +165,12 @@ function Conversation({ id }: { id: string }) {
             break
           case 'tool_result':
             setLive((l) => ({ ...l, [ev.id]: { ...(l[ev.id] ?? { name: '' }), result: { text: ev.text, images: ev.images, is_error: ev.is_error, duration_ms: ev.duration_ms } } }))
+            break
+          case 'steer':
+            setInbox((q) => (q.some((x) => x.id === ev.item.id) ? q : [...q, ev.item]))
+            break
+          case 'steer_delivered':
+            setInbox((q) => q.filter((x) => !ev.ids.includes(x.id)))
             break
           case 'delegate':
           case 'approval':
@@ -283,6 +291,9 @@ function Conversation({ id }: { id: string }) {
               .map(([tid, t]) => (
                 <ToolCard key={tid} name={t.name} input={t.input ?? {}} live={t} />
               ))}
+            {inbox.map((q) => (
+              <Queued key={q.id} item={q} sessionId={id} />
+            ))}
             {status === 'waiting' && <p className="font-mono text-[12px] text-warn">{t('chat.waiting')}</p>}
             {fallback && busy && <p className="font-mono text-[12px] text-warn">{t('chat.fallback', { model: fallback })}</p>}
             {busy && !streaming && <p className="animate-pulse font-mono text-[12px] text-fg-3">{compacting ? t('chat.compacting') : status === 'queued' ? t('chat.queued') : t('chat.working')}</p>}
@@ -292,7 +303,7 @@ function Conversation({ id }: { id: string }) {
         {d?.parent ? (
           <p className="border-t border-line px-6 py-4 text-center text-[12.5px] text-fg-3">{t('chat.subagentNoReply')}</p>
         ) : (
-          <Composer sessionId={id} agentName={d?.agent.name ?? ''} busy={busy} vmLabel={defaultVm?.name} />
+          <Composer sessionId={id} agentName={d?.agent.name ?? ''} busy={busy} vmLabel={defaultVm?.name} queued={inbox.length} />
         )}
       </div>
       <RunContext detail={d} agent={a} status={status} usedVms={usedVms} toolCount={Object.keys(live).length} />
@@ -456,20 +467,52 @@ function ToolCard({ name, input, result, live, approval }: { name: string; input
   )
 }
 
-function Composer({ sessionId, agentName, busy, vmLabel }: { sessionId: string; agentName: string; busy: boolean; vmLabel?: string }) {
+/** A message sent while the run is going, waiting for the next step. */
+function Queued({ item, sessionId }: { item: SteerItem; sessionId: string }) {
+  const interrupt = useMutation({ mutationFn: () => post(`/api/sessions/${sessionId}/interrupt`) })
+  const text = item.content.filter((b) => b.type === 'text').map((b) => (b as { text: string }).text).join('\n')
+  const images = item.content.filter((b) => b.type === 'image').length
+  const now = item.interrupt || interrupt.isPending || interrupt.isSuccess
+  return (
+    <div className="flex flex-col items-end gap-1.5">
+      <div className="max-w-[80%] rounded-[8px] border border-line-strong px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap text-fg-2">
+        {text}
+        {images > 0 && (
+          <span className="ml-2 inline-flex items-center gap-1 font-mono text-[11px] text-fg-3">
+            <ImageIcon size={12} /> {images}
+          </span>
+        )}
+      </div>
+      <span className="flex items-center gap-2 font-mono text-[11px] text-fg-3">
+        <Hourglass size={12} />
+        {now ? t('chat.interrupting') : t('chat.queuedNext')}
+        {!now && (
+          <>
+            <span>·</span>
+            <button type="button" onClick={() => interrupt.mutate()} className="cursor-pointer font-sans text-[12px] text-fg-2 hover:text-fg">
+              {t('chat.interruptNow')}
+            </button>
+          </>
+        )}
+      </span>
+    </div>
+  )
+}
+
+function Composer({ sessionId, agentName, busy, vmLabel, queued }: { sessionId: string; agentName: string; busy: boolean; vmLabel?: string; queued: number }) {
   const qc = useQueryClient()
   const [text, setText] = useState('')
   const [images, setImages] = useState<{ media_type: string; data: string; name: string }[]>([])
   const fileRef = useRef<HTMLInputElement>(null)
   const send = useMutation({
-    mutationFn: () => post(`/api/sessions/${sessionId}/messages`, { text, images: images.map(({ media_type, data }) => ({ media_type, data })) }),
+    mutationFn: (interrupt: boolean) => post(`/api/sessions/${sessionId}/messages`, { text, images: images.map(({ media_type, data }) => ({ media_type, data })), interrupt }),
     onSuccess: () => {
       setText('')
       setImages([])
       qc.invalidateQueries({ queryKey: ['sessions-org'] })
     },
   })
-  const canSend = (text.trim() || images.length) && !busy && !send.isPending
+  const canSend = (text.trim() || images.length) && !send.isPending
   async function addFiles(files: FileList | null) {
     for (const f of Array.from(files ?? [])) {
       if (!f.type.startsWith('image/')) continue
@@ -502,11 +545,12 @@ function Composer({ sessionId, agentName, busy, vmLabel }: { sessionId: string; 
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
-              if (canSend) send.mutate()
+              // While the agent works, Enter queues for its next step; Ctrl/⌘+Enter interrupts.
+              if (canSend) send.mutate(busy && (e.metaKey || e.ctrlKey))
             }
           }}
           rows={2}
-          placeholder={busy ? t('chat.isWorking', { name: agentName }) : t('chat.message', { name: agentName })}
+          placeholder={busy ? t('chat.steerPlaceholder', { name: agentName }) : t('chat.message', { name: agentName })}
           className="block w-full resize-none bg-transparent px-3 pt-3 text-[14px] outline-none placeholder:text-fg-3"
         />
         <div className="flex items-center gap-2 px-3 pb-2.5">
@@ -519,11 +563,17 @@ function Composer({ sessionId, agentName, busy, vmLabel }: { sessionId: string; 
             <Paperclip size={15} />
           </button>
           <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => addFiles(e.target.files)} />
-          <button disabled={!canSend} onClick={() => send.mutate()} className="ml-auto flex size-[30px] cursor-pointer items-center justify-center rounded-ui bg-ink text-on-ink disabled:opacity-40">
+          <button disabled={!canSend} onClick={() => send.mutate(false)} title={busy ? t('chat.queueTitle') : undefined} className="ml-auto flex size-[30px] cursor-pointer items-center justify-center rounded-ui bg-ink text-on-ink disabled:opacity-40">
             <ArrowUp size={16} />
           </button>
         </div>
       </div>
+      {(busy || queued > 0) && (
+        <div className="mx-auto mt-1.5 flex max-w-[760px] justify-between px-0.5 font-mono text-[11px] text-fg-3">
+          <span>{busy ? t('chat.steerHint') : ''}</span>
+          {queued > 0 && <span>{t('chat.queuedCount', { n: queued })}</span>}
+        </div>
+      )}
       {send.error && (
         <div className="mx-auto mt-2 max-w-[760px]">
           <ErrorText error={send.error} />
