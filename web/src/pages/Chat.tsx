@@ -4,12 +4,14 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, post, wsUrl, type Agent, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type SteerItem, type SubagentRun, type ToolResultPart } from '../api'
 import { TerminalView } from '../components/TerminalView'
-import { Button, Dot, Empty, ErrorText, Modal, SearchBox, Segmented, Tag, cx } from '../components/ui'
+import { Button, Dot, Empty, ErrorText, SearchBox, Segmented, Tag, cx } from '../components/ui'
 import { VncView } from '../components/VncView'
 import { useOrg } from '../ctx'
 import { clock, compact, duration, until } from '../format'
 import { toolSummary as summary } from '../toolSummary'
 import { DecideButtons, decisionLabel } from './Approvals'
+import { Initial, ListRow, NewChat, RoomAvatar, RoomView, roomPreview } from './ChatRooms'
+import { useRooms, type Room } from '../rooms'
 import { t, tr } from '../i18n'
 
 // The renderer and KaTeX load in their own chunk; replies show as plain text until it arrives.
@@ -23,88 +25,127 @@ function Markdown({ text }: { text: string }) {
 }
 
 export default function Chat() {
-  const { sessionId } = useParams()
-  const { org } = useOrg()
+  const { sessionId, roomId } = useParams()
+  const { org, me } = useOrg()
   const nav = useNavigate()
   const [q, setQ] = useState('')
   const [picking, setPicking] = useState(false)
-  const list = useQuery({ queryKey: ['sessions-org', org.id], queryFn: () => api<SessionListItem[]>(`/api/orgs/${org.id}/sessions`), refetchInterval: 5000 })
-  const items = (list.data ?? []).filter((s) => (s.agent + s.title).toLowerCase().includes(q.toLowerCase()))
+  const list = useQuery({ queryKey: ['sessions-org', org.id, 'per-agent'], queryFn: () => api<SessionListItem[]>(`/api/orgs/${org.id}/sessions?per_agent=true`), refetchInterval: 5000 })
+  const rooms = useRooms()
+  // The open session may be an earlier one with its agent: its agent's row stays selected.
+  const open = useQuery({ queryKey: ['session', sessionId], queryFn: () => api<SessionDetail>(`/api/sessions/${sessionId}`), enabled: !!sessionId })
+  const openAgent = open.data?.agent.id
+  const ql = q.toLowerCase()
+  const agents = (list.data ?? []).filter((s) => (s.agent + s.title).toLowerCase().includes(ql))
+  const matches = (r: Room) => (r.title + r.members.map((m) => m.name).join(' ')).toLowerCase().includes(ql)
+  const teams = (rooms.data ?? []).filter((r) => r.kind === 'team' && matches(r))
+  const direct = (rooms.data ?? []).filter((r) => r.kind !== 'team' && (r.last || r.id === roomId) && matches(r))
+  const nothing = list.data && rooms.data && agents.length + teams.length + direct.length === 0
 
   return (
     <div className="flex h-full">
       <div className="flex w-[250px] shrink-0 flex-col border-r border-line">
         <div className="flex items-center justify-between px-4 pt-6 pb-3">
-          <h2 className="text-[17px] font-semibold">{t('chat.conversations')}</h2>
-          <button title={t('chat.new')} className="cursor-pointer text-fg-2 hover:text-fg" onClick={() => setPicking(true)}>
+          <h2 className="text-[17px] font-semibold">{t('nav.chat')}</h2>
+          <button title={t('rooms.newTitle')} className="cursor-pointer text-fg-2 hover:text-fg" onClick={() => setPicking(true)}>
             <SquarePen size={17} />
           </button>
         </div>
         <SearchBox value={q} onChange={setQ} placeholder={t('common.search')} className="mx-4 mb-3" />
         <div className="flex-1 overflow-y-auto border-t border-line">
-          {list.data && items.length === 0 && <p className="px-4 py-6 text-[13px] text-fg-3">{t('chat.none')}</p>}
-          {items.map((s) => (
-            <button key={s.id} onClick={() => nav(`/chat/${s.id}`)} className={cx('flex w-full cursor-pointer gap-3 border-b border-line px-4 py-3 text-left', s.id === sessionId ? 'bg-surface' : 'hover:bg-surface/50')}>
-              <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-raised text-[12px] font-medium">{s.agent.slice(0, 1).toUpperCase()}</span>
-              <span className="min-w-0 flex-1">
-                <span className="flex items-center justify-between gap-2">
-                  <span className="truncate text-[14px] font-medium">{s.agent}</span>
-                  <span className="shrink-0 font-mono text-[11px] text-fg-3">{clock(s.updated_at)}</span>
-                </span>
-                <span className="mt-0.5 flex items-center gap-1.5 text-[12.5px] text-fg-2">
-                  <Dot status={s.status === 'running' || s.status === 'queued' ? 'active' : s.status} />
-                  <span className="truncate">{s.title || t('chat.new')}</span>
-                </span>
-              </span>
-            </button>
+          {nothing && <p className="px-4 py-6 text-[13px] text-fg-3">{q ? t('common.tryOtherSearch') : t('chat.none')}</p>}
+          {agents.length > 0 && <Section label={t('rooms.agents')} />}
+          {agents.map((s) => (
+            <ListRow
+              key={s.id}
+              active={!!sessionId && (s.id === sessionId || s.agent_id === openAgent)}
+              onClick={() => nav(`/chat/${s.id}`)}
+              avatar={<Initial name={s.agent} />}
+              title={s.agent}
+              time={clock(s.updated_at)}
+              dot={<Dot status={s.status === 'running' || s.status === 'queued' ? 'active' : s.status} />}
+              sub={s.title || t('chat.new')}
+            />
+          ))}
+          {teams.length > 0 && <Section label={t('rooms.teams')} />}
+          {teams.map((r) => (
+            <ListRow key={r.id} active={r.id === roomId} onClick={() => nav(`/chat/room/${r.id}`)} avatar={<RoomAvatar room={r} />} title={r.title} time={r.last ? clock(r.last.created_at) : ''} sub={roomPreview(r, me.id)} unread={r.id === roomId ? 0 : r.unread} />
+          ))}
+          {direct.length > 0 && <Section label={t('rooms.direct')} />}
+          {direct.map((r) => (
+            <ListRow key={r.id} active={r.id === roomId} onClick={() => nav(`/chat/room/${r.id}`)} avatar={<RoomAvatar room={r} />} title={r.title} time={r.last ? clock(r.last.created_at) : ''} sub={roomPreview(r, me.id)} unread={r.id === roomId ? 0 : r.unread} />
           ))}
         </div>
       </div>
-      {sessionId ? (
+      {roomId ? (
+        <RoomView key={roomId} id={roomId} />
+      ) : sessionId ? (
         <Conversation key={sessionId} id={sessionId} />
       ) : (
         <div className="flex flex-1 items-center justify-center">
           <Empty title={t('chat.pick')}>
             <Button className="mt-3" variant="primary" onClick={() => setPicking(true)}>
-              {t('chat.new')}
+              {t('rooms.newTitle')}
             </Button>
           </Empty>
         </div>
       )}
-      {picking && <PickAgent onClose={() => setPicking(false)} />}
+      {picking && <NewChat sessions={list.data ?? []} onClose={() => setPicking(false)} />}
     </div>
   )
 }
 
-function PickAgent({ onClose }: { onClose: () => void }) {
+function Section({ label }: { label: string }) {
+  return <p className="label-caps border-b border-line px-4 pt-3 pb-1.5 !text-[10.5px]">{label}</p>
+}
+
+/** Earlier conversations with the agent, and a fresh one. */
+function AgentHistory({ agentId, current }: { agentId: string; current: string }) {
   const { org } = useOrg()
   const nav = useNavigate()
-  const agents = useQuery({ queryKey: ['agents', org.id], queryFn: () => api<Agent[]>(`/api/orgs/${org.id}/agents`) })
-  const start = useMutation({
-    mutationFn: (agent: string) => post<{ id: string }>(`/api/agents/${agent}/sessions`),
-    onSuccess: (s) => {
-      onClose()
-      nav(`/chat/${s.id}`)
-    },
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  const past = useQuery({ queryKey: ['sessions-org', org.id, 'agent', agentId], queryFn: () => api<SessionListItem[]>(`/api/orgs/${org.id}/sessions?agent=${agentId}&limit=30`), enabled: open })
+  const fresh = useMutation({
+    mutationFn: () => post<{ id: string }>(`/api/agents/${agentId}/sessions`),
+    onSuccess: (s) => nav(`/chat/${s.id}`),
   })
+  useEffect(() => {
+    if (!open) return
+    const close = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false)
+    document.addEventListener('mousedown', close)
+    return () => document.removeEventListener('mousedown', close)
+  }, [open])
   return (
-    <Modal title={t('chat.new')} subtitle={t('chat.chooseAgent')} onClose={onClose} width={440}>
-      {agents.data?.length === 0 && <p className="text-[13px] text-fg-2">{t('chat.noAgents')}</p>}
-      <div className="-mx-2 flex flex-col">
-        {agents.data?.map((a) => (
-          <button key={a.id} disabled={a.vms.length === 0} onClick={() => start.mutate(a.id)} className="flex cursor-pointer items-center gap-3 rounded-ui px-2 py-2 text-left hover:bg-raised disabled:opacity-40">
-            <span className="flex size-7 items-center justify-center rounded-full bg-raised text-[12px]">{a.name.slice(0, 1).toUpperCase()}</span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-[14px]">{a.name}</span>
-              <span className="block truncate font-mono text-[11.5px] text-fg-3">
-                {a.model} · {a.vms.length ? a.vms.map((v) => v.name).join(', ') : t('agents.noVm')}
-              </span>
-            </span>
-          </button>
-        ))}
-      </div>
-      <ErrorText error={start.error} />
-    </Modal>
+    <div ref={box} className="relative flex items-center gap-2">
+      <Button icon={<History size={14} />} onClick={() => setOpen(!open)}>
+        {t('chat.history')}
+      </Button>
+      <Button icon={<SquarePen size={14} />} disabled={fresh.isPending} onClick={() => fresh.mutate()} title={t('chat.newWithAgent')}>
+        {t('chat.newShort')}
+      </Button>
+      {open && (
+        <div className="absolute top-[42px] right-0 z-30 w-[320px] rounded-ui border border-line-strong bg-surface p-1 shadow-xl">
+          <p className="label-caps px-3 pt-2 pb-1 !text-[10.5px]">{t('chat.earlier')}</p>
+          <div className="max-h-[360px] overflow-y-auto">
+            {past.data?.length === 0 && <p className="px-3 py-2 text-[13px] text-fg-3">{t('chat.noEarlier')}</p>}
+            {past.data?.map((s) => (
+              <button key={s.id} onClick={() => (setOpen(false), nav(`/chat/${s.id}`))} className={cx('flex w-full cursor-pointer items-center gap-3 rounded-[4px] px-3 py-1.5 text-left', s.id === current ? 'bg-raised' : 'hover:bg-raised')}>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px]">{s.title || t('chat.new')}</span>
+                  <span className="block truncate font-mono text-[11px] text-fg-3">
+                    {clock(s.updated_at)} · {tr('trigger', s.kind)}
+                    {!s.mine && s.created_by ? ` · ${s.created_by}` : ''}
+                  </span>
+                </span>
+                {s.id === current && <Check size={14} />}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      <ErrorText error={fresh.error} />
+    </div>
   )
 }
 
@@ -262,11 +303,14 @@ function Conversation({ id }: { id: string }) {
               {d?.title ? ` · ${d.title}` : ''}
             </div>
           </div>
-          {busy && (
-            <Button icon={<Square size={14} />} onClick={() => cancel.mutate()} disabled={cancel.isPending}>
-              {t('vm.stop')}
-            </Button>
-          )}
+          <div className="flex shrink-0 items-center gap-2">
+            {d && !d.parent && <AgentHistory agentId={d.agent.id} current={id} />}
+            {busy && (
+              <Button icon={<Square size={14} />} onClick={() => cancel.mutate()} disabled={cancel.isPending}>
+                {t('vm.stop')}
+              </Button>
+            )}
+          </div>
         </div>
         <div
           ref={scroller}

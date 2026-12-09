@@ -4,7 +4,8 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { api, del, post, put, type MailTest, type SystemEmail as Settings } from '../api'
 import { Page } from '../components/Page'
 import { SmtpFields, smtpBody, smtpForm, smtpReady, testText, type SmtpForm } from '../components/SmtpFields'
-import { Button, Dot, Empty, ErrorText, PageHeader, Panel } from '../components/ui'
+import { Button, Dot, Empty, ErrorText, Panel } from '../components/ui'
+import { SettingsShell } from './Settings'
 import { useOrg } from '../ctx'
 import { ago } from '../format'
 import { t } from '../i18n'
@@ -45,19 +46,18 @@ export default function SystemEmail() {
   const d = q.data
 
   return (
-    <Page>
-      <PageHeader
-        title={t('nav.systemEmail')}
-        subtitle={t('sysmail.subtitle')}
-        actions={
-          <Button icon={<Send size={15} />} disabled={!d?.configured || test.isPending} onClick={() => test.mutate()}>
-            {test.isPending ? t('sysmail.sending') : t('sysmail.test')}
-          </Button>
-        }
-      />
+    <SettingsShell
+      tab="email"
+      actions={
+        <Button icon={<Send size={15} />} disabled={!d?.configured || test.isPending} onClick={() => test.mutate()}>
+          {test.isPending ? t('sysmail.sending') : t('sysmail.test')}
+        </Button>
+      }
+    >
+      <p className="mt-4 text-[13px] text-fg-2">{t('sysmail.subtitle')}</p>
       <ErrorText error={q.error} />
       {d && f && (
-        <div className="mt-6 grid grid-cols-[1fr_380px] items-start gap-6">
+        <div className="mt-4 grid grid-cols-[1fr_380px] items-start gap-6">
           <Panel
             title={t('sysmail.server')}
             action={<span className="font-mono text-[11px] text-fg-3">{d.configured ? t('sysmail.updated', { ago: ago(d.updated_at) }) : t('sysmail.notSet')}</span>}
@@ -111,7 +111,7 @@ export default function SystemEmail() {
           </Panel>
         </div>
       )}
-    </Page>
+    </SettingsShell>
   )
 }
 

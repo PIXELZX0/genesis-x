@@ -93,6 +93,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let st = AppState(Arc::new(Inner {
+        rooms: Default::default(),
         db,
         crypto,
         hub: Default::default(),

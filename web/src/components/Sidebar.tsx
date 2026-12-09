@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { BookOpen, Bot, ChevronsUpDown, CircleArrowUp, FileClock, HardDrive, KeyRound, LayoutGrid, LogOut, Mail, MailCheck, MessageCircle, Plus, Puzzle, Server, ShieldCheck, Timer, Users, Wrench, Check, Languages, KeyRound as PasskeyIcon } from 'lucide-react'
+import { BookOpen, Bot, ChevronsUpDown, FileClock, HardDrive, KeyRound, LayoutGrid, LogOut, Mail, MessageCircle, Plus, Puzzle, Server, Settings, ShieldCheck, Timer, Users, Wrench, Check, Languages, KeyRound as PasskeyIcon } from 'lucide-react'
 import { useState } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import { post } from '../api'
@@ -9,13 +9,14 @@ import { LANGS, t, tr, useLang } from '../i18n'
 import { LogoMark } from './Logo'
 import { Passkeys } from './Passkeys'
 import { usePendingApprovals } from '../pages/Approvals'
+import { useRoomEvents, useRooms } from '../rooms'
 
-function Item({ to, icon, label, end, badge }: { to: string; icon: React.ReactNode; label: string; end?: boolean; badge?: number }) {
+function Item({ to, icon, label, end, badge, tone = 'warn' }: { to: string; icon: React.ReactNode; label: string; end?: boolean; badge?: number; tone?: 'warn' | 'ink' }) {
   return (
     <NavLink to={to} end={end} className={({ isActive }) => cx('flex h-[34px] items-center gap-3 rounded-ui px-3 text-[14px]', isActive ? 'bg-surface font-medium text-fg' : 'text-fg-2 hover:text-fg')}>
       <span className="text-fg-2">{icon}</span>
       {label}
-      {!!badge && <span className="ml-auto rounded-full bg-warn/15 px-1.5 font-mono text-[11px] leading-[18px] text-warn">{badge}</span>}
+      {!!badge && <span className={cx('ml-auto rounded-full px-1.5 font-mono text-[11px] leading-[18px]', tone === 'ink' ? 'bg-ink text-on-ink' : 'bg-warn/15 text-warn')}>{badge}</span>}
     </NavLink>
   )
 }
@@ -30,6 +31,8 @@ export function Sidebar() {
   const qc = useQueryClient()
   const nav = useNavigate()
   const approvals = usePendingApprovals()
+  useRoomEvents()
+  const unread = useRooms().data?.reduce((n, r) => n + r.unread, 0)
 
   async function logout() {
     await post('/api/auth/logout')
@@ -55,7 +58,7 @@ export function Sidebar() {
         <Item to="/" end icon={<LayoutGrid size={I} />} label={t('nav.overview')} />
         <Item to="/agents" icon={<Bot size={I} />} label={t('nav.agents')} />
         <Item to="/skills" icon={<BookOpen size={I} />} label={t('nav.skills')} />
-        <Item to="/chat" icon={<MessageCircle size={I} />} label={t('nav.chat')} />
+        <Item to="/chat" icon={<MessageCircle size={I} />} label={t('nav.chat')} badge={unread} tone="ink" />
         <Item to="/computers" icon={<Server size={I} />} label={t('nav.vms')} />
         <Item to="/automation" icon={<Timer size={I} />} label={t('nav.automation')} />
         <Item to="/approvals" icon={<ShieldCheck size={I} />} label={t('nav.approvals')} badge={approvals.data?.filter((a) => a.can_decide).length} />
@@ -68,8 +71,7 @@ export function Sidebar() {
         {(me.is_superadmin || org.role !== 'member') && <p className="label-caps mt-5 mb-1.5 px-3 !text-[10.5px]">{t('nav.admin')}</p>}
         {me.is_superadmin && <Item to="/nodes" icon={<HardDrive size={I} />} label={t('nav.nodes')} />}
         {org.role !== 'member' && <Item to="/audit" icon={<FileClock size={I} />} label={t('nav.audit')} />}
-        {me.is_superadmin && <Item to="/updates" icon={<CircleArrowUp size={I} />} label={t('nav.updates')} />}
-        {me.is_superadmin && <Item to="/system-email" icon={<MailCheck size={I} />} label={t('nav.systemEmail')} />}
+        {me.is_superadmin && <Item to="/settings" icon={<Settings size={I} />} label={t('nav.settings')} />}
       </nav>
       <div className="relative mt-auto">
         {open && (

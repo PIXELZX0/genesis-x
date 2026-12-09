@@ -200,3 +200,32 @@ pub async fn request_node(State(st): State<AppState>, actor: Actor, Path(id): Pa
     audit::record(&st.db, None, By::User(&actor), "node.update", &name).await;
     Ok(Json(json!({ "ok": true })))
 }
+
+/// `POST /api/nodes/update`: asks every node that can update to install the newest
+/// release: those online, installed with the install script, behind the control
+/// plane's channel and not already updating.
+pub async fn request_all_nodes(State(st): State<AppState>, actor: Actor) -> ApiResult<Json<Value>> {
+    require_su(&actor)?;
+    let channel = update::read(&st.cfg.update_dir).map(|i| i.channel).unwrap_or_else(|| "stable".into());
+    let newest_version = match newest(&channel, false).await.0 {
+        Ok(Some(r)) => r.version,
+        Ok(None) => return Err(AppError::Conflict(format!("no release found on the {channel} channel"))),
+        Err(e) => return Err(AppError::Unavailable(format!("could not check for new releases: {e}"))),
+    };
+    let rows: Vec<(Uuid, String, Option<String>, Option<Value>)> =
+        sqlx::query_as("SELECT id, name, version, update_info FROM nodes ORDER BY name").fetch_all(&st.db).await?;
+    let mut requested = Vec::new();
+    for (id, name, version, info) in rows {
+        let Some(info) = info.and_then(|v| serde_json::from_value::<update::UpdateInfo>(v).ok()) else { continue };
+        let behind = version.as_deref().is_some_and(|v| update::newer(&newest_version, v));
+        let busy = info.requested_at.is_some() || info.state.as_deref() == Some("running");
+        if !behind || busy || !st.hub.is_online(id) {
+            continue;
+        }
+        if st.hub.send(id, ServerToNode::Update).is_ok() {
+            audit::record(&st.db, None, By::User(&actor), "node.update", &name).await;
+            requested.push(name);
+        }
+    }
+    Ok(Json(json!({ "requested": requested })))
+}

@@ -478,6 +478,8 @@ export interface SessionListItem {
   status: string
   created_by: string | null
   updated_at: string
+  /** Started by the caller. */
+  mine: boolean
 }
 
 /** What an install-script install reports about updates (see gx_proto::update). */

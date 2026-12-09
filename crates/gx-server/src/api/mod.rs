@@ -11,6 +11,7 @@ pub mod orgs;
 pub mod passkeys;
 pub mod plugins;
 pub mod providers;
+pub mod rooms;
 pub mod sessions;
 pub mod skills;
 pub mod system;
@@ -55,6 +56,14 @@ pub fn router() -> Router<AppState> {
             "/api/orgs/{org}/teams/{team}/members/{user}",
             put(orgs::set_team_member).delete(orgs::remove_team_member),
         )
+        // Chat between people
+        .route("/api/orgs/{org}/rooms", get(rooms::list).post(rooms::create))
+        .route("/api/orgs/{org}/rooms/events", get(rooms::events))
+        .route("/api/rooms/{id}", get(rooms::get).patch(rooms::update))
+        .route("/api/rooms/{id}/messages", post(rooms::send))
+        .route("/api/rooms/{id}/read", post(rooms::read))
+        .route("/api/rooms/{id}/members", post(rooms::add_members))
+        .route("/api/rooms/{id}/members/me", delete(rooms::leave))
         // Providers
         .route("/api/orgs/{org}/providers", get(providers::list).post(providers::create))
         .route("/api/orgs/{org}/embedding", get(providers::get_embedding).put(providers::set_embedding))
@@ -143,6 +152,7 @@ pub fn router() -> Router<AppState> {
         .route("/hooks/{id}", post(automation::receive))
         // Nodes
         .route("/api/nodes", get(nodes::list).post(nodes::create))
+        .route("/api/nodes/update", post(system::request_all_nodes))
         .route("/api/nodes/{id}", delete(nodes::delete))
         .route("/api/nodes/{id}/update", post(system::request_node))
         .route("/api/system/updates", get(system::get).post(system::request))
