@@ -2,8 +2,8 @@
 # Xcode Cloud runs this after cloning, before it resolves packages and builds.
 # The Xcode project is not committed: it is generated here from project.yml.
 #
-# Set GX_TEAM_ID and GX_BUNDLE_ID as environment variables of the Xcode Cloud workflow
-# (the same values you used to generate the project on your Mac). A build started by a
+# The team comes from project.yml; set GX_BUNDLE_ID (and GX_TEAM_ID for another team) as
+# environment variables of the Xcode Cloud workflow, the same values you used on your Mac. A build started by a
 # tag like v0.3.1 gets version 0.3.1; every build gets Xcode Cloud's build number.
 set -eu
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1

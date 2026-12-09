@@ -26,10 +26,10 @@ brew install xcodegen
 ios/scripts/generate.sh && open ios/GenesisX.xcodeproj
 ```
 
-Pick the GenesisX scheme and a simulator, then run. To install on your own iPhone or iPad, generate the project with your team and a bundle identifier of your own, so you need not pick them again in Xcode after every generation (a free Apple ID works for personal devices):
+Pick the GenesisX scheme and a simulator, then run. To install on your own iPhone or iPad, generate the project with a bundle identifier of your own. `project.yml` signs with the maintainer's team; another team sets `GX_TEAM_ID` as well, so it need not pick it again in Xcode after every generation (a free Apple ID works for personal devices):
 
 ```bash
-GX_TEAM_ID=ABCDE12345 GX_BUNDLE_ID=com.example.genesisx ios/scripts/generate.sh
+GX_BUNDLE_ID=com.example.genesisx ios/scripts/generate.sh
 ```
 
 Your team ID is under Membership details at developer.apple.com, or in Xcode › Settings › Accounts. The script also takes `GX_VERSION` and `GX_BUILD_NUMBER`.
@@ -67,7 +67,7 @@ Set it up once:
 2. On your Mac, generate the project with the same team and bundle identifier, as above, and open it in Xcode 26.
 3. Choose Product › Xcode Cloud › Create Workflow, select the GenesisX product and let Xcode Cloud access the GitHub repository (it installs an app on the repository).
 4. Edit the workflow:
-   - **Environment:** Xcode 26 and the latest macOS. Under Environment Variables add `GX_TEAM_ID` and `GX_BUNDLE_ID` with the values from step 2.
+   - **Environment:** Xcode 26 and the latest macOS. Under Environment Variables add `GX_BUNDLE_ID` (and `GX_TEAM_ID` if you are not on the team in `project.yml`) with the values from step 2.
    - **Start conditions:** Branch Changes on `main` for checks, and Tag Changes on `v*` for releases. You can use two workflows: one that builds and tests every change, one that archives tags.
    - **Actions:** Test (scheme GenesisX, an iPhone and an iPad simulator) and Archive (iOS, deployment preparation TestFlight and App Store).
    - **Post-actions:** TestFlight Internal Testing, with your testers' group.
