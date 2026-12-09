@@ -9,9 +9,9 @@ name: ios
 on:
   push:
     branches: [main]
-    paths: ['ios/**', 'crates/**', 'migrations/**', '.github/workflows/ios.yml']
+    paths: ['ios/**', 'crates/**', 'migrations/**', 'web/src/i18n/**', '.github/workflows/ios.yml']
   pull_request:
-    paths: ['ios/**', 'crates/**', 'migrations/**', '.github/workflows/ios.yml']
+    paths: ['ios/**', 'crates/**', 'migrations/**', 'web/src/i18n/**', '.github/workflows/ios.yml']
   workflow_dispatch:
 
 permissions:
@@ -42,6 +42,24 @@ jobs:
           apt-get update && apt-get install -y --no-install-recommends curl ca-certificates build-essential pkg-config
           curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Install libcurl with WebSockets
+        # FoundationNetworking's WebSocket tasks go through libcurl, and noble's (8.5) is
+        # built without WebSockets, so the app's sockets fail on Linux. The build goes to
+        # /usr/local/lib, which later steps load first through LD_LIBRARY_PATH.
+        env:
+          CURL_VERSION: 8.24.0
+          CURL_SHA256: 879678355aba249bff88332d297dae28c606dbd435720faa52d166c2abf15ef4
+        run: |
+          apt-get install -y --no-install-recommends build-essential libssl-dev libnghttp2-dev zlib1g-dev
+          curl -sSfLo /tmp/curl.tar.gz "https://curl.se/download/curl-$CURL_VERSION.tar.gz"
+          echo "$CURL_SHA256  /tmp/curl.tar.gz" | sha256sum -c
+          tar -xzf /tmp/curl.tar.gz -C /tmp
+          cd "/tmp/curl-$CURL_VERSION"
+          ./configure --prefix=/usr/local --with-openssl --with-nghttp2 --enable-versioned-symbols \
+            --without-libpsl --disable-manual --disable-docs --disable-dependency-tracking
+          make -j"$(nproc)" && make install && ldconfig
+          echo "LD_LIBRARY_PATH=/usr/local/lib" >> "$GITHUB_ENV"
+          LD_LIBRARY_PATH=/usr/local/lib /usr/local/bin/curl --version | tee /dev/stderr | grep -qw ws
       - uses: Swatinem/rust-cache@v2
       - name: Build server, node and computer
         run: |

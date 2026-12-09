@@ -288,6 +288,9 @@ public enum Block: Codable, Hashable, Sendable {
     }
 
     public func encode(to encoder: Encoder) throws {
+        // An unknown block is written back as it came. It must not open a keyed container
+        // first: on Linux that empty container is what gets written.
+        if case .other(let v) = self { return try v.encode(to: encoder) }
         var c = encoder.container(keyedBy: K.self)
         switch self {
         case .text(let t):
@@ -307,8 +310,8 @@ public enum Block: Codable, Hashable, Sendable {
             try c.encode(id, forKey: .tool_use_id)
             try c.encode(content, forKey: .content)
             try c.encode(err, forKey: .is_error)
-        case .other(let v):
-            try v.encode(to: encoder)
+        case .other:
+            break
         }
     }
 
