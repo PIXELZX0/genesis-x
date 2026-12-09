@@ -246,6 +246,14 @@ public struct ToolResultPart: Codable, Hashable, Sendable {
     public let text: String?
     public let media_type: String?
     public let data: String?
+
+    // The app builds parts for live tool results; a memberwise init is internal to GXKit.
+    public init(type: String, text: String?, media_type: String?, data: String?) {
+        self.type = type
+        self.text = text
+        self.media_type = media_type
+        self.data = data
+    }
 }
 
 /// One block of a message's content.
