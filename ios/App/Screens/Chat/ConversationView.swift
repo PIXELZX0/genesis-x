@@ -1,0 +1,694 @@
+import GXKit
+import PhotosUI
+import SwiftUI
+
+/// A conversation with an agent (design: 05-iphone-conversation, 11-ipad-chat).
+struct ConversationView: View {
+    let id: String
+    @Environment(AppModel.self) private var app
+    @State private var model: ConversationModel
+    @State private var showInfo = false
+    @State private var forked: String?
+    @State private var error: String?
+
+    init(id: String) {
+        self.id = id
+        _model = State(initialValue: ConversationModel(id: id))
+    }
+
+    var body: some View {
+        Group {
+            if let d = model.detail {
+                content(d)
+            } else if let e = model.loadError {
+                ErrorText(e).padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ProgressView().tint(GX.text2).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .background(GX.bg.ignoresSafeArea())
+        .task(id: id) { await model.start(app) }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 2) {
+                    HStack(spacing: 7) {
+                        StatusDot(color: GX.session(model.state.status))
+                        Text(model.detail?.agent.name ?? "").font(.gx(16, .semibold)).foregroundStyle(GX.text1)
+                    }
+                    Text([model.detail?.agent.model, model.detail?.title].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.mono(11)).foregroundStyle(GX.text3).lineLimit(1)
+                }
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
+                if model.state.busy {
+                    ActionButton(action: { try await model.cancel() }) {
+                        Label(t("vm.stop"), systemImage: "stop.circle")
+                    }
+                    .accessibilityIdentifier("stop")
+                }
+                Button { showInfo = true } label: { Image(systemName: "info.circle") }
+                    .accessibilityLabel(t("chat.runContext"))
+            }
+        }
+        .sheet(isPresented: $showInfo) {
+            NavigationStack { RunContextView(model: model).withRoutes() }
+                .presentationDetents([.medium, .large])
+        }
+        .navigationDestination(item: $forked) { ConversationView(id: $0) }
+        .errorAlert($error)
+    }
+
+    @ViewBuilder func content(_ d: SessionDetail) -> some View {
+        let s = model.state
+        let results = s.results
+        VStack(spacing: 0) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    if let p = d.parent {
+                        NavigationLink(value: Route.session(p.id)) {
+                            Banner(icon: "arrow.triangle.branch", text: t("chat.subagentOf", ["agent": p.agent, "title": p.title.isEmpty ? t("chat.new") : p.title]),
+                                   trailing: p.limits.map { "\($0.tools.joined(separator: " · ")) · \(t("chat.maxTurns", ["n": $0.max_turns]))" })
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if let f = d.forked_from {
+                        let banner = Banner(icon: "arrow.triangle.branch", text: "\(t("chat.forkedFrom")) \(f.title ?? t("chat.new")) · \(Fmt.clock(d.created_at))",
+                                            trailing: f.id == nil ? nil : t("chat.openOriginal"))
+                        if let fid = f.id {
+                            NavigationLink(value: Route.session(fid)) { banner }.buttonStyle(.plain)
+                        } else {
+                            banner
+                        }
+                    }
+                    if s.messages.isEmpty {
+                        Text(t("chat.sendToStart", ["name": d.agent.name])).font(.gx(14)).foregroundStyle(GX.text3)
+                            .frame(maxWidth: .infinity).padding(.vertical, 40)
+                    }
+                    ForEach(Array(s.messages.enumerated()), id: \.element.id) { i, m in
+                        ForEach(s.compactions.filter { $0.through_message_id == m.id }) { CompactionMark(c: $0) }
+                        MessageView(message: m, results: results, model: model)
+                        if d.parent == nil, s.turnEnd(i), !(s.busy && i == s.messages.count - 1) {
+                            TurnActions(text: s.turnText(i)) {
+                                do { forked = try await model.fork(at: m.id) } catch { self.error = error.localizedDescription }
+                            }
+                        }
+                    }
+                    if !s.streaming.isEmpty {
+                        MarkdownText(text: s.streaming)
+                    }
+                    ForEach(s.pendingTools, id: \.id) { p in
+                        ToolCard(name: p.tool.name, input: p.tool.input ?? [:], result: nil, live: p.tool, approval: model.approvals[p.id], model: model)
+                    }
+                    ForEach(s.inbox) { QueuedView(item: $0, model: model) }
+                    if s.status == "waiting" { Text(t("chat.waiting")).font(.mono(12)).foregroundStyle(GX.warn) }
+                    if let f = s.fallback, s.busy { Text(t("chat.fallback", ["model": f])).font(.mono(12)).foregroundStyle(GX.warn) }
+                    if s.busy && s.streaming.isEmpty {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.mini).tint(GX.text3)
+                            Text(s.compacting ? t("chat.compacting") : s.status == "queued" ? t("chat.queued") : t("chat.working"))
+                                .font(.mono(12)).foregroundStyle(GX.text3)
+                        }
+                    }
+                    if let e = s.error, !s.busy { ErrorText(e) }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .frame(maxWidth: 780)
+                .frame(maxWidth: .infinity)
+            }
+            .defaultScrollAnchor(.bottom)
+            .scrollDismissesKeyboard(.interactively)
+
+            if d.parent != nil {
+                Footnote(text: t("chat.subagentNoReply"))
+            } else if let c = d.channel {
+                Footnote(text: t("chat.channelNoReply", ["kind": c.kind == "slack" ? "Slack" : "Telegram", "name": c.name]))
+            } else {
+                Composer(model: model, agentName: d.agent.name, vmLabel: model.agent?.defaultVm?.name)
+            }
+        }
+    }
+}
+
+private struct Banner: View {
+    let icon: String
+    let text: String
+    var trailing: String?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon).font(.system(size: 12)).foregroundStyle(GX.text3)
+            Text(text).font(.gx(12.5)).foregroundStyle(GX.text2).lineLimit(2)
+            Spacer(minLength: 4)
+            if let trailing { Text(trailing).font(.mono(11)).foregroundStyle(GX.text3).lineLimit(1) }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 8).fill(GX.surface))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(GX.border, lineWidth: 1))
+    }
+}
+
+private struct Footnote: View {
+    let text: String
+
+    var body: some View {
+        Text(text).font(.gx(12.5)).foregroundStyle(GX.text3).multilineTextAlignment(.center)
+            .padding(16).frame(maxWidth: .infinity)
+            .overlay(alignment: .top) { Rectangle().fill(GX.border).frame(height: 1) }
+    }
+}
+
+/// Where the model's view of the conversation starts after a compaction.
+private struct CompactionMark: View {
+    let c: Compaction
+    @State private var open = false
+
+    var body: some View {
+        let vars = ["before": Fmt.compact(c.tokens_before), "after": Fmt.compact(c.tokens_after)]
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Rectangle().fill(GX.border).frame(height: 1)
+                Image(systemName: "square.stack.3d.up").font(.system(size: 11)).foregroundStyle(GX.text3)
+                Text(c.fallback ? t("chat.compactionFallback", vars) : t("chat.compaction", vars)).font(.mono(11)).foregroundStyle(GX.text3).lineLimit(1)
+                Button(open ? t("chat.compactionHide") : t("chat.compactionShow")) { open.toggle() }.font(.gx(12)).foregroundStyle(GX.text2)
+                Rectangle().fill(GX.border).frame(height: 1)
+            }
+            if open {
+                Text(c.summary).font(.gx(13)).foregroundStyle(GX.text2).textSelection(.enabled)
+                    .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(GX.surface.opacity(0.4)))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(GX.border, lineWidth: 1))
+            }
+        }
+    }
+}
+
+private struct MessageView: View {
+    let message: ChatMessage
+    let results: [String: (content: [ToolResultPart], isError: Bool)]
+    let model: ConversationModel
+
+    var body: some View {
+        if message.isUser {
+            userBubble
+        } else {
+            ForEach(Array(message.content.enumerated()), id: \.offset) { _, b in
+                switch b {
+                case .text(let s) where !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+                    MarkdownText(text: s)
+                case .toolUse(let id, let name, let input) where name == "delegate_task":
+                    DelegateCard(input: input, result: results[id], child: model.children[id])
+                case .toolUse(let id, let name, let input):
+                    ToolCard(name: name, input: input, result: results[id], live: model.state.live[id], approval: model.approvals[id], model: model)
+                default:
+                    EmptyView()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder var userBubble: some View {
+        let texts = message.content.compactMap(\.text)
+        let images: [UIImage] = message.content.compactMap { if case .image(_, let d) = $0 { return decodeImage(d) } else { return nil } }
+        if !texts.isEmpty || !images.isEmpty {
+            HStack {
+                Spacer(minLength: 48)
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(images.indices, id: \.self) { Image(uiImage: images[$0]).resizable().scaledToFit().frame(maxHeight: 200).clipShape(RoundedRectangle(cornerRadius: 6)) }
+                    let text = Self.taskOnly(texts.joined(separator: "\n"))
+                    if !text.isEmpty { Text(text).font(.gx(15)).foregroundStyle(GX.onInk).textSelection(.enabled) }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(RoundedRectangle(cornerRadius: 14).fill(GX.ink))
+            }
+        }
+    }
+
+    /// A subagent's instructions: show the task, not the framing around it.
+    static func taskOnly(_ s: String) -> String {
+        guard let start = s.range(of: "<task>\n"), let end = s.range(of: "\n</task>", options: .backwards), start.upperBound <= end.lowerBound,
+              s[end.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return s }
+        return String(s[start.upperBound..<end.lowerBound])
+    }
+}
+
+/// Copy the turn's answer, or start a new conversation from it.
+private struct TurnActions: View {
+    let text: String
+    let fork: () async -> Void
+    @State private var forking = false
+
+    var body: some View {
+        HStack(spacing: 16) {
+            if !text.isEmpty { CopyButton(text: text) }
+            Button {
+                forking = true
+                Task {
+                    await fork()
+                    forking = false
+                }
+            } label: {
+                Label(t("chat.fork"), systemImage: "arrow.triangle.branch")
+            }
+            .disabled(forking)
+        }
+        .font(.gx(12.5))
+        .foregroundStyle(GX.text3)
+        .buttonStyle(.plain)
+    }
+}
+
+func toolIcon(_ name: String) -> String {
+    switch name {
+    case "bash": return "terminal"
+    case "read_file", "write_file", "edit_file", "glob", "grep": return "doc.text"
+    case "browser": return "globe"
+    case "computer": return "display"
+    case "memory", "long_term_memory": return "brain"
+    case "session_history": return "clock.arrow.circlepath"
+    case "send_email": return "envelope"
+    case "skill": return "book"
+    default:
+        if name == "mcp" || name.hasPrefix("mcp__") { return "powerplug" }
+        if name.contains("computer") || name.contains("vm") { return "server.rack" }
+        return "wrench.adjustable"
+    }
+}
+
+struct ToolCard: View {
+    let name: String
+    let input: [String: JSONValue]
+    let result: (content: [ToolResultPart], isError: Bool)?
+    let live: LiveTool?
+    let approval: Approval?
+    let model: ConversationModel?
+    @State private var open: Bool?
+
+    var body: some View {
+        let parts: [ToolResultPart]? = result?.content ?? live?.result.map { r in
+            [ToolResultPart(type: "text", text: r.text, media_type: nil, data: nil)] + r.images.map { ToolResultPart(type: "image", text: nil, media_type: $0.media_type, data: $0.data) }
+        }
+        let isError = result?.isError ?? live?.result?.isError ?? false
+        let done = parts != nil
+        let images = (parts ?? []).filter { $0.type == "image" }.compactMap { $0.data.flatMap(decodeImage) }
+        let waiting = approval?.status == "pending" && !done
+        let expanded = open ?? (!images.isEmpty || name == "bash" || isError || waiting)
+        let text = (parts ?? []).compactMap { $0.type == "text" ? $0.text : nil }.joined(separator: "\n")
+        let head = toolSummary(name, input)
+
+        VStack(alignment: .leading, spacing: 0) {
+            Button { open = !expanded } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: toolIcon(name)).font(.system(size: 13)).foregroundStyle(GX.text2).frame(width: 18)
+                    Text(name.hasPrefix("mcp__") ? String(name.dropFirst(5)) : name).font(.mono(13)).foregroundStyle(GX.text1)
+                    if let vm = live?.vm { TagView(vm) }
+                    if waiting { TagView(t("approval.needs"), tone: .warn) }
+                    if !expanded && !head.isEmpty { Text(head).font(.mono(12)).foregroundStyle(GX.text3).lineLimit(1) }
+                    Spacer(minLength: 4)
+                    if let ms = live?.result?.durationMs { Text(Fmt.duration(ms)).font(.mono(11)).foregroundStyle(GX.text3) }
+                    if waiting {
+                        Image(systemName: "hourglass").font(.system(size: 12)).foregroundStyle(GX.warn)
+                    } else if !done {
+                        ProgressView().controlSize(.mini).tint(GX.text3)
+                    } else {
+                        Image(systemName: isError ? "xmark" : "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(isError ? GX.err : GX.ok)
+                    }
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 10)).foregroundStyle(GX.text3)
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 38)
+                .background(waiting ? GX.warn.opacity(0.08) : GX.surface.opacity(0.6))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if expanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    if name == "bash" {
+                        Text("$ " + (input["command"]?.string ?? "")).font(.mono(12.5)).foregroundStyle(GX.text1)
+                    } else if name == "send_email" {
+                        ForEach(["to", "cc", "bcc", "subject"], id: \.self) { k in
+                            if let v = input[k], !v.isNull, !(v.array?.isEmpty ?? false) {
+                                HStack(alignment: .top, spacing: 10) {
+                                    Text(k).font(.mono(12.5)).foregroundStyle(GX.text3).frame(width: 58, alignment: .leading)
+                                    Text(v.array?.map(\.display).joined(separator: ", ") ?? v.display).font(.mono(12.5)).foregroundStyle(GX.text1)
+                                }
+                            }
+                        }
+                        if let body = input["body"]?.string {
+                            Text(body).font(.mono(12)).foregroundStyle(GX.text2).lineLimit(12)
+                        }
+                    } else {
+                        Text(head.isEmpty ? JSONValue.object(input).prettyText : head).font(.mono(12.5)).foregroundStyle(GX.text2)
+                    }
+                    if !text.isEmpty {
+                        ScrollView {
+                            Text(text).font(.mono(12)).foregroundStyle(isError ? GX.err : GX.text2).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 320)
+                        .fixedSize(horizontal: false, vertical: text.count < 1500)
+                    }
+                    ForEach(images.indices, id: \.self) { i in
+                        Image(uiImage: images[i]).resizable().scaledToFit().frame(maxHeight: 360)
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(GX.border, lineWidth: 1))
+                    }
+                }
+                .textSelection(.enabled)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .top) { Rectangle().fill(GX.border).frame(height: 1) }
+            }
+
+            if let a = approval {
+                HStack(spacing: 8) {
+                    if waiting {
+                        Text(t("approval.rule", ["rule": a.rule, "when": Fmt.until(a.expires_at)])).font(.mono(11.5)).foregroundStyle(GX.text3).lineLimit(2)
+                        Spacer(minLength: 4)
+                        if a.can_decide, let model {
+                            DecideButtons { approve in try await model.decide(a, approve: approve) }
+                        } else {
+                            Text(t("approval.waitManager")).font(.gx(12)).foregroundStyle(GX.text3)
+                        }
+                    } else {
+                        Text([a.rule, a.status == "pending" ? t("approval.needs") : Approvals.decision(a), a.note].compactMap { $0 }.joined(separator: " · "))
+                            .font(.mono(11.5)).foregroundStyle(GX.text3).lineLimit(2)
+                        Spacer()
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .overlay(alignment: .top) { Rectangle().fill(GX.border).frame(height: 1) }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(waiting ? GX.warn.opacity(0.7) : GX.borderStrong, lineWidth: 1))
+    }
+}
+
+/// Deny and Approve, for a call waiting on a person.
+struct DecideButtons: View {
+    let decide: (Bool) async throws -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ActionButton(action: { try await decide(false) }) { Text(t("approval.deny")) }
+                .buttonStyle(SmallButtonStyle())
+                .accessibilityIdentifier("deny")
+            ActionButton(action: { try await decide(true) }) { Text(t("approval.approve")) }
+                .buttonStyle(SmallButtonStyle(primary: true))
+                .accessibilityIdentifier("approve")
+        }
+    }
+}
+
+/// A delegate_task call: the subagent's task, its progress and its answer.
+private struct DelegateCard: View {
+    let input: [String: JSONValue]
+    let result: (content: [ToolResultPart], isError: Bool)?
+    let child: SubagentRun?
+    @State private var open = false
+
+    var body: some View {
+        let text = (result?.content ?? []).compactMap { $0.type == "text" ? $0.text : nil }.joined(separator: "\n")
+        let answer: String = {
+            guard let r = result, !r.isError, let cut = text.range(of: "\n\n") else { return text }
+            return String(text[cut.upperBound...])
+        }()
+        let status = result.map { $0.isError ? "error" : "done" } ?? (child.map { $0.status == "running" ? "running" : $0.status } ?? "running")
+        let tone: Color = status == "running" ? GX.run : status == "error" ? GX.err : GX.ok
+
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.triangle.branch").font(.system(size: 13)).foregroundStyle(GX.text2)
+                Text("delegate_task").font(.mono(13)).foregroundStyle(GX.text1)
+                TagView(input["agent"]?.string ?? child?.agent ?? t("chat.self"))
+                Spacer()
+                if let c = child, c.turns > 0 {
+                    Text("\(c.turns == 1 ? t("chat.turn") : t("chat.turns", ["n": c.turns])) · \(Fmt.compact(c.tokens))").font(.mono(11)).foregroundStyle(GX.text3)
+                }
+                HStack(spacing: 5) {
+                    Circle().fill(tone).frame(width: 6, height: 6)
+                    Text(L.tr("subagent", status)).font(.mono(11.5)).foregroundStyle(tone)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 38)
+            .background(GX.surface.opacity(0.6))
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(input["task"]?.string ?? "").font(.mono(12.5)).foregroundStyle(GX.text1).lineLimit(open ? nil : 3)
+                if !answer.isEmpty {
+                    Button { open.toggle() } label: {
+                        Text(answer).font(.mono(12.5)).foregroundStyle(result?.isError == true ? GX.err : GX.text2).lineLimit(open ? nil : 3).multilineTextAlignment(.leading)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .top) { Rectangle().fill(GX.border).frame(height: 1) }
+
+            HStack {
+                Text(input["tools"]?.array?.compactMap(\.string).joined(separator: " · ") ?? t("chat.allTools")).font(.mono(11.5)).foregroundStyle(GX.text3)
+                Spacer()
+                if let c = child {
+                    NavigationLink(value: Route.session(c.id)) {
+                        Label(t("chat.openSession"), systemImage: "arrow.up.right").font(.gx(12.5)).foregroundStyle(GX.text2)
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .overlay(alignment: .top) { Rectangle().fill(GX.border).frame(height: 1) }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(GX.borderStrong, lineWidth: 1))
+    }
+}
+
+/// A message sent while the run is going, waiting for the next step.
+private struct QueuedView: View {
+    let item: SteerItem
+    let model: ConversationModel
+    @State private var interrupting = false
+
+    var body: some View {
+        let text = item.content.compactMap(\.text).joined(separator: "\n")
+        let images = item.content.filter { if case .image = $0 { return true } else { return false } }.count
+        let now = item.interrupt || interrupting
+        VStack(alignment: .trailing, spacing: 6) {
+            HStack {
+                Spacer(minLength: 48)
+                HStack(spacing: 6) {
+                    Text(text).font(.gx(15)).foregroundStyle(GX.text2)
+                    if images > 0 { Label("\(images)", systemImage: "photo").font(.mono(11)).foregroundStyle(GX.text3) }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(GX.borderStrong, lineWidth: 1))
+            }
+            HStack(spacing: 6) {
+                Image(systemName: "hourglass").font(.system(size: 11))
+                Text(now ? t("chat.interrupting") : t("chat.queuedNext"))
+                if !now {
+                    Text("·")
+                    ActionButton(action: {
+                        interrupting = true
+                        do { try await model.interrupt() } catch {
+                            interrupting = false
+                            throw error
+                        }
+                    }) { Text(t("chat.interruptNow")).font(.gx(12)).foregroundStyle(GX.text2) }
+                }
+            }
+            .font(.mono(11)).foregroundStyle(GX.text3)
+        }
+    }
+}
+
+private struct Composer: View {
+    let model: ConversationModel
+    let agentName: String
+    let vmLabel: String?
+    @State private var text = ""
+    @State private var images: [ImageData] = []
+    @State private var picks: [PhotosPickerItem] = []
+    @State private var sending = false
+    @State private var error: String?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let busy = model.state.busy
+        VStack(alignment: .leading, spacing: 6) {
+            if !images.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(images.indices, id: \.self) { i in
+                            ZStack(alignment: .topTrailing) {
+                                if let ui = decodeImage(images[i].data) {
+                                    Image(uiImage: ui).resizable().scaledToFill().frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 6))
+                                }
+                                Button { images.remove(at: i) } label: {
+                                    Image(systemName: "xmark.circle.fill").foregroundStyle(GX.text1, GX.raised)
+                                }
+                                .offset(x: 6, y: -6)
+                            }
+                        }
+                    }
+                    .padding(.top, 6)
+                }
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                PhotosPicker(selection: $picks, maxSelectionCount: 4, matching: .images) {
+                    Image(systemName: "paperclip").font(.system(size: 17)).foregroundStyle(GX.text3).frame(width: 32, height: 34)
+                }
+                .accessibilityLabel(t("chat.attachImage"))
+                TextField(busy ? t("chat.steerPlaceholder", ["name": agentName]) : t("chat.message", ["name": agentName]), text: $text, axis: .vertical)
+                    .font(.gx(15))
+                    .foregroundStyle(GX.text1)
+                    .tint(GX.text1)
+                    .lineLimit(1...6)
+                    .focused($focused)
+                    .padding(.vertical, 8)
+                    .accessibilityIdentifier("composer")
+                Button { send(interrupt: false) } label: {
+                    Group {
+                        if sending { ProgressView().controlSize(.small).tint(GX.onInk) } else { Image(systemName: "arrow.up").font(.system(size: 15, weight: .semibold)) }
+                    }
+                    .foregroundStyle(GX.onInk)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(GX.ink.opacity(canSend ? 1 : 0.4)))
+                }
+                .disabled(!canSend)
+                .contextMenu {
+                    if busy {
+                        Button(t("chat.interruptNow"), systemImage: "bolt") { send(interrupt: true) }
+                    }
+                }
+                .accessibilityIdentifier("send")
+                .accessibilityLabel(busy ? t("chat.queueTitle") : t("ios.chat.send"))
+            }
+            .padding(.leading, 6)
+            .padding(.trailing, 5)
+            .padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: 20).fill(GX.surface))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(GX.border, lineWidth: 1))
+
+            HStack(spacing: 6) {
+                if let vmLabel {
+                    Image(systemName: "server.rack").font(.system(size: 10))
+                    Text(t("chat.runsOn", ["vm": vmLabel]))
+                }
+                Spacer()
+                if busy { Text(t("ios.chat.steerHint")) }
+                if !model.state.inbox.isEmpty { Text(t("chat.queuedCount", ["n": model.state.inbox.count])) }
+            }
+            .font(.mono(11)).foregroundStyle(GX.text3).padding(.horizontal, 8)
+            if let error { ErrorText(error).padding(.horizontal, 8) }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+        .background(GX.bg)
+        .overlay(alignment: .top) { Rectangle().fill(GX.border).frame(height: 1) }
+        .onChange(of: picks) { _, items in
+            guard !items.isEmpty else { return }
+            Task {
+                for item in items {
+                    if let d = try? await item.loadTransferable(type: Data.self), let img = ImageData.jpeg(from: d) { images.append(img) }
+                }
+                picks = []
+            }
+        }
+    }
+
+    var canSend: Bool {
+        (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty) && !sending
+    }
+
+    func send(interrupt: Bool) {
+        guard canSend else { return }
+        sending = true
+        error = nil
+        let body = text
+        let imgs = images
+        Task {
+            defer { sending = false }
+            do {
+                try await model.send(body, images: imgs, interrupt: interrupt && model.state.busy)
+                text = ""
+                images = []
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+}
+
+extension ImageData {
+    /// A picked photo as JPEG, at most 1568 pixels on its long side (what models read).
+    static func jpeg(from data: Data, maxSide: CGFloat = 1568) -> ImageData? {
+        guard let img = UIImage(data: data) else { return nil }
+        let scale = min(1, maxSide / max(img.size.width, img.size.height))
+        let size = CGSize(width: (img.size.width * scale).rounded(), height: (img.size.height * scale).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let out = UIGraphicsImageRenderer(size: size, format: format).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
+        guard let jpeg = out.jpegData(compressionQuality: 0.85) else { return nil }
+        return ImageData(media_type: "image/jpeg", data: jpeg.base64EncodedString())
+    }
+}
+
+/// The run's status, computers, tool calls and token use; opens the computer it works on.
+private struct RunContextView: View {
+    let model: ConversationModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let d = model.detail
+        let s = model.state
+        List {
+            Section {
+                KeyValueRow(key: t("col.status"), value: L.tr("status", s.status))
+                KeyValueRow(key: t("chat.vmsUsed"), value: s.usedVms.isEmpty ? "—" : s.usedVms.joined(separator: ", "))
+                KeyValueRow(key: t("chat.toolCalls"), value: "\(s.live.count)")
+                if let d {
+                    KeyValueRow(key: t("col.tokens"), value: t("chat.tokensInOut", ["in": Fmt.compact(d.input_tokens), "out": Fmt.compact(d.output_tokens)]))
+                    if d.input_tokens > 0 {
+                        KeyValueRow(key: t("chat.cache"), value: t("chat.cacheRead", ["pct": Int((Double(d.cache_read_tokens ?? 0) / Double(d.input_tokens) * 100).rounded())]))
+                    }
+                    TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                        let ms = Fmt.date(d.created_at).map { Int(max(0, ctx.date.timeIntervalSince($0)) * 1000) }
+                        KeyValueRow(key: t("chat.elapsed"), value: Fmt.duration(ms))
+                    }
+                    KeyValueRow(key: t("col.trigger"), value: L.tr("trigger", d.kind))
+                }
+            }
+            .listRowBackground(GX.surface)
+            if let a = model.agent {
+                Section {
+                    NavigationLink(value: Route.agent(a.id)) { Label(a.name, systemImage: "cpu") }
+                    ForEach(a.vms) { v in
+                        NavigationLink(value: Route.computer(v.id)) {
+                            HStack {
+                                Label(v.name, systemImage: "server.rack")
+                                Spacer()
+                                if s.usedVms.contains(v.name) { TagView(t("ios.chat.used")) }
+                                StatusDot(v.status)
+                            }
+                        }
+                    }
+                } header: { SectionLabel(t("ios.chat.openComputer")) }
+                .listRowBackground(GX.surface)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .gxBackground()
+        .navigationTitle(t("chat.runContext"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button(t("common.done")) { dismiss() } } }
+    }
+}

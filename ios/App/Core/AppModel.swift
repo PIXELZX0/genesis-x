@@ -1,0 +1,311 @@
+import Foundation
+import GXKit
+import Security
+import SwiftUI
+
+/// Credentials live in the Keychain, one item per saved server.
+enum Keychain {
+    static let service = "io.genesisx.app.auth"
+
+    static func save(_ auth: GXAuth, for id: UUID) {
+        guard let data = try? JSONEncoder().encode(auth) else { return }
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: id.uuidString]
+        SecItemDelete(q as CFDictionary)
+        var add = q
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(add as CFDictionary, nil)
+    }
+
+    static func load(for id: UUID) -> GXAuth? {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: id.uuidString,
+                                kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        var out: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
+        return try? JSONDecoder().decode(GXAuth.self, from: d)
+    }
+
+    static func delete(for id: UUID) {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: id.uuidString]
+        SecItemDelete(q as CFDictionary)
+    }
+}
+
+/// A control plane the app knows. Secrets are kept in the Keychain, not here.
+struct SavedServer: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var url: URL
+    /// "yuchan · Acme", once signed in.
+    var label: String?
+    var lastUsed = Date()
+    var orgId: String?
+
+    var host: String { GXClient.displayHost(url) }
+}
+
+/// The oldest server release the app is written against.
+let minimumServerVersion = "0.3.0"
+
+/// Which server the app is on, who is signed in, and in which organization.
+@Observable @MainActor
+final class AppModel {
+    enum Phase: Equatable {
+        case launching
+        case connect
+        case signIn(URL, ServerOptions)
+        case ready
+    }
+
+    private(set) var phase: Phase = .launching
+    private(set) var servers: [SavedServer] = []
+    private(set) var current: SavedServer?
+    private(set) var client: GXClient?
+    private(set) var me: Me?
+    private(set) var orgId: String?
+    /// Approvals waiting for the signed-in person, for badges.
+    var pendingApprovals = 0
+    /// Bumped when the language changes, so every screen redraws.
+    private(set) var lang: L.Lang = L.current
+    /// Set when a session expired, to explain why sign-in shows again.
+    var notice: String?
+
+    private let defaults = UserDefaults.standard
+    private let storageKey = "gx.servers"
+    private let lastKey = "gx.lastServer"
+
+    init() {
+        // UI tests start from an empty server list.
+        if ProcessInfo.processInfo.arguments.contains("-gx-reset") {
+            defaults.removeObject(forKey: storageKey)
+            defaults.removeObject(forKey: lastKey)
+        }
+        if let d = defaults.data(forKey: storageKey), let s = try? JSONDecoder().decode([SavedServer].self, from: d) {
+            servers = s.sorted { $0.lastUsed > $1.lastUsed }
+        }
+    }
+
+    /// The signed-in client. Only screens shown in the `.ready` phase use it.
+    var api: GXClient { client! }
+
+    var org: Me.Org? { me?.orgs.first { $0.id == orgId } ?? me?.orgs.first }
+    var isAdmin: Bool { org?.isAdmin ?? false }
+    var isSuperadmin: Bool { me?.is_superadmin ?? false }
+    var usesAPIKey: Bool { client?.auth?.isAPIKey ?? false }
+
+    private func persist() {
+        if let d = try? JSONEncoder().encode(servers) { defaults.set(d, forKey: storageKey) }
+    }
+
+    private func upsert(_ s: SavedServer) {
+        servers.removeAll { $0.id == s.id }
+        servers.insert(s, at: 0)
+        persist()
+    }
+
+    // MARK: Launch and connect
+
+    /// Opens the last server used, if its credentials still work.
+    func launch() async {
+        guard let idString = defaults.string(forKey: lastKey), let id = UUID(uuidString: idString),
+              let s = servers.first(where: { $0.id == id }), let auth = Keychain.load(for: id) else {
+            phase = .connect
+            return
+        }
+        await open(s, auth: auth)
+    }
+
+    /// Checks that an address is a Genesis X server and returns its sign-in options.
+    func probe(_ input: String) async throws -> (URL, ServerOptions) {
+        guard let url = GXClient.normalize(input) else { throw GXError(status: -1, message: t("ios.connect.invalid")) }
+        do {
+            return (url, try await GXClient(baseURL: url, auth: nil).options())
+        } catch let e as GXError where e.status == -1 || e.status == 404 {
+            throw GXError(status: e.status, message: t("ios.connect.notGx"))
+        } catch let e as GXError where e.isNetwork && input.range(of: "://") == nil && url.scheme == "https" {
+            // Without a scheme, try plain HTTP before giving up.
+            var c = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+            c.scheme = "http"
+            if let http = c.url, let o = try? await GXClient(baseURL: http, auth: nil).options() { return (http, o) }
+            throw e
+        }
+    }
+
+    func showSignIn(_ url: URL, _ options: ServerOptions) {
+        phase = .signIn(url, options)
+    }
+
+    /// Back to the server list.
+    func showConnect() {
+        phase = .connect
+    }
+
+    /// Opens a saved server: signs straight in when its credentials work.
+    func select(_ s: SavedServer) async throws {
+        if let auth = Keychain.load(for: s.id) {
+            await open(s, auth: auth)
+            if phase == .ready { return }
+        }
+        let options = try await GXClient(baseURL: s.url, auth: nil).options()
+        phase = .signIn(s.url, options)
+    }
+
+    func signIn(_ url: URL, email: String, password: String) async throws {
+        let token = try await GXClient(baseURL: url, auth: nil).login(email: email, password: password)
+        try await finishSignIn(url, auth: .session(token))
+    }
+
+    func register(_ url: URL, email: String, name: String, password: String, invite: String?) async throws {
+        let token = try await GXClient(baseURL: url, auth: nil).register(email: email, name: name, password: password, invite: invite)
+        try await finishSignIn(url, auth: .session(token))
+    }
+
+    func resetPassword(_ url: URL, token: String, password: String) async throws {
+        let session = try await GXClient(baseURL: url, auth: nil).resetPassword(token: token, password: password)
+        try await finishSignIn(url, auth: .session(session))
+    }
+
+    func signIn(_ url: URL, apiKey: String) async throws {
+        try await finishSignIn(url, auth: .apiKey(apiKey.trimmingCharacters(in: .whitespacesAndNewlines)))
+    }
+
+    private func finishSignIn(_ url: URL, auth: GXAuth) async throws {
+        let c = GXClient(baseURL: url, auth: auth)
+        let me: Me = try await c.get("/api/me")
+        var s = servers.first { $0.url == url } ?? SavedServer(url: url)
+        s.lastUsed = Date()
+        Keychain.save(auth, for: s.id)
+        adopt(s, client: c, me: me)
+    }
+
+    private func open(_ s: SavedServer, auth: GXAuth) async {
+        let c = GXClient(baseURL: s.url, auth: auth)
+        do {
+            let me: Me = try await c.get("/api/me")
+            var s = s
+            s.lastUsed = Date()
+            adopt(s, client: c, me: me)
+        } catch let e as GXError where e.isUnauthorized {
+            Keychain.delete(for: s.id)
+            notice = t("ios.signIn.expired")
+            if let o = try? await GXClient(baseURL: s.url, auth: nil).options() {
+                phase = .signIn(s.url, o)
+            } else {
+                phase = .connect
+            }
+        } catch {
+            // Offline or the server is down: show the list, with the reason.
+            notice = error.localizedDescription
+            phase = .connect
+        }
+    }
+
+    private func adopt(_ s: SavedServer, client c: GXClient, me m: Me) {
+        var s = s
+        let org = m.orgs.first { $0.id == s.orgId } ?? m.orgs.first
+        s.orgId = org?.id
+        s.label = [m.name, org?.name].compactMap { $0 }.joined(separator: " · ")
+        upsert(s)
+        defaults.set(s.id.uuidString, forKey: lastKey)
+        current = s
+        client = c
+        me = m
+        orgId = org?.id
+        notice = nil
+        pendingApprovals = 0
+        phase = .ready
+    }
+
+    func reloadMe() async {
+        guard let c = client else { return }
+        if let m: Me = try? await c.get("/api/me") { me = m }
+    }
+
+    func setOrg(_ id: String) {
+        orgId = id
+        if var s = current {
+            s.orgId = id
+            s.label = [me?.name, org?.name].compactMap { $0 }.joined(separator: " · ")
+            current = s
+            upsert(s)
+        }
+    }
+
+    func signOut() async {
+        if let c = client, case .session = c.auth { await c.logout() }
+        if let s = current { Keychain.delete(for: s.id) }
+        let url = current?.url
+        client = nil
+        me = nil
+        current = nil
+        defaults.removeObject(forKey: lastKey)
+        if let url, let o = try? await GXClient(baseURL: url, auth: nil).options() {
+            phase = .signIn(url, o)
+        } else {
+            phase = .connect
+        }
+    }
+
+    /// Leaves the server without signing out, to pick another.
+    func switchServer() {
+        client = nil
+        me = nil
+        current = nil
+        defaults.removeObject(forKey: lastKey)
+        phase = .connect
+    }
+
+    func forget(_ s: SavedServer) {
+        Keychain.delete(for: s.id)
+        servers.removeAll { $0.id == s.id }
+        persist()
+    }
+
+    /// Call with any error from the API: an expired session goes back to sign-in.
+    func check(_ error: Error) {
+        guard let e = error as? GXError, e.isUnauthorized, let s = current else { return }
+        Keychain.delete(for: s.id)
+        notice = t("ios.signIn.expired")
+        let url = s.url
+        client = nil
+        me = nil
+        current = nil
+        Task {
+            if let o = try? await GXClient(baseURL: url, auth: nil).options() {
+                phase = .signIn(url, o)
+            } else {
+                phase = .connect
+            }
+        }
+    }
+
+    func setLanguage(_ l: L.Lang?) {
+        if let l { L.current = l } else { L.resetToSystem() }
+        lang = L.current
+    }
+
+    /// Keeps the approvals badge current while the app is open.
+    func pollApprovals() async {
+        while !Task.isCancelled {
+            await refreshApprovalCount()
+            try? await Task.sleep(for: .seconds(15))
+        }
+    }
+
+    func refreshApprovalCount() async {
+        guard let c = client, let o = org else { return }
+        if let list: [Approval] = try? await c.get("/api/orgs/\(o.id)/approvals") {
+            pendingApprovals = list.filter { $0.status == "pending" && $0.can_decide }.count
+        }
+    }
+
+    static func isOlder(_ v: String?, than min: String) -> Bool {
+        guard let v else { return true }
+        let a = v.split(separator: ".").compactMap { Int($0.prefix { $0.isNumber }) }
+        let b = min.split(separator: ".").compactMap { Int($0) }
+        for i in 0..<max(a.count, b.count) {
+            let x = i < a.count ? a[i] : 0, y = i < b.count ? b[i] : 0
+            if x != y { return x < y }
+        }
+        return false
+    }
+}
