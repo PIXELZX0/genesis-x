@@ -5,6 +5,7 @@
 //! `FOR UPDATE SKIP LOCKED` and run the session until the model stops calling tools.
 pub mod approvals;
 pub mod compact;
+pub mod delegate;
 pub mod email;
 pub mod harness;
 pub mod history;
@@ -32,6 +33,8 @@ const MAX_TOKENS: u32 = 64_000;
 pub struct Runtime {
     events: Mutex<HashMap<Uuid, broadcast::Sender<Value>>>,
     cancels: Mutex<HashMap<Uuid, CancellationToken>>,
+    /// Subagents running per parent session.
+    delegates: Mutex<HashMap<Uuid, usize>>,
     wake: Notify,
 }
 
@@ -227,14 +230,28 @@ async fn run_task(st: &AppState, task: Uuid, session: Uuid) {
     let outcome = run_session(st, session, &cancel).await;
     lease.abort();
     st.runtime.cancels.lock().expect("lock").remove(&session);
-    let (task_status, sess_status, err) = match &outcome {
-        Ok(Outcome::Done) => ("done", "idle", None),
-        Ok(Outcome::Cancelled) => ("cancelled", "idle", None),
-        Ok(Outcome::Waiting) => ("done", "waiting", None),
-        Err(e) => ("failed", "error", Some(e.to_string())),
+    let task_status = match &outcome {
+        Ok(Outcome::Done) | Ok(Outcome::Waiting) => "done",
+        Ok(Outcome::Cancelled) => "cancelled",
+        Err(_) => "failed",
     };
     let _ =
         sqlx::query("UPDATE tasks SET status = $2 WHERE id = $1").bind(task).bind(task_status).execute(&st.db).await;
+    if finish(st, session, &outcome).await == "waiting" {
+        // Everything may have been decided before the session was marked waiting.
+        if let Err(e) = approvals::resume_if_ready(st, session).await {
+            tracing::warn!(%session, "resuming after approvals: {e:#}");
+        }
+    }
+}
+
+/// Store how a run ended and tell the panel; returns the session's new status.
+async fn finish(st: &AppState, session: Uuid, outcome: &Result<Outcome, RunError>) -> &'static str {
+    let (sess_status, err) = match outcome {
+        Ok(Outcome::Done) | Ok(Outcome::Cancelled) => ("idle", None),
+        Ok(Outcome::Waiting) => ("waiting", None),
+        Err(e) => ("error", Some(e.to_string())),
+    };
     let _ = sqlx::query("UPDATE sessions SET status = $2, error = $3, updated_at = now() WHERE id = $1")
         .bind(session)
         .bind(sess_status)
@@ -247,12 +264,27 @@ async fn run_task(st: &AppState, task: Uuid, session: Uuid) {
     }
     st.runtime.emit(session, json!({ "type": "status", "status": sess_status }));
     st.runtime.emit(session, json!({ "type": "done" }));
-    if sess_status == "waiting" {
-        // Everything may have been decided before the session was marked waiting.
-        if let Err(e) = approvals::resume_if_ready(st, session).await {
-            tracing::warn!(%session, "resuming after approvals: {e:#}");
+    sess_status
+}
+
+/// Run a subagent's session to the end (see [`delegate`]). Boxed with a named type so
+/// that a run can contain the run of its subagent.
+pub(crate) fn run_child(
+    st: AppState,
+    session: Uuid,
+    cancel: CancellationToken,
+) -> futures::future::BoxFuture<'static, Result<(), String>> {
+    Box::pin(async move {
+        let outcome = run_session(&st, session, &cancel).await;
+        st.runtime.cancels.lock().expect("lock").remove(&session);
+        finish(&st, session, &outcome).await;
+        match outcome {
+            Ok(Outcome::Done) => Ok(()),
+            Ok(Outcome::Cancelled) => Err("it was stopped".into()),
+            Ok(Outcome::Waiting) => Err("it waited for an approval".into()),
+            Err(e) => Err(e.0),
         }
-    }
+    })
 }
 
 enum Outcome {
@@ -289,7 +321,7 @@ pub async fn load_history(st: &AppState, session: Uuid) -> anyhow::Result<Vec<(i
         .collect()
 }
 
-async fn save_message(st: &AppState, session: Uuid, m: &Message) -> anyhow::Result<i64> {
+pub(crate) async fn save_message(st: &AppState, session: Uuid, m: &Message) -> anyhow::Result<i64> {
     let (id,): (i64,) =
         sqlx::query_as("INSERT INTO messages (session_id, role, content) VALUES ($1,$2,$3) RETURNING id")
             .bind(session)
@@ -572,7 +604,14 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
         .map_err(re)?;
     st.runtime.emit(session, json!({ "type": "status", "status": "running" }));
 
-    let ctx = tools::AgentCtx::load(st, sess.agent_id, session).await?;
+    let limits: Option<delegate::Limits> =
+        sqlx::query_scalar::<_, Option<Value>>("SELECT limits FROM sessions WHERE id = $1")
+            .bind(session)
+            .fetch_one(&st.db)
+            .await
+            .map_err(re)?
+            .and_then(|v| serde_json::from_value(v).ok());
+    let ctx = tools::AgentCtx::load(st, sess.agent_id, session, limits.as_ref()).await?;
     let harness = ctx.agent.harness();
     // The agent's provider and model, then its fallbacks. Once a run falls back it
     // stays on the fallback; the next run tries the agent's own provider again.
@@ -727,13 +766,16 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
                         input: input.clone(),
                         rule: rule.clone(),
                     });
-                    Some(format!(
-                        "This call needs a person's approval ({rule}), and this agent refuses such calls in runs nobody watches."
-                    ))
+                    Some(if sess.kind == "delegate" {
+                        format!("This call needs a person's approval ({rule}), and a subagent cannot wait for one. Leave it out, and say in your result that it still needs doing.")
+                    } else {
+                        format!("This call needs a person's approval ({rule}), and this agent refuses such calls in runs nobody watches.")
+                    })
                 }
             });
         }
-        let auto_deny = harness::unattended_kind(&sess.kind) && harness.unattended == Some(harness::Unattended::Deny);
+        let auto_deny = sess.kind == "delegate"
+            || (harness::unattended_kind(&sess.kind) && harness.unattended == Some(harness::Unattended::Deny));
         if !asks.is_empty() && !auto_deny {
             approvals::create(st, sess.org_id, sess.agent_id, session, &asks, harness.approval_timeout_mins())
                 .await

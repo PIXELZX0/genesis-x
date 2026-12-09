@@ -25,6 +25,21 @@ pub enum SkillWrites {
     Publish,
 }
 
+/// Turns a subagent may take when the agent sets no limit.
+pub const DEFAULT_DELEGATE_TURNS: u32 = 30;
+
+/// Whether the agent may hand tasks to subagents, and their limits.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Delegation {
+    /// Other agents it may delegate to; it may always delegate to itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<uuid::Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_turns: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_tokens: Option<u64>,
+}
+
 /// Minutes a tool call waits for a person before it is denied.
 pub const DEFAULT_APPROVAL_TIMEOUT_MINS: u32 = 30;
 
@@ -39,7 +54,7 @@ pub enum Unattended {
 
 /// Session kinds nobody is watching as they run.
 pub fn unattended_kind(kind: &str) -> bool {
-    matches!(kind, "schedule" | "webhook" | "api")
+    matches!(kind, "schedule" | "webhook" | "api" | "delegate")
 }
 
 /// Fraction of the context window at which the conversation is compacted.
@@ -80,6 +95,9 @@ pub struct Harness {
     pub skills: Option<Vec<uuid::Uuid>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill_writes: Option<SkillWrites>,
+    /// Set when the agent may delegate tasks to subagents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegation: Option<Delegation>,
 }
 
 impl Harness {
@@ -116,6 +134,17 @@ impl Harness {
         }
         if self.session_tokens == Some(0) || self.daily_tokens == Some(0) {
             return Err("token budgets must be above zero (leave them empty for no limit)".into());
+        }
+        if let Some(d) = &self.delegation {
+            if d.max_turns.is_some_and(|t| !(1..=1_000).contains(&t)) {
+                return Err("turns per subagent must be between 1 and 1,000".into());
+            }
+            if d.session_tokens == Some(0) {
+                return Err("tokens per subagent must be above zero (leave it empty for no limit)".into());
+            }
+            if d.agents.len() > 50 {
+                return Err("at most 50 agents to delegate to".into());
+            }
         }
         policy::validate(&self.policy)
     }
@@ -188,5 +217,19 @@ mod tests {
         assert!(Harness { fallbacks: vec![f("a"); 6], ..Default::default() }.validate().is_err());
         assert!(Harness { max_turns: Some(0), ..Default::default() }.validate().is_err());
         assert!(Harness { session_tokens: Some(0), ..Default::default() }.validate().is_err());
+    }
+
+    #[test]
+    fn validates_delegation() {
+        let d = |max_turns, session_tokens| Harness {
+            delegation: Some(Delegation { agents: vec![], max_turns, session_tokens }),
+            ..Default::default()
+        };
+        assert!(d(None, None).validate().is_ok());
+        assert!(d(Some(30), Some(1000)).validate().is_ok());
+        assert!(d(Some(0), None).validate().is_err());
+        assert!(d(None, Some(0)).validate().is_err());
+        let h: Harness = serde_json::from_value(serde_json::json!({ "delegation": {} })).unwrap();
+        assert_eq!(h.delegation, Some(Delegation::default()));
     }
 }

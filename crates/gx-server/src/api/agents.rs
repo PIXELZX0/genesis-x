@@ -177,6 +177,22 @@ async fn check_fallbacks(st: &AppState, org: Uuid, h: &Option<Harness>) -> ApiRe
     Ok(())
 }
 
+/// Agents to delegate to must be in the organization and visible to the person.
+async fn check_delegates(st: &AppState, acc: &Access, org: Uuid, h: &Option<Harness>) -> ApiResult<()> {
+    for id in h.iter().filter_map(|h| h.delegation.as_ref()).flat_map(|d| &d.agents) {
+        let team: Option<(Option<Uuid>,)> = sqlx::query_as("SELECT team_id FROM agents WHERE id = $1 AND org_id = $2")
+            .bind(id)
+            .bind(org)
+            .fetch_optional(&st.db)
+            .await?;
+        match team {
+            Some((t,)) if acc.can_view(t) => {}
+            _ => return Err(bad("unknown agent to delegate to")),
+        }
+    }
+    Ok(())
+}
+
 async fn check_mail_server(st: &AppState, org: Uuid, id: Option<Option<Uuid>>) -> ApiResult<()> {
     let Some(Some(id)) = id else { return Ok(()) };
     let ok: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM mail_servers WHERE id = $1 AND org_id = $2)")
@@ -246,6 +262,7 @@ pub async fn create(
     let cred = b.credential_id.ok_or_else(|| bad("choose a provider"))?;
     check_credential(&st, org, cred).await?;
     check_fallbacks(&st, org, &b.harness).await?;
+    check_delegates(&st, &acc, org, &b.harness).await?;
     check_mail_server(&st, org, b.mail_server_id).await?;
     if let Some(t) = team {
         let q: (Option<i32>, i64) = sqlx::query_as("SELECT t.max_agents, (SELECT COUNT(*) FROM agents WHERE team_id = t.id) FROM teams t WHERE t.id = $1 AND t.org_id = $2")
@@ -345,6 +362,7 @@ pub async fn update(
         check_credential(&st, a.org_id, c).await?;
     }
     check_fallbacks(&st, a.org_id, &b.harness).await?;
+    check_delegates(&st, &acc, a.org_id, &b.harness).await?;
     check_mail_server(&st, a.org_id, b.mail_server_id).await?;
     let team = match b.team_id {
         Some(t) if t != a.team_id => {

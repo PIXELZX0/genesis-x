@@ -1,0 +1,223 @@
+//! Subagents: `delegate_task` hands a task to a fresh session of this agent or of
+//! another agent it may delegate to. The subagent runs inside the parent's tool call
+//! with its own context, limited tools and budget, and its final reply becomes the
+//! call's result. Subagents cannot delegate again and cannot wait for approvals.
+use super::{harness::DEFAULT_DELEGATE_TURNS, tools::AgentRow};
+use crate::state::AppState;
+use gx_llm::{ContentBlock, Message, ToolSpec};
+use gx_proto::vm::VmOutput;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+/// Subagents one session may run at the same time.
+pub const MAX_PARALLEL: usize = 4;
+
+/// What a subagent session is limited to, stored on the session.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Limits {
+    pub tools: Vec<String>,
+    pub max_turns: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_tokens: Option<u64>,
+}
+
+/// The agents this one may delegate to: itself first, then the configured ones.
+pub async fn targets(st: &AppState, agent: &AgentRow) -> Vec<(Uuid, String, Vec<String>)> {
+    let Some(d) = agent.harness().delegation else { return vec![] };
+    let mut v = vec![(agent.id, agent.name.clone(), agent.tools.clone())];
+    let others: Vec<(Uuid, String, Vec<String>)> = sqlx::query_as(
+        "SELECT id, name, tools FROM agents WHERE org_id = $1 AND id = ANY($2) AND id <> $3 ORDER BY name",
+    )
+    .bind(agent.org_id)
+    .bind(&d.agents)
+    .bind(agent.id)
+    .fetch_all(&st.db)
+    .await
+    .unwrap_or_default();
+    v.extend(others);
+    v
+}
+
+pub fn spec(targets: &[(Uuid, String, Vec<String>)]) -> ToolSpec {
+    let others: Vec<String> = targets.iter().skip(1).map(|(_, n, t)| format!("{n} ({})", t.join(", "))).collect();
+    let mut desc = String::from(
+        "Hand a self-contained task to a subagent with a fresh context and wait for its answer. Use it to research or work on parts of a task in parallel (call it several times in one turn), or to keep long explorations out of your own context. The subagent sees only `task`: include every path, name and requirement it needs, and say what to return. It cannot ask you questions, delegate again or wait for approvals.",
+    );
+    if !others.is_empty() {
+        desc.push_str(&format!(" Besides yourself you may delegate to: {}.", others.join("; ")));
+    }
+    ToolSpec {
+        name: "delegate_task".into(),
+        description: desc,
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "task": { "type": "string", "description": "Complete instructions, and what to report back." },
+                "agent": { "type": "string", "description": "Agent to delegate to; omit for a copy of yourself." },
+                "tools": { "type": "array", "items": { "type": "string" }, "description": "Tool groups the subagent gets (shell, files, browser, desktop, mcp, memory, email); omit for all the agent has." },
+                "max_turns": { "type": "integer", "description": "Model turns the subagent may take." }
+            },
+            "required": ["task"],
+            "additionalProperties": false
+        }),
+    }
+}
+
+/// Counts running subagents per parent session.
+struct Slot<'a>(&'a AppState, Uuid);
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        let mut g = self.0.runtime.delegates.lock().expect("lock");
+        if let Some(n) = g.get_mut(&self.1) {
+            *n -= 1;
+            if *n == 0 {
+                g.remove(&self.1);
+            }
+        }
+    }
+}
+
+fn out(text: String, is_error: bool, data: Value) -> VmOutput {
+    VmOutput { text, images: vec![], is_error, data: Some(data) }
+}
+
+pub async fn run(
+    st: &AppState,
+    agent: &AgentRow,
+    parent: Uuid,
+    call_id: &str,
+    args: &Value,
+) -> Result<VmOutput, String> {
+    let d = agent.harness().delegation.ok_or("this agent may not delegate tasks")?;
+    let task = args.get("task").and_then(Value::as_str).unwrap_or("").trim();
+    if task.is_empty() {
+        return Err("task is required".into());
+    }
+    let targets = targets(st, agent).await;
+    let want = args.get("agent").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let (target, target_name, target_tools) = match want {
+        None => targets[0].clone(),
+        Some(n) => targets.iter().find(|(_, name, _)| name == n).cloned().ok_or_else(|| {
+            format!(
+                "you may not delegate to {n:?}; choose one of: {}",
+                targets.iter().map(|t| t.1.as_str()).collect::<Vec<_>>().join(", ")
+            )
+        })?,
+    };
+    let tools: Vec<String> = match args.get("tools").and_then(Value::as_array) {
+        Some(a) => {
+            let asked: Vec<&str> = a.iter().filter_map(Value::as_str).collect();
+            if let Some(bad) = asked.iter().find(|t| !target_tools.iter().any(|x| x == *t)) {
+                return Err(format!("{target_name} has no tool group {bad:?}; it has {}", target_tools.join(", ")));
+            }
+            target_tools.iter().filter(|t| asked.contains(&t.as_str())).cloned().collect()
+        }
+        None => target_tools.clone(),
+    };
+    let cap = d.max_turns.unwrap_or(DEFAULT_DELEGATE_TURNS);
+    let max_turns = args.get("max_turns").and_then(Value::as_u64).map(|t| (t as u32).clamp(1, cap)).unwrap_or(cap);
+    let limits = Limits { tools: tools.clone(), max_turns, session_tokens: d.session_tokens };
+
+    {
+        let mut g = st.runtime.delegates.lock().expect("lock");
+        let n = g.entry(parent).or_insert(0);
+        if *n >= MAX_PARALLEL {
+            return Err(format!("at most {MAX_PARALLEL} subagents run at once; wait for one to finish"));
+        }
+        *n += 1;
+    }
+    let _slot = Slot(st, parent);
+
+    let child = Uuid::new_v4();
+    let title: String = task.chars().take(80).collect();
+    sqlx::query(
+        "INSERT INTO sessions (id, agent_id, org_id, kind, title, created_by, parent_session_id, parent_tool_call_id, limits)
+         SELECT $1, $2, org_id, 'delegate', $3, created_by, id, $5, $6 FROM sessions WHERE id = $4",
+    )
+    .bind(child)
+    .bind(target)
+    .bind(&title)
+    .bind(parent)
+    .bind(call_id)
+    .bind(json!(limits))
+    .execute(&st.db)
+    .await
+    .map_err(|e| format!("could not start the subagent: {e}"))?;
+    let intro = if target == agent.id {
+        format!("You are a subagent of {}, working on one part of its task.", agent.name)
+    } else {
+        format!("Agent {} delegated this task to you.", agent.name)
+    };
+    let prompt = format!(
+        "{intro} Nobody reads your messages until you finish: do the task, then reply with the result it asks for. Your final message is returned as the result.\n\n<task>\n{task}\n</task>"
+    );
+    super::save_message(st, child, &Message::user_text(&prompt)).await.map_err(|e| e.to_string())?;
+    let started = json!({ "session": child, "agent": target_name, "tools": tools });
+    st.runtime.emit(parent, json!({ "type": "delegate", "id": call_id, "session": child, "agent": target_name }));
+
+    // Stopping the parent stops the subagent; the subagent can also be stopped alone.
+    let parent_token = st.runtime.cancels.lock().expect("lock").get(&parent).cloned();
+    let cancel = parent_token.map(|t| t.child_token()).unwrap_or_else(CancellationToken::new);
+    st.runtime.cancels.lock().expect("lock").insert(child, cancel.clone());
+    // Spawned so that the subagent's session is finished properly even when the
+    // parent's call is dropped (cancelled).
+    let res = tokio::spawn(super::run_child(st.clone(), child, cancel)).await.map_err(|e| e.to_string())?;
+
+    let (turns, tokens): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM messages WHERE session_id = $1 AND role = 'assistant'), input_tokens + output_tokens
+         FROM sessions WHERE id = $1",
+    )
+    .bind(child)
+    .fetch_one(&st.db)
+    .await
+    .unwrap_or((0, 0));
+    let last = final_text(st, child).await;
+    let mut data = started;
+    data["turns"] = json!(turns);
+    data["tokens"] = json!(tokens);
+    Ok(match res {
+        Ok(()) => out(
+            format!(
+                "{target_name} finished in {turns} {} ({tokens} tokens).\n\n{}",
+                if turns == 1 { "turn" } else { "turns" },
+                if last.is_empty() { "(it gave no answer)" } else { &last }
+            ),
+            false,
+            data,
+        ),
+        Err(e) => out(
+            format!(
+                "The subagent ({target_name}) stopped without finishing: {e}.{}",
+                if last.is_empty() { String::new() } else { format!("\n\nIts last message:\n{last}") }
+            ),
+            true,
+            data,
+        ),
+    })
+}
+
+/// The text of the session's last assistant message.
+async fn final_text(st: &AppState, session: Uuid) -> String {
+    let row: Option<(Value,)> = sqlx::query_as(
+        "SELECT content FROM messages WHERE session_id = $1 AND role = 'assistant' ORDER BY id DESC LIMIT 1",
+    )
+    .bind(session)
+    .fetch_optional(&st.db)
+    .await
+    .ok()
+    .flatten();
+    let blocks: Vec<ContentBlock> = row.and_then(|(v,)| serde_json::from_value(v).ok()).unwrap_or_default();
+    blocks
+        .iter()
+        .filter_map(|b| match b {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}

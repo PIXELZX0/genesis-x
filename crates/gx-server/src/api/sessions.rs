@@ -55,6 +55,22 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
     .fetch_all(&st.db)
     .await?;
     let approvals = super::approvals::for_session(&st, &actor, id).await?;
+    // Subagents this session started, and the session that started this one.
+    let children: Vec<(Uuid, Option<String>, String, String, Option<String>, i64, i64)> = sqlx::query_as(
+        "SELECT s.id, s.parent_tool_call_id, a.name, s.status, s.error, s.input_tokens + s.output_tokens,
+                (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id AND m.role = 'assistant')
+         FROM sessions s JOIN agents a ON a.id = s.agent_id WHERE s.parent_session_id = $1 ORDER BY s.created_at",
+    )
+    .bind(id)
+    .fetch_all(&st.db)
+    .await?;
+    let parent: Option<(Uuid, String, String, Option<Value>)> = sqlx::query_as(
+        "SELECT p.id, a.name, p.title, s.limits FROM sessions s JOIN sessions p ON p.id = s.parent_session_id
+         JOIN agents a ON a.id = p.agent_id WHERE s.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&st.db)
+    .await?;
     // The final answer, for API callers polling a task.
     let result = history
         .iter()
@@ -69,6 +85,10 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
         "result": result,
         "messages": history.into_iter().map(|(mid, m)| json!({ "id": mid, "role": m.role, "content": m.content })).collect::<Vec<_>>(),
         "approvals": approvals,
+        "children": children.into_iter().map(|(cid, call, agent, status, error, tokens, turns)| json!({
+            "id": cid, "tool_call_id": call, "agent": agent, "status": status, "error": error, "tokens": tokens, "turns": turns,
+        })).collect::<Vec<_>>(),
+        "parent": parent.map(|(pid, agent, title, limits)| json!({ "id": pid, "agent": agent, "title": title, "limits": limits })),
         "compactions": compactions.into_iter().map(|(cid, through, summary, before, after, fallback, at)| json!({
             "id": cid, "through_message_id": through, "summary": summary, "tokens_before": before,
             "tokens_after": after, "fallback": fallback, "created_at": at,
@@ -100,6 +120,9 @@ pub async fn send(
     let (s, _, _) = load(&st, &actor, id).await?;
     if b.text.trim().is_empty() && b.images.is_empty() {
         return Err(bad("message is empty"));
+    }
+    if s.kind == "delegate" {
+        return Err(bad("this is a subagent's session; reply in the session that started it"));
     }
     if s.status == "running" || s.status == "queued" {
         return Err(AppError::Conflict("the agent is still working on this session; wait or cancel first".into()));

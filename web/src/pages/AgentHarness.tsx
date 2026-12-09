@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, Lock, Plus, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Bot, Lock, Plus, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, patch, type Agent, type Fallback, type Harness, type PolicyAction, type PolicyRule, type Provider } from '../api'
 import { ModelSelect } from '../components/NewAgent'
 import { useOrg } from '../ctx'
 import { compact } from '../format'
-import { ErrorText, Field, Input, Panel, Segmented, Select, cx } from '../components/ui'
+import { ErrorText, Field, Input, Panel, Segmented, Select, Toggle, cx } from '../components/ui'
 import { t, tr } from '../i18n'
 
 export const HARNESS_FORM = 'agent-harness'
@@ -42,6 +42,7 @@ export function HarnessTab({ agent }: { agent: Agent }) {
           <div className="flex flex-col gap-6">
             <PolicyPanel agent={agent} h={h} set={set} />
             <ApprovalsPanel agent={agent} h={h} set={set} />
+            <SubagentsPanel agent={agent} h={h} set={set} />
           </div>
         </div>
       </fieldset>
@@ -261,6 +262,70 @@ function BudgetsPanel({ agent, h, set }: PanelProps) {
         </div>
         <p className="text-[12.5px] leading-relaxed text-fg-3">{t('harness.budgetHelp')}</p>
       </div>
+    </Panel>
+  )
+}
+
+function SubagentsPanel({ agent, h, set }: PanelProps) {
+  const { org } = useOrg()
+  const agents = useQuery({ queryKey: ['agents', org.id], queryFn: () => api<Agent[]>(`/api/orgs/${org.id}/agents`) })
+  const d = h.delegation
+  const on = !!d
+  const chosen = d?.agents ?? []
+  const setD = (p: Partial<NonNullable<Harness['delegation']>>) => set({ delegation: { ...(d ?? {}), ...p } })
+  const others = (agents.data ?? []).filter((a) => a.id !== agent.id && !chosen.includes(a.id))
+  const name = (id: string) => agents.data?.find((a) => a.id === id)?.name ?? id.slice(0, 8)
+  return (
+    <Panel title={t('harness.subagents')}>
+      <div className="flex items-center justify-between gap-4 border-b border-line px-4 py-3">
+        <div>
+          <p className="text-[14px]">{t('harness.delegate')}</p>
+          <p className="text-[12.5px] text-fg-3">{t('harness.delegateSub')}</p>
+        </div>
+        <Toggle checked={on} onChange={(v) => set({ delegation: v ? {} : undefined })} />
+      </div>
+      {on && (
+        <>
+          <div className="flex flex-col gap-2 border-b border-line px-4 py-3">
+            <p className="text-[12px] text-fg-2">{t('harness.delegates')}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              {chosen.map((id) => (
+                <span key={id} className="flex items-center gap-1.5 rounded-[4px] border border-line-strong px-2 py-[3px] text-[12px]">
+                  <Bot size={12} className="text-fg-3" />
+                  {name(id)}
+                  <button type="button" onClick={() => setD({ agents: chosen.filter((x) => x !== id) })} className="cursor-pointer text-fg-3 hover:text-err">
+                    <X size={12} />
+                  </button>
+                </span>
+              ))}
+              {others.length > 0 && (
+                <select
+                  value=""
+                  onChange={(e) => e.target.value && setD({ agents: [...chosen, e.target.value] })}
+                  className="h-[24px] cursor-pointer rounded-[4px] bg-transparent px-1 text-[12px] text-fg-2 outline-none hover:text-fg"
+                >
+                  <option value="">+ {t('common.add')}</option>
+                  {others.map((a) => (
+                    <option key={a.id} value={a.id} className="bg-surface text-fg">
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {chosen.length === 0 && others.length === 0 && <span className="text-[12px] text-fg-3">{t('harness.onlyItself')}</span>}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3 border-b border-line px-4 py-3">
+            <Field label={t('harness.subTurns')}>
+              <Input mono inputMode="numeric" value={d?.max_turns ?? ''} placeholder="30" onChange={(e) => setD({ max_turns: num(e.target.value) })} />
+            </Field>
+            <Field label={t('harness.subTokens')}>
+              <Input mono inputMode="numeric" value={d?.session_tokens?.toLocaleString() ?? ''} placeholder={t('harness.noLimit')} onChange={(e) => setD({ session_tokens: num(e.target.value) })} />
+            </Field>
+          </div>
+        </>
+      )}
+      <p className="px-4 py-3 text-[12.5px] leading-relaxed text-fg-3">{t('harness.subagentHelp')}</p>
     </Panel>
   )
 }

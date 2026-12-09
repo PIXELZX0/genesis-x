@@ -6,6 +6,7 @@
 //! * user text `system?` -> the system prompt
 //! * user text holding a `<conversation>…</conversation>` block (a compaction request)
 //!   -> a summary listing the `[user]` lines of that block
+//! * a `<task>…</task>` block (a delegated task) -> handled like its contents
 //! * after tool results -> summarises the tool output as text
 //! * anything else -> echoes the text back
 //! * model `unavailable` -> fails with HTTP 503 before streaming, for testing fallbacks
@@ -56,6 +57,11 @@ pub(crate) fn stream(req: ChatRequest) -> EventStream {
                     _ => None,
                 })
                 .unwrap_or_default();
+            // A delegated task: its commands are inside the <task> block.
+            let text = match text.split_once("<task>\n").and_then(|(_, r)| r.split_once("\n</task>")) {
+                Some((task, _)) => task.to_string(),
+                None => text,
+            };
             if let Some(conv) = full.split_once("<conversation>").and_then(|(_, r)| r.split_once("</conversation>")) {
                 let asks: Vec<&str> = conv.0.lines().filter(|l| l.starts_with("[user]")).collect();
                 (

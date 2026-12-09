@@ -114,6 +114,14 @@ export interface Harness {
   /** Library skills the agent sees; unset means all published skills. */
   skills?: string[]
   skill_writes?: 'off' | 'draft' | 'publish'
+  delegation?: Delegation
+}
+
+/** Set when the agent may hand tasks to subagents. */
+export interface Delegation {
+  agents?: string[]
+  max_turns?: number
+  session_tokens?: number
 }
 
 export interface Skill {
@@ -334,7 +342,21 @@ export interface SessionDetail {
   messages: ChatMessage[]
   compactions: Compaction[]
   approvals: Approval[]
+  /** Subagents this session started with delegate_task. */
+  children: SubagentRun[]
+  /** Set on a subagent's session: the session that started it. */
+  parent: { id: string; agent: string; title: string; limits: { tools: string[]; max_turns: number; session_tokens?: number } | null } | null
   tool_calls: { id: string; vm: string | null; duration_ms: number | null; started_at: string }[]
+}
+
+export interface SubagentRun {
+  id: string
+  tool_call_id: string | null
+  agent: string
+  status: string
+  error: string | null
+  tokens: number
+  turns: number
 }
 
 export interface NodeInfo {

@@ -112,6 +112,14 @@ On an agent's **Skills** tab, choose whether it sees **All** published skills or
 
 The prompt asks such an agent to save what worked after a task that took several attempts or after a correction. Each load counts as a use; **Unused** lists published skills no agent loaded in 30 days, as candidates to update or delete. Skill changes by people and agents go to the audit log.
 
+### Subagents
+
+Turn on **Delegate tasks** on the Harness tab and the agent gets a `delegate_task` tool: it hands a self-contained task to a subagent with a fresh context and waits for the answer, which becomes the tool's result. Several calls in one turn run in parallel (up to 4 per session). A subagent is a copy of the agent, or one of the **other agents it may delegate to**, running on that agent's computers.
+
+A subagent gets only the tool groups the call asks for (never more than its agent has), cannot create or destroy computers, write skills or delegate again, and refuses calls its policy would hold for approval, so the parent can make them instead. It stops at **Turns per subagent** (default 30) or **Tokens per subagent**; its tokens count toward its agent's daily budget. Stopping the parent stops its subagents.
+
+In the chat a delegated task shows its progress and answer, with a link to the subagent's own session (read-only; subagent sessions are not listed under Conversations).
+
 ## Images (GHCR)
 
 | Image | Tags | Contents |

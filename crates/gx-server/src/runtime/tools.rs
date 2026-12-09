@@ -95,6 +95,8 @@ pub struct AgentCtx {
     mail: Option<crate::mail::Server>,
     /// Name and description of the skills this agent sees, read once per run.
     skills: Vec<(String, String)>,
+    /// Agents it may delegate to (itself first); empty when it may not delegate.
+    delegates: Vec<(Uuid, String, Vec<String>)>,
 }
 
 fn schema(props: Value, required: &[&str]) -> Value {
@@ -110,13 +112,36 @@ fn out_to_parts(o: &VmOutput) -> Vec<ToolResultPart> {
 }
 
 impl AgentCtx {
-    pub async fn load(st: &AppState, agent_id: Uuid, session: Uuid) -> Result<Self, RunError> {
-        let agent: AgentRow = sqlx::query_as(&format!("SELECT {AGENT_COLS} FROM agents WHERE id = $1"))
+    /// The agent as one run sees it. A subagent (`limits`) gets only the tool groups
+    /// it was given, its own turn and token budget, and cannot create or destroy
+    /// computers, write skills or delegate again.
+    pub async fn load(
+        st: &AppState,
+        agent_id: Uuid,
+        session: Uuid,
+        limits: Option<&super::delegate::Limits>,
+    ) -> Result<Self, RunError> {
+        let mut agent: AgentRow = sqlx::query_as(&format!("SELECT {AGENT_COLS} FROM agents WHERE id = $1"))
             .bind(agent_id)
             .fetch_optional(&st.db)
             .await
             .map_err(re)?
             .ok_or_else(|| RunError("agent was deleted".into()))?;
+        let mut perms = agent.perms();
+        if let Some(l) = limits {
+            agent.tools.retain(|t| l.tools.contains(t));
+            perms.vm_create = false;
+            perms.vm_destroy = false;
+            let mut h = agent.harness();
+            h.max_turns = Some(l.max_turns);
+            h.session_tokens = match (h.session_tokens, l.session_tokens) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            h.skill_writes = None;
+            h.delegation = None;
+            agent.harness = serde_json::to_value(&h).map_err(re)?;
+        }
         let mut vms = attached_vms(st, agent_id).await.map_err(re)?;
         if vms.is_empty() {
             return Err(RunError("this agent has no computer; attach at least one computer in its settings".into()));
@@ -130,7 +155,8 @@ impl AgentCtx {
             None => None,
         };
         let skills = super::skills::visible(st, &agent).await;
-        Ok(Self { st: st.clone(), perms: agent.perms(), agent, session, vms: RwLock::new(vms), mcp, mail, skills })
+        let delegates = super::delegate::targets(st, &agent).await;
+        Ok(Self { st: st.clone(), perms, agent, session, vms: RwLock::new(vms), mcp, mail, skills, delegates })
     }
 
     pub async fn specs(&self) -> Vec<ToolSpec> {
@@ -219,6 +245,9 @@ impl AgentCtx {
         }
         if let Some(m) = &self.mail {
             v.push(super::email::spec(m));
+        }
+        if !self.delegates.is_empty() {
+            v.push(super::delegate::spec(&self.delegates));
         }
         let writes = super::skills::writes(&self.agent);
         if !self.skills.is_empty() || writes != super::harness::SkillWrites::Off {
@@ -341,14 +370,15 @@ impl AgentCtx {
     pub async fn execute(&self, id: String, name: String, input: Value, refuse: Option<String>) -> ContentBlock {
         let started = Instant::now();
         let st = &self.st;
-        let vm_for_log = if ["mcp", "memory", "long_term_memory", "session_history", "send_email", "skill"]
-            .contains(&name.as_str())
-            || computer_tool(&name).is_some()
-        {
-            None
-        } else {
-            self.pick_vm(&input).await.ok()
-        };
+        let vm_for_log =
+            if ["mcp", "memory", "long_term_memory", "session_history", "send_email", "skill", "delegate_task"]
+                .contains(&name.as_str())
+                || computer_tool(&name).is_some()
+            {
+                None
+            } else {
+                self.pick_vm(&input).await.ok()
+            };
         st.runtime.emit(
             self.session,
             json!({ "type": "tool_call", "id": id, "name": name, "input": input, "vm": vm_for_log.as_ref().map(|v| v.name.clone()) }),
@@ -367,7 +397,7 @@ impl AgentCtx {
         } else if input.get(INVALID_JSON_KEY).is_some() {
             (vec![ToolResultPart::Text { text: "The tool input was not valid JSON (it may have been cut off). Call the tool again with complete arguments.".into() }], true)
         } else {
-            match self.dispatch(&name, &input).await {
+            match self.dispatch(&id, &name, &input).await {
                 Ok(o) => (out_to_parts(&o), o.is_error),
                 Err(e) => (vec![ToolResultPart::Text { text: e }], true),
             }
@@ -405,7 +435,7 @@ impl AgentCtx {
         ContentBlock::ToolResult { tool_use_id: id, content: parts, is_error }
     }
 
-    async fn dispatch(&self, name: &str, input: &Value) -> Result<VmOutput, String> {
+    async fn dispatch(&self, id: &str, name: &str, input: &Value) -> Result<VmOutput, String> {
         let mut args = input.clone();
         let computer = computer_arg(input).map(str::to_string);
         if let Some(o) = args.as_object_mut() {
@@ -452,6 +482,9 @@ impl AgentCtx {
                 return super::email::run(&self.st, &self.agent, m, &args).await;
             }
             "skill" => return super::skills::run(&self.st, &self.agent, &args).await,
+            "delegate_task" if !self.delegates.is_empty() => {
+                return super::delegate::run(&self.st, &self.agent, self.session, id, &args).await
+            }
             "mcp" if self.agent.has("mcp") => {
                 // stdio servers always run on the default computer.
                 let vm = self.pick_vm(&json!({})).await?;

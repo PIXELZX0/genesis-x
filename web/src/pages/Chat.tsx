@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, Brain, Hourglass, Layers, Check, History, ChevronDown, ChevronUp, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, X, Wrench } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, Brain, GitFork, Hourglass, Layers, Check, History, ChevronDown, ChevronUp, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, X, Wrench } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
-import { api, post, wsUrl, type Agent, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type ToolResultPart } from '../api'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { api, post, wsUrl, type Agent, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type SubagentRun, type ToolResultPart } from '../api'
 import { TerminalView } from '../components/TerminalView'
 import { Button, Dot, Empty, ErrorText, Modal, SearchBox, Segmented, Tag, cx } from '../components/ui'
 import { VncView } from '../components/VncView'
@@ -118,6 +118,7 @@ function Conversation({ id }: { id: string }) {
   const [compacting, setCompacting] = useState(false)
   const [fallback, setFallback] = useState<string | null>(null)
   const approvals = useMemo(() => Object.fromEntries((s.data?.approvals ?? []).map((a) => [a.tool_call_id, a])), [s.data])
+  const children = useMemo(() => Object.fromEntries((s.data?.children ?? []).map((c) => [c.tool_call_id ?? c.id, c])), [s.data])
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
 
@@ -163,6 +164,7 @@ function Conversation({ id }: { id: string }) {
           case 'tool_result':
             setLive((l) => ({ ...l, [ev.id]: { ...(l[ev.id] ?? { name: '' }), result: { text: ev.text, images: ev.images, is_error: ev.is_error, duration_ms: ev.duration_ms } } }))
             break
+          case 'delegate':
           case 'approval':
           case 'approval_decided':
             qc.invalidateQueries({ queryKey: ['session', id] })
@@ -257,6 +259,13 @@ function Conversation({ id }: { id: string }) {
           className="flex-1 overflow-y-auto px-6 py-6"
         >
           <div className="mx-auto flex max-w-[760px] flex-col gap-4">
+            {d?.parent && (
+              <Link to={`/chat/${d.parent.id}`} className="flex items-center gap-2 rounded-ui border border-line px-3 py-2 text-[12.5px] text-fg-2 hover:text-fg">
+                <GitFork size={13} className="text-fg-3" />
+                {t('chat.subagentOf', { agent: d.parent.agent, title: d.parent.title || t('chat.new') })}
+                {d.parent.limits && <span className="ml-auto font-mono text-[11px] text-fg-3">{d.parent.limits.tools.join(' · ')} · {t('chat.maxTurns', { n: d.parent.limits.max_turns })}</span>}
+              </Link>
+            )}
             {messages.length === 0 && d && <p className="py-10 text-center text-[14px] text-fg-3">{t('chat.sendToStart', { name: d.agent.name })}</p>}
             {messages.map((m) => (
               <div key={m.id} className="contents">
@@ -265,7 +274,7 @@ function Conversation({ id }: { id: string }) {
                   .map((c) => (
                     <CompactionMark key={c.id} c={c} />
                   ))}
-                <MessageView m={m} results={results} live={live} approvals={approvals} />
+                <MessageView m={m} results={results} live={live} approvals={approvals} children={children} />
               </div>
             ))}
             {streaming && <p className="text-[14px] leading-relaxed whitespace-pre-wrap">{streaming}</p>}
@@ -280,7 +289,11 @@ function Conversation({ id }: { id: string }) {
             {error && !busy && <ErrorText error={error} />}
           </div>
         </div>
-        <Composer sessionId={id} agentName={d?.agent.name ?? ''} busy={busy} vmLabel={defaultVm?.name} />
+        {d?.parent ? (
+          <p className="border-t border-line px-6 py-4 text-center text-[12.5px] text-fg-3">{t('chat.subagentNoReply')}</p>
+        ) : (
+          <Composer sessionId={id} agentName={d?.agent.name ?? ''} busy={busy} vmLabel={defaultVm?.name} />
+        )}
       </div>
       <RunContext detail={d} agent={a} status={status} usedVms={usedVms} toolCount={Object.keys(live).length} />
     </>
@@ -307,7 +320,7 @@ function CompactionMark({ c }: { c: Compaction }) {
   )
 }
 
-function MessageView({ m, results, live, approvals }: { m: ChatMessage; results: Record<string, Extract<Block, { type: 'tool_result' }>>; live: Record<string, LiveTool>; approvals: Record<string, Approval> }) {
+function MessageView({ m, results, live, approvals, children }: { m: ChatMessage; results: Record<string, Extract<Block, { type: 'tool_result' }>>; live: Record<string, LiveTool>; approvals: Record<string, Approval>; children: Record<string, SubagentRun> }) {
   if (m.role === 'user') {
     const texts = m.content.filter((b) => b.type === 'text') as { text: string }[]
     const imgs = m.content.filter((b) => b.type === 'image') as { media_type: string; data: string }[]
@@ -318,7 +331,11 @@ function MessageView({ m, results, live, approvals }: { m: ChatMessage; results:
           {imgs.map((i, k) => (
             <img key={k} src={`data:${i.media_type};base64,${i.data}`} className="mb-2 max-h-48 rounded" />
           ))}
-          {texts.map((t) => t.text).join('\n')}
+          {texts
+            .map((t) => t.text)
+            .join('\n')
+            // A subagent's instructions: show the task, not the framing around it.
+            .replace(/^[\s\S]*?<task>\n([\s\S]*?)\n<\/task>\s*$/, '$1')}
         </div>
       </div>
     )
@@ -327,10 +344,52 @@ function MessageView({ m, results, live, approvals }: { m: ChatMessage; results:
     <>
       {m.content.map((b, i) => {
         if (b.type === 'text') return b.text.trim() ? <p key={i} className="text-[14px] leading-relaxed whitespace-pre-wrap">{b.text}</p> : null
+        if (b.type === 'tool_use' && b.name === 'delegate_task') return <DelegateCard key={b.id} input={b.input} result={results[b.id]} child={children[b.id]} />
         if (b.type === 'tool_use') return <ToolCard key={b.id} name={b.name} input={b.input} result={results[b.id]} live={live[b.id]} approval={approvals[b.id]} />
         return null
       })}
     </>
+  )
+}
+
+/** A delegate_task call: the subagent's task, its progress and its answer. */
+function DelegateCard({ input, result, child }: { input: Record<string, unknown>; result?: Extract<Block, { type: 'tool_result' }>; child?: SubagentRun }) {
+  const [open, setOpen] = useState(false)
+  const text = result?.content.filter((p) => p.type === 'text').map((p) => (p as { text: string }).text).join('\n') ?? ''
+  const answer = result?.is_error ? text : text.replace(/^.*?\n\n/s, '')
+  const status = result ? (result.is_error ? 'error' : 'done') : child ? (child.status === 'running' ? 'running' : child.status) : 'running'
+  const tone = status === 'running' ? 'text-run' : status === 'error' ? 'text-err' : 'text-ok'
+  return (
+    <div className="overflow-hidden rounded-ui border border-line-strong">
+      <div className="flex h-[38px] items-center gap-2.5 bg-surface/60 px-3">
+        <GitFork size={14} className="text-fg-2" />
+        <span className="font-mono text-[13px]">delegate_task</span>
+        <Tag className="h-[20px]">{String(input.agent ?? child?.agent ?? t('chat.self'))}</Tag>
+        <span className="ml-auto flex items-center gap-3 font-mono text-[11.5px] text-fg-3">
+          {child && child.turns > 0 && `${child.turns === 1 ? t('chat.turn') : t('chat.turns', { n: child.turns })} · ${compact(child.tokens)}`}
+          <span className={cx('flex items-center gap-1.5', tone)}>
+            <span className={cx('size-[6px] rounded-full bg-current', status === 'running' && 'animate-pulse')} />
+            {tr('subagent', status)}
+          </span>
+        </span>
+      </div>
+      <div className="flex flex-col gap-2 border-t border-line px-3 py-3 font-mono text-[12.5px] leading-relaxed">
+        <div className={cx('whitespace-pre-wrap text-fg', !open && 'line-clamp-3')}>{String(input.task ?? '')}</div>
+        {answer && (
+          <button type="button" onClick={() => setOpen(!open)} className={cx('cursor-pointer text-left whitespace-pre-wrap', result?.is_error ? 'text-err' : 'text-fg-2', !open && 'line-clamp-3')}>
+            {answer}
+          </button>
+        )}
+      </div>
+      <div className="flex items-center gap-2 border-t border-line px-3 py-2 font-mono text-[11.5px] text-fg-3">
+        {Array.isArray(input.tools) ? (input.tools as string[]).join(' · ') : t('chat.allTools')}
+        {child && (
+          <Link to={`/chat/${child.id}`} className="ml-auto flex items-center gap-1 font-sans text-[12.5px] text-fg-2 hover:text-fg">
+            {t('chat.openSession')} <ArrowUpRight size={13} />
+          </Link>
+        )}
+      </div>
+    </div>
   )
 }
 
