@@ -1,0 +1,111 @@
+# The iOS and iPadOS app (ios/).
+#   gxkit: the app's networking and models (GXKit) on Linux, including the live tests
+#          against a real gx-server + gx-node built from this commit, so an API change
+#          that would break the app fails here.
+#   app:   generates the Xcode project, builds the app for devices without signing, and
+#          runs the unit and UI tests on an iPhone and an iPad simulator.
+name: ios
+
+on:
+  push:
+    branches: [main]
+    paths: ['ios/**', 'crates/**', 'migrations/**', '.github/workflows/ios.yml']
+  pull_request:
+    paths: ['ios/**', 'crates/**', 'migrations/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gxkit:
+    runs-on: ubuntu-24.04
+    container: swift:6.1-noble
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: gx
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends curl ca-certificates build-essential pkg-config
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: Swatinem/rust-cache@v2
+      - name: Build server, node and computer
+        run: |
+          mkdir -p web/dist
+          cargo build -p gx-server -p gx-node -p gx-vm
+      - name: Start a test server and a local node
+        run: |
+          mkdir -p /tmp/gx/data /tmp/gx/node /tmp/gx/update
+          TOKEN=$(head -c 24 /dev/urandom | base64 | tr -d '/+=')
+          GX_DATABASE_URL=postgres://postgres:postgres@postgres:5432/gx GX_BIND=127.0.0.1:18090 \
+            GX_PUBLIC_URL=http://127.0.0.1:18090 GX_DATA_DIR=/tmp/gx/data GX_UPDATE_DIR=/tmp/gx/update \
+            GX_PLUGIN_REPO= GX_LOCAL_NODE_TOKEN=$TOKEN GX_LOCAL_NODE_NAME=ci-local \
+            nohup target/debug/gx-server > /tmp/gx/server.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:18090/api/auth/options && break; sleep 1; done
+          GX_SERVER=http://127.0.0.1:18090 GX_NODE_TOKEN=$TOKEN GX_NODE_NAME=ci-local GX_NODE_PROVIDER=local \
+            GX_NODE_DATA=/tmp/gx/node GX_VM_BIN=$PWD/target/debug/gx-vm GX_UPDATE_DIR=/tmp/gx/update \
+            nohup target/debug/gx-node > /tmp/gx/node.log 2>&1 &
+          for i in $(seq 1 30); do grep -q "registered with control plane" /tmp/gx/node.log && break; sleep 1; done
+          grep -q "registered with control plane" /tmp/gx/node.log
+      - name: Test GXKit
+        working-directory: ios/GXKit
+        env:
+          GX_LIVE_URL: http://127.0.0.1:18090
+        run: swift test
+      - name: Logs
+        if: failure()
+        run: tail -n 200 /tmp/gx/server.log /tmp/gx/node.log
+
+  app:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate the project
+        run: |
+          node ios/scripts/gen-strings.mjs --check
+          ios/scripts/generate.sh
+      - name: Pick simulators
+        run: |
+          xcrun simctl list devices available -j > /tmp/devices.json
+          PHONE=$(jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid' /tmp/devices.json)
+          PAD=$(jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPad"))] | last | .udid' /tmp/devices.json)
+          echo "PHONE=$PHONE" >> "$GITHUB_ENV"
+          echo "PAD=$PAD" >> "$GITHUB_ENV"
+          echo "iPhone $PHONE, iPad $PAD"
+      - name: Build for devices (unsigned)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild build -project GenesisX.xcodeproj -scheme GenesisX -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO | tail -n 60
+      - name: Test on an iPhone and an iPad
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild test -project GenesisX.xcodeproj -scheme GenesisX \
+            -destination "id=$PHONE" -destination "id=$PAD" \
+            -resultBundlePath /tmp/GenesisX.xcresult CODE_SIGNING_ALLOWED=NO | tail -n 120
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: xcresult
+          path: /tmp/GenesisX.xcresult

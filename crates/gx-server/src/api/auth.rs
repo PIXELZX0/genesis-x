@@ -136,6 +136,8 @@ pub async fn options(State(st): State<AppState>) -> ApiResult<Json<Value>> {
     Ok(Json(json!({
         "signup": users == 0 || st.cfg.allow_signup,
         "password_reset": mail::system_configured(&st).await,
+        // The mobile app shows it when connecting and checks it is new enough.
+        "version": super::system::version(&st),
     })))
 }
 
