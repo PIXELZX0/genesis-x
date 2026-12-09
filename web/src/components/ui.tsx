@@ -82,6 +82,7 @@ export const statusColor: Record<string, string> = {
   queued: 'bg-run',
   creating: 'bg-warn',
   pending: 'bg-warn',
+  waiting: 'bg-warn',
   error: 'bg-err',
   failed: 'bg-err',
   offline: 'bg-idle',

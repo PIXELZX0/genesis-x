@@ -1,0 +1,18 @@
+/** One line saying what a tool call does, for headers and lists. */
+export function toolSummary(name: string, input: Record<string, unknown>): string {
+  const s = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : '')
+  if (name === 'bash') return s('command')
+  if (name === 'mcp') return [s('command'), input.args ? JSON.stringify(input.args) : ''].filter(Boolean).join(' ')
+  if (name === 'memory') return [s('action'), s('name') || s('query')].filter(Boolean).join(' ')
+  if (name === 'long_term_memory') return s('action')
+  if (name === 'session_history') return [s('action'), s('query') || s('session_id')].filter(Boolean).join(' ')
+  if (['read_file', 'write_file', 'edit_file'].includes(name)) return s('path')
+  if (name === 'send_email') {
+    const to = ['to', 'cc', 'bcc'].flatMap((k) => (Array.isArray(input[k]) ? (input[k] as string[]) : []))
+    return [to.join(', '), s('subject')].filter(Boolean).join(' · ')
+  }
+  if (name === 'create_computer' || name === 'destroy_computer') return s('name') || s('computer')
+  if (name === 'glob' || name === 'grep') return s('pattern')
+  if (name === 'browser' || name === 'computer') return [s('action'), s('url') || s('selector') || s('text') || s('keys') || (input.x != null ? `${input.x},${input.y}` : '')].filter(Boolean).join(' ')
+  return ''
+}

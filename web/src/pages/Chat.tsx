@@ -1,13 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, Brain, Layers, Check, History, ChevronDown, ChevronUp, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, X, Wrench } from 'lucide-react'
+import { ArrowUp, Brain, Hourglass, Layers, Check, History, ChevronDown, ChevronUp, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, X, Wrench } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { api, post, wsUrl, type Agent, type Block, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type ToolResultPart } from '../api'
+import { api, post, wsUrl, type Agent, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type ToolResultPart } from '../api'
 import { TerminalView } from '../components/TerminalView'
 import { Button, Dot, Empty, ErrorText, Modal, SearchBox, Segmented, Tag, cx } from '../components/ui'
 import { VncView } from '../components/VncView'
 import { useOrg } from '../ctx'
-import { clock, compact, duration } from '../format'
+import { clock, compact, duration, until } from '../format'
+import { toolSummary as summary } from '../toolSummary'
+import { DecideButtons, decisionLabel } from './Approvals'
 import { t, tr } from '../i18n'
 
 export default function Chat() {
@@ -114,6 +116,7 @@ function Conversation({ id }: { id: string }) {
   const [error, setError] = useState<string | null>(null)
   const [compactions, setCompactions] = useState<Compaction[]>([])
   const [compacting, setCompacting] = useState(false)
+  const approvals = useMemo(() => Object.fromEntries((s.data?.approvals ?? []).map((a) => [a.tool_call_id, a])), [s.data])
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
 
@@ -158,6 +161,11 @@ function Conversation({ id }: { id: string }) {
             break
           case 'tool_result':
             setLive((l) => ({ ...l, [ev.id]: { ...(l[ev.id] ?? { name: '' }), result: { text: ev.text, images: ev.images, is_error: ev.is_error, duration_ms: ev.duration_ms } } }))
+            break
+          case 'approval':
+          case 'approval_decided':
+            qc.invalidateQueries({ queryKey: ['session', id] })
+            qc.invalidateQueries({ queryKey: ['approvals'] })
             break
           case 'compacting':
             setCompacting(true)
@@ -247,7 +255,7 @@ function Conversation({ id }: { id: string }) {
                   .map((c) => (
                     <CompactionMark key={c.id} c={c} />
                   ))}
-                <MessageView m={m} results={results} live={live} />
+                <MessageView m={m} results={results} live={live} approvals={approvals} />
               </div>
             ))}
             {streaming && <p className="text-[14px] leading-relaxed whitespace-pre-wrap">{streaming}</p>}
@@ -256,6 +264,7 @@ function Conversation({ id }: { id: string }) {
               .map(([tid, t]) => (
                 <ToolCard key={tid} name={t.name} input={t.input ?? {}} live={t} />
               ))}
+            {status === 'waiting' && <p className="font-mono text-[12px] text-warn">{t('chat.waiting')}</p>}
             {busy && !streaming && <p className="animate-pulse font-mono text-[12px] text-fg-3">{compacting ? t('chat.compacting') : status === 'queued' ? t('chat.queued') : t('chat.working')}</p>}
             {error && !busy && <ErrorText error={error} />}
           </div>
@@ -287,7 +296,7 @@ function CompactionMark({ c }: { c: Compaction }) {
   )
 }
 
-function MessageView({ m, results, live }: { m: ChatMessage; results: Record<string, Extract<Block, { type: 'tool_result' }>>; live: Record<string, LiveTool> }) {
+function MessageView({ m, results, live, approvals }: { m: ChatMessage; results: Record<string, Extract<Block, { type: 'tool_result' }>>; live: Record<string, LiveTool>; approvals: Record<string, Approval> }) {
   if (m.role === 'user') {
     const texts = m.content.filter((b) => b.type === 'text') as { text: string }[]
     const imgs = m.content.filter((b) => b.type === 'image') as { media_type: string; data: string }[]
@@ -307,7 +316,7 @@ function MessageView({ m, results, live }: { m: ChatMessage; results: Record<str
     <>
       {m.content.map((b, i) => {
         if (b.type === 'text') return b.text.trim() ? <p key={i} className="text-[14px] leading-relaxed whitespace-pre-wrap">{b.text}</p> : null
-        if (b.type === 'tool_use') return <ToolCard key={b.id} name={b.name} input={b.input} result={results[b.id]} live={live[b.id]} />
+        if (b.type === 'tool_use') return <ToolCard key={b.id} name={b.name} input={b.input} result={results[b.id]} live={live[b.id]} approval={approvals[b.id]} />
         return null
       })}
     </>
@@ -317,39 +326,28 @@ function MessageView({ m, results, live }: { m: ChatMessage; results: Record<str
 const toolIcon = (name: string) =>
   name === 'bash' ? <SquareTerminal size={15} /> : ['read_file', 'write_file', 'edit_file', 'glob', 'grep'].includes(name) ? <FileText size={15} /> : name === 'browser' ? <Globe size={15} /> : name === 'computer' ? <Monitor size={15} /> : name === 'mcp' || name.startsWith('mcp__') ? <Plug size={15} /> : name === 'memory' || name === 'long_term_memory' ? <Brain size={15} /> : name === 'session_history' ? <History size={15} /> : name.includes('vm') ? <Server size={15} /> : <Wrench size={15} />
 
-function summary(name: string, input: Record<string, unknown>): string {
-  const s = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : '')
-  if (name === 'bash') return s('command')
-  if (name === 'mcp') return [s('command'), input.args ? JSON.stringify(input.args) : ''].filter(Boolean).join(' ')
-  if (name === 'memory') return [s('action'), s('name') || s('query')].filter(Boolean).join(' ')
-  if (name === 'long_term_memory') return s('action')
-  if (name === 'session_history') return [s('action'), s('query') || s('session_id')].filter(Boolean).join(' ')
-  if (['read_file', 'write_file', 'edit_file'].includes(name)) return s('path')
-  if (name === 'glob' || name === 'grep') return s('pattern')
-  if (name === 'browser' || name === 'computer') return [s('action'), s('url') || s('selector') || s('text') || s('keys') || (input.x != null ? `${input.x},${input.y}` : '')].filter(Boolean).join(' ')
-  return ''
-}
-
-function ToolCard({ name, input, result, live }: { name: string; input: Record<string, unknown>; result?: Extract<Block, { type: 'tool_result' }>; live?: LiveTool }) {
+function ToolCard({ name, input, result, live, approval }: { name: string; input: Record<string, unknown>; result?: Extract<Block, { type: 'tool_result' }>; live?: LiveTool; approval?: Approval }) {
   const parts: ToolResultPart[] | undefined = result?.content ?? (live?.result ? [{ type: 'text', text: live.result.text }, ...live.result.images.map((i) => ({ type: 'image' as const, ...i }))] : undefined)
   const isError = result?.is_error ?? live?.result?.is_error
   const done = !!parts
   const hasImage = parts?.some((p) => p.type === 'image')
   const [open, setOpen] = useState<boolean | null>(null)
-  const expanded = open ?? (hasImage || name === 'bash' || !!isError)
+  const waiting = approval?.status === 'pending' && !done
+  const expanded = open ?? (hasImage || name === 'bash' || !!isError || waiting)
   const text = parts?.filter((p) => p.type === 'text').map((p) => (p as { text: string }).text).join('\n') ?? ''
   const head = summary(name, input)
 
   return (
-    <div className="overflow-hidden rounded-ui border border-line-strong">
+    <div className={cx('overflow-hidden rounded-ui border', waiting ? 'border-warn/70' : 'border-line-strong')}>
       <button onClick={() => setOpen(!expanded)} className="flex h-[38px] w-full cursor-pointer items-center gap-2.5 bg-surface/60 px-3 text-left">
         <span className="text-fg-2">{toolIcon(name)}</span>
         <span className="font-mono text-[13px]">{name.replace(/^mcp__/, '')}</span>
         {live?.vm && <Tag className="h-[20px]">{live.vm}</Tag>}
+        {waiting && <Tag tone="warn" className="h-[20px]">{t('approval.needs')}</Tag>}
         {!expanded && head && <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-fg-3">{head}</span>}
         <span className="ml-auto flex items-center gap-2 font-mono text-[12px] text-fg-3">
           {live?.result && duration(live.result.duration_ms)}
-          {!done ? <span className="animate-pulse">{t('chat.toolRunning')}</span> : isError ? <X size={14} className="text-err" /> : <Check size={14} className="text-ok" />}
+          {waiting ? <Hourglass size={14} className="text-warn" /> : !done ? <span className="animate-pulse">{t('chat.toolRunning')}</span> : isError ? <X size={14} className="text-err" /> : <Check size={14} className="text-ok" />}
           {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
         </span>
       </button>
@@ -367,6 +365,21 @@ function ToolCard({ name, input, result, live }: { name: string; input: Record<s
               const img = p as { media_type: string; data: string }
               return <img key={i} src={`data:${img.media_type};base64,${img.data}`} className="max-h-[360px] w-fit rounded border border-line" />
             })}
+        </div>
+      )}
+      {approval && (
+        <div className="flex items-center gap-3 border-t border-line px-3 py-2">
+          {waiting ? (
+            <>
+              <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-fg-3">{t('approval.rule', { rule: approval.rule, when: until(approval.expires_at) })}</span>
+              {approval.can_decide ? <DecideButtons a={approval} /> : <span className="text-[12px] text-fg-3">{t('approval.waitManager')}</span>}
+            </>
+          ) : (
+            <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-fg-3">
+              {approval.rule} · {approval.status === 'pending' ? t('approval.needs') : decisionLabel(approval)}
+              {approval.note ? ` · ${approval.note}` : ''}
+            </span>
+          )}
         </div>
       )}
     </div>

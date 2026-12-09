@@ -54,6 +54,7 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
     .bind(id)
     .fetch_all(&st.db)
     .await?;
+    let approvals = super::approvals::for_session(&st, &actor, id).await?;
     // The final answer, for API callers polling a task.
     let result = history
         .iter()
@@ -67,6 +68,7 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
         "input_tokens": extra.1, "output_tokens": extra.2, "created_at": extra.3,
         "result": result,
         "messages": history.into_iter().map(|(mid, m)| json!({ "id": mid, "role": m.role, "content": m.content })).collect::<Vec<_>>(),
+        "approvals": approvals,
         "compactions": compactions.into_iter().map(|(cid, through, summary, before, after, fallback, at)| json!({
             "id": cid, "through_message_id": through, "summary": summary, "tokens_before": before,
             "tokens_after": after, "fallback": fallback, "created_at": at,
@@ -102,6 +104,11 @@ pub async fn send(
     if s.status == "running" || s.status == "queued" {
         return Err(AppError::Conflict("the agent is still working on this session; wait or cancel first".into()));
     }
+    if s.status == "waiting" {
+        // Replying instead of deciding denies what waits; the agent sees the reply next.
+        runtime::approvals::deny_pending(&st, id, Some(actor.user_id), "The user replied instead of approving.")
+            .await?;
+    }
     let mut content: Vec<ContentBlock> = b
         .images
         .into_iter()
@@ -116,18 +123,22 @@ pub async fn send(
 }
 
 pub async fn cancel(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
-    load(&st, &actor, id).await?;
+    let (s, _, _) = load(&st, &actor, id).await?;
     let running = st.runtime.cancel(id);
     // Queued but not started: drop the task.
     sqlx::query("UPDATE tasks SET status = 'cancelled' WHERE session_id = $1 AND status = 'queued'")
         .bind(id)
         .execute(&st.db)
         .await?;
+    let denied = runtime::approvals::deny_pending(&st, id, Some(actor.user_id), "Cancelled.").await?;
     if !running {
-        sqlx::query("UPDATE sessions SET status = 'idle' WHERE id = $1 AND status = 'queued'")
-            .bind(id)
-            .execute(&st.db)
-            .await?;
+        sqlx::query(
+            "UPDATE sessions SET status = 'idle' WHERE id = $1 AND (status = 'queued' OR ($2 AND status = 'waiting'))",
+        )
+        .bind(id)
+        .bind(denied > 0 || s.status == "waiting")
+        .execute(&st.db)
+        .await?;
         st.runtime.emit(id, json!({ "type": "status", "status": "idle" }));
     }
     Ok(Json(json!({ "ok": true })))

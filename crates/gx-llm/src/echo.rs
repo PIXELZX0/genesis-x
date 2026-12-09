@@ -9,6 +9,14 @@
 //! * after tool results -> summarises the tool output as text
 //! * anything else -> echoes the text back
 use crate::*;
+
+/// Tool call ids must be unique within a conversation, also after older messages
+/// were compacted away.
+fn call_id() -> String {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_micros()).unwrap_or(0);
+    format!("echo_{t:x}{}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+}
 use futures::StreamExt;
 
 pub(crate) fn stream(req: ChatRequest) -> EventStream {
@@ -66,14 +74,9 @@ pub(crate) fn stream(req: ChatRequest) -> EventStream {
                     (true, Err(e)) => {
                         (vec![ContentBlock::Text { text: format!("Invalid JSON: {e}") }], StopReason::EndTurn)
                     }
-                    (true, Ok(input)) => (
-                        vec![ContentBlock::ToolUse {
-                            id: format!("echo_{}", req.messages.len()),
-                            name: name.into(),
-                            input,
-                        }],
-                        StopReason::ToolUse,
-                    ),
+                    (true, Ok(input)) => {
+                        (vec![ContentBlock::ToolUse { id: call_id(), name: name.into(), input }], StopReason::ToolUse)
+                    }
                 }
             } else if let Some(args) = text.trim().strip_prefix("memory:") {
                 match (req.tools.iter().any(|t| t.name == "memory"), serde_json::from_str::<serde_json::Value>(args)) {
@@ -85,11 +88,7 @@ pub(crate) fn stream(req: ChatRequest) -> EventStream {
                         (vec![ContentBlock::Text { text: format!("Invalid JSON: {e}") }], StopReason::EndTurn)
                     }
                     (true, Ok(input)) => (
-                        vec![ContentBlock::ToolUse {
-                            id: format!("echo_{}", req.messages.len()),
-                            name: "memory".into(),
-                            input,
-                        }],
+                        vec![ContentBlock::ToolUse { id: call_id(), name: "memory".into(), input }],
                         StopReason::ToolUse,
                     ),
                 }
@@ -97,7 +96,7 @@ pub(crate) fn stream(req: ChatRequest) -> EventStream {
                 if req.tools.iter().any(|t| t.name == "mcp") {
                     (
                         vec![ContentBlock::ToolUse {
-                            id: format!("echo_{}", req.messages.len()),
+                            id: call_id(),
                             name: "mcp".into(),
                             input: serde_json::json!({ "command": cmd.trim() }),
                         }],
@@ -113,7 +112,7 @@ pub(crate) fn stream(req: ChatRequest) -> EventStream {
                         vec![
                             ContentBlock::Text { text: "Running it.".into() },
                             ContentBlock::ToolUse {
-                                id: format!("echo_{}", req.messages.len()),
+                                id: call_id(),
                                 name: "bash".into(),
                                 input: serde_json::json!({ "command": cmd.trim() }),
                             },

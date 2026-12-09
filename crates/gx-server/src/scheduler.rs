@@ -14,6 +14,9 @@ pub fn spawn(st: AppState) {
             if let Err(e) = housekeeping(&st).await {
                 tracing::error!("housekeeping: {e:#}");
             }
+            if let Err(e) = runtime::approvals::expire_due(&st).await {
+                tracing::error!("expiring approvals: {e:#}");
+            }
         }
     });
 }

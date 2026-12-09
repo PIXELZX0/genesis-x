@@ -1,0 +1,113 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { api, post, type Approval } from '../api'
+import { Page } from '../components/Page'
+import { Button, Empty, ErrorText, PageHeader, Panel, Tabs, Tag, Td, Th } from '../components/ui'
+import { useOrg } from '../ctx'
+import { ago } from '../format'
+import { t, tr } from '../i18n'
+import { toolSummary } from '../toolSummary'
+
+export function usePendingApprovals() {
+  const { org } = useOrg()
+  return useQuery({ queryKey: ['approvals', org.id, 'pending'], queryFn: () => api<Approval[]>(`/api/orgs/${org.id}/approvals`), refetchInterval: 10000 })
+}
+
+export function DecideButtons({ a }: { a: Approval }) {
+  const qc = useQueryClient()
+  const decide = useMutation({
+    mutationFn: (approve: boolean) => post(`/api/approvals/${a.id}`, { approve }),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['approvals'] })
+      qc.invalidateQueries({ queryKey: ['session', a.session.id] })
+    },
+  })
+  return (
+    <span className="flex items-center justify-end gap-2">
+      <ErrorText error={decide.error} />
+      <Button size="sm" disabled={decide.isPending} onClick={() => decide.mutate(false)}>
+        {t('approval.deny')}
+      </Button>
+      <Button size="sm" variant="primary" disabled={decide.isPending} onClick={() => decide.mutate(true)}>
+        {t('approval.approve')}
+      </Button>
+    </span>
+  )
+}
+
+export function decisionLabel(a: Approval): string {
+  if (a.status === 'approved') return t('approval.approved', { by: a.decided_by ?? '—' })
+  if (a.status === 'denied') return t('approval.denied', { by: a.decided_by ?? '—' })
+  return t('approval.expired')
+}
+
+export default function Approvals() {
+  const { org } = useOrg()
+  const [tab, setTab] = useState<'pending' | 'decided'>('pending')
+  const pending = usePendingApprovals()
+  const decided = useQuery({ queryKey: ['approvals', org.id, 'decided'], queryFn: () => api<Approval[]>(`/api/orgs/${org.id}/approvals?status=decided`), enabled: tab === 'decided' })
+  const rows = (tab === 'pending' ? pending.data : decided.data) ?? []
+  const n = pending.data?.length ?? 0
+
+  return (
+    <Page>
+      <PageHeader title={t('approvals.title')} subtitle={t('approvals.subtitle')} />
+      <div className="mt-6">
+        <Tabs
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { id: 'pending', label: n ? `${t('approvals.pending')} · ${n}` : t('approvals.pending') },
+            { id: 'decided', label: t('approvals.decided') },
+          ]}
+        />
+      </div>
+      <Panel className="mt-4">
+        {rows.length === 0 ? (
+          <Empty title={tab === 'pending' ? t('approvals.none') : t('approvals.noneDecided')} />
+        ) : (
+          <table className="w-full table-fixed">
+            <thead>
+              <tr>
+                <Th>{t('approvals.agentSession')}</Th>
+                <Th className="w-[150px]">{t('harness.tool')}</Th>
+                <Th className="w-[280px]">{t('approvals.input')}</Th>
+                <Th className="w-[100px]">{tab === 'pending' ? t('approvals.waiting') : t('col.time')}</Th>
+                <Th className="w-[180px]">{tab === 'pending' ? '' : t('approvals.decision')}</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((a) => (
+                <tr key={a.id}>
+                  <Td>
+                    <span className="block truncate text-[14px] font-medium">{a.agent.name}</span>
+                    <Link to={`/chat/${a.session.id}`} className="block truncate text-[12.5px] text-fg-3 hover:text-fg-2">
+                      {[a.session.title || t('chat.new'), tr('trigger', a.session.kind), a.session.started_by].filter(Boolean).join(' · ')}
+                    </Link>
+                  </Td>
+                  <Td className="font-mono text-[12.5px]">{a.tool}</Td>
+                  <Td>
+                    <span className="block truncate font-mono text-[12.5px] text-fg-2" title={JSON.stringify(a.input, null, 1)}>
+                      {toolSummary(a.tool, a.input) || JSON.stringify(a.input)}
+                    </span>
+                    <span className="block truncate font-mono text-[11px] text-fg-3">{a.rule}</span>
+                  </Td>
+                  <Td className={tab === 'pending' ? 'font-mono text-[12.5px] text-warn' : 'font-mono text-[12px] text-fg-3'}>{ago(tab === 'pending' ? a.created_at : a.decided_at)}</Td>
+                  <Td>
+                    {tab === 'pending' ? (
+                      a.can_decide ? <DecideButtons a={a} /> : <span className="text-[12px] text-fg-3">{t('approval.waitManager')}</span>
+                    ) : (
+                      <Tag tone={a.status === 'approved' ? 'ok' : a.status === 'denied' ? 'err' : 'warn'}>{decisionLabel(a)}</Tag>
+                    )}
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Panel>
+      <p className="mt-4 text-[12.5px] text-fg-3">{t('approvals.who')}</p>
+    </Page>
+  )
+}

@@ -5,6 +5,7 @@ import { OrgProvider, useMe } from './ctx'
 import AgentDetail from './pages/AgentDetail'
 import Agents from './pages/Agents'
 import ApiKeys from './pages/ApiKeys'
+import Approvals from './pages/Approvals'
 import AuditLog from './pages/AuditLog'
 import Automation from './pages/Automation'
 import Chat from './pages/Chat'
@@ -59,6 +60,7 @@ export default function App() {
         <Route path="vms" element={<Navigate to="/computers" replace />} />
         <Route path="vms/:id" element={<OldVmLink />} />
         <Route path="automation" element={<Automation />} />
+        <Route path="approvals" element={<Approvals />} />
         <Route path="members" element={<Members />} />
         <Route path="providers" element={<Providers />} />
         <Route path="email" element={<Email />} />

@@ -102,6 +102,36 @@ export interface Agent {
 export interface Harness {
   context_window?: number
   compact_at?: number
+  policy?: PolicyRule[]
+  policy_default?: PolicyAction
+  approval_timeout_mins?: number
+  unattended?: 'wait' | 'deny'
+}
+
+export type PolicyAction = 'allow' | 'ask' | 'deny'
+
+/** A tool policy rule: the first rule whose tool and pattern match decides. */
+export interface PolicyRule {
+  tool: string
+  pattern: string
+  action: PolicyAction
+}
+
+export interface Approval {
+  id: string
+  agent: { id: string; name: string }
+  session: { id: string; kind: string; title: string; started_by: string | null }
+  tool_call_id: string
+  tool: string
+  input: Record<string, unknown>
+  rule: string
+  status: 'pending' | 'approved' | 'denied' | 'expired'
+  note: string | null
+  decided_by: string | null
+  decided_at: string | null
+  created_at: string
+  expires_at: string
+  can_decide: boolean
 }
 
 export interface Compaction {
@@ -266,6 +296,7 @@ export interface SessionDetail {
   result: string | null
   messages: ChatMessage[]
   compactions: Compaction[]
+  approvals: Approval[]
   tool_calls: { id: string; vm: string | null; duration_ms: number | null; started_at: string }[]
 }
 

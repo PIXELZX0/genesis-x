@@ -1,0 +1,241 @@
+//! Tool policy: which tool calls run, which wait for a person, and which are refused.
+//!
+//! An agent's rules are checked in order and the first that matches decides. A rule
+//! names a tool (or `*`) and an optional glob over what the call is about: the command
+//! for `bash`, the path for file tools, each recipient for `send_email`, the command
+//! line for `mcp`, and so on (see [`subjects`]). When a call has several subjects (an
+//! email to three people), each is checked and the strictest decision wins.
+//!
+//! On a whole-node computer a few commands that would destroy the host are refused
+//! whatever the rules say.
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    #[default]
+    Allow,
+    Ask,
+    Deny,
+}
+
+impl Action {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Action::Allow => "allow",
+            Action::Ask => "ask",
+            Action::Deny => "deny",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Rule {
+    /// A tool name, or `*` for every tool.
+    pub tool: String,
+    /// A glob (`*` any run of characters, `?` one) over the call's subject; empty matches anything.
+    #[serde(default)]
+    pub pattern: String,
+    pub action: Action,
+}
+
+impl Rule {
+    pub fn describe(&self) -> String {
+        let p = if self.pattern.is_empty() { "*" } else { &self.pattern };
+        format!("{} · {p} → {}", self.tool, self.action.as_str())
+    }
+}
+
+/// What to do with a tool call.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Verdict {
+    Allow,
+    /// Wait for a person; the string describes the rule that asked.
+    Ask(String),
+    /// Refuse; the string says why.
+    Deny(String),
+}
+
+pub const MAX_RULES: usize = 100;
+
+pub fn validate(rules: &[Rule]) -> Result<(), String> {
+    if rules.len() > MAX_RULES {
+        return Err(format!("at most {MAX_RULES} policy rules"));
+    }
+    for r in rules {
+        let t = r.tool.trim();
+        if t.is_empty() || t.len() > 64 || !t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '*') {
+            return Err(format!("invalid tool name in policy rule: {:?}", r.tool));
+        }
+        if r.pattern.len() > 500 {
+            return Err("policy patterns are at most 500 characters".into());
+        }
+    }
+    Ok(())
+}
+
+/// Glob match: `*` matches any run of characters (including none), `?` one character.
+pub fn glob(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0, 0);
+    let (mut star, mut mark) = (None, 0);
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            mark = ti;
+            pi += 1;
+        } else if let Some(s) = star {
+            pi = s + 1;
+            mark += 1;
+            ti = mark;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+/// What a call is about, for matching rule patterns.
+pub fn subjects(tool: &str, input: &Value) -> Vec<String> {
+    let s = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    match tool {
+        "bash" => vec![s("command")],
+        "read_file" | "write_file" | "edit_file" => vec![s("path")],
+        "glob" | "grep" => vec![s("path")],
+        "browser" => vec![if s("action") == "navigate" { s("url") } else { s("action") }],
+        "computer" | "memory" | "long_term_memory" | "session_history" => vec![s("action")],
+        "mcp" => vec![s("command")],
+        "send_email" => {
+            let mut v: Vec<String> = ["to", "cc", "bcc"]
+                .iter()
+                .filter_map(|k| input.get(*k).and_then(Value::as_array))
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect();
+            if v.is_empty() {
+                v.push(String::new());
+            }
+            v
+        }
+        "create_computer" => vec![s("name")],
+        "destroy_computer" => vec![s("computer")],
+        _ => vec![input.to_string()],
+    }
+}
+
+/// The decision for one subject: the first rule for this tool whose pattern matches.
+fn decide_one<'a>(rules: &'a [Rule], tool: &str, subject: &str) -> Option<&'a Rule> {
+    rules.iter().find(|r| (r.tool == "*" || r.tool == tool) && (r.pattern.is_empty() || glob(&r.pattern, subject)))
+}
+
+/// Check a call against the rules; `fallback` decides calls no rule matches.
+pub fn check(rules: &[Rule], fallback: Action, tool: &str, input: &Value) -> Verdict {
+    let mut worst: Option<(Action, String)> = None;
+    for subject in subjects(tool, input) {
+        let (action, why) = match decide_one(rules, tool, &subject) {
+            Some(r) => (r.action, r.describe()),
+            None => (fallback, format!("everything else → {}", fallback.as_str())),
+        };
+        if worst.as_ref().is_none_or(|(a, _)| action > *a) {
+            worst = Some((action, why));
+        }
+    }
+    match worst {
+        Some((Action::Deny, why)) => Verdict::Deny(format!("refused by the agent's tool policy ({why})")),
+        Some((Action::Ask, why)) => Verdict::Ask(why),
+        _ => Verdict::Allow,
+    }
+}
+
+/// Commands refused on a whole-node computer whatever the rules say: they would wipe
+/// or hang the host. Matching is on the command with whitespace collapsed.
+pub fn hardline(command: &str) -> Option<&'static str> {
+    let c: String = command.split_whitespace().collect::<Vec<_>>().join(" ");
+    let c = c.as_str();
+    let wipes_root = ["rm -rf /", "rm -fr /", "rm -rf /*", "rm -fr /*", "rm -rf --no-preserve-root /"]
+        .iter()
+        .any(|p| c == *p || c.contains(&format!("{p} ")) || c.contains(&format!("{p};")) || c.ends_with(p));
+    if wipes_root {
+        return Some("deleting the root file system");
+    }
+    if c.contains(":(){ :|:& };:") || c.contains(":(){ :|: & };:") {
+        return Some("a fork bomb");
+    }
+    if c.split([';', '&', '|']).any(|part| part.trim_start().starts_with("mkfs")) {
+        return Some("formatting a disk");
+    }
+    if c.contains("of=/dev/sd") || c.contains("of=/dev/nvme") || c.contains("of=/dev/vd") || c.contains("> /dev/sd") {
+        return Some("overwriting a disk device");
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn r(tool: &str, pattern: &str, action: Action) -> Rule {
+        Rule { tool: tool.into(), pattern: pattern.into(), action }
+    }
+
+    #[test]
+    fn globs() {
+        assert!(glob("git push*", "git push origin main"));
+        assert!(glob("*", ""));
+        assert!(glob("*@acme.io", "a@acme.io"));
+        assert!(!glob("*@acme.io", "a@acme.io.evil.com"));
+        assert!(glob("rm -rf *", "rm -rf /tmp/x"));
+        assert!(glob("a?c", "abc"));
+        assert!(!glob("a?c", "ac"));
+        assert!(glob("*a*b*", "xxaxxbxx"));
+        assert!(glob("한*", "한국어"));
+    }
+
+    #[test]
+    fn first_matching_rule_wins() {
+        let rules =
+            vec![r("bash", "git push*", Action::Ask), r("bash", "rm *", Action::Deny), r("*", "", Action::Allow)];
+        assert_eq!(check(&rules, Action::Allow, "bash", &json!({"command": "ls"})), Verdict::Allow);
+        assert!(matches!(check(&rules, Action::Allow, "bash", &json!({"command": "git push"})), Verdict::Ask(_)));
+        assert!(matches!(check(&rules, Action::Allow, "bash", &json!({"command": "rm x"})), Verdict::Deny(_)));
+        // No rule for the tool: the fallback decides.
+        assert!(matches!(check(&[], Action::Ask, "write_file", &json!({"path": "a"})), Verdict::Ask(_)));
+    }
+
+    #[test]
+    fn strictest_recipient_wins() {
+        let rules = vec![r("send_email", "*@acme.io", Action::Allow), r("send_email", "", Action::Ask)];
+        let inside = json!({"to": ["a@acme.io"], "cc": ["b@acme.io"]});
+        let mixed = json!({"to": ["a@acme.io"], "bcc": ["x@else.com"]});
+        assert_eq!(check(&rules, Action::Allow, "send_email", &inside), Verdict::Allow);
+        assert!(matches!(check(&rules, Action::Allow, "send_email", &mixed), Verdict::Ask(_)));
+    }
+
+    #[test]
+    fn hardline_commands() {
+        assert!(hardline("rm -rf /").is_some());
+        assert!(hardline("sudo rm  -rf  /* ").is_some());
+        assert!(hardline("mkfs.ext4 /dev/sda1").is_some());
+        assert!(hardline("echo hi; mkfs -t ext4 /dev/sdb").is_some());
+        assert!(hardline("dd if=/dev/zero of=/dev/sda bs=1M").is_some());
+        assert!(hardline("rm -rf /tmp/build").is_none());
+        assert!(hardline("ls /").is_none());
+    }
+
+    #[test]
+    fn validates_rules() {
+        assert!(validate(&[r("bash", "", Action::Ask)]).is_ok());
+        assert!(validate(&[r("ba sh", "", Action::Ask)]).is_err());
+        assert!(validate(&[r("", "", Action::Ask)]).is_err());
+    }
+}

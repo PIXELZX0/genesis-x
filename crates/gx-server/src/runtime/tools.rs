@@ -1,5 +1,9 @@
 //! The tools an agent sees, and their execution on the agent's computers (VMs in the code).
-use super::{mcp::McpSet, re, RunError};
+use super::{
+    mcp::McpSet,
+    policy::{self, Verdict},
+    re, RunError,
+};
 use crate::{audit, state::AppState, vmops};
 use gx_llm::{ContentBlock, ToolResultPart, ToolSpec, INVALID_JSON_KEY};
 use gx_proto::vm::{DesktopAction, VmOutput, VmRequest};
@@ -308,9 +312,25 @@ impl AgentCtx {
             .ok_or_else(|| "no computer attached".into())
     }
 
+    /// What the tool policy says about a call. On a whole-node computer a few commands
+    /// that would destroy the host are refused whatever the rules say.
+    pub async fn verdict(&self, name: &str, input: &Value) -> Verdict {
+        let tool = computer_tool(name).unwrap_or(name);
+        if tool == "bash" {
+            if let (Ok(vm), Some(cmd)) = (self.pick_vm(input).await, input.get("command").and_then(Value::as_str)) {
+                if let Some(why) = vm.is_host().then(|| policy::hardline(cmd)).flatten() {
+                    return Verdict::Deny(format!("refused on a whole-node computer: this command means {why}"));
+                }
+            }
+        }
+        let h = self.agent.harness();
+        policy::check(&h.policy, h.policy_default.unwrap_or_default(), tool, input)
+    }
+
     /// Execute one tool call and return its `tool_result` block. Never fails: errors
-    /// become `is_error` results the model can react to.
-    pub async fn execute(&self, id: String, name: String, input: Value) -> ContentBlock {
+    /// become `is_error` results the model can react to. With `refuse`, the call does
+    /// not run and the reason is its result.
+    pub async fn execute(&self, id: String, name: String, input: Value, refuse: Option<String>) -> ContentBlock {
         let started = Instant::now();
         let st = &self.st;
         let vm_for_log = if ["mcp", "memory", "long_term_memory", "session_history", "send_email"]
@@ -334,7 +354,9 @@ impl AgentCtx {
             .execute(&st.db)
             .await;
 
-        let (parts, is_error) = if input.get(INVALID_JSON_KEY).is_some() {
+        let (parts, is_error) = if let Some(why) = refuse {
+            (vec![ToolResultPart::Text { text: why }], true)
+        } else if input.get(INVALID_JSON_KEY).is_some() {
             (vec![ToolResultPart::Text { text: "The tool input was not valid JSON (it may have been cut off). Call the tool again with complete arguments.".into() }], true)
         } else {
             match self.dispatch(&name, &input).await {

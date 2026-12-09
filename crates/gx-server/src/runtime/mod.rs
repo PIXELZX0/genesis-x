@@ -3,12 +3,14 @@
 //! Every way of running an agent (chat, task, schedule, webhook, API) appends a user
 //! message to a session and enqueues a task; workers claim tasks with
 //! `FOR UPDATE SKIP LOCKED` and run the session until the model stops calling tools.
+pub mod approvals;
 pub mod compact;
 pub mod email;
 pub mod harness;
 pub mod history;
 pub mod mcp;
 pub mod memory;
+pub mod policy;
 pub mod tools;
 
 use crate::{error::ApiResult, state::AppState};
@@ -16,6 +18,7 @@ use futures::StreamExt;
 use gx_llm::{
     ChatRequest, ContentBlock, Message, Provider, ProviderKind, Role, StopReason, StreamEvent, ToolResultPart,
 };
+use policy::Verdict;
 use serde_json::{json, Value};
 use std::{collections::HashMap, sync::Mutex, time::Duration};
 use tokio::sync::{broadcast, Notify, Semaphore};
@@ -101,6 +104,33 @@ pub async fn submit(st: &AppState, session: Uuid, content: Vec<ContentBlock>) ->
     tx.commit().await?;
     st.runtime
         .emit(session, json!({ "type": "message", "message": { "id": msg_id.0, "role": "user", "content": content } }));
+    st.runtime.emit(session, json!({ "type": "status", "status": "queued" }));
+    st.runtime.wake.notify_one();
+    Ok(())
+}
+
+/// Queue a run of a session without a new message (to resume it), unless one is
+/// queued or running already.
+pub async fn enqueue(st: &AppState, session: Uuid) -> anyhow::Result<()> {
+    let mut tx = st.db.begin().await?;
+    let busy: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM tasks WHERE session_id = $1 AND (status = 'queued' OR (status = 'running' AND lease_until >= now())))",
+    )
+    .bind(session)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !busy {
+        sqlx::query("INSERT INTO tasks (id, session_id) VALUES ($1, $2)")
+            .bind(Uuid::new_v4())
+            .bind(session)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query("UPDATE sessions SET status = 'queued', error = NULL, updated_at = now() WHERE id = $1")
+        .bind(session)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     st.runtime.emit(session, json!({ "type": "status", "status": "queued" }));
     st.runtime.wake.notify_one();
     Ok(())
@@ -200,6 +230,7 @@ async fn run_task(st: &AppState, task: Uuid, session: Uuid) {
     let (task_status, sess_status, err) = match &outcome {
         Ok(Outcome::Done) => ("done", "idle", None),
         Ok(Outcome::Cancelled) => ("cancelled", "idle", None),
+        Ok(Outcome::Waiting) => ("done", "waiting", None),
         Err(e) => ("failed", "error", Some(e.to_string())),
     };
     let _ =
@@ -216,11 +247,19 @@ async fn run_task(st: &AppState, task: Uuid, session: Uuid) {
     }
     st.runtime.emit(session, json!({ "type": "status", "status": sess_status }));
     st.runtime.emit(session, json!({ "type": "done" }));
+    if sess_status == "waiting" {
+        // Everything may have been decided before the session was marked waiting.
+        if let Err(e) = approvals::resume_if_ready(st, session).await {
+            tracing::warn!(%session, "resuming after approvals: {e:#}");
+        }
+    }
 }
 
 enum Outcome {
     Done,
     Cancelled,
+    /// A tool call waits for a person; a decision queues the session again.
+    Waiting,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -264,11 +303,28 @@ async fn save_message(st: &AppState, session: Uuid, m: &Message) -> anyhow::Resu
     Ok(id)
 }
 
-fn pending_tool_uses(m: &Message) -> Vec<String> {
-    m.content
+type Call = (String, String, Value);
+
+/// Tool calls of the last assistant message that have no result yet (a run stopped
+/// for approval, or died, between a call and its result).
+fn pending_calls(history: &[(i64, Message)]) -> Vec<Call> {
+    let Some(pos) = history.iter().rposition(|(_, m)| m.role == Role::Assistant) else { return Vec::new() };
+    let answered: Vec<&str> = history[pos + 1..]
+        .iter()
+        .flat_map(|(_, m)| &m.content)
+        .filter_map(|b| match b {
+            ContentBlock::ToolResult { tool_use_id, .. } => Some(tool_use_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    history[pos]
+        .1
+        .content
         .iter()
         .filter_map(|b| match b {
-            ContentBlock::ToolUse { id, .. } => Some(id.clone()),
+            ContentBlock::ToolUse { id, name, input } if !answered.contains(&id.as_str()) => {
+                Some((id.clone(), name.clone(), input.clone()))
+            }
             _ => None,
         })
         .collect()
@@ -488,17 +544,39 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
     if let Some(c) = &compaction {
         history.retain(|(id, _)| *id >= c.through);
     }
-    // Repair a run that died between a tool call and its result.
-    if let Some((_, last)) = history.last() {
-        if last.role == Role::Assistant {
-            let ids = pending_tool_uses(last);
-            if ids.is_empty() {
-                return Ok(Outcome::Done);
-            }
-            let fix = error_results(&ids, "The run was interrupted before this tool finished.");
-            let id = save_message(st, session, &fix).await.map_err(re)?;
-            history.push((id, fix));
+    // Finish the calls of the last turn that have no result: approved or denied while
+    // the session waited, or interrupted when a run died between a call and its result.
+    let pending = pending_calls(&history);
+    if !pending.is_empty() {
+        let ids: Vec<String> = pending.iter().map(|c| c.0.clone()).collect();
+        let decided = approvals::for_calls(st, session, &ids).await.map_err(re)?;
+        if decided.values().any(|d| d.status == "pending") {
+            return Ok(Outcome::Waiting);
         }
+        let mut refusals = Vec::new();
+        for (id, name, input) in &pending {
+            refusals.push(if decided.is_empty() {
+                Some("The run was interrupted before this tool finished.".to_string())
+            } else {
+                match decided.get(id) {
+                    Some(d) if d.status == "approved" => None,
+                    Some(d) => Some(approvals::refusal(d, harness.approval_timeout_mins())),
+                    // Calls of the same turn the policy allowed run now.
+                    None => match ctx.verdict(name, input).await {
+                        Verdict::Allow => None,
+                        Verdict::Deny(why) => Some(why),
+                        Verdict::Ask(_) => Some("This call was not approved.".into()),
+                    },
+                }
+            });
+        }
+        let Some(m) = run_calls(st, session, &ctx, pending, refusals, cancel).await? else {
+            return Ok(Outcome::Cancelled);
+        };
+        let id = save_message(st, session, &m).await.map_err(re)?;
+        history.push((id, m));
+    } else if history.last().is_some_and(|(_, m)| m.role == Role::Assistant) {
+        return Ok(Outcome::Done);
     }
     let specs = ctx.specs().await;
     let system = ctx.system_prompt().await;
@@ -565,22 +643,66 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
             _ if calls.is_empty() => return Ok(Outcome::Done),
             _ => {}
         }
-        // Run all tool calls of this turn in parallel; return every result in one message.
-        let ids: Vec<String> = calls.iter().map(|c| c.0.clone()).collect();
-        let exec = futures::future::join_all(calls.into_iter().map(|(id, name, input)| ctx.execute(id, name, input)));
-        let results = tokio::select! {
-            r = exec => r,
-            _ = cancel.cancelled() => {
-                let m = error_results(&ids, "Cancelled by the user.");
-                save_message(st, session, &m).await.map_err(re)?;
-                return Ok(Outcome::Cancelled);
-            }
+        // Check every call against the tool policy. A call that needs a person stops
+        // the whole turn before anything runs; the run resumes once all are decided.
+        let mut refusals = Vec::with_capacity(calls.len());
+        let mut asks = Vec::new();
+        for (id, name, input) in &calls {
+            refusals.push(match ctx.verdict(name, input).await {
+                Verdict::Allow => None,
+                Verdict::Deny(why) => Some(why),
+                Verdict::Ask(rule) => {
+                    asks.push(approvals::Ask {
+                        tool_call_id: id.clone(),
+                        tool: name.clone(),
+                        input: input.clone(),
+                        rule: rule.clone(),
+                    });
+                    Some(format!(
+                        "This call needs a person's approval ({rule}), and this agent refuses such calls in runs nobody watches."
+                    ))
+                }
+            });
+        }
+        let auto_deny = harness::unattended_kind(&sess.kind) && harness.unattended == Some(harness::Unattended::Deny);
+        if !asks.is_empty() && !auto_deny {
+            approvals::create(st, sess.org_id, sess.agent_id, session, &asks, harness.approval_timeout_mins())
+                .await
+                .map_err(re)?;
+            return Ok(Outcome::Waiting);
+        }
+        let Some(m) = run_calls(st, session, &ctx, calls, refusals, cancel).await? else {
+            return Ok(Outcome::Cancelled);
         };
-        let m = Message { role: Role::User, content: results };
         let id = save_message(st, session, &m).await.map_err(re)?;
         history.push((id, m));
     }
     Err(RunError(format!("stopped after {MAX_TURNS} model turns")))
+}
+
+/// Run a turn's tool calls in parallel and return every result in one message; a
+/// call with a refusal does not run and gets it as an error result. None when the run
+/// was cancelled (the cancellation is stored as the calls' results).
+async fn run_calls(
+    st: &AppState,
+    session: Uuid,
+    ctx: &tools::AgentCtx,
+    calls: Vec<Call>,
+    refusals: Vec<Option<String>>,
+    cancel: &CancellationToken,
+) -> Result<Option<Message>, RunError> {
+    let ids: Vec<String> = calls.iter().map(|c| c.0.clone()).collect();
+    let exec = futures::future::join_all(
+        calls.into_iter().zip(refusals).map(|((id, name, input), refuse)| ctx.execute(id, name, input, refuse)),
+    );
+    tokio::select! {
+        r = exec => Ok(Some(Message { role: Role::User, content: r })),
+        _ = cancel.cancelled() => {
+            let m = error_results(&ids, "Cancelled by the user.");
+            save_message(st, session, &m).await.map_err(re)?;
+            Ok(None)
+        }
+    }
 }
 
 type Turn = (Vec<ContentBlock>, StopReason, gx_llm::Usage);

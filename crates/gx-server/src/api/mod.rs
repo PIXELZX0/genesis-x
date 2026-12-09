@@ -1,4 +1,5 @@
 pub mod agents;
+pub mod approvals;
 pub mod auth;
 pub mod automation;
 pub mod keys;
@@ -90,6 +91,9 @@ pub fn router() -> Router<AppState> {
         .route("/api/sessions/{id}/messages", post(sessions::send))
         .route("/api/sessions/{id}/cancel", post(sessions::cancel))
         .route("/api/sessions/{id}/events", get(sessions::events))
+        // Approvals
+        .route("/api/orgs/{org}/approvals", get(approvals::list))
+        .route("/api/approvals/{id}", post(approvals::decide))
         // Automation
         .route("/api/orgs/{org}/automation", get(automation::org_schedules))
         .route(

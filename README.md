@@ -44,6 +44,7 @@ Browser (React panel) ──HTTP/WS──► gx-server ─ PostgreSQL
   - **Past sessions**: sessions are kept until someone deletes them. `session_history` (`search`, `list`, `read`) finds earlier sessions by keyword (pg_trgm) and reads their conversation; people search them in the agent's **Runs** tab.
 - MCP tools are not loaded into the model's context. The agent gets one `mcp` tool that takes a command line (`list`, `list <server>`, `search <words>`, `info <server> <tool>`, `call <server> <tool> {json}`), and a server's tool list is fetched only when the agent asks for it. stdio servers run on the agent's default computer; HTTP servers are called from the control plane, so their headers never reach a computer.
 - Ways to run an agent: web chat, Task, cron schedule, webhook, external API (API key). All of them go through the same "session + task queue" path.
+- Tool calls follow the agent's tool policy: allowed, refused, or held for a person's approval (see [Tool policy and approvals](#tool-policy-and-approvals)).
 - Roles:
   - Organization owners/admins manage the whole organization.
   - Team maintainers manage team resources.
@@ -65,6 +66,23 @@ Before each model request the runtime estimates its size (about four characters 
 - When the provider rejects a request as too long anyway, the runtime compacts and retries once. When summarizing fails, the model gets the user's messages from that part instead, and the run goes on.
 
 The context window is guessed from the model id (Claude 200k, GPT-5 400k, GPT-4.1 and Gemini 1M, others 128k); set it for models the panel does not know.
+
+### Tool policy and approvals
+
+**Tool policy** rules decide what each tool call may do: **allow** it, **ask** a person first, or **deny** it. Rules are checked in order and the first whose tool (a name, or `*`) and pattern match decides; **Everything else** (default allow) decides the rest. A pattern is a glob (`*`, `?`) over what the call is about:
+
+| Tool | Pattern matches |
+|---|---|
+| `bash` | the command |
+| `read_file`, `write_file`, `edit_file`, `glob`, `grep` | the path |
+| `send_email` | each recipient (to, cc, bcc); the strictest decision wins |
+| `mcp` | the command line, e.g. `call github create_issue` |
+| `browser` | the URL for `navigate`, otherwise the action |
+| `create_computer`, `destroy_computer` | the computer's name |
+
+On a whole-node computer, commands that would wipe the host (`rm -rf /`, `mkfs`, writing to a disk device, a fork bomb) are refused whatever the rules say.
+
+A call that asks stops its turn before any of the turn's calls run. The session becomes **waiting** and gives its worker back; the call shows in the chat with **Approve** and **Deny**, and in **Approvals**, the organization's inbox (the sidebar counts what you can decide). People who manage the agent decide; every decision goes to the audit log. Once every waiting call is decided the run continues: approved calls run, and the agent is told about the others. Replying in the chat instead denies what waits, and so does **Stop**. Calls nobody decides within **Wait for a decision** (default 30 minutes) are denied. **Unattended runs** set to **Deny** refuses such calls right away in schedules, webhooks and API tasks.
 
 ## Images (GHCR)
 

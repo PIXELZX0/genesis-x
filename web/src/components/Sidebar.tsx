@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Bot, ChevronsUpDown, CircleArrowUp, FileClock, HardDrive, KeyRound, LayoutGrid, LogOut, Mail, MailCheck, MessageCircle, Plus, Server, Timer, Users, Wrench, Check, Languages, KeyRound as PasskeyIcon } from 'lucide-react'
+import { Bot, ChevronsUpDown, CircleArrowUp, FileClock, HardDrive, KeyRound, LayoutGrid, LogOut, Mail, MailCheck, MessageCircle, Plus, Server, ShieldCheck, Timer, Users, Wrench, Check, Languages, KeyRound as PasskeyIcon } from 'lucide-react'
 import { useState } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import { post } from '../api'
@@ -8,12 +8,14 @@ import { cx, Segmented } from './ui'
 import { LANGS, t, tr, useLang } from '../i18n'
 import { LogoMark } from './Logo'
 import { Passkeys } from './Passkeys'
+import { usePendingApprovals } from '../pages/Approvals'
 
-function Item({ to, icon, label, end }: { to: string; icon: React.ReactNode; label: string; end?: boolean }) {
+function Item({ to, icon, label, end, badge }: { to: string; icon: React.ReactNode; label: string; end?: boolean; badge?: number }) {
   return (
     <NavLink to={to} end={end} className={({ isActive }) => cx('flex h-[34px] items-center gap-3 rounded-ui px-3 text-[14px]', isActive ? 'bg-surface font-medium text-fg' : 'text-fg-2 hover:text-fg')}>
       <span className="text-fg-2">{icon}</span>
       {label}
+      {!!badge && <span className="ml-auto rounded-full bg-warn/15 px-1.5 font-mono text-[11px] leading-[18px] text-warn">{badge}</span>}
     </NavLink>
   )
 }
@@ -27,6 +29,7 @@ export function Sidebar() {
   const [passkeys, setPasskeys] = useState(false)
   const qc = useQueryClient()
   const nav = useNavigate()
+  const approvals = usePendingApprovals()
 
   async function logout() {
     await post('/api/auth/logout')
@@ -54,6 +57,7 @@ export function Sidebar() {
         <Item to="/chat" icon={<MessageCircle size={I} />} label={t('nav.chat')} />
         <Item to="/computers" icon={<Server size={I} />} label={t('nav.vms')} />
         <Item to="/automation" icon={<Timer size={I} />} label={t('nav.automation')} />
+        <Item to="/approvals" icon={<ShieldCheck size={I} />} label={t('nav.approvals')} badge={approvals.data?.filter((a) => a.can_decide).length} />
         <p className="label-caps mt-5 mb-1.5 px-3 !text-[10.5px]">{t('nav.workspace')}</p>
         <Item to="/members" icon={<Users size={I} />} label={t('nav.members')} />
         <Item to="/providers" icon={<Wrench size={I} />} label={t('nav.providers')} />
