@@ -84,6 +84,20 @@ On a whole-node computer, commands that would wipe the host (`rm -rf /`, `mkfs`,
 
 A call that asks stops its turn before any of the turn's calls run. The session becomes **waiting** and gives its worker back; the call shows in the chat with **Approve** and **Deny**, and in **Approvals**, the organization's inbox (the sidebar counts what you can decide). People who manage the agent decide; every decision goes to the audit log. Once every waiting call is decided the run continues: approved calls run, and the agent is told about the others. Replying in the chat instead denies what waits, and so does **Stop**. Calls nobody decides within **Wait for a decision** (default 30 minutes) are denied. **Unattended runs** set to **Deny** refuses such calls right away in schedules, webhooks and API tasks.
 
+### Model fallbacks and budgets
+
+**Model fallbacks** list other providers and models (up to five) to try when the agent's own fails with a rate limit (429), a server error or overload (5xx), an authentication or billing error (401–403), an unknown model (404) or a network error. A request the provider rejected as malformed or too long is not retried elsewhere. The run tries each fallback in order and stays on the one that worked; the next run starts with the agent's own model again. Text already streamed from the failed attempt is withdrawn in the chat.
+
+**Budgets** stop a run with an error when it reaches a limit:
+
+| Limit | Default | Counts |
+|---|---|---|
+| Turns per run | 200 | model responses in one run |
+| Tokens per session | none | input plus output tokens of the conversation |
+| Tokens per day | none | input plus output tokens of the agent per UTC day, across all sessions |
+
+The Harness tab shows how many tokens the agent used today.
+
 ## Images (GHCR)
 
 | Image | Tags | Contents |

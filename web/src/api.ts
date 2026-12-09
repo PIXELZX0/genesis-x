@@ -95,7 +95,8 @@ export interface Agent {
   can_manage?: boolean
   harness: Harness
   /** What the runtime uses for fields left unset. */
-  harness_defaults: { context_window: number; compact_at: number }
+  harness_defaults: { context_window: number; compact_at: number; max_turns: number }
+  usage_today: { input_tokens: number; output_tokens: number }
 }
 
 /** Per-agent harness settings; unset fields use the defaults. */
@@ -106,6 +107,16 @@ export interface Harness {
   policy_default?: PolicyAction
   approval_timeout_mins?: number
   unattended?: 'wait' | 'deny'
+  fallbacks?: Fallback[]
+  max_turns?: number
+  session_tokens?: number
+  daily_tokens?: number
+}
+
+/** Another provider and model tried when the agent's own fails. */
+export interface Fallback {
+  credential_id: string
+  model: string
 }
 
 export type PolicyAction = 'allow' | 'ask' | 'deny'

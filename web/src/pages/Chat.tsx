@@ -116,6 +116,7 @@ function Conversation({ id }: { id: string }) {
   const [error, setError] = useState<string | null>(null)
   const [compactions, setCompactions] = useState<Compaction[]>([])
   const [compacting, setCompacting] = useState(false)
+  const [fallback, setFallback] = useState<string | null>(null)
   const approvals = useMemo(() => Object.fromEntries((s.data?.approvals ?? []).map((a) => [a.tool_call_id, a])), [s.data])
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
@@ -167,6 +168,14 @@ function Conversation({ id }: { id: string }) {
             qc.invalidateQueries({ queryKey: ['session', id] })
             qc.invalidateQueries({ queryKey: ['approvals'] })
             break
+          case 'retry':
+            // The streamed turn failed: drop what it showed before it is tried again.
+            setStreaming('')
+            setLive((l) => Object.fromEntries(Object.entries(l).filter(([, v]) => v.input || v.result)))
+            break
+          case 'model_fallback':
+            setFallback(ev.to)
+            break
           case 'compacting':
             setCompacting(true)
             break
@@ -181,6 +190,7 @@ function Conversation({ id }: { id: string }) {
           case 'resync':
             setStreaming('')
             setCompacting(false)
+            setFallback(null)
             qc.invalidateQueries({ queryKey: ['session', id] })
             qc.invalidateQueries({ queryKey: ['sessions-org'] })
             break
@@ -265,6 +275,7 @@ function Conversation({ id }: { id: string }) {
                 <ToolCard key={tid} name={t.name} input={t.input ?? {}} live={t} />
               ))}
             {status === 'waiting' && <p className="font-mono text-[12px] text-warn">{t('chat.waiting')}</p>}
+            {fallback && busy && <p className="font-mono text-[12px] text-warn">{t('chat.fallback', { model: fallback })}</p>}
             {busy && !streaming && <p className="animate-pulse font-mono text-[12px] text-fg-3">{compacting ? t('chat.compacting') : status === 'queued' ? t('chat.queued') : t('chat.working')}</p>}
             {error && !busy && <ErrorText error={error} />}
           </div>

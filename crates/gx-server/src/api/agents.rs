@@ -52,7 +52,19 @@ async fn agent_json(st: &AppState, a: &AgentRow) -> ApiResult<Value> {
     v["permissions"] = json!(a.perms());
     let h = a.harness();
     v["harness"] = json!(h);
-    v["harness_defaults"] = json!({ "context_window": runtime::harness::guess_window(&a.model), "compact_at": runtime::harness::DEFAULT_COMPACT_AT });
+    v["harness_defaults"] = json!({
+        "context_window": runtime::harness::guess_window(&a.model),
+        "compact_at": runtime::harness::DEFAULT_COMPACT_AT,
+        "max_turns": runtime::harness::DEFAULT_MAX_TURNS,
+    });
+    let today: Option<(i64, i64)> = sqlx::query_as(
+        "SELECT input_tokens, output_tokens FROM agent_usage_daily WHERE agent_id = $1 AND day = (now() AT TIME ZONE 'UTC')::date",
+    )
+    .bind(a.id)
+    .fetch_optional(&st.db)
+    .await?;
+    let (i, o) = today.unwrap_or_default();
+    v["usage_today"] = json!({ "input_tokens": i, "output_tokens": o });
     v["vms"] = json!(vms.into_iter().map(|(id, name, status, d, node)| json!({ "id": id, "name": name, "status": status, "is_default": d, "node": node })).collect::<Vec<_>>());
     v["provider"] = json!(cred.map(|(n, k)| json!({ "name": n, "kind": k })));
     let mail: Option<(String, String)> = match a.mail_server_id {
@@ -157,6 +169,14 @@ fn validate(b: &AgentBody) -> ApiResult<()> {
     Ok(())
 }
 
+/// Fallback providers must belong to the agent's organization.
+async fn check_fallbacks(st: &AppState, org: Uuid, h: &Option<Harness>) -> ApiResult<()> {
+    for f in h.iter().flat_map(|h| &h.fallbacks) {
+        check_credential(st, org, f.credential_id).await?;
+    }
+    Ok(())
+}
+
 async fn check_mail_server(st: &AppState, org: Uuid, id: Option<Option<Uuid>>) -> ApiResult<()> {
     let Some(Some(id)) = id else { return Ok(()) };
     let ok: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM mail_servers WHERE id = $1 AND org_id = $2)")
@@ -225,6 +245,7 @@ pub async fn create(
         .to_string();
     let cred = b.credential_id.ok_or_else(|| bad("choose a provider"))?;
     check_credential(&st, org, cred).await?;
+    check_fallbacks(&st, org, &b.harness).await?;
     check_mail_server(&st, org, b.mail_server_id).await?;
     if let Some(t) = team {
         let q: (Option<i32>, i64) = sqlx::query_as("SELECT t.max_agents, (SELECT COUNT(*) FROM agents WHERE team_id = t.id) FROM teams t WHERE t.id = $1 AND t.org_id = $2")
@@ -323,6 +344,7 @@ pub async fn update(
     if let Some(c) = b.credential_id {
         check_credential(&st, a.org_id, c).await?;
     }
+    check_fallbacks(&st, a.org_id, &b.harness).await?;
     check_mail_server(&st, a.org_id, b.mail_server_id).await?;
     let team = match b.team_id {
         Some(t) if t != a.team_id => {

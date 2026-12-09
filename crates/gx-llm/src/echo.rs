@@ -8,6 +8,7 @@
 //!   -> a summary listing the `[user]` lines of that block
 //! * after tool results -> summarises the tool output as text
 //! * anything else -> echoes the text back
+//! * model `unavailable` -> fails with HTTP 503 before streaming, for testing fallbacks
 use crate::*;
 
 /// Tool call ids must be unique within a conversation, also after older messages
@@ -20,6 +21,10 @@ fn call_id() -> String {
 use futures::StreamExt;
 
 pub(crate) fn stream(req: ChatRequest) -> EventStream {
+    if req.model == "unavailable" {
+        let e = LlmError::Api { status: 503, message: "echo model 'unavailable' is down".into() };
+        return Box::pin(futures::stream::iter([Err(e)]));
+    }
     let last = req.messages.last().cloned();
     let (content, stop) = match last {
         Some(m) if m.role == Role::User => {

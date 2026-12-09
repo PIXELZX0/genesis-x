@@ -788,6 +788,20 @@ export const en = {
   'approvals.noneDecided': 'No decisions yet.',
   'approvals.who': 'People who manage an agent decide its calls. Decisions are recorded in the audit log.',
   'nav.approvals': 'Approvals',
+  'harness.fallbacks': 'Model fallbacks',
+  'harness.addFallback': 'Add fallback',
+  'harness.fallbackWhen': 'on 429 · 5xx · overload · auth errors',
+  'harness.fallbackHelp': 'When the agent\'s provider fails, the run tries these in order and stays on the one that worked. The next run starts with the agent\'s own model again.',
+  'harness.budgets': 'Budgets',
+  'harness.maxTurns': 'Turns per run',
+  'harness.sessionTokens': 'Tokens per session',
+  'harness.dailyTokens': 'Tokens per day',
+  'harness.noLimit': 'no limit',
+  'harness.today': 'Today (UTC)',
+  'harness.usedOf': '{used} of {cap} tokens',
+  'harness.used': '{used} tokens',
+  'harness.budgetHelp': 'A run stops with an error when it reaches a limit. Tokens count input and output. Leave a field empty for no limit.',
+  'chat.fallback': 'falling back to {model}…',
 }
 
 export type Key = keyof typeof en

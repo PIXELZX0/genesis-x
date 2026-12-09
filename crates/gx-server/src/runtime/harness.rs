@@ -4,6 +4,17 @@
 use super::policy::{self, Action, Rule};
 use serde::{Deserialize, Serialize};
 
+/// Model turns per run when the agent sets no limit.
+pub const DEFAULT_MAX_TURNS: u32 = 200;
+pub const MAX_FALLBACKS: usize = 5;
+
+/// Another provider and model to try when the agent's own fails.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Fallback {
+    pub credential_id: uuid::Uuid,
+    pub model: String,
+}
+
 /// Minutes a tool call waits for a person before it is denied.
 pub const DEFAULT_APPROVAL_TIMEOUT_MINS: u32 = 30;
 
@@ -42,6 +53,18 @@ pub struct Harness {
     pub approval_timeout_mins: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unattended: Option<Unattended>,
+    /// Tried in order when the agent's provider fails (rate limits, outages, auth).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallbacks: Vec<Fallback>,
+    /// Model turns per run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_turns: Option<u32>,
+    /// Input plus output tokens one session may use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_tokens: Option<u64>,
+    /// Input plus output tokens the agent may use per UTC day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daily_tokens: Option<u64>,
 }
 
 impl Harness {
@@ -65,7 +88,25 @@ impl Harness {
                 return Err("the approval timeout must be between 1 minute and 7 days".into());
             }
         }
+        if self.fallbacks.len() > MAX_FALLBACKS {
+            return Err(format!("at most {MAX_FALLBACKS} fallbacks"));
+        }
+        if self.fallbacks.iter().any(|f| f.model.trim().is_empty()) {
+            return Err("every fallback needs a model".into());
+        }
+        if let Some(t) = self.max_turns {
+            if !(1..=1_000).contains(&t) {
+                return Err("turns per run must be between 1 and 1,000".into());
+            }
+        }
+        if self.session_tokens == Some(0) || self.daily_tokens == Some(0) {
+            return Err("token budgets must be above zero (leave them empty for no limit)".into());
+        }
         policy::validate(&self.policy)
+    }
+
+    pub fn max_turns(&self) -> usize {
+        self.max_turns.unwrap_or(DEFAULT_MAX_TURNS) as usize
     }
 
     pub fn approval_timeout_mins(&self) -> u32 {
@@ -119,5 +160,18 @@ mod tests {
         let h = Harness::from_json(&serde_json::json!({ "compact_at": 0.5, "future_field": 1 }));
         assert_eq!(h.compact_at(), 0.5);
         assert_eq!(Harness::from_json(&serde_json::json!("garbage")), Harness::default());
+    }
+
+    #[test]
+    fn validates_fallbacks_and_budgets() {
+        let f = |model: &str| Fallback { credential_id: uuid::Uuid::nil(), model: model.into() };
+        let ok = Harness { fallbacks: vec![f("a")], max_turns: Some(10), daily_tokens: Some(1), ..Default::default() };
+        assert!(ok.validate().is_ok());
+        assert_eq!(ok.max_turns(), 10);
+        assert_eq!(Harness::default().max_turns(), DEFAULT_MAX_TURNS as usize);
+        assert!(Harness { fallbacks: vec![f(" ")], ..Default::default() }.validate().is_err());
+        assert!(Harness { fallbacks: vec![f("a"); 6], ..Default::default() }.validate().is_err());
+        assert!(Harness { max_turns: Some(0), ..Default::default() }.validate().is_err());
+        assert!(Harness { session_tokens: Some(0), ..Default::default() }.validate().is_err());
     }
 }

@@ -124,6 +124,36 @@ pub enum LlmError {
     Config(String),
 }
 
+impl LlmError {
+    /// Whether another provider might succeed where this one failed: rate limits,
+    /// outages, overload, network and authentication problems, a model the provider
+    /// does not serve. Not for requests the provider rejected as malformed or too
+    /// large, which would fail anywhere.
+    pub fn can_fall_back(&self) -> bool {
+        match self {
+            LlmError::Api { status, .. } => matches!(status, 401 | 402 | 403 | 404 | 408 | 409 | 429) || *status >= 500,
+            LlmError::Http(_) | LlmError::Protocol(_) | LlmError::Config(_) => true,
+        }
+    }
+}
+
 /// Marker key placed in a tool input that arrived as invalid JSON (eager input
 /// streaming can truncate it). The runtime answers such calls with an error result.
 pub const INVALID_JSON_KEY: &str = "__gx_invalid_json";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fallback_errors() {
+        let api = |status| LlmError::Api { status, message: String::new() };
+        for s in [401, 403, 404, 429, 500, 503, 529] {
+            assert!(api(s).can_fall_back(), "{s}");
+        }
+        for s in [400, 413, 422] {
+            assert!(!api(s).can_fall_back(), "{s}");
+        }
+        assert!(LlmError::Http("reset".into()).can_fall_back());
+    }
+}

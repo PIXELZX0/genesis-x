@@ -25,7 +25,6 @@ use tokio::sync::{broadcast, Notify, Semaphore};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-const MAX_TURNS: usize = 200;
 const MAX_TOKENS: u32 = 64_000;
 
 #[derive(Default)]
@@ -413,7 +412,7 @@ fn normalize(history: Vec<Message>) -> Vec<Message> {
     out
 }
 
-async fn add_usage(st: &AppState, session: Uuid, usage: &gx_llm::Usage) {
+async fn add_usage(st: &AppState, session: Uuid, agent: Uuid, usage: &gx_llm::Usage) {
     let _ = sqlx::query(
         "UPDATE sessions SET input_tokens = input_tokens + $2, output_tokens = output_tokens + $3 WHERE id = $1",
     )
@@ -422,6 +421,43 @@ async fn add_usage(st: &AppState, session: Uuid, usage: &gx_llm::Usage) {
     .bind(usage.output_tokens as i64)
     .execute(&st.db)
     .await;
+    let _ = sqlx::query(
+        "INSERT INTO agent_usage_daily (agent_id, day, input_tokens, output_tokens)
+         VALUES ($1, (now() AT TIME ZONE 'UTC')::date, $2, $3)
+         ON CONFLICT (agent_id, day) DO UPDATE SET input_tokens = agent_usage_daily.input_tokens + EXCLUDED.input_tokens,
+             output_tokens = agent_usage_daily.output_tokens + EXCLUDED.output_tokens",
+    )
+    .bind(agent)
+    .bind(usage.input_tokens as i64)
+    .bind(usage.output_tokens as i64)
+    .execute(&st.db)
+    .await;
+}
+
+/// Stop the run when the session or the agent's day used up its token budget.
+async fn check_budget(st: &AppState, session: Uuid, agent: Uuid, h: &harness::Harness) -> Result<(), RunError> {
+    if h.session_tokens.is_none() && h.daily_tokens.is_none() {
+        return Ok(());
+    }
+    let (used_session, used_today): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT input_tokens + output_tokens FROM sessions WHERE id = $1),
+                COALESCE((SELECT input_tokens + output_tokens FROM agent_usage_daily
+                          WHERE agent_id = $2 AND day = (now() AT TIME ZONE 'UTC')::date), 0)",
+    )
+    .bind(session)
+    .bind(agent)
+    .fetch_one(&st.db)
+    .await
+    .map_err(re)?;
+    if let Some(max) = h.session_tokens.filter(|m| used_session as u64 >= *m) {
+        return Err(RunError(format!("this session used its token budget ({used_session} of {max} tokens)")));
+    }
+    if let Some(max) = h.daily_tokens.filter(|m| used_today as u64 >= *m) {
+        return Err(RunError(format!(
+            "the agent used its daily token budget ({used_today} of {max} tokens); it resets at midnight UTC"
+        )));
+    }
+    Ok(())
 }
 
 /// Summarize the older part of the conversation. Returns None when there is nothing
@@ -430,6 +466,7 @@ async fn add_usage(st: &AppState, session: Uuid, usage: &gx_llm::Usage) {
 async fn compact_now(
     st: &AppState,
     session: Uuid,
+    agent: Uuid,
     provider: &Provider,
     model: &str,
     harness: &harness::Harness,
@@ -452,7 +489,7 @@ async fn compact_now(
     st.runtime.emit(session, json!({ "type": "compacting" }));
     let (summary, fallback) = match compact::summarize(provider, model, prev, older, window).await {
         Ok((s, usage)) => {
-            add_usage(st, session, &usage).await;
+            add_usage(st, session, agent, &usage).await;
             (s, false)
         }
         Err(e) => {
@@ -535,8 +572,13 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
     st.runtime.emit(session, json!({ "type": "status", "status": "running" }));
 
     let ctx = tools::AgentCtx::load(st, sess.agent_id, session).await?;
-    let provider = provider_for(st, ctx.agent.credential_id).await?;
     let harness = ctx.agent.harness();
+    // The agent's provider and model, then its fallbacks. Once a run falls back it
+    // stays on the fallback; the next run tries the agent's own provider again.
+    let mut chain: Vec<(Option<Uuid>, String)> = vec![(ctx.agent.credential_id, ctx.agent.model.clone())];
+    chain.extend(harness.fallbacks.iter().map(|f| (Some(f.credential_id), f.model.clone())));
+    let mut active = 0;
+    let mut provider = provider_for(st, ctx.agent.credential_id).await?;
     let window = harness.window(&ctx.agent.model);
 
     let mut compaction = compact::latest(st, session).await.map_err(re)?;
@@ -585,15 +627,17 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
     let mut force_compact = false;
     let mut overflow_retried = false;
 
-    for _ in 0..MAX_TURNS {
+    let max_turns = harness.max_turns();
+    'turns: for _ in 0..max_turns {
         if cancel.is_cancelled() {
             return Ok(Outcome::Cancelled);
         }
+        check_budget(st, session, sess.agent_id, &harness).await?;
         let est = compact::request_tokens(&system, &specs, &request_messages(&compaction, &history, &recall));
         if force_compact || est as f64 > window as f64 * harness.compact_at() {
             force_compact = false;
             let done = tokio::select! {
-                r = compact_now(st, session, &provider, &ctx.agent.model, &harness, &compaction, &history, est) => r?,
+                r = compact_now(st, session, sess.agent_id, &provider, &chain[active].1, &harness, &compaction, &history, est) => r?,
                 _ = cancel.cancelled() => return Ok(Outcome::Cancelled),
             };
             if let Some(c) = done {
@@ -601,28 +645,52 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
                 compaction = Some(c);
             }
         }
-        let req = ChatRequest {
-            model: ctx.agent.model.clone(),
-            system: system.clone(),
-            messages: request_messages(&compaction, &history, &recall),
-            tools: specs.clone(),
-            max_tokens: MAX_TOKENS,
-            effort: ctx.agent.effort.clone(),
-            session_id: Some(session.to_string()),
-        };
-        let (content, stop, usage) = match model_turn(st, session, &provider, req, cancel).await {
-            Ok(Some(t)) => t,
-            Ok(None) => return Ok(Outcome::Cancelled),
-            Err(e) if !overflow_retried && compact::is_context_overflow(&e.0) => {
-                tracing::warn!(%session, "context overflow, compacting: {}", e.0);
-                overflow_retried = true;
-                force_compact = true;
-                continue;
+        let (content, stop, usage) = loop {
+            let req = ChatRequest {
+                model: chain[active].1.clone(),
+                system: system.clone(),
+                messages: request_messages(&compaction, &history, &recall),
+                tools: specs.clone(),
+                max_tokens: MAX_TOKENS,
+                effort: ctx.agent.effort.clone(),
+                session_id: Some(session.to_string()),
+            };
+            match model_turn(st, session, &provider, req, cancel).await {
+                Ok(Some(t)) => break t,
+                Ok(None) => return Ok(Outcome::Cancelled),
+                Err(e) if !overflow_retried && compact::is_context_overflow(&e.message) => {
+                    tracing::warn!(%session, "context overflow, compacting: {}", e.message);
+                    overflow_retried = true;
+                    force_compact = true;
+                    continue 'turns;
+                }
+                Err(e) if e.can_fall_back && active + 1 < chain.len() => {
+                    // Try the next fallback whose provider still exists.
+                    let failed = chain[active].1.clone();
+                    let mut next = None;
+                    for (i, (cred, model)) in chain.iter().enumerate().skip(active + 1) {
+                        match provider_for(st, *cred).await {
+                            Ok(p) => {
+                                next = Some((i, p));
+                                break;
+                            }
+                            Err(err) => tracing::warn!(%session, "fallback {model} unusable: {}", err.0),
+                        }
+                    }
+                    let Some((i, p)) = next else { return Err(RunError(e.message)) };
+                    tracing::warn!(%session, "{failed} failed, falling back to {}: {}", chain[i].1, e.message);
+                    st.runtime.emit(
+                        session,
+                        json!({ "type": "model_fallback", "from": failed, "to": chain[i].1, "error": e.message }),
+                    );
+                    active = i;
+                    provider = p;
+                }
+                Err(e) => return Err(RunError(e.message)),
             }
-            Err(e) => return Err(e),
         };
         overflow_retried = false;
-        add_usage(st, session, &usage).await;
+        add_usage(st, session, sess.agent_id, &usage).await;
         let assistant = Message { role: Role::Assistant, content };
         let assistant_id = save_message(st, session, &assistant).await.map_err(re)?;
         let calls: Vec<(String, String, Value)> = assistant
@@ -677,7 +745,11 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
         let id = save_message(st, session, &m).await.map_err(re)?;
         history.push((id, m));
     }
-    Err(RunError(format!("stopped after {MAX_TURNS} model turns")))
+    Err(RunError(if max_turns == 1 {
+        "stopped after 1 model turn".into()
+    } else {
+        format!("stopped after {max_turns} model turns")
+    }))
 }
 
 /// Run a turn's tool calls in parallel and return every result in one message; a
@@ -707,34 +779,58 @@ async fn run_calls(
 
 type Turn = (Vec<ContentBlock>, StopReason, gx_llm::Usage);
 
+/// Why a model turn failed, and whether another provider might do better.
+struct TurnError {
+    message: String,
+    can_fall_back: bool,
+}
+
+impl From<gx_llm::LlmError> for TurnError {
+    fn from(e: gx_llm::LlmError) -> Self {
+        Self { can_fall_back: e.can_fall_back(), message: e.to_string() }
+    }
+}
+
 /// Stream one model response, forwarding text and tool starts as live events.
-/// None when the run was cancelled.
+/// None when the run was cancelled. A stream that breaks after some text was shown
+/// tells the panel to drop that text (`retry`) before anything else is tried.
 async fn model_turn(
     st: &AppState,
     session: Uuid,
     provider: &Provider,
     req: ChatRequest,
     cancel: &CancellationToken,
-) -> Result<Option<Turn>, RunError> {
+) -> Result<Option<Turn>, TurnError> {
     let mut stream = tokio::select! {
-        s = provider.stream(req) => s.map_err(re)?,
+        s = provider.stream(req) => s?,
         _ = cancel.cancelled() => return Ok(None),
     };
+    let mut shown = false;
     loop {
         let ev = tokio::select! {
             ev = stream.next() => ev,
             _ = cancel.cancelled() => return Ok(None),
         };
+        let fail = |e: TurnError| {
+            if shown {
+                st.runtime.emit(session, json!({ "type": "retry" }));
+            }
+            Err(e)
+        };
         match ev {
-            Some(Ok(StreamEvent::TextDelta(t))) => st.runtime.emit(session, json!({ "type": "text_delta", "text": t })),
+            Some(Ok(StreamEvent::TextDelta(t))) => {
+                shown = true;
+                st.runtime.emit(session, json!({ "type": "text_delta", "text": t }))
+            }
             Some(Ok(StreamEvent::ToolUseStart { id, name })) => {
+                shown = true;
                 st.runtime.emit(session, json!({ "type": "tool_start", "id": id, "name": name }))
             }
             Some(Ok(StreamEvent::Done { content, stop_reason, usage })) => {
                 return Ok(Some((content, stop_reason, usage)))
             }
-            Some(Err(e)) => return Err(re(e)),
-            None => return Err(RunError("model stream ended unexpectedly".into())),
+            Some(Err(e)) => return fail(e.into()),
+            None => return fail(TurnError { message: "model stream ended unexpectedly".into(), can_fall_back: true }),
         }
     }
 }

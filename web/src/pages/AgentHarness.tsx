@@ -1,8 +1,11 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, Lock, Plus, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { patch, type Agent, type Harness, type PolicyAction, type PolicyRule } from '../api'
-import { ErrorText, Field, Input, Panel, Segmented, cx } from '../components/ui'
+import { api, patch, type Agent, type Fallback, type Harness, type PolicyAction, type PolicyRule, type Provider } from '../api'
+import { ModelSelect } from '../components/NewAgent'
+import { useOrg } from '../ctx'
+import { compact } from '../format'
+import { ErrorText, Field, Input, Panel, Segmented, Select, cx } from '../components/ui'
 import { t, tr } from '../i18n'
 
 export const HARNESS_FORM = 'agent-harness'
@@ -33,6 +36,8 @@ export function HarnessTab({ agent }: { agent: Agent }) {
         <div className="grid grid-cols-[1fr_380px] items-start gap-6">
           <div className="flex flex-col gap-6">
             <ContextPanel agent={agent} h={h} set={set} />
+            <FallbacksPanel agent={agent} h={h} set={set} />
+            <BudgetsPanel agent={agent} h={h} set={set} />
           </div>
           <div className="flex flex-col gap-6">
             <PolicyPanel agent={agent} h={h} set={set} />
@@ -174,6 +179,87 @@ function ApprovalsPanel({ h, set }: PanelProps) {
           <p className="text-[12.5px] text-fg-3">{t('harness.unattendedSub')}</p>
         </div>
         <Segmented value={h.unattended ?? 'wait'} onChange={(v) => set({ unattended: v })} options={[{ id: 'wait', label: t('harness.wait') }, { id: 'deny', label: t('harness.deny') }]} />
+      </div>
+    </Panel>
+  )
+}
+
+function FallbacksPanel({ h, set }: PanelProps) {
+  const { org } = useOrg()
+  const providers = useQuery({ queryKey: ['providers', org.id], queryFn: () => api<Provider[]>(`/api/orgs/${org.id}/providers`) })
+  const list = h.fallbacks ?? []
+  const setList = (fallbacks: Fallback[]) => set({ fallbacks })
+  const edit = (i: number, p: Partial<Fallback>) => setList(list.map((f, k) => (k === i ? { ...f, ...p } : f)))
+  const first = providers.data?.[0]
+  return (
+    <Panel title={t('harness.fallbacks')}>
+      {list.map((f, i) => {
+        const provider = providers.data?.find((p) => p.id === f.credential_id)
+        return (
+          <div key={i} className="flex items-center gap-3 border-b border-line px-4 py-3">
+            <span className="w-3 font-mono text-[12px] text-fg-3">{i + 1}</span>
+            <div className="w-[190px] shrink-0">
+              <Select value={f.credential_id} onChange={(e) => edit(i, { credential_id: e.target.value, model: providers.data?.find((p) => p.id === e.target.value)?.models[0] ?? '' })}>
+                {providers.data?.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div className="min-w-0 flex-1">
+              <ModelSelect provider={provider} value={f.model} onChange={(model) => edit(i, { model })} />
+            </div>
+            <button type="button" onClick={() => setList(list.filter((_, k) => k !== i))} className="cursor-pointer text-fg-3 hover:text-err" title={t('common.delete')}>
+              <X size={14} />
+            </button>
+          </div>
+        )
+      })}
+      <div className="flex items-center justify-between px-4 py-2.5">
+        {list.length < 5 && first ? (
+          <button type="button" onClick={() => setList([...list, { credential_id: first.id, model: first.models[0] ?? '' }])} className="flex cursor-pointer items-center gap-2 text-[13px] hover:text-fg">
+            <Plus size={14} /> {t('harness.addFallback')}
+          </button>
+        ) : (
+          <span />
+        )}
+        <span className="font-mono text-[11px] text-fg-3">{t('harness.fallbackWhen')}</span>
+      </div>
+      {list.length === 0 && <p className="border-t border-line px-4 py-2.5 text-[12px] leading-relaxed text-fg-3">{t('harness.fallbackHelp')}</p>}
+    </Panel>
+  )
+}
+
+function BudgetsPanel({ agent, h, set }: PanelProps) {
+  const used = agent.usage_today.input_tokens + agent.usage_today.output_tokens
+  const cap = h.daily_tokens
+  return (
+    <Panel title={t('harness.budgets')}>
+      <div className="flex flex-col gap-4 p-4">
+        <div className="grid grid-cols-3 gap-4">
+          <Field label={t('harness.maxTurns')}>
+            <Input mono inputMode="numeric" value={h.max_turns ?? ''} placeholder={String(agent.harness_defaults.max_turns)} onChange={(e) => set({ max_turns: num(e.target.value) })} />
+          </Field>
+          <Field label={t('harness.sessionTokens')}>
+            <Input mono inputMode="numeric" value={h.session_tokens?.toLocaleString() ?? ''} placeholder={t('harness.noLimit')} onChange={(e) => set({ session_tokens: num(e.target.value) })} />
+          </Field>
+          <Field label={t('harness.dailyTokens')}>
+            <Input mono inputMode="numeric" value={h.daily_tokens?.toLocaleString() ?? ''} placeholder={t('harness.noLimit')} onChange={(e) => set({ daily_tokens: num(e.target.value) })} />
+          </Field>
+        </div>
+        <div>
+          <div className="flex justify-between text-[12.5px]">
+            <span className="text-fg-2">{t('harness.today')}</span>
+            <span className="font-mono text-fg-2">{cap ? t('harness.usedOf', { used: compact(used), cap: compact(cap) }) : t('harness.used', { used: compact(used) })}</span>
+          </div>
+          {cap ? (
+            <div className="mt-2 h-[4px] overflow-hidden rounded-full bg-line-strong">
+              <div className={cx('h-full rounded-full', used >= cap ? 'bg-err' : used >= cap * 0.8 ? 'bg-warn' : 'bg-fg')} style={{ width: `${Math.min(100, (used / cap) * 100)}%` }} />
+            </div>
+          ) : null}
+        </div>
+        <p className="text-[12.5px] leading-relaxed text-fg-3">{t('harness.budgetHelp')}</p>
       </div>
     </Panel>
   )
