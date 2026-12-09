@@ -11,6 +11,8 @@ pub struct Config {
     pub release: Option<String>,
     pub update_dir: std::path::PathBuf,
     pub secure_cookies: bool,
+    /// The official plugin repository (`owner/repo`), added to every organization.
+    pub plugin_repo: Option<String>,
 }
 
 pub struct Inner {

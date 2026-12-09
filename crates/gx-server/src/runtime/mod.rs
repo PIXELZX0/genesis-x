@@ -13,6 +13,7 @@ pub mod history;
 pub mod hooks;
 pub mod mcp;
 pub mod memory;
+pub mod plugins;
 pub mod policy;
 pub mod review;
 pub mod skills;

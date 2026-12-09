@@ -113,27 +113,33 @@ pub fn writes(agent: &AgentRow) -> SkillWrites {
     agent.harness().skill_writes.unwrap_or_default()
 }
 
-pub fn spec(writes: SkillWrites) -> ToolSpec {
+/// The `skill` tool. With `plugins`, it also loads the skills of installed plugins, named
+/// `plugin:skill`.
+pub fn spec(writes: SkillWrites, plugins: bool) -> ToolSpec {
     let (actions, desc) = if writes == SkillWrites::Off {
         (json!(["view"]), "Load a skill: the full instructions for a kind of task. Skills are listed in the system prompt; load the one whose description matches before starting such a task, and follow it.")
     } else {
         (json!(["view", "create", "update"]), "Load a skill (view): the full instructions for a kind of task, listed in the system prompt. Or save what you learned as a skill: create a new one, or update one (pass the complete new body). Write reusable steps, commands, pitfalls and checks for the next run, not a log of this session.")
     };
-    ToolSpec {
-        name: "skill".into(),
-        description: desc.into(),
-        input_schema: json!({
-            "type": "object",
-            "properties": {
-                "action": { "type": "string", "enum": actions },
-                "name": { "type": "string", "description": "Skill name: lowercase letters, digits and hyphens." },
-                "description": { "type": "string", "description": "create/update: one or two sentences saying what the skill does and when to use it." },
-                "body": { "type": "string", "description": "create/update: the instructions in Markdown." }
-            },
-            "required": ["action", "name"],
-            "additionalProperties": false
-        }),
+    let mut schema = json!({
+        "type": "object",
+        "properties": {
+            "action": { "type": "string", "enum": actions, "description": "Default view." },
+            "name": { "type": "string", "description": "Skill name: lowercase letters, digits and hyphens." },
+            "description": { "type": "string", "description": "create/update: one or two sentences saying what the skill does and when to use it." },
+            "body": { "type": "string", "description": "create/update: the instructions in Markdown." }
+        },
+        "required": ["name"],
+        "additionalProperties": false
+    });
+    let mut desc = desc.to_string();
+    if plugins {
+        desc.push_str(" Skills of installed plugins are named `plugin:skill`; their files are unpacked on the computer when loaded.");
+        schema["properties"]["name"]["description"] =
+            json!("Skill name as listed in the system prompt: a library skill, or `plugin:skill` for a plugin's.");
+        schema["properties"]["arguments"] = json!({ "type": "string", "description": "Plugin skills: optional text the skill works on; replaces $ARGUMENTS in its instructions." });
     }
+    ToolSpec { name: "skill".into(), description: desc, input_schema: schema }
 }
 
 pub fn prompt(list: &[(String, String)], writes: SkillWrites) -> String {
@@ -166,7 +172,7 @@ pub async fn run(st: &AppState, agent: &AgentRow, args: &Value) -> Result<VmOutp
     let name = s("name");
     let db_err = |e: sqlx::Error| format!("skill store failed: {e}");
     match s("action").as_str() {
-        "view" => {
+        "view" | "" => {
             let chosen = agent.harness().skills;
             let row: Option<(String, String)> = sqlx::query_as(
                 "UPDATE skills SET use_count = use_count + 1, last_used_at = now()

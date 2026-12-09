@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { BookOpen, Bot, ChevronsUpDown, CircleArrowUp, FileClock, HardDrive, KeyRound, LayoutGrid, LogOut, Mail, MailCheck, MessageCircle, Plus, Server, ShieldCheck, Timer, Users, Wrench, Check, Languages, KeyRound as PasskeyIcon } from 'lucide-react'
+import { BookOpen, Bot, ChevronsUpDown, CircleArrowUp, FileClock, HardDrive, KeyRound, LayoutGrid, LogOut, Mail, MailCheck, MessageCircle, Plus, Puzzle, Server, ShieldCheck, Timer, Users, Wrench, Check, Languages, KeyRound as PasskeyIcon } from 'lucide-react'
 import { useState } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import { post } from '../api'
@@ -62,6 +62,7 @@ export function Sidebar() {
         <p className="label-caps mt-5 mb-1.5 px-3 !text-[10.5px]">{t('nav.workspace')}</p>
         <Item to="/members" icon={<Users size={I} />} label={t('nav.members')} />
         <Item to="/providers" icon={<Wrench size={I} />} label={t('nav.providers')} />
+        <Item to="/plugins" icon={<Puzzle size={I} />} label={t('nav.plugins')} />
         <Item to="/email" icon={<Mail size={I} />} label={t('nav.email')} />
         <Item to="/keys" icon={<KeyRound size={I} />} label={t('nav.keys')} />
         {(me.is_superadmin || org.role !== 'member') && <p className="label-caps mt-5 mb-1.5 px-3 !text-[10.5px]">{t('nav.admin')}</p>}

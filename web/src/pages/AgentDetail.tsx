@@ -3,6 +3,7 @@ import { Brain, Download, ChevronDown, ChevronRight, MessageCircle, MoreHorizont
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api, del, patch, post, put, type Agent, type LongTermMemory, type McpServer, type MemoryList, type Perms, type Provider, type SessionSummary, type Vm, type Automation, type MailServer } from '../api'
+import { AgentPlugins } from '../components/AgentPlugins'
 import { ModelSelect } from '../components/NewAgent'
 import { kindInfo } from '../providers'
 import { NewVmModal, TeamSelect } from '../components/NewVm'
@@ -18,7 +19,7 @@ import { useOrg } from '../ctx'
 import { ago, clock, compact, dateTime, mem, until } from '../format'
 import { t, tr } from '../i18n'
 
-type Tab = 'settings' | 'runs' | 'mcp' | 'memory' | 'skills' | 'harness' | 'schedules' | 'webhooks' | 'channels' | 'evals'
+type Tab = 'settings' | 'runs' | 'mcp' | 'plugins' | 'memory' | 'skills' | 'harness' | 'schedules' | 'webhooks' | 'channels' | 'evals'
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 
 export default function AgentDetail() {
@@ -68,6 +69,7 @@ export default function AgentDetail() {
             { id: 'settings', label: t('agent.tab.settings') },
             { id: 'runs', label: t('agent.tab.runs') },
             { id: 'mcp', label: t('agent.tab.mcp') },
+            { id: 'plugins', label: t('agent.tab.plugins') },
             { id: 'memory', label: t('agent.tab.memory') },
             { id: 'skills', label: t('agent.tab.skills') },
             { id: 'harness', label: t('agent.tab.harness') },
@@ -82,6 +84,7 @@ export default function AgentDetail() {
         {tab === 'settings' && <Settings agent={a} onSaved={() => qc.invalidateQueries({ queryKey: ['agent', id] })} />}
         {tab === 'runs' && <Runs agentId={a.id} agentName={a.name} canExport={a.can_manage} />}
         {tab === 'mcp' && <Mcp agent={a} />}
+        {tab === 'plugins' && <AgentPlugins agent={a} />}
         {tab === 'memory' && <Memories agent={a} />}
         {tab === 'skills' && <SkillsTab agent={a} />}
         {tab === 'harness' && <HarnessTab agent={a} />}

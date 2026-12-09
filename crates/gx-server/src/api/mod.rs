@@ -9,6 +9,7 @@ pub mod mail;
 pub mod nodes;
 pub mod orgs;
 pub mod passkeys;
+pub mod plugins;
 pub mod providers;
 pub mod sessions;
 pub mod skills;
@@ -61,6 +62,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/orgs/{org}/providers/chatgpt/device/poll", post(providers::chatgpt_device_poll))
         .route("/api/providers/{id}", axum::routing::patch(providers::update).delete(providers::delete))
         .route("/api/providers/{id}/test", post(providers::test))
+        // Plugin repositories
+        .route("/api/orgs/{org}/plugin-repos", get(plugins::list_repos).post(plugins::add_repo))
+        .route("/api/plugin-repos/{id}", delete(plugins::delete_repo))
+        .route("/api/plugin-repos/{id}/sync", post(plugins::sync_repo))
         // Mail servers (agents send email through them)
         .route("/api/orgs/{org}/mail-servers", get(mail::list).post(mail::create))
         .route("/api/mail-servers/{id}", axum::routing::patch(mail::update).delete(mail::delete))
@@ -99,6 +104,9 @@ pub fn router() -> Router<AppState> {
         .route("/api/agents/{id}/hooks/{hid}/rotate", post(agents::rotate_hook))
         .route("/api/agents/{id}/hooks/{hid}/test", post(agents::test_hook))
         .route("/api/agents/{id}/mcp/{mid}", delete(agents::delete_mcp))
+        .route("/api/agents/{id}/plugins", get(plugins::list).post(plugins::install))
+        .route("/api/agents/{id}/plugins/{pid}", axum::routing::patch(plugins::update).delete(plugins::remove))
+        .route("/api/agents/{id}/plugins/{pid}/update", post(plugins::upgrade))
         .route("/api/agents/{id}/memories", get(agents::list_memories))
         .route("/api/agents/{id}/long-term-memory", get(agents::get_long_term_memory).put(agents::set_long_term_memory))
         .route("/api/agents/{id}/memories/{name}", delete(agents::delete_memory))

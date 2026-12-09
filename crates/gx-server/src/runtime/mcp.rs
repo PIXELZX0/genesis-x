@@ -6,10 +6,15 @@
 //! `stdio` servers run inside the agent's default VM (gx-vm spawns them and performs the
 //! initialize handshake); `http` servers are called from the control plane over
 //! Streamable HTTP, so their headers never reach a VM.
-use crate::{state::AppState, vmops};
+//!
+//! Servers from the agent's plugins are named `<plugin>:<server>`. A plugin's stdio server
+//! may run files of the plugin, so the plugin is unpacked on the VM before it starts.
+use super::plugins::PluginSet;
+use crate::{plugins, state::AppState, vmops};
 use gx_proto::vm::{Image, VmOutput, VmRequest};
 use serde_json::{json, Value};
-use std::{collections::HashMap, time::Duration};
+use sha2::{Digest, Sha256};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -28,6 +33,8 @@ struct Server {
     row: McpRow,
     /// Environment (stdio) or HTTP headers (http).
     env: HashMap<String, String>,
+    /// Index of the plugin that declares this server.
+    plugin: Option<usize>,
 }
 
 #[derive(Default)]
@@ -36,6 +43,7 @@ pub struct McpSet {
     /// `tools/list` results per server index, fetched on first use.
     tools: Mutex<HashMap<usize, Vec<Value>>>,
     sessions: Mutex<HashMap<Uuid, Option<String>>>,
+    plugins: Arc<PluginSet>,
 }
 
 pub const USAGE: &str = "Commands:
@@ -131,8 +139,9 @@ fn short(desc: &str) -> String {
 }
 
 impl McpSet {
-    /// Load the agent's server configurations. No server is contacted here.
-    pub async fn load(st: &AppState, agent: &crate::runtime::tools::AgentRow) -> Self {
+    /// Load the agent's server configurations, and those of its plugins. No server is
+    /// contacted here.
+    pub async fn load(st: &AppState, agent: &crate::runtime::tools::AgentRow, plugins: Arc<PluginSet>) -> Self {
         let rows: Vec<McpRow> = sqlx::query_as("SELECT id, name, transport, command, args, url, env_enc FROM mcp_servers WHERE agent_id = $1 ORDER BY name")
             .bind(agent.id)
             .fetch_all(&st.db)
@@ -147,10 +156,12 @@ impl McpSet {
                     .and_then(|e| st.crypto.open(e).ok())
                     .and_then(|b| serde_json::from_slice(&b).ok())
                     .unwrap_or_default();
-                Server { row, env }
+                Server { row, env, plugin: None }
             })
-            .collect();
-        McpSet { servers, ..Default::default() }
+            .collect::<Vec<_>>();
+        let mut servers = servers;
+        servers.extend(plugin_servers(&plugins));
+        McpSet { servers, plugins, ..Default::default() }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -284,13 +295,18 @@ impl McpSet {
         let s = &self.servers[i];
         let resp = match s.row.transport.as_str() {
             "stdio" => {
-                let req = VmRequest::McpCall {
-                    server: s.row.id.to_string(),
-                    command: s.row.command.clone().unwrap_or_default(),
-                    args: s.row.args.clone(),
-                    env: s.env.clone(),
-                    message: msg,
-                };
+                let (mut command, mut args, mut env) =
+                    (s.row.command.clone().unwrap_or_default(), s.row.args.clone(), s.env.clone());
+                if let Some(p) = s.plugin {
+                    // Fill the plugin-folder placeholders once the plugin is on this VM.
+                    let root = self.plugins.root(st, vm, p).await?;
+                    let vars = &self.plugins.list[p].env;
+                    let x = |v: &str| plugins::expand(v, vars, Some(&root));
+                    command = x(&command);
+                    args = args.iter().map(|a| x(a)).collect();
+                    env = env.iter().map(|(k, v)| (k.clone(), x(v))).collect();
+                }
+                let req = VmRequest::McpCall { server: s.row.id.to_string(), command, args, env, message: msg };
                 let out = vmops::call(st, vm, req, Duration::from_secs(150)).await?;
                 if out.is_error {
                     return Err(out.text);
@@ -389,6 +405,54 @@ impl McpSet {
         out.text = if texts.is_empty() { "(no content)".into() } else { texts.join("\n") };
         Ok(out)
     }
+}
+
+/// The MCP servers of the agent's plugins. Placeholders are filled from the values set
+/// at install; for stdio servers the plugin folder is filled in when the server starts.
+fn plugin_servers(plugins: &PluginSet) -> Vec<Server> {
+    let mut out = Vec::new();
+    for (idx, p) in plugins.list.iter().enumerate() {
+        for (name, c) in &p.mcp {
+            let transport = plugins::transport(c);
+            if transport != "stdio" && transport != "http" {
+                continue;
+            }
+            // A stable id per plugin version, so gx-vm restarts the server after an update.
+            let mut h = Sha256::new();
+            h.update(p.id.as_bytes());
+            h.update(name.as_bytes());
+            h.update(p.digest.as_bytes());
+            let id = Uuid::from_slice(&h.finalize()[..16]).unwrap_or_else(|_| Uuid::new_v4());
+            let strings = |k: &str| -> HashMap<String, String> {
+                c.get(k)
+                    .and_then(Value::as_object)
+                    .map(|o| o.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect())
+                    .unwrap_or_default()
+            };
+            let x = |v: &str| plugins::expand(v, &p.env, None);
+            let row = McpRow {
+                id,
+                name: format!("{}:{name}", p.name),
+                transport: transport.into(),
+                command: c.get("command").and_then(Value::as_str).map(String::from),
+                args: c
+                    .get("args")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+                    .unwrap_or_default(),
+                url: c.get("url").and_then(Value::as_str).map(x),
+                env_enc: None,
+            };
+            let env = if transport == "stdio" {
+                strings("env")
+            } else {
+                // A header whose placeholder was left empty is not sent.
+                strings("headers").into_iter().map(|(k, v)| (k, x(&v))).filter(|(_, v)| !v.trim().is_empty()).collect()
+            };
+            out.push(Server { row, env, plugin: (transport == "stdio").then_some(idx) });
+        }
+    }
+    out
 }
 
 #[cfg(test)]

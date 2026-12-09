@@ -1,6 +1,7 @@
 //! The tools an agent sees, and their execution on the agent's computers (VMs in the code).
 use super::{
     mcp::McpSet,
+    plugins::PluginSet,
     policy::{self, Verdict},
     re, RunError,
 };
@@ -9,7 +10,10 @@ use gx_llm::{ContentBlock, ToolResultPart, ToolSpec, INVALID_JSON_KEY};
 use gx_proto::vm::{DesktopAction, VmOutput, VmRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
@@ -92,6 +96,7 @@ pub struct AgentCtx {
     perms: Perms,
     vms: RwLock<Vec<Attached>>,
     mcp: McpSet,
+    plugins: Arc<PluginSet>,
     mail: Option<crate::mail::Server>,
     /// Name and description of the skills this agent sees, read once per run.
     skills: Vec<(String, String)>,
@@ -149,14 +154,15 @@ impl AgentCtx {
         if !vms.iter().any(|v| v.is_default) {
             vms[0].is_default = true;
         }
-        let mcp = if agent.has("mcp") { McpSet::load(st, &agent).await } else { McpSet::default() };
+        let plugins = Arc::new(PluginSet::load(st, agent_id).await);
+        let mcp = if agent.has("mcp") { McpSet::load(st, &agent, plugins.clone()).await } else { McpSet::default() };
         let mail = match agent.mail_server_id.filter(|_| agent.has("email")) {
             Some(id) => crate::mail::server(st, id).await.map_err(re)?,
             None => None,
         };
         let skills = super::skills::visible(st, &agent).await;
         let delegates = super::delegate::targets(st, &agent).await;
-        Ok(Self { st: st.clone(), perms, agent, session, vms: RwLock::new(vms), mcp, mail, skills, delegates })
+        Ok(Self { st: st.clone(), perms, agent, session, vms: RwLock::new(vms), mcp, mail, plugins, skills, delegates })
     }
 
     pub async fn specs(&self) -> Vec<ToolSpec> {
@@ -249,9 +255,14 @@ impl AgentCtx {
         if !self.delegates.is_empty() {
             v.push(super::delegate::spec(&self.delegates));
         }
+        // One `skill` tool for the skill library and the skills of installed plugins.
         let writes = super::skills::writes(&self.agent);
-        if !self.skills.is_empty() || writes != super::harness::SkillWrites::Off {
-            v.push(super::skills::spec(writes));
+        if !self.skills.is_empty() || writes != super::harness::SkillWrites::Off || self.plugins.has_skills() {
+            let mut s = super::skills::spec(writes, self.plugins.has_skills());
+            if self.plugins.has_skills() {
+                s.input_schema = with_vm(s.input_schema);
+            }
+            v.push(s);
         }
         if !self.mcp.is_empty() {
             v.push(ToolSpec {
@@ -319,7 +330,9 @@ impl AgentCtx {
             "Files persist on each computer between tool calls. Today is {}.",
             chrono::Utc::now().format("%Y-%m-%d")
         ));
-        s.push_str(&super::skills::prompt(&self.skills, super::skills::writes(&self.agent)));
+        let mut listed = self.skills.clone();
+        listed.extend(self.plugins.listing());
+        s.push_str(&super::skills::prompt(&listed, super::skills::writes(&self.agent)));
         if self.agent.has("memory") {
             s.push_str(&super::memory::session_prompt(&self.st, &self.agent, self.session).await);
         }
@@ -351,6 +364,14 @@ impl AgentCtx {
 
     /// What the tool policy says about a call. On a whole-node computer a few commands
     /// that would destroy the host are refused whatever the rules say.
+    /// Whether a `skill` call loads a plugin's skill: a `plugin:skill` name, or a bare
+    /// name that only a plugin has.
+    fn plugins_skill(&self, input: &Value) -> bool {
+        let name = input.get("name").and_then(Value::as_str).unwrap_or("").trim();
+        let view = input.get("action").and_then(Value::as_str).is_none_or(|a| a == "view");
+        view && (name.contains(':') || !self.skills.iter().any(|(n, _)| n == name)) && self.plugins.knows(name)
+    }
+
     pub async fn verdict(&self, name: &str, input: &Value) -> Verdict {
         let tool = computer_tool(name).unwrap_or(name);
         if tool == "bash" {
@@ -370,9 +391,11 @@ impl AgentCtx {
     pub async fn execute(&self, id: String, name: String, input: Value, refuse: Option<String>) -> ContentBlock {
         let started = Instant::now();
         let st = &self.st;
+        let plugin_skill = name == "skill" && self.plugins_skill(&input);
         let vm_for_log =
             if ["mcp", "memory", "long_term_memory", "session_history", "send_email", "skill", "delegate_task"]
                 .contains(&name.as_str())
+                && !plugin_skill
                 || computer_tool(&name).is_some()
             {
                 None
@@ -482,6 +505,10 @@ impl AgentCtx {
             }
             "session_history" if self.agent.has("memory") => {
                 return super::history::run(&self.st, &self.agent, self.session, &args).await;
+            }
+            "skill" if self.plugins_skill(input) => {
+                let vm = self.pick_vm(input).await?;
+                return self.plugins.run(&self.st, &vm, &args).await;
             }
             "send_email" if self.mail.is_some() => {
                 let m = self.mail.as_ref().expect("checked");

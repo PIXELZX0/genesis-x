@@ -17,6 +17,7 @@ import Email from './pages/Email'
 import SystemEmail from './pages/SystemEmail'
 import Updates from './pages/Updates'
 import Overview from './pages/Overview'
+import Plugins from './pages/Plugins'
 import Providers from './pages/Providers'
 import VmDetail from './pages/VmDetail'
 import Vms from './pages/Vms'
@@ -66,6 +67,7 @@ export default function App() {
         <Route path="approvals" element={<Approvals />} />
         <Route path="members" element={<Members />} />
         <Route path="providers" element={<Providers />} />
+        <Route path="plugins" element={<Plugins />} />
         <Route path="email" element={<Email />} />
         <Route path="keys" element={<ApiKeys />} />
         <Route path="nodes" element={<Nodes />} />

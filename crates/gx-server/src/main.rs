@@ -9,6 +9,7 @@ mod crypto;
 mod error;
 mod hub;
 mod mail;
+mod plugins;
 mod rbac;
 mod runtime;
 mod scheduler;
@@ -64,6 +65,10 @@ struct Args {
     /// Name of that node.
     #[arg(long, env = "GX_LOCAL_NODE_NAME", default_value = "local-docker")]
     local_node_name: String,
+    /// The official plugin repository, added to every organization (GitHub owner/repo;
+    /// empty for none).
+    #[arg(long, env = "GX_PLUGIN_REPO", default_value = "PIXELZX0/genesis-x-plugins")]
+    plugin_repo: String,
     /// Agent runs executed concurrently by this server.
     #[arg(long, env = "GX_WORKERS", default_value_t = 32)]
     workers: usize,
@@ -101,6 +106,7 @@ async fn main() -> anyhow::Result<()> {
             node_image: args.node_image,
             release: args.release.filter(|v| !v.is_empty() && v != "latest"),
             update_dir: args.update_dir,
+            plugin_repo: Some(args.plugin_repo.trim().to_string()).filter(|r| !r.is_empty()),
         },
     }));
     runtime::spawn_workers(st.clone(), args.workers.max(1));
