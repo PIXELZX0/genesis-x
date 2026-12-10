@@ -18,7 +18,7 @@ pub async fn queue(
         "INSERT INTO session_inbox (session_id, content, interrupt, created_by) VALUES ($1, $2, $3, $4) RETURNING id, created_at",
     )
     .bind(session)
-    .bind(serde_json::to_value(content)?)
+    .bind(super::pg_json(content)?)
     .bind(interrupt)
     .bind(by)
     .fetch_one(&st.db)

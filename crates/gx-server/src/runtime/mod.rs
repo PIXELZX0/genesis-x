@@ -35,6 +35,29 @@ use uuid::Uuid;
 
 const MAX_TOKENS: u32 = 64_000;
 
+/// Postgres `text` and `jsonb` refuse NUL (`\u0000`), which tool output such as
+/// `cat` of a binary file carries: it becomes U+FFFD before anything is stored.
+pub(crate) fn pg_text(s: &str) -> std::borrow::Cow<'_, str> {
+    if s.contains('\0') {
+        s.replace('\0', "\u{FFFD}").into()
+    } else {
+        s.into()
+    }
+}
+
+/// [`pg_text`] for every string, keys included, of a value bound as `jsonb`.
+pub(crate) fn pg_json<T: serde::Serialize + ?Sized>(v: &T) -> serde_json::Result<Value> {
+    fn scrub(v: Value) -> Value {
+        match v {
+            Value::String(s) if s.contains('\0') => Value::String(pg_text(&s).into_owned()),
+            Value::Array(a) => Value::Array(a.into_iter().map(scrub).collect()),
+            Value::Object(o) => Value::Object(o.into_iter().map(|(k, v)| (pg_text(&k).into_owned(), scrub(v))).collect()),
+            v => v,
+        }
+    }
+    serde_json::to_value(v).map(scrub)
+}
+
 #[derive(Default)]
 pub struct Runtime {
     events: Mutex<HashMap<Uuid, broadcast::Sender<Value>>>,
@@ -114,7 +137,7 @@ pub async fn submit(st: &AppState, session: Uuid, content: Vec<ContentBlock>) ->
     let msg_id: (i64,) =
         sqlx::query_as("INSERT INTO messages (session_id, role, content) VALUES ($1, 'user', $2) RETURNING id")
             .bind(session)
-            .bind(serde_json::to_value(&content).map_err(anyhow::Error::from)?)
+            .bind(pg_json(&content).map_err(anyhow::Error::from)?)
             .fetch_one(&mut *tx)
             .await?;
     let title: String = text.lines().next().unwrap_or("").chars().take(80).collect();
@@ -394,7 +417,7 @@ pub(crate) async fn save_message(st: &AppState, session: Uuid, m: &Message) -> a
         sqlx::query_as("INSERT INTO messages (session_id, role, content) VALUES ($1,$2,$3) RETURNING id")
             .bind(session)
             .bind(if m.role == Role::User { "user" } else { "assistant" })
-            .bind(serde_json::to_value(&m.content)?)
+            .bind(pg_json(&m.content)?)
             .fetch_one(&st.db)
             .await?;
     sqlx::query("UPDATE sessions SET updated_at = now() WHERE id = $1").bind(session).execute(&st.db).await?;
@@ -1035,6 +1058,20 @@ async fn model_turn(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pg_json_replaces_nul_everywhere() {
+        let tr = ContentBlock::ToolResult {
+            tool_use_id: "a".into(),
+            content: vec![ToolResultPart::Text { text: "ELF\0\0x".into() }],
+            is_error: false,
+        };
+        let v = pg_json(&vec![tr]).unwrap();
+        assert!(!v.to_string().contains("\\u0000"));
+        assert_eq!(v[0]["content"][0]["text"], "ELF\u{FFFD}\u{FFFD}x");
+        assert_eq!(pg_json(&json!({ "k\0": 1 })).unwrap(), json!({ "k\u{FFFD}": 1 }));
+        assert!(matches!(pg_text("plain"), std::borrow::Cow::Borrowed(_)));
+    }
 
     #[test]
     fn normalize_merges_consecutive_roles() {

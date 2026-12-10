@@ -411,7 +411,7 @@ impl AgentCtx {
             .bind(self.session)
             .bind(vm_for_log.as_ref().map(|v| v.id))
             .bind(&name)
-            .bind(&input)
+            .bind(super::pg_json(&input).unwrap_or_default())
             .execute(&st.db)
             .await;
 
@@ -451,7 +451,7 @@ impl AgentCtx {
         )
         .bind(self.session)
         .bind(&id)
-        .bind(text.chars().take(20_000).collect::<String>())
+        .bind(super::pg_text(&text).chars().take(20_000).collect::<String>())
         .bind(is_error)
         .bind(ms)
         .execute(&st.db)
