@@ -133,7 +133,9 @@ struct AgentChannelsView: View {
             Button(t("common.copy")) { UIPasteboard.general.string = slackUrl?.url }
             Button(t("common.done"), role: .cancel) {}
         } message: {
-            Text(t("channels.slackNextSub", ["name": slackUrl?.name ?? ""]) + "\n\n" + (slackUrl?.url ?? "") + "\n\n" + t("channels.slackSetup"))
+            // Joined rather than added: a chain of + here is too slow for the type checker.
+            let parts: [String] = [t("channels.slackNextSub", ["name": slackUrl?.name ?? ""]), slackUrl?.url ?? "", t("channels.slackSetup")]
+            Text(parts.joined(separator: "\n\n"))
         }
     }
 }
@@ -398,7 +400,7 @@ private struct EvalSuiteView: View {
                     }
                     .listRowBackground(GX.surface)
                     if let run, let last = s.last_run {
-                        Section(t("evals.runOf", ["name": s.name]) + " · " + Fmt.ago(last.started_at) + " · " + run.model) {
+                        Section([t("evals.runOf", ["name": s.name]), Fmt.ago(last.started_at), run.model].joined(separator: " · ")) {
                             ForEach(run.results, id: \.idx) { x in result(x) }
                         }
                         .listRowBackground(GX.surface)

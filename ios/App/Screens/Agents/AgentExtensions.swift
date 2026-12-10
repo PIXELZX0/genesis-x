@@ -248,7 +248,7 @@ struct AgentHooksView: View {
         .alert(t("hooks.secretTitle"), isPresented: Binding(get: { secret != nil }, set: { if !$0 { secret = nil } })) {
             Button(t("common.copy")) { UIPasteboard.general.string = secret }
             Button(t("common.done"), role: .cancel) {}
-        } message: { Text(t("hooks.secretBody") + "\n\n" + (secret ?? "") + "\n\n" + t("hooks.verify")) }
+        } message: { Text([t("hooks.secretBody"), secret ?? "", t("hooks.verify")].joined(separator: "\n\n")) }
         .alert(t("hooks.test"), isPresented: Binding(get: { result != nil }, set: { if !$0 { result = nil } })) {
             Button(t("common.close"), role: .cancel) {}
         } message: { Text(result ?? "") }
