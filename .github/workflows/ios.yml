@@ -124,11 +124,13 @@ jobs:
             -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO > /tmp/build.log 2>&1 \
             || { grep -A4 -E "error:" /tmp/build.log | head -n 150; tail -n 30 /tmp/build.log; exit 1; }
           tail -n 20 /tmp/build.log
+      # A freshly booted simulator sometimes loses the first app it launches
+      # ("Failed to send signal 19 to process …"), so a failed test gets one retry.
       - name: Test on an iPhone and an iPad
         working-directory: ios
         run: |
           xcodebuild test -project GenesisX.xcodeproj -scheme GenesisX -skipPackagePluginValidation \
-            -destination "id=$PHONE" -destination "id=$PAD" \
+            -destination "id=$PHONE" -destination "id=$PAD" -retry-tests-on-failure -test-iterations 2 \
             -resultBundlePath /tmp/GenesisX.xcresult CODE_SIGNING_ALLOWED=NO > /tmp/test.log 2>&1 \
             || { grep -A4 -E "error:|failed \(" /tmp/test.log | head -n 150; tail -n 40 /tmp/test.log; exit 1; }
           tail -n 40 /tmp/test.log
