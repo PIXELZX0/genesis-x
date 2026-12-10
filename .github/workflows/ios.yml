@@ -101,6 +101,12 @@ jobs:
         run: |
           node ios/scripts/gen-strings.mjs --check
           ios/scripts/generate.sh
+      # As on Xcode Cloud, which resolves packages only from ios/Package.resolved.
+      - name: Resolve packages from Package.resolved
+        working-directory: ios
+        run: |
+          xcodebuild -resolvePackageDependencies -project GenesisX.xcodeproj -scheme GenesisX \
+            -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile
       - name: Pick simulators
         run: |
           xcrun simctl list devices available -j > /tmp/devices.json

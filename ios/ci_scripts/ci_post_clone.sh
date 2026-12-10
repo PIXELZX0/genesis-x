@@ -19,6 +19,6 @@ case "${CI_TAG:-}" in
 esac
 GX_VERSION="${version:-${GX_VERSION:-}}" GX_BUILD_NUMBER="${CI_BUILD_NUMBER:-1}" ./scripts/generate.sh
 
-# Xcode Cloud builds with automatic package resolution turned off, so it needs a
-# Package.resolved; a freshly generated project has none until it is resolved here.
+# Xcode Cloud builds with automatic package resolution turned off: generate.sh copies
+# ios/Package.resolved into the project, and the packages are fetched from it here.
 xcodebuild -resolvePackageDependencies -project GenesisX.xcodeproj -scheme GenesisX

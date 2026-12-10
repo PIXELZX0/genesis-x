@@ -17,3 +17,10 @@ sed -e "s|DEVELOPMENT_TEAM: \"\(.*\)\"|DEVELOPMENT_TEAM: \"${GX_TEAM_ID:-\1}\"|"
     -e "s|CURRENT_PROJECT_VERSION: \"1\"|CURRENT_PROJECT_VERSION: \"${GX_BUILD_NUMBER:-1}\"|" \
     project.yml > "$spec"
 xcodegen generate --spec "$spec"
+
+# The package versions the app builds with. Xcode Cloud resolves packages only from this
+# file, and a generated project has none of its own. After changing a package in
+# project.yml, update the packages in Xcode and copy the project's file back to ios/.
+resolved=GenesisX.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+mkdir -p "$resolved"
+cp Package.resolved "$resolved/Package.resolved"

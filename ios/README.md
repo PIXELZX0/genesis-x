@@ -77,6 +77,8 @@ Builds from a tag `vX.Y.Z` get that version (any `-beta.N` part is dropped, as t
 
 When you create the workflow, Xcode may warn that the project is not in the repository. That is expected here: the project is generated on Xcode Cloud after cloning.
 
+Xcode Cloud resolves Swift packages only from a committed `Package.resolved`, so the package versions are pinned in `ios/Package.resolved` and `generate.sh` copies it into the project. After changing a package in `project.yml`, run File › Packages › Update to Latest Package Versions in Xcode and copy `GenesisX.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved` back to `ios/Package.resolved`.
+
 ## Strings
 
 The app reuses the web panel's strings. After changing `web/src/i18n/*.ts` or `ios/strings/*.json`, regenerate the tables from the repository root (Node 23.6 or later):
