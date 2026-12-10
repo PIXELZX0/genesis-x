@@ -50,5 +50,11 @@
   "ios.newAgent.addProvider": "Add one under More › Providers.",
   "ios.evals.check": "Check",
   "ios.vm.power": "Power",
-  "ios.vnc.type": "Type text…"
+  "ios.vnc.type": "Type text…",
+  "ios.chat.photos": "Photo Library",
+  "ios.chat.camera": "Take Photo",
+  "ios.chat.files": "Choose Files",
+  "ios.chat.cannotRead": "Could not read {name}.",
+  "ios.chat.copyPath": "Copy path",
+  "ios.chat.remove": "Remove"
 }

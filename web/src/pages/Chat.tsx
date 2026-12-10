@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, ArrowUpRight, Brain, Copy, GitBranch, GitFork, Hourglass, Layers, Check, History, ChevronDown, ChevronUp, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, X, Wrench } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, Brain, Copy, Download, GitBranch, GitFork, Hourglass, Layers, Check, History, ChevronDown, ChevronUp, FileArchive, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench } from 'lucide-react'
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api, post, wsUrl, type Agent, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type SteerItem, type SubagentRun, type ToolResultPart } from '../api'
+import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type SteerItem, type SubagentRun, type ToolResultPart } from '../api'
 import { TerminalView } from '../components/TerminalView'
 import { Button, Dot, Empty, ErrorText, SearchBox, Segmented, Tag, cx } from '../components/ui'
 import { VncView } from '../components/VncView'
@@ -370,7 +370,7 @@ function Conversation({ id }: { id: string }) {
 }
 
 /** Where the model's view of the conversation starts after a compaction. */
-const hasWords = (m: ChatMessage) => m.content.some((b) => b.type === 'text' || b.type === 'image')
+const hasWords = (m: ChatMessage) => m.content.some((b) => b.type === 'text' || b.type === 'image' || b.type === 'file')
 
 /** Whether message i ends an agent's turn: the next message is the user writing, or there is none. */
 function turnEnd(messages: ChatMessage[], i: number) {
@@ -460,13 +460,21 @@ function MessageView({ m, results, live, approvals, children }: { m: ChatMessage
   if (m.role === 'user') {
     const texts = m.content.filter((b) => b.type === 'text') as { text: string }[]
     const imgs = m.content.filter((b) => b.type === 'image') as { media_type: string; data: string }[]
-    if (!texts.length && !imgs.length) return null
+    const files = m.content.filter((b) => b.type === 'file') as FileBlock[]
+    if (!texts.length && !imgs.length && !files.length) return null
     return (
       <div className="flex justify-end">
         <div className="max-w-[80%] rounded-[8px] bg-ink px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap text-on-ink">
           {imgs.map((i, k) => (
             <img key={k} src={`data:${i.media_type};base64,${i.data}`} className="mb-2 max-h-48 rounded" />
           ))}
+          {files.length > 0 && (
+            <div className={cx('flex min-w-[260px] flex-col gap-1.5', texts.length > 0 && 'mb-2')}>
+              {files.map((f) => (
+                <FileChip key={f.id} file={f} />
+              ))}
+            </div>
+          )}
           {texts
             .map((t) => t.text)
             .join('\n')
@@ -485,6 +493,34 @@ function MessageView({ m, results, live, approvals, children }: { m: ChatMessage
         return null
       })}
     </>
+  )
+}
+
+type FileBlock = Extract<Block, { type: 'file' }>
+
+function fileIcon(name: string, type: string, size = 14) {
+  if (type.startsWith('image/')) return <ImageIcon size={size} />
+  if (/\.(csv|tsv|xlsx?|ods)$/i.test(name) || type.includes('spreadsheet') || type === 'text/csv') return <FileSpreadsheet size={size} />
+  if (/\.(zip|tar|gz|tgz|bz2|xz|7z|rar)$/i.test(name) || /zip|tar|compressed|archive/.test(type)) return <FileArchive size={size} />
+  return <FileText size={size} />
+}
+
+/** An attached file in a sent message: downloads it, and says where the agent has it. */
+function FileChip({ file }: { file: FileBlock }) {
+  const where = file.path ? t('chat.fileOn', { vm: file.computer ?? '', path: file.path }) : file.error ? t('chat.fileNotPlaced', { error: file.error }) : undefined
+  return (
+    <a
+      href={`/api/attachments/${file.id}`}
+      download={file.name}
+      title={where ? `${t('chat.download')} · ${where}` : t('chat.download')}
+      className="flex items-center gap-2 rounded-[6px] border border-black/15 bg-black/[0.06] px-2.5 py-1.5 whitespace-nowrap text-on-ink hover:bg-black/[0.1]"
+    >
+      {fileIcon(file.name, file.media_type)}
+      <span className="min-w-0 truncate text-[12.5px] font-medium">{file.name}</span>
+      <span className="font-mono text-[11px] opacity-60">{fileSize(file.size)}</span>
+      {file.error && <TriangleAlert size={13} className="text-warn" />}
+      <Download size={13} className="ml-auto opacity-70" />
+    </a>
   )
 }
 
@@ -597,6 +633,7 @@ function Queued({ item, sessionId }: { item: SteerItem; sessionId: string }) {
   const interrupt = useMutation({ mutationFn: () => post(`/api/sessions/${sessionId}/interrupt`) })
   const text = item.content.filter((b) => b.type === 'text').map((b) => (b as { text: string }).text).join('\n')
   const images = item.content.filter((b) => b.type === 'image').length
+  const files = item.content.filter((b) => b.type === 'file').length
   const now = item.interrupt || interrupt.isPending || interrupt.isSuccess
   return (
     <div className="flex flex-col items-end gap-1.5">
@@ -605,6 +642,11 @@ function Queued({ item, sessionId }: { item: SteerItem; sessionId: string }) {
         {images > 0 && (
           <span className="ml-2 inline-flex items-center gap-1 font-mono text-[11px] text-fg-3">
             <ImageIcon size={12} /> {images}
+          </span>
+        )}
+        {files > 0 && (
+          <span className="ml-2 inline-flex items-center gap-1 font-mono text-[11px] text-fg-3">
+            <Paperclip size={12} /> {files}
           </span>
         )}
       </div>
@@ -624,40 +666,136 @@ function Queued({ item, sessionId }: { item: SteerItem; sessionId: string }) {
   )
 }
 
+/** A file being uploaded for the next message, or uploaded and waiting to be sent. */
+type Pending = { key: number; name: string; type: string; size: number; progress: number; id?: string; error?: string; abort?: () => void }
+
+const MAX_FILE = 25 << 20
+const MAX_FILES = 10
+// Pictures go to the model as images; every other file is placed on the agent's computer.
+const VISION = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
+let pendingKey = 0
+
 function Composer({ sessionId, agentName, busy, vmLabel, queued }: { sessionId: string; agentName: string; busy: boolean; vmLabel?: string; queued: number }) {
   const qc = useQueryClient()
   const [text, setText] = useState('')
   const [images, setImages] = useState<{ media_type: string; data: string; name: string }[]>([])
+  const [files, setFiles] = useState<Pending[]>([])
+  const [problem, setProblem] = useState<string>()
+  const [dragging, setDragging] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
+  const uploading = files.some((f) => !f.id && !f.error)
   const send = useMutation({
-    mutationFn: (interrupt: boolean) => post(`/api/sessions/${sessionId}/messages`, { text, images: images.map(({ media_type, data }) => ({ media_type, data })), interrupt }),
+    mutationFn: (interrupt: boolean) =>
+      post(`/api/sessions/${sessionId}/messages`, {
+        text,
+        images: images.map(({ media_type, data }) => ({ media_type, data })),
+        attachments: files.filter((f) => f.id).map((f) => f.id),
+        interrupt,
+      }),
     onSuccess: () => {
       setText('')
       setImages([])
+      setFiles([])
+      setProblem(undefined)
       qc.invalidateQueries({ queryKey: ['sessions-org'] })
     },
   })
-  const canSend = (text.trim() || images.length) && !send.isPending
-  async function addFiles(files: FileList | null) {
-    for (const f of Array.from(files ?? [])) {
-      if (!f.type.startsWith('image/')) continue
-      const data = await new Promise<string>((res) => {
-        const r = new FileReader()
-        r.onload = () => res(String(r.result).split(',')[1])
-        r.readAsDataURL(f)
-      })
-      setImages((i) => [...i, { media_type: f.type, data, name: f.name }])
+  const ready = files.filter((f) => f.id).length
+  const canSend = (text.trim() || images.length || ready) && !uploading && !send.isPending
+  const patchFile = (key: number, p: Partial<Pending>) => setFiles((fs) => fs.map((f) => (f.key === key ? { ...f, ...p } : f)))
+
+  async function addFiles(list: FileList | File[] | null) {
+    setProblem(undefined)
+    let count = files.length
+    for (const f of Array.from(list ?? [])) {
+      if (VISION.includes(f.type) && f.size <= 5 << 20) {
+        const data = await new Promise<string>((res) => {
+          const r = new FileReader()
+          r.onload = () => res(String(r.result).split(',')[1])
+          r.readAsDataURL(f)
+        })
+        setImages((i) => [...i, { media_type: f.type, data, name: f.name }])
+        continue
+      }
+      if (count >= MAX_FILES) {
+        setProblem(t('chat.tooManyFiles', { n: MAX_FILES }))
+        break
+      }
+      if (f.size > MAX_FILE) {
+        setProblem(t('chat.fileTooLarge', { name: f.name, max: fileSize(MAX_FILE) }))
+        continue
+      }
+      count++
+      const key = ++pendingKey
+      const up = uploadAttachment(sessionId, f, (p) => patchFile(key, { progress: p }))
+      setFiles((fs) => [...fs, { key, name: f.name, type: f.type, size: f.size, progress: 0, abort: up.abort }])
+      up.done.then(
+        (r) => patchFile(key, { id: r.id, progress: 1, abort: undefined }),
+        (e: Error) => e.message !== 'aborted' && patchFile(key, { error: e.message, abort: undefined }),
+      )
     }
   }
+  function remove(f: Pending) {
+    f.abort?.()
+    setFiles((fs) => fs.filter((x) => x.key !== f.key))
+  }
+
+  // Files dropped anywhere on the page attach to the next message.
+  const add = useRef(addFiles)
+  add.current = addFiles
+  useEffect(() => {
+    let depth = 0
+    const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files')
+    const enter = (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      depth++
+      setDragging(true)
+    }
+    const leave = (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      depth = Math.max(0, depth - 1)
+      if (!depth) setDragging(false)
+    }
+    const over = (e: DragEvent) => hasFiles(e) && e.preventDefault()
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      depth = 0
+      setDragging(false)
+      add.current(e.dataTransfer?.files ?? null)
+    }
+    window.addEventListener('dragenter', enter)
+    window.addEventListener('dragleave', leave)
+    window.addEventListener('dragover', over)
+    window.addEventListener('drop', drop)
+    return () => {
+      window.removeEventListener('dragenter', enter)
+      window.removeEventListener('dragleave', leave)
+      window.removeEventListener('dragover', over)
+      window.removeEventListener('drop', drop)
+    }
+  }, [])
+
+  const chip = 'flex h-[26px] items-center gap-1.5 rounded border border-line-strong px-2 font-mono text-[11.5px] text-fg-2'
   return (
     <div className="px-6 pb-4">
-      <div className="mx-auto max-w-[760px] rounded-[8px] border border-line-strong bg-[#0e0e0e]">
-        {images.length > 0 && (
-          <div className="flex gap-2 px-3 pt-3">
+      <div className={cx('mx-auto max-w-[760px] rounded-[8px] border bg-[#0e0e0e] transition-colors', dragging ? 'border-fg-2 border-dashed' : 'border-line-strong')}>
+        {(images.length > 0 || files.length > 0) && (
+          <div className="flex flex-wrap gap-2 px-3 pt-3">
             {images.map((i, k) => (
-              <span key={k} className="flex items-center gap-1 rounded border border-line px-2 py-1 font-mono text-[11px] text-fg-2">
-                <ImageIcon size={12} /> {i.name}
-                <button className="cursor-pointer" onClick={() => setImages(images.filter((_, j) => j !== k))}>
+              <span key={`i${k}`} className={chip}>
+                <ImageIcon size={13} /> <span className="max-w-[200px] truncate text-fg">{i.name}</span>
+                <button type="button" className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => setImages(images.filter((_, j) => j !== k))}>
+                  <X size={12} />
+                </button>
+              </span>
+            ))}
+            {files.map((f) => (
+              <span key={f.key} className={cx(chip, f.error && 'border-err/60')} title={f.error}>
+                {f.error ? <TriangleAlert size={13} className="text-err" /> : fileIcon(f.name, f.type, 13)}
+                <span className="max-w-[200px] truncate text-fg">{f.name}</span>
+                <span className={f.id || f.error ? 'text-fg-3' : 'text-fg-2'}>{f.error ? '' : f.id ? fileSize(f.size) : `${Math.round(f.progress * 100)}%`}</span>
+                <button type="button" className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => remove(f)}>
                   <X size={12} />
                 </button>
               </span>
@@ -667,6 +805,12 @@ function Composer({ sessionId, agentName, busy, vmLabel, queued }: { sessionId: 
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => {
+            if (e.clipboardData.files.length) {
+              e.preventDefault()
+              addFiles(e.clipboardData.files)
+            }
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
@@ -675,7 +819,7 @@ function Composer({ sessionId, agentName, busy, vmLabel, queued }: { sessionId: 
             }
           }}
           rows={2}
-          placeholder={busy ? t('chat.steerPlaceholder', { name: agentName }) : t('chat.message', { name: agentName })}
+          placeholder={dragging ? t('chat.dropFiles') : busy ? t('chat.steerPlaceholder', { name: agentName }) : t('chat.message', { name: agentName })}
           className="block w-full resize-none bg-transparent px-3 pt-3 text-[14px] outline-none placeholder:text-fg-3"
         />
         <div className="flex items-center gap-2 px-3 pb-2.5">
@@ -684,11 +828,20 @@ function Composer({ sessionId, agentName, busy, vmLabel, queued }: { sessionId: 
               <Server size={13} /> {t('chat.runsOn', { vm: vmLabel })}
             </span>
           )}
-          <button className="cursor-pointer text-fg-3 hover:text-fg" title={t('chat.attachImage')} onClick={() => fileRef.current?.click()}>
+          <button type="button" className="cursor-pointer text-fg-3 hover:text-fg" title={t('chat.attach')} aria-label={t('chat.attach')} onClick={() => fileRef.current?.click()}>
             <Paperclip size={15} />
           </button>
-          <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => addFiles(e.target.files)} />
-          <button disabled={!canSend} onClick={() => send.mutate(false)} title={busy ? t('chat.queueTitle') : undefined} className="ml-auto flex size-[30px] cursor-pointer items-center justify-center rounded-ui bg-ink text-on-ink disabled:opacity-40">
+          <input
+            ref={fileRef}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => {
+              addFiles(e.target.files)
+              e.target.value = ''
+            }}
+          />
+          <button disabled={!canSend} onClick={() => send.mutate(false)} title={uploading ? t('chat.uploading') : busy ? t('chat.queueTitle') : undefined} className="ml-auto flex size-[30px] cursor-pointer items-center justify-center rounded-ui bg-ink text-on-ink disabled:opacity-40">
             <ArrowUp size={16} />
           </button>
         </div>
@@ -699,9 +852,9 @@ function Composer({ sessionId, agentName, busy, vmLabel, queued }: { sessionId: 
           {queued > 0 && <span>{t('chat.queuedCount', { n: queued })}</span>}
         </div>
       )}
-      {send.error && (
+      {(send.error || problem) && (
         <div className="mx-auto mt-2 max-w-[760px]">
-          <ErrorText error={send.error} />
+          <ErrorText error={send.error ?? problem} />
         </div>
       )}
     </div>

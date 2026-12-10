@@ -51,7 +51,9 @@ pub(crate) fn pg_json<T: serde::Serialize + ?Sized>(v: &T) -> serde_json::Result
         match v {
             Value::String(s) if s.contains('\0') => Value::String(pg_text(&s).into_owned()),
             Value::Array(a) => Value::Array(a.into_iter().map(scrub).collect()),
-            Value::Object(o) => Value::Object(o.into_iter().map(|(k, v)| (pg_text(&k).into_owned(), scrub(v))).collect()),
+            Value::Object(o) => {
+                Value::Object(o.into_iter().map(|(k, v)| (pg_text(&k).into_owned(), scrub(v))).collect())
+            }
             v => v,
         }
     }
@@ -140,7 +142,13 @@ pub async fn submit(st: &AppState, session: Uuid, content: Vec<ContentBlock>) ->
             .bind(pg_json(&content).map_err(anyhow::Error::from)?)
             .fetch_one(&mut *tx)
             .await?;
-    let title: String = text.lines().next().unwrap_or("").chars().take(80).collect();
+    let mut title: String = text.lines().next().unwrap_or("").chars().take(80).collect();
+    if title.trim().is_empty() {
+        // A message with only files is named after the first.
+        if let Some(ContentBlock::File { name, .. }) = content.iter().find(|c| matches!(c, ContentBlock::File { .. })) {
+            title = name.chars().take(80).collect();
+        }
+    }
     sqlx::query(
         "UPDATE sessions SET status = 'queued', error = NULL, updated_at = now(),
                 title = CASE WHEN title = '' THEN $2 ELSE title END WHERE id = $1",
@@ -539,6 +547,14 @@ fn request_messages(
     }
     for (id, m) in history {
         let mut m = m.clone();
+        // Attached files reach the model as notes saying where they are, after what
+        // the person wrote.
+        if m.content.iter().any(|b| matches!(b, ContentBlock::File { .. })) {
+            let (files, mut rest): (Vec<_>, Vec<_>) =
+                m.content.into_iter().partition(|b| matches!(b, ContentBlock::File { .. }));
+            rest.extend(files.iter().filter_map(|f| f.file_note()).map(|text| ContentBlock::Text { text }));
+            m.content = rest;
+        }
         if let Some(text) = recalls.get(id) {
             m.content.push(ContentBlock::Text { text: text.clone() });
         }
@@ -1110,5 +1126,23 @@ mod tests {
         // Recall for a message that was compacted away is dropped.
         let m = request_messages(&c, &h, &HashMap::from([(1, "R".to_string())]));
         assert_eq!(m[2].text(), "q");
+    }
+
+    #[test]
+    fn attached_files_reach_the_model_as_notes_after_the_text() {
+        let file = ContentBlock::File {
+            id: "a".into(),
+            name: "q3.csv".into(),
+            media_type: "text/csv".into(),
+            size: 10,
+            path: Some("/root/uploads/q3.csv".into()),
+            computer: Some("pc".into()),
+            error: None,
+        };
+        let h = vec![(1, Message { role: Role::User, content: vec![file, ContentBlock::Text { text: "sum it".into() }] })];
+        let m = request_messages(&None, &h, &HashMap::from([(1, "R".to_string())]));
+        assert_eq!(m[0].content.len(), 3);
+        assert!(m[0].text().starts_with("sum it[The user attached a file: q3.csv (text/csv, 10 B)"), "{}", m[0].text());
+        assert!(m[0].text().ends_with("/root/uploads/q3.csv.]R"));
     }
 }

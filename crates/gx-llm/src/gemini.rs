@@ -75,6 +75,7 @@ pub(crate) fn request_body(req: &ChatRequest) -> Value {
         for b in &m.content {
             match b {
                 ContentBlock::Text { text } if !text.is_empty() => parts.push(json!({ "text": text })),
+                ContentBlock::File { .. } => parts.push(json!({ "text": b.file_note().unwrap_or_default() })),
                 ContentBlock::Image { media_type, data } => {
                     parts.push(json!({ "inlineData": { "mimeType": media_type, "data": data } }))
                 }

@@ -1,6 +1,8 @@
 import GXKit
 import PhotosUI
+import QuickLook
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A conversation with an agent (design: 05-iphone-conversation, 11-ipad-chat).
 struct ConversationView: View {
@@ -8,7 +10,8 @@ struct ConversationView: View {
     @Environment(AppModel.self) private var app
     @State private var model: ConversationModel
     @State private var showInfo = false
-    @State private var forked: String?
+    @State private var showHistory = false
+    @State private var opened: String?
     @State private var error: String?
 
     init(id: String) {
@@ -47,6 +50,11 @@ struct ConversationView: View {
                     }
                     .accessibilityIdentifier("stop")
                 }
+                if model.detail?.parent == nil, model.detail?.channel == nil {
+                    Button { showHistory = true } label: { Image(systemName: "clock.arrow.circlepath") }
+                        .accessibilityLabel(t("chat.history"))
+                        .disabled(model.detail == nil)
+                }
                 Button { showInfo = true } label: { Image(systemName: "info.circle") }
                     .accessibilityLabel(t("chat.runContext"))
             }
@@ -55,7 +63,12 @@ struct ConversationView: View {
             NavigationStack { RunContextView(model: model).withRoutes() }
                 .presentationDetents([.medium, .large])
         }
-        .navigationDestination(item: $forked) { ConversationView(id: $0) }
+        .sheet(isPresented: $showHistory) {
+            if let d = model.detail {
+                AgentHistoryView(agentId: d.agent.id, agentName: d.agent.name, current: id) { opened = $0 }
+            }
+        }
+        .navigationDestination(item: $opened) { ConversationView(id: $0) }
         .errorAlert($error)
     }
 
@@ -90,7 +103,7 @@ struct ConversationView: View {
                         MessageView(message: m, results: results, model: model)
                         if d.parent == nil, s.turnEnd(i), !(s.busy && i == s.messages.count - 1) {
                             TurnActions(text: s.turnText(i)) {
-                                do { forked = try await model.fork(at: m.id) } catch { self.error = error.localizedDescription }
+                                do { opened = try await model.fork(at: m.id) } catch { self.error = error.localizedDescription }
                             }
                         }
                     }
@@ -212,11 +225,13 @@ private struct MessageView: View {
     @ViewBuilder var userBubble: some View {
         let texts = message.content.compactMap(\.text)
         let images: [UIImage] = message.content.compactMap { if case .image(_, let d) = $0 { return decodeImage(d) } else { return nil } }
-        if !texts.isEmpty || !images.isEmpty {
+        let files = message.content.compactMap(\.file)
+        if !texts.isEmpty || !images.isEmpty || !files.isEmpty {
             HStack {
                 Spacer(minLength: 48)
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(images.indices, id: \.self) { Image(uiImage: images[$0]).resizable().scaledToFit().frame(maxHeight: 200).clipShape(RoundedRectangle(cornerRadius: 6)) }
+                    ForEach(files) { FileChip(file: $0) }
                     let text = Self.taskOnly(texts.joined(separator: "\n"))
                     if !text.isEmpty { Text(text).font(.gx(15)).foregroundStyle(GX.onInk).textSelection(.enabled) }
                 }
@@ -479,6 +494,7 @@ private struct QueuedView: View {
     var body: some View {
         let text = item.content.compactMap(\.text).joined(separator: "\n")
         let images = item.content.filter { if case .image = $0 { return true } else { return false } }.count
+        let files = item.content.compactMap(\.file).count
         let now = item.interrupt || interrupting
         VStack(alignment: .trailing, spacing: 6) {
             HStack {
@@ -486,6 +502,7 @@ private struct QueuedView: View {
                 HStack(spacing: 6) {
                     Text(text).font(.gx(15)).foregroundStyle(GX.text2)
                     if images > 0 { Label("\(images)", systemImage: "photo").font(.mono(11)).foregroundStyle(GX.text3) }
+                    if files > 0 { Label("\(files)", systemImage: "paperclip").font(.mono(11)).foregroundStyle(GX.text3) }
                 }
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(GX.borderStrong, lineWidth: 1))
@@ -509,21 +526,41 @@ private struct QueuedView: View {
     }
 }
 
+/// A file uploaded for the next message, or on its way.
+private struct PendingFile: Identifiable {
+    let id = UUID()
+    let name: String
+    let size: Int
+    let type: String
+    var uploaded: Uploaded?
+    var error: String?
+}
+
 private struct Composer: View {
     let model: ConversationModel
     let agentName: String
     let vmLabel: String?
     @State private var text = ""
     @State private var images: [ImageData] = []
+    @State private var files: [PendingFile] = []
     @State private var picks: [PhotosPickerItem] = []
+    @State private var showPhotos = false
+    @State private var showFiles = false
+    @State private var showCamera = false
     @State private var sending = false
     @State private var error: String?
     @FocusState private var focused: Bool
 
+    /// The largest file the server takes, and how many one message carries.
+    static let maxFile = 25 << 20
+    static let maxFiles = 10
+    /// Pictures the model reads as images; other files go onto the agent's computer.
+    static let vision: Set<String> = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/heic"]
+
     var body: some View {
         let busy = model.state.busy
         VStack(alignment: .leading, spacing: 6) {
-            if !images.isEmpty {
+            if !images.isEmpty || !files.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(images.indices, id: \.self) { i in
@@ -537,15 +574,24 @@ private struct Composer: View {
                                 .offset(x: 6, y: -6)
                             }
                         }
+                        ForEach(files) { f in pendingChip(f) }
                     }
                     .padding(.top, 6)
+                    .padding(.trailing, 6)
                 }
             }
             HStack(alignment: .bottom, spacing: 8) {
-                PhotosPicker(selection: $picks, maxSelectionCount: 4, matching: .images) {
+                Menu {
+                    Button { showPhotos = true } label: { Label(t("ios.chat.photos"), systemImage: "photo.on.rectangle") }
+                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                        Button { showCamera = true } label: { Label(t("ios.chat.camera"), systemImage: "camera") }
+                    }
+                    Button { showFiles = true } label: { Label(t("ios.chat.files"), systemImage: "folder") }
+                } label: {
                     Image(systemName: "paperclip").font(.system(size: 17)).foregroundStyle(GX.text3).frame(width: 32, height: 34)
                 }
-                .accessibilityLabel(t("chat.attachImage"))
+                .accessibilityLabel(t("chat.attach"))
+                .accessibilityIdentifier("attach")
                 TextField(busy ? t("chat.steerPlaceholder", ["name": agentName]) : t("chat.message", ["name": agentName]), text: $text, axis: .vertical)
                     .font(.gx(15))
                     .foregroundStyle(GX.text1)
@@ -556,11 +602,11 @@ private struct Composer: View {
                     .accessibilityIdentifier("composer")
                 Button { send(interrupt: false) } label: {
                     Group {
-                        if sending { ProgressView().controlSize(.small).tint(GX.onInk) } else { Image(systemName: "arrow.up").font(.system(size: 15, weight: .semibold)) }
+                        if sending || uploading { ProgressView().controlSize(.small).tint(GX.onInk) } else { Image(systemName: "arrow.up").font(.system(size: 15, weight: .semibold)) }
                     }
                     .foregroundStyle(GX.onInk)
                     .frame(width: 32, height: 32)
-                    .background(Circle().fill(GX.ink.opacity(canSend ? 1 : 0.4)))
+                    .background(Circle().fill(GX.ink.opacity(canSend || uploading ? 1 : 0.4)))
                 }
                 .disabled(!canSend)
                 .contextMenu {
@@ -569,7 +615,7 @@ private struct Composer: View {
                     }
                 }
                 .accessibilityIdentifier("send")
-                .accessibilityLabel(busy ? t("chat.queueTitle") : t("ios.chat.send"))
+                .accessibilityLabel(uploading ? t("chat.uploading") : busy ? t("chat.queueTitle") : t("ios.chat.send"))
             }
             .padding(.leading, 6)
             .padding(.trailing, 5)
@@ -594,6 +640,19 @@ private struct Composer: View {
         .padding(.bottom, 6)
         .background(GX.bg)
         .overlay(alignment: .top) { Rectangle().fill(GX.border).frame(height: 1) }
+        .photosPicker(isPresented: $showPhotos, selection: $picks, maxSelectionCount: 4, matching: .images)
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls): addFiles(urls)
+            case .failure(let e): error = e.localizedDescription
+            }
+        }
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPicker { photo in
+                if let d = photo.jpegData(compressionQuality: 0.9), let img = ImageData.jpeg(from: d) { images.append(img) }
+            }
+            .ignoresSafeArea()
+        }
         .onChange(of: picks) { _, items in
             guard !items.isEmpty else { return }
             Task {
@@ -605,8 +664,73 @@ private struct Composer: View {
         }
     }
 
+    @ViewBuilder func pendingChip(_ f: PendingFile) -> some View {
+        HStack(spacing: 6) {
+            if f.error != nil {
+                Image(systemName: "exclamationmark.triangle").font(.system(size: 12)).foregroundStyle(GX.err)
+            } else {
+                Image(systemName: fileSymbol(name: f.name, type: f.type)).font(.system(size: 12)).foregroundStyle(GX.text2)
+            }
+            Text(f.name).font(.mono(11.5)).foregroundStyle(GX.text1).lineLimit(1).frame(maxWidth: 160, alignment: .leading)
+            if f.uploaded == nil && f.error == nil {
+                ProgressView().controlSize(.mini).tint(GX.text3)
+            } else if f.error == nil {
+                Text(Fmt.bytes(f.size)).font(.mono(11)).foregroundStyle(GX.text3)
+            }
+            Button { files.removeAll { $0.id == f.id } } label: {
+                Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(GX.text3)
+            }
+            .accessibilityLabel(t("ios.chat.remove"))
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: 8).fill(GX.surface))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(f.error == nil ? GX.border : GX.err.opacity(0.6), lineWidth: 1))
+        .onTapGesture { if let e = f.error { error = e } }
+    }
+
+    var uploading: Bool { files.contains { $0.uploaded == nil && $0.error == nil } }
+
     var canSend: Bool {
-        (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty) && !sending
+        let ready = files.contains { $0.uploaded != nil }
+        return (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty || ready) && !sending && !uploading
+    }
+
+    /// Files from the Files app: pictures go to the model, the rest are uploaded.
+    func addFiles(_ urls: [URL]) {
+        error = nil
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            if size > Self.maxFile {
+                error = t("chat.fileTooLarge", ["name": url.lastPathComponent, "max": Fmt.bytes(Self.maxFile)])
+                continue
+            }
+            guard let data = try? Data(contentsOf: url) else {
+                error = t("ios.chat.cannotRead", ["name": url.lastPathComponent])
+                continue
+            }
+            if Self.vision.contains(type), data.count <= 5 << 20, let img = ImageData.jpeg(from: data) {
+                images.append(img)
+                continue
+            }
+            if files.count >= Self.maxFiles {
+                error = t("chat.tooManyFiles", ["n": Self.maxFiles])
+                break
+            }
+            let pending = PendingFile(name: url.lastPathComponent, size: data.count, type: type)
+            files.append(pending)
+            Task {
+                do {
+                    let up = try await model.upload(name: pending.name, data: data, type: type)
+                    if let i = files.firstIndex(where: { $0.id == pending.id }) { files[i].uploaded = up }
+                } catch {
+                    if let i = files.firstIndex(where: { $0.id == pending.id }) { files[i].error = error.localizedDescription }
+                }
+            }
+        }
     }
 
     func send(interrupt: Bool) {
@@ -615,16 +739,174 @@ private struct Composer: View {
         error = nil
         let body = text
         let imgs = images
+        let sentFiles = files.filter { $0.uploaded != nil }
         Task {
             defer { sending = false }
             do {
-                try await model.send(body, images: imgs, interrupt: interrupt && model.state.busy)
+                try await model.send(body, images: imgs, attachments: sentFiles.compactMap(\.uploaded?.id), interrupt: interrupt && model.state.busy)
                 text = ""
                 images = []
+                files.removeAll { f in sentFiles.contains { $0.id == f.id } }
             } catch {
                 self.error = error.localizedDescription
             }
         }
+    }
+}
+
+/// An SF Symbol for a file, from its name and type.
+func fileSymbol(name: String, type: String) -> String {
+    let ext = (name as NSString).pathExtension.lowercased()
+    if type.hasPrefix("image/") { return "photo" }
+    if ["csv", "tsv", "xls", "xlsx", "ods"].contains(ext) { return "tablecells" }
+    if ["zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar"].contains(ext) { return "doc.zipper" }
+    if type == "application/pdf" || ext == "pdf" { return "doc.richtext" }
+    return "doc.text"
+}
+
+/// A file in a sent message. Tapping it downloads the file and opens it in Quick
+/// Look, which can also share or save it.
+struct FileChip: View {
+    let file: FileRef
+    @Environment(AppModel.self) private var app
+    @State private var preview: URL?
+    @State private var loading = false
+    @State private var error: String?
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 8) {
+                Image(systemName: fileSymbol(name: file.name, type: file.media_type)).font(.system(size: 14))
+                Text(file.name).font(.gx(13.5, .medium)).lineLimit(1)
+                Text(Fmt.bytes(file.size)).font(.mono(11)).opacity(0.6)
+                if file.error != nil { Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(GX.warn) }
+                Spacer(minLength: 4)
+                if loading { ProgressView().controlSize(.mini).tint(GX.onInk) } else { Image(systemName: "arrow.down.circle").font(.system(size: 14)).opacity(0.7) }
+            }
+            .foregroundStyle(GX.onInk)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.black.opacity(0.15), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .disabled(loading)
+        .contextMenu {
+            if let p = file.path { Text(t("chat.fileOn", ["vm": file.computer ?? "", "path": p])) }
+            if let e = file.error { Text(t("chat.fileNotPlaced", ["error": e])) }
+            if let p = file.path { CopyButton(text: p, label: t("ios.chat.copyPath")) }
+        }
+        .accessibilityLabel("\(file.name), \(Fmt.bytes(file.size))")
+        .quickLookPreview($preview)
+        .errorAlert($error)
+    }
+
+    func open() {
+        loading = true
+        Task {
+            defer { loading = false }
+            do {
+                let dir = FileManager.default.temporaryDirectory.appendingPathComponent("attachments/\(file.id)", isDirectory: true)
+                let url = dir.appendingPathComponent(file.name)
+                if !FileManager.default.fileExists(atPath: url.path) {
+                    let data = try await app.api.download("/api/attachments/\(file.id)")
+                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                    try data.write(to: url)
+                }
+                preview = url
+            } catch {
+                app.check(error)
+                self.error = error.localizedDescription
+            }
+        }
+    }
+}
+
+/// Takes a picture with the camera.
+struct CameraPicker: UIViewControllerRepresentable {
+    let taken: (UIImage) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let c = UIImagePickerController()
+        c.sourceType = .camera
+        c.delegate = context.coordinator
+        return c
+    }
+
+    func updateUIViewController(_ c: UIImagePickerController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let parent: CameraPicker
+        init(_ parent: CameraPicker) { self.parent = parent }
+
+        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            if let img = info[.originalImage] as? UIImage { parent.taken(img) }
+            parent.dismiss()
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            parent.dismiss()
+        }
+    }
+}
+
+/// Earlier conversations with the agent, and a new one.
+private struct AgentHistoryView: View {
+    let agentId: ID
+    let agentName: String
+    let current: ID
+    let open: (ID) -> Void
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Remote(load: { try await app.api.get("/api/orgs/\(app.org!.id)/sessions", query: ["agent": agentId, "limit": "30"]) as [SessionListItem] }) { past, _ in
+                List {
+                    Section {
+                        ActionButton(action: {
+                            let s: Created = try await app.api.post("/api/agents/\(agentId)/sessions")
+                            dismiss()
+                            open(s.id)
+                        }) {
+                            Label(t("chat.newWithAgent"), systemImage: "square.and.pencil").font(.gx(15)).foregroundStyle(GX.text1)
+                        }
+                    }
+                    .listRowBackground(GX.surface)
+                    Section {
+                        if past.filter({ $0.id != current }).isEmpty { Text(t("chat.noEarlier")).font(.gx(14)).foregroundStyle(GX.text2) }
+                        ForEach(past) { s in
+                            Button {
+                                dismiss()
+                                if s.id != current { open(s.id) }
+                            } label: {
+                                HStack(spacing: 10) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(s.title.isEmpty ? t("chat.new") : s.title).font(.gx(15)).foregroundStyle(GX.text1).lineLimit(1)
+                                        Text([Fmt.clock(s.updated_at), L.tr("trigger", s.kind), s.mine == false ? s.created_by : nil].compactMap { $0 }.joined(separator: " · "))
+                                            .font(.mono(11.5)).foregroundStyle(GX.text3).lineLimit(1)
+                                    }
+                                    Spacer()
+                                    if s.id == current { Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(GX.text1) }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    } header: { SectionLabel(t("chat.earlier")) }
+                    .listRowBackground(GX.surface)
+                }
+                .listStyle(.insetGrouped)
+            }
+            .gxBackground()
+            .navigationTitle(agentName)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(t("common.done")) { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 

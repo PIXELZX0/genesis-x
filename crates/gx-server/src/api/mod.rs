@@ -1,5 +1,6 @@
 pub mod agents;
 pub mod approvals;
+pub mod attachments;
 pub mod auth;
 pub mod automation;
 pub mod channels;
@@ -126,6 +127,8 @@ pub fn router() -> Router<AppState> {
         // Sessions
         .route("/api/sessions/{id}", get(sessions::get).delete(sessions::delete))
         .route("/api/sessions/{id}/messages", post(sessions::send))
+        .route("/api/sessions/{id}/attachments", post(attachments::upload))
+        .route("/api/attachments/{id}", get(attachments::download))
         .route("/api/sessions/{id}/cancel", post(sessions::cancel))
         .route("/api/sessions/{id}/interrupt", post(sessions::interrupt))
         .route("/api/sessions/{id}/fork", post(sessions::fork))

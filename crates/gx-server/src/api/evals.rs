@@ -268,6 +268,7 @@ fn openai_messages(system: &str, history: &[(i64, gx_llm::Message)]) -> Vec<Valu
             .filter_map(|b| match b {
                 ContentBlock::Text { text } => Some(text.clone()),
                 ContentBlock::Image { .. } => Some("[image]".into()),
+                ContentBlock::File { .. } => b.file_note(),
                 _ => None,
             })
             .collect();

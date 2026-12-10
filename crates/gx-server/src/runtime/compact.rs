@@ -45,6 +45,7 @@ pub fn block_tokens(b: &ContentBlock) -> u64 {
                 ToolResultPart::Image { .. } => IMAGE_TOKENS,
             })
             .sum(),
+        ContentBlock::File { .. } => text_tokens(&b.file_note().unwrap_or_default()),
         ContentBlock::Opaque { raw, .. } => text_tokens(&raw.to_string()),
     }
 }
@@ -118,6 +119,7 @@ pub fn transcript(messages: &[(i64, Message)], result_chars: usize) -> String {
                 (Role::User, ContentBlock::Text { text }) => out.push_str(&format!("[user] {text}\n")),
                 (Role::Assistant, ContentBlock::Text { text }) => out.push_str(&format!("[assistant] {text}\n")),
                 (_, ContentBlock::Image { .. }) => out.push_str("[image]\n"),
+                (_, ContentBlock::File { .. }) => out.push_str(&format!("{}\n", b.file_note().unwrap_or_default())),
                 (_, ContentBlock::ToolUse { name, input, .. }) => {
                     out.push_str(&format!("[tool call {name}] {}\n", clip(&input.to_string(), INPUT_CHARS)))
                 }

@@ -164,6 +164,22 @@ final class LiveTests: XCTestCase {
         keySocket.close()
         XCTAssertTrue(answered, "the events socket sent nothing with an API key")
 
+        // Attachments: an upload, a message that carries it, and the file back.
+        let bytes = Data((0..<300_000).map { UInt8($0 % 251) })
+        let up: Uploaded = try await c.upload("/api/sessions/\(session.id)/attachments", query: ["name": "data 1.bin"], data: bytes, contentType: "application/octet-stream")
+        XCTAssertEqual(up.size, bytes.count)
+        struct FileMsg: Encodable { let text: String; let images: [ImageData]; let attachments: [String]; let interrupt: Bool }
+        let _: JSONValue = try await c.post("/api/sessions/\(session.id)/messages", FileMsg(text: "run: wc -c ~/uploads/'data 1.bin'", images: [], attachments: [up.id], interrupt: false))
+        let withFile: SessionDetail = try await waitFor("the file's message") {
+            let d: SessionDetail = try await c.get("/api/sessions/\(session.id)")
+            return d.messages.contains { $0.content.contains { $0.file?.id == up.id } } && d.status != "running" && d.status != "queued" ? d : nil
+        }
+        let ref = try XCTUnwrap(withFile.messages.flatMap(\.content).compactMap(\.file).first { $0.id == up.id })
+        XCTAssertNil(ref.error)
+        XCTAssertEqual(ref.path?.hasSuffix("/uploads/data 1.bin"), true, "path: \(ref.path ?? "-")")
+        let got = try await c.download("/api/attachments/\(up.id)")
+        XCTAssertEqual(got, bytes)
+
         // Every list the app shows decodes into its model.
         try await decodeEverything(c, org: org.id, agent: agent.id, vm: vmId, session: session.id, sysadmin: me.is_superadmin)
 
@@ -211,8 +227,50 @@ final class LiveTests: XCTestCase {
             try await check(Updates.self, "/api/system/updates")
             try await check(SystemEmail.self, "/api/system/email")
         }
+        try await check([SessionListItem].self, "/api/orgs/\(org)/sessions", query: ["per_agent": "true"])
+        try await check([Room].self, "/api/orgs/\(org)/rooms")
         struct Library: Decodable { let skills: [Skill]; let can_create: Bool? }
         try await check(Library.self, "/api/orgs/\(org)/skills")
+    }
+}
+
+extension LiveTests {
+    /// People chats: a direct chat, a message over the events socket, unread and read.
+    func testRoomsBetweenTwoPeople() async throws {
+        let (a, meA, org) = try await signUp()
+        // A second person, added to the organization by email.
+        let (b, meB, _) = try await signUp()
+        let _: JSONValue = try await a.post("/api/orgs/\(org.id)/members", ["email": .string(meB.email), "role": "member"] as JSONValue)
+
+        let room: Created = try await a.post("/api/orgs/\(org.id)/rooms", ["user_ids": [.string(meB.id)]] as JSONValue)
+        let events = b.socket("/api/orgs/\(org.id)/rooms/events")
+        let seen = Task { () -> RoomEvent? in
+            for try await m in events.messages() {
+                guard case .text(let s) = m, let v = try? JSONDecoder().decode(JSONValue.self, from: Data(s.utf8)), let ev = RoomEvent(v) else { continue }
+                if case .message = ev { return ev }
+            }
+            return nil
+        }
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let sent: RoomMessage = try await a.post("/api/rooms/\(room.id)/messages", ["body": "hello from iOS"] as JSONValue)
+        let stop = Task {
+            try await Task.sleep(nanoseconds: 15_000_000_000)
+            events.close()
+        }
+        let ev = try await seen.value
+        stop.cancel()
+        events.close()
+        XCTAssertEqual(ev, .message(room: room.id, sent))
+
+        let listB: [Room] = try await b.get("/api/orgs/\(org.id)/rooms")
+        let r = try XCTUnwrap(listB.first { $0.id == room.id })
+        XCTAssertEqual(r.unread, 1)
+        XCTAssertEqual(r.title, meA.name)
+        let detail: RoomDetail = try await b.get("/api/rooms/\(room.id)")
+        XCTAssertEqual(detail.messages.last?.body, "hello from iOS")
+        let _: JSONValue = try await b.post("/api/rooms/\(room.id)/read", ["upto": .number(Double(sent.id))] as JSONValue)
+        let after: [Room] = try await b.get("/api/orgs/\(org.id)/rooms")
+        XCTAssertEqual(after.first { $0.id == room.id }?.unread, 0)
     }
 }
 

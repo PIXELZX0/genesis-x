@@ -216,7 +216,10 @@ async fn reply_text(st: &AppState, session: Uuid) -> String {
     let history = runtime::load_history(st, session).await.unwrap_or_default();
     let mut parts = Vec::new();
     for (_, m) in history.iter().rev() {
-        let words = m.content.iter().any(|c| matches!(c, ContentBlock::Text { .. } | ContentBlock::Image { .. }));
+        let words = m
+            .content
+            .iter()
+            .any(|c| matches!(c, ContentBlock::Text { .. } | ContentBlock::Image { .. } | ContentBlock::File { .. }));
         if m.role == Role::User && words {
             break;
         }

@@ -25,6 +25,51 @@ export const patch = <T = unknown>(path: string, body: unknown) => api<T>(path, 
 export const put = <T = unknown>(path: string, body: unknown) => api<T>(path, { method: 'PUT', body })
 export const del = <T = unknown>(path: string) => api<T>(path, { method: 'DELETE' })
 
+export interface Uploaded {
+  id: string
+  name: string
+  media_type: string
+  size: number
+}
+
+/** Uploads a file to a chat, reporting progress from 0 to 1. */
+export function uploadAttachment(sessionId: string, file: File, onProgress: (p: number) => void): { done: Promise<Uploaded>; abort: () => void } {
+  const xhr = new XMLHttpRequest()
+  const done = new Promise<Uploaded>((resolve, reject) => {
+    xhr.open('POST', `/api/sessions/${sessionId}/attachments?name=${encodeURIComponent(file.name)}`)
+    xhr.withCredentials = true
+    xhr.setRequestHeader('content-type', file.type || 'application/octet-stream')
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total)
+    xhr.onload = () => {
+      let data: { error?: string } | null = null
+      try {
+        data = JSON.parse(xhr.responseText)
+      } catch {
+        /* not JSON */
+      }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data as Uploaded)
+      else reject(new ApiError(xhr.status, data?.error ?? (xhr.status === 413 ? 'The file is too large.' : xhr.statusText)))
+    }
+    xhr.onerror = () => reject(new ApiError(0, 'The upload failed.'))
+    xhr.onabort = () => reject(new ApiError(0, 'aborted'))
+    xhr.send(file)
+  })
+  return { done, abort: () => xhr.abort() }
+}
+
+/** 1536 -> "1.5 KB". */
+export function fileSize(n: number) {
+  if (n < 1024) return `${n} B`
+  const units = ['KB', 'MB', 'GB']
+  let v = n / 1024
+  let u = 0
+  while (v >= 1024 && u < units.length - 1) {
+    v /= 1024
+    u++
+  }
+  return `${v.toFixed(1)} ${units[u]}`
+}
+
 export function wsUrl(path: string) {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
   return `${proto}//${location.host}${path}`
@@ -326,6 +371,7 @@ export type Block =
   | { type: 'image'; media_type: string; data: string }
   | { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> }
   | { type: 'tool_result'; tool_use_id: string; content: ToolResultPart[]; is_error: boolean }
+  | { type: 'file'; id: string; name: string; media_type: string; size: number; path?: string; computer?: string; error?: string }
   | { type: 'opaque'; provider: string; raw: unknown }
 
 export interface ChatMessage {

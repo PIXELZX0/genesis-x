@@ -50,5 +50,11 @@
   "ios.newAgent.addProvider": "더 보기 › 프로바이더에서 추가하세요.",
   "ios.evals.check": "검사",
   "ios.vm.power": "전원",
-  "ios.vnc.type": "텍스트 입력…"
+  "ios.vnc.type": "텍스트 입력…",
+  "ios.chat.photos": "사진 보관함",
+  "ios.chat.camera": "사진 찍기",
+  "ios.chat.files": "파일 선택",
+  "ios.chat.cannotRead": "{name} 파일을 읽지 못했어요.",
+  "ios.chat.copyPath": "경로 복사",
+  "ios.chat.remove": "빼기"
 }

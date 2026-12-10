@@ -15,6 +15,7 @@ struct MainView: View {
             }
         }
         .task(id: app.orgId) { await app.pollApprovals() }
+        .task(id: app.orgId) { await app.followRooms() }
     }
 }
 
@@ -41,6 +42,7 @@ private struct TabMain: View {
                 .tabItem { Label(t("nav.overview"), systemImage: "square.grid.2x2") }.tag(Tab.overview)
             Stack { ChatListView() }
                 .tabItem { Label(t("nav.chat"), systemImage: "bubble.left") }.tag(Tab.chat)
+                .badge(app.unreadRooms)
             Stack { AgentsView() }
                 .tabItem { Label(t("nav.agents"), systemImage: "cpu") }.tag(Tab.agents)
             Stack { ComputersView() }
@@ -77,6 +79,7 @@ struct RouteView: View {
         switch route {
         case .agent(let id): AgentDetailView(id: id)
         case .session(let id): ConversationView(id: id)
+        case .room(let id): RoomView(id: id)
         case .computer(let id): ComputerDetailView(id: id)
         case .skill(let id): SkillDetailView(id: id)
         case .section(let s): SectionView(section: s)
@@ -176,7 +179,7 @@ private struct Sidebar: View {
     func item(_ s: AppSection) -> some View {
         Label(s.title, systemImage: s.icon)
             .font(.gx(14.5))
-            .badge(s == .approvals ? app.pendingApprovals : 0)
+            .badge(s == .approvals ? app.pendingApprovals : s == .chat ? app.unreadRooms : 0)
             .tag(s)
             .listRowBackground(selection == s ? RoundedRectangle(cornerRadius: 8).fill(GX.surface) : nil)
     }

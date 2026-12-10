@@ -64,9 +64,14 @@ final class ConversationModel {
         }
     }
 
-    func send(_ text: String, images: [ImageData], interrupt: Bool) async throws {
-        struct Body: Encodable { let text: String; let images: [ImageData]; let interrupt: Bool }
-        let _: JSONValue = try await app!.api.post("/api/sessions/\(id)/messages", Body(text: text, images: images, interrupt: interrupt))
+    func send(_ text: String, images: [ImageData], attachments: [String] = [], interrupt: Bool) async throws {
+        struct Body: Encodable { let text: String; let images: [ImageData]; let attachments: [String]; let interrupt: Bool }
+        let _: JSONValue = try await app!.api.post("/api/sessions/\(id)/messages", Body(text: text, images: images, attachments: attachments, interrupt: interrupt))
+    }
+
+    /// Uploads a file for the next message; sending it places it on the agent's computer.
+    func upload(name: String, data: Data, type: String) async throws -> Uploaded {
+        try await app!.api.upload("/api/sessions/\(id)/attachments", query: ["name": name], data: data, contentType: type)
     }
 
     func cancel() async throws {

@@ -18,7 +18,11 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-async fn load(st: &AppState, actor: &Actor, id: Uuid) -> ApiResult<(runtime::SessionRow, AgentRow, Option<Uuid>)> {
+pub(crate) async fn load(
+    st: &AppState,
+    actor: &Actor,
+    id: Uuid,
+) -> ApiResult<(runtime::SessionRow, AgentRow, Option<Uuid>)> {
     let s: (Uuid, Uuid, Uuid, String, String, String, Option<Uuid>) =
         sqlx::query_as("SELECT id, agent_id, org_id, kind, title, status, created_by FROM sessions WHERE id = $1")
             .bind(id)
@@ -122,6 +126,9 @@ pub struct SendBody {
     /// Optional images: [{ media_type, data(base64) }]
     #[serde(default)]
     images: Vec<ImageIn>,
+    /// Files uploaded to this session with `POST /api/sessions/{id}/attachments`.
+    #[serde(default)]
+    attachments: Vec<Uuid>,
     /// While a run is going: stop its current step for this message instead of
     /// waiting for the step to finish.
     #[serde(default)]
@@ -140,19 +147,21 @@ pub async fn send(
     Path(id): Path<Uuid>,
     Json(b): Json<SendBody>,
 ) -> ApiResult<Json<Value>> {
-    let (s, _, _) = load(&st, &actor, id).await?;
-    if b.text.trim().is_empty() && b.images.is_empty() {
+    let (s, agent, _) = load(&st, &actor, id).await?;
+    if b.text.trim().is_empty() && b.images.is_empty() && b.attachments.is_empty() {
         return Err(bad("message is empty"));
     }
     if s.kind == "delegate" {
         return Err(bad("this is a subagent's session; reply in the session that started it"));
     }
+    let files = super::attachments::blocks(&st, id, agent.id, &b.attachments).await?;
     let mut content: Vec<ContentBlock> = b
         .images
         .into_iter()
         .filter(|i| ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(&i.media_type.as_str()))
         .map(|i| ContentBlock::Image { media_type: i.media_type, data: i.data })
         .collect();
+    content.extend(files);
     if !b.text.trim().is_empty() {
         content.push(ContentBlock::Text { text: b.text });
     }

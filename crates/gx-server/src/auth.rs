@@ -68,7 +68,7 @@ pub fn own_origin<'a>(st: &AppState, headers: &'a axum::http::HeaderMap) -> Resu
 }
 
 /// What an API key's scopes allow. `*` = everything the user can do, `read` = GET only,
-/// `run` = read + start tasks / send messages / cancel.
+/// `run` = read + start tasks / send messages (with attachments) / cancel.
 fn scope_allows(scopes: &[String], method: &axum::http::Method, path: &str) -> bool {
     if scopes.iter().any(|s| s == "*") {
         return true;
@@ -77,7 +77,10 @@ fn scope_allows(scopes: &[String], method: &axum::http::Method, path: &str) -> b
     if read && scopes.iter().any(|s| s == "read" || s == "run") {
         return true;
     }
-    let run_path = path.ends_with("/tasks") || path.ends_with("/messages") || path.ends_with("/cancel");
+    let run_path = path.ends_with("/tasks")
+        || path.ends_with("/messages")
+        || path.ends_with("/attachments")
+        || path.ends_with("/cancel");
     method == axum::http::Method::POST && run_path && scopes.iter().any(|s| s == "run")
 }
 
@@ -147,6 +150,7 @@ mod tests {
         assert!(scope_allows(&s(&["read"]), &Method::GET, "/api/vms"));
         assert!(!scope_allows(&s(&["read"]), &Method::POST, "/api/agents/x/tasks"));
         assert!(scope_allows(&s(&["run"]), &Method::POST, "/api/agents/x/tasks"));
+        assert!(scope_allows(&s(&["run"]), &Method::POST, "/api/sessions/x/attachments"));
         assert!(!scope_allows(&s(&["run"]), &Method::POST, "/api/orgs/x/vms"));
     }
 }

@@ -256,16 +256,48 @@ public struct ToolResultPart: Codable, Hashable, Sendable {
     }
 }
 
+/// A file a person attached to a message: kept by the server, and copied onto the
+/// agent's computer at `path` (or not, with `error` saying why).
+public struct FileRef: Codable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let name: String
+    public let media_type: String
+    public let size: Int
+    public let path: String?
+    public let computer: String?
+    public let error: String?
+
+    public init(id: String, name: String, media_type: String, size: Int, path: String? = nil, computer: String? = nil, error: String? = nil) {
+        self.id = id
+        self.name = name
+        self.media_type = media_type
+        self.size = size
+        self.path = path
+        self.computer = computer
+        self.error = error
+    }
+}
+
+/// What `POST /api/sessions/{id}/attachments` returns.
+public struct Uploaded: Codable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let name: String
+    public let media_type: String
+    public let size: Int
+}
+
 /// One block of a message's content.
 public enum Block: Codable, Hashable, Sendable {
     case text(String)
     case image(mediaType: String, data: String)
+    case file(FileRef)
     case toolUse(id: String, name: String, input: [String: JSONValue])
     case toolResult(toolUseId: String, content: [ToolResultPart], isError: Bool)
     case other(JSONValue)
 
     enum K: String, CodingKey {
         case type, text, media_type, data, id, name, input, tool_use_id, content, is_error
+        case size, path, computer, error
     }
 
     public init(from decoder: Decoder) throws {
@@ -275,6 +307,8 @@ public enum Block: Codable, Hashable, Sendable {
             self = .text(try c.decodeIfPresent(String.self, forKey: .text) ?? "")
         case "image":
             self = .image(mediaType: try c.decode(String.self, forKey: .media_type), data: try c.decode(String.self, forKey: .data))
+        case "file":
+            self = .file(try FileRef(from: decoder))
         case "tool_use":
             self = .toolUse(id: try c.decode(String.self, forKey: .id), name: try c.decode(String.self, forKey: .name),
                             input: (try? c.decodeIfPresent([String: JSONValue].self, forKey: .input)) ?? [:])
@@ -318,6 +352,15 @@ public enum Block: Codable, Hashable, Sendable {
             try c.encode(id, forKey: .tool_use_id)
             try c.encode(content, forKey: .content)
             try c.encode(err, forKey: .is_error)
+        case .file(let f):
+            try c.encode("file", forKey: .type)
+            try c.encode(f.id, forKey: .id)
+            try c.encode(f.name, forKey: .name)
+            try c.encode(f.media_type, forKey: .media_type)
+            try c.encode(f.size, forKey: .size)
+            try c.encodeIfPresent(f.path, forKey: .path)
+            try c.encodeIfPresent(f.computer, forKey: .computer)
+            try c.encodeIfPresent(f.error, forKey: .error)
         case .other:
             break
         }
@@ -325,6 +368,11 @@ public enum Block: Codable, Hashable, Sendable {
 
     public var text: String? {
         if case .text(let t) = self { return t }
+        return nil
+    }
+
+    public var file: FileRef? {
+        if case .file(let f) = self { return f }
         return nil
     }
 }
@@ -341,12 +389,12 @@ public struct ChatMessage: Codable, Hashable, Sendable, Identifiable {
     }
 
     public var isUser: Bool { role == "user" }
-    /// Text and images: what a person wrote or the agent said, not tool traffic.
+    /// Text, images and files: what a person wrote or the agent said, not tool traffic.
     public var hasWords: Bool {
         content.contains { b in
             switch b {
             case .text(let t): return !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            case .image: return true
+            case .image, .file: return true
             default: return false
             }
         }
@@ -441,6 +489,8 @@ public struct SessionListItem: Codable, Hashable, Sendable, Identifiable {
     public let status: String
     public let created_by: String?
     public let updated_at: String
+    /// Started by the caller (servers from 0.4.0).
+    public let mine: Bool?
 }
 
 /// A session in an agent's run history.

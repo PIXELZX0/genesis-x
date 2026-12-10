@@ -50,6 +50,7 @@ fn block_to_wire(b: &ContentBlock) -> Option<Value> {
             }
             v
         }
+        ContentBlock::File { .. } => json!({ "type": "text", "text": b.file_note()? }),
         ContentBlock::Opaque { provider, raw } if provider == "anthropic" => raw.clone(),
         ContentBlock::Opaque { .. } => return None,
     })

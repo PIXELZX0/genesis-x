@@ -411,6 +411,8 @@ func decodeImage(_ base64: String) -> UIImage? {
 enum Route: Hashable {
     case agent(ID)
     case session(ID)
+    /// A chat with people.
+    case room(ID)
     case computer(ID)
     case skill(ID)
     case section(AppSection)

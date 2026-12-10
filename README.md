@@ -146,6 +146,14 @@ A subagent gets only the tool groups the call asks for (never more than its agen
 
 In the chat a delegated task shows its progress and answer, with a link to the subagent's own session (read-only; subagent sessions are not listed under Conversations).
 
+### Attaching files
+
+The paperclip in a chat's message box (or dragging files onto the page, or pasting them) attaches files to the next message, up to 10 of at most 25 MB each. Pictures (PNG, JPEG, GIF, WebP up to 5 MB) go to the model as images. Every other file is copied onto the agent's default computer when the message is sent, under `~/uploads/` (a name that is already taken gets a short prefix), and the model reads a note with the file's name, type, size and path, so it can open it with its own tools. When the computer is stopped or unreachable, the message still goes and the note says why the file is missing.
+
+The chat shows attached files in the message; clicking one downloads it. The server keeps the file with the conversation, so it can be downloaded later even after the computer is gone, and deletes it with the conversation. Uploads that no message carried are removed after a day.
+
+API callers upload first and then send: `POST /api/sessions/{id}/attachments?name=report.pdf` with the file as the body and its type as `Content-Type` returns `{ id, name, media_type, size }`; `POST /api/sessions/{id}/messages` with `"attachments": [id, …]` sends them. `GET /api/attachments/{id}` downloads a file for anyone who can open its chat. API keys with the `run` scope can upload.
+
 ### Steering a run
 
 You can keep writing while an agent works. A message sent during a run waits under the conversation as **Queued** and reaches the model at its next step: after the current model response, or after the tool calls running now. **Interrupt now** (or Ctrl/⌘+Enter in the message box) stops the current step for it instead: a response being written is dropped, and tool calls still running end with an "interrupted" result (a command may keep running on the computer). If the run ends before reading the message, the message starts the next run. **Stop** keeps queued messages in the conversation without starting a run. API callers get the same behavior: `POST /api/sessions/{id}/messages` with `"interrupt": true` interrupts, and `POST /api/sessions/{id}/interrupt` interrupts for what is already queued.

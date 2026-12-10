@@ -42,6 +42,40 @@ final class GXKitTests: XCTestCase {
         XCTAssertEqual(GXClient.error(502, Data("bad gateway".utf8)).message, "bad gateway")
     }
 
+    func testFileBlocksRoundTrip() throws {
+        let json = #"{"type":"file","id":"a1","name":"q3.csv","media_type":"text/csv","size":2048,"path":"/root/uploads/q3.csv","computer":"dev"}"#
+        let b = try JSONDecoder().decode(Block.self, from: Data(json.utf8))
+        XCTAssertEqual(b.file, FileRef(id: "a1", name: "q3.csv", media_type: "text/csv", size: 2048, path: "/root/uploads/q3.csv", computer: "dev"))
+        let back = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(b))
+        XCTAssertEqual(back, try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)))
+        let failed = try JSONDecoder().decode(Block.self, from: Data(#"{"type":"file","id":"a2","name":"x","media_type":"application/zip","size":1,"error":"stopped"}"#.utf8))
+        XCTAssertEqual(failed.file?.error, "stopped")
+        XCTAssertNil(failed.file?.path)
+        XCTAssertTrue(ChatMessage(id: 1, role: "user", content: [failed]).hasWords)
+    }
+
+    func testRoomsDecodeAndEvents() throws {
+        let list = #"""
+        [{"id":"r1","kind":"team","name":"platform","title":"platform","team_id":"t1","created_at":"2026-12-10T00:00:00Z",
+          "members":[{"user_id":"u1","name":"Ann","role":"maintainer"},{"user_id":"u2","name":"Bob","role":"member"}],
+          "unread":2,"last":{"body":"On it","user_id":"u2","user":"Bob","created_at":"2026-12-10T01:00:00Z"}},
+         {"id":"r2","kind":"direct","name":"","title":"Bob","team_id":null,"created_at":"2026-12-10T00:00:00Z",
+          "members":[],"unread":0,"last":{"body":"hi","user_id":"u2","user":"Bob","created_at":"2026-12-10T01:00:00Z"}},
+         {"id":"r3","kind":"group","name":"","title":"Bob, Cy","team_id":null,"created_at":"2026-12-10T00:00:00Z","members":[],"unread":0,"last":null}]
+        """#
+        let rooms = try JSONDecoder().decode([Room].self, from: Data(list.utf8))
+        L.current = .en
+        XCTAssertEqual(rooms[0].preview(me: "u1"), "Bob: On it")
+        XCTAssertEqual(rooms[0].preview(me: "u2"), "you: On it")
+        XCTAssertEqual(rooms[1].preview(me: "u1"), "hi")
+        XCTAssertEqual(rooms[2].preview(me: "u1"), "No messages yet")
+        let ev = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"type":"message","org_id":"o","room_id":"r1","message":{"id":5,"user_id":"u2","user":"Bob","body":"x","created_at":"2026-12-10T01:00:00Z"}}"#.utf8))
+        XCTAssertEqual(RoomEvent(ev), .message(room: "r1", RoomMessage(id: 5, user_id: "u2", user: "Bob", body: "x", created_at: "2026-12-10T01:00:00Z")))
+        XCTAssertEqual(RoomEvent(["type": "read", "room_id": "r1"] as JSONValue)?.roomId, "r1")
+        XCTAssertEqual(RoomEvent(["type": "resync"] as JSONValue), .resync)
+        XCTAssertNil(RoomEvent(["type": "other"] as JSONValue))
+    }
+
     func testBlocksDecode() throws {
         let json = #"""
         {"id": 7, "role": "assistant", "content": [

@@ -64,6 +64,12 @@ final class AppModel {
     private(set) var orgId: String?
     /// Approvals waiting for the signed-in person, for badges.
     var pendingApprovals = 0
+    /// Chats with people (servers from 0.4.0), newest first, for the chat list and badges.
+    private(set) var rooms: [Room] = []
+    /// Bumped for a room on each of its events, so an open room fetches what is new.
+    private(set) var roomVersions: [ID: Int] = [:]
+    /// Unread messages from people, for the Chat badge.
+    var unreadRooms: Int { rooms.reduce(0) { $0 + $1.unread } }
     /// Bumped when the language changes, so every screen redraws.
     private(set) var lang: L.Lang = L.current
     /// Set when a session expired, to explain why sign-in shows again.
@@ -212,6 +218,8 @@ final class AppModel {
         orgId = org?.id
         notice = nil
         pendingApprovals = 0
+        rooms = []
+        roomVersions = [:]
         phase = .ready
     }
 
@@ -295,6 +303,48 @@ final class AppModel {
         guard let c = client, let o = org else { return }
         if let list: [Approval] = try? await c.get("/api/orgs/\(o.id)/approvals") {
             pendingApprovals = list.filter { $0.status == "pending" && $0.can_decide }.count
+        }
+    }
+
+    /// Keeps chats with people current while the app is open: the list, and the
+    /// organization's chat events. Servers without people chats stop it at once.
+    func followRooms() async {
+        guard await reloadRooms() else { return }
+        while !Task.isCancelled {
+            guard let c = client, let o = org else { return }
+            let socket = c.socket("/api/orgs/\(o.id)/rooms/events")
+            do {
+                for try await msg in socket.messages() {
+                    guard case .text(let s) = msg, let v = try? JSONDecoder().decode(JSONValue.self, from: Data(s.utf8)),
+                          let ev = RoomEvent(v) else { continue }
+                    if let r = ev.roomId {
+                        roomVersions[r, default: 0] += 1
+                    } else {
+                        for k in roomVersions.keys { roomVersions[k, default: 0] += 1 }
+                    }
+                    await reloadRooms()
+                }
+            } catch {}
+            socket.close()
+            if Task.isCancelled { return }
+            try? await Task.sleep(for: .seconds(3))
+            await reloadRooms()
+        }
+    }
+
+    /// Fetches the chats with people; false when the server has none to offer.
+    @discardableResult
+    func reloadRooms() async -> Bool {
+        guard let c = client, let o = org else { return false }
+        do {
+            rooms = try await c.get("/api/orgs/\(o.id)/rooms")
+            return true
+        } catch let e as GXError where e.status == 404 || e.status == 405 {
+            rooms = []
+            return false
+        } catch {
+            check(error)
+            return !Task.isCancelled
         }
     }
 

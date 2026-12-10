@@ -198,6 +198,23 @@ public final class GXClient: @unchecked Sendable {
         try Self.decode(try await send("DELETE", path).0)
     }
 
+    /// Uploads raw bytes (an attachment) and decodes the answer.
+    public func upload<T: Decodable>(_ path: String, query: [String: String?] = [:], data: Data, contentType: String) async throws -> T {
+        var req = makeRequest("POST", path, query: query, body: data)
+        req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 300
+        let (d, resp) = try await perform(req)
+        guard (200..<300).contains(resp.statusCode) else {
+            throw resp.statusCode == 413 ? GXError(status: 413, message: "The file is too large.") : Self.error(resp.statusCode, d)
+        }
+        return try Self.decode(d)
+    }
+
+    /// Downloads a body as bytes (an attachment).
+    public func download(_ path: String) async throws -> Data {
+        try await send("GET", path).0
+    }
+
     /// Plain text or a file body (skill export, run export).
     public func getText(_ path: String, query: [String: String?] = [:]) async throws -> String {
         String(decoding: try await send("GET", path, query: query).0, as: UTF8.self)

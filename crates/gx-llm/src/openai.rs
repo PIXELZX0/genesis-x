@@ -84,6 +84,7 @@ pub(crate) fn request_body(req: &ChatRequest) -> Value {
                         ContentBlock::Image { media_type, data } => {
                             Some(json!({ "type": "image_url", "image_url": { "url": data_url(media_type, data) } }))
                         }
+                        ContentBlock::File { .. } => Some(json!({ "type": "text", "text": b.file_note()? })),
                         _ => None,
                     })
                     .collect();

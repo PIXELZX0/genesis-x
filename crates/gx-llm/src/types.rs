@@ -37,12 +37,64 @@ pub enum ContentBlock {
         #[serde(default)]
         is_error: bool,
     },
+    /// A file a person attached to a message. The server keeps its bytes and copies it
+    /// onto the agent's computer; the model reads [`ContentBlock::file_note`] instead.
+    File {
+        /// The attachment's id (`GET /api/attachments/{id}`).
+        id: String,
+        name: String,
+        media_type: String,
+        size: u64,
+        /// Where it was placed, when that worked.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        computer: Option<String>,
+        /// Why it could not be placed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// A provider-specific block (e.g. Anthropic `thinking`) that must be replayed
     /// unchanged to the same provider and is dropped for others.
     Opaque {
         provider: String,
         raw: Value,
     },
+}
+
+impl ContentBlock {
+    /// What the model reads for an attached file: its name, type and size, and where
+    /// it is on the computer.
+    pub fn file_note(&self) -> Option<String> {
+        let ContentBlock::File { name, media_type, size, path, computer, error, .. } = self else { return None };
+        let what = format!("{name} ({media_type}, {})", human_size(*size));
+        Some(match (path, error) {
+            (Some(path), _) => {
+                let on = computer.as_deref().map(|c| format!(" on computer {c}")).unwrap_or_default();
+                format!("[The user attached a file: {what}. It is saved{on} at {path}.]")
+            }
+            (None, Some(e)) => {
+                format!("[The user attached a file: {what}, but it could not be copied to a computer: {e}]")
+            }
+            (None, None) => format!("[The user attached a file: {what}.]"),
+        })
+    }
+}
+
+/// 1536 -> "1.5 KB".
+pub fn human_size(n: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut v = n as f64;
+    let mut u = 0;
+    while v >= 1024.0 && u < UNITS.len() - 1 {
+        v /= 1024.0;
+        u += 1;
+    }
+    if u == 0 {
+        format!("{n} B")
+    } else {
+        format!("{v:.1} {}", UNITS[u])
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -165,5 +217,28 @@ mod tests {
             assert!(!api(s).can_fall_back(), "{s}");
         }
         assert!(LlmError::Http("reset".into()).can_fall_back());
+    }
+
+    #[test]
+    fn file_blocks_round_trip_and_read_as_a_note() {
+        let raw = serde_json::json!({ "type": "file", "id": "a1", "name": "q3.pdf", "media_type": "application/pdf",
+            "size": 1536, "path": "/root/uploads/q3.pdf", "computer": "dev" });
+        let b: ContentBlock = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&b).unwrap(), raw);
+        assert_eq!(
+            b.file_note().unwrap(),
+            "[The user attached a file: q3.pdf (application/pdf, 1.5 KB). It is saved on computer dev at /root/uploads/q3.pdf.]"
+        );
+        let failed = ContentBlock::File {
+            id: "a2".into(),
+            name: "x.bin".into(),
+            media_type: "application/octet-stream".into(),
+            size: 3,
+            path: None,
+            computer: None,
+            error: Some("computer dev is stopped".into()),
+        };
+        assert!(failed.file_note().unwrap().ends_with("could not be copied to a computer: computer dev is stopped]"));
+        assert_eq!(human_size(10 << 20), "10.0 MB");
     }
 }
