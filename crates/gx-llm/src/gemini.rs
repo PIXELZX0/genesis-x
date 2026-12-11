@@ -258,7 +258,9 @@ pub(crate) async fn stream(http: &reqwest::Client, ep: &Endpoint, req: ChatReque
 }
 
 /// Model ids from a `models` listing that can generate content.
-pub(crate) fn generative_ids(v: &Value, list_key: &str) -> Vec<String> {
+/// The models of a Google model list that generate content, by bare id, with the
+/// token limits each lists.
+pub(crate) fn generative_ids(v: &Value, list_key: &str) -> Vec<crate::ModelInfo> {
     v[list_key]
         .as_array()
         .map(|a| {
@@ -266,14 +268,16 @@ pub(crate) fn generative_ids(v: &Value, list_key: &str) -> Vec<String> {
                 .filter(|m| {
                     m["supportedGenerationMethods"].as_array().is_none_or(|g| g.iter().any(|x| x == "generateContent"))
                 })
-                .filter_map(|m| m["name"].as_str())
-                .map(|n| n.rsplit('/').next().unwrap_or(n).to_string())
+                .filter_map(|m| {
+                    let n = m["name"].as_str()?;
+                    Some(crate::ModelInfo::from_entry(n.rsplit('/').next().unwrap_or(n), m))
+                })
                 .collect()
         })
         .unwrap_or_default()
 }
 
-pub(crate) async fn list_models(http: &reqwest::Client, p: &Provider) -> Result<Vec<String>, LlmError> {
+pub(crate) async fn list_models(http: &reqwest::Client, p: &Provider) -> Result<Vec<crate::ModelInfo>, LlmError> {
     let key = p.key().ok_or_else(|| LlmError::Config("Gemini API key missing".into()))?;
     let ep = Endpoint::new(format!("{}/models?pageSize=1000", base(p))).header("x-goog-api-key", key);
     let v = crate::json_body(crate::send_with_retry(ep.get(http)).await?).await?;

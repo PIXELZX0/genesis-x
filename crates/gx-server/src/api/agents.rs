@@ -52,8 +52,11 @@ async fn agent_json(st: &AppState, a: &AgentRow) -> ApiResult<Value> {
     v["permissions"] = json!(a.perms());
     let h = a.harness();
     v["harness"] = json!(h);
+    let lim = runtime::limits::known(st, a.credential_id, &a.model, &runtime::harness::Harness::default()).await;
     v["harness_defaults"] = json!({
-        "context_window": runtime::harness::guess_window(&a.model),
+        "context_window": lim.context_window,
+        "context_window_source": lim.source.as_str(),
+        "max_output": lim.max_output,
         "compact_at": runtime::harness::DEFAULT_COMPACT_AT,
         "max_turns": runtime::harness::DEFAULT_MAX_TURNS,
     });

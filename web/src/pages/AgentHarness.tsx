@@ -70,7 +70,7 @@ function ContextPanel({ agent, h, set }: PanelProps) {
   return (
     <Panel title={t('harness.context')} bodyClass="flex flex-col gap-4 p-4">
       <div className="grid grid-cols-[1fr_auto] gap-4">
-        <Field label={t('harness.window')} hint={t('harness.windowHint', { model: agent.model, n: agent.harness_defaults.context_window.toLocaleString() })}>
+        <Field label={t('harness.window')} hint={t(agent.harness_defaults.context_window_source === 'provider' ? 'harness.windowHintProvider' : 'harness.windowHint', { model: agent.model, n: agent.harness_defaults.context_window.toLocaleString() })}>
           <Input mono inputMode="numeric" value={h.context_window?.toLocaleString() ?? ''} placeholder={agent.harness_defaults.context_window.toLocaleString()} onChange={(e) => set({ context_window: num(e.target.value) })} />
         </Field>
         <Field label={t('harness.compactAt')}>

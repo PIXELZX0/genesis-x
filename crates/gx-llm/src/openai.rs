@@ -231,12 +231,9 @@ pub(crate) async fn stream(http: &reqwest::Client, ep: &Endpoint, req: ChatReque
     Ok(main)
 }
 
-pub(crate) async fn list_models(http: &reqwest::Client, ep: &Endpoint) -> Result<Vec<String>, LlmError> {
+pub(crate) async fn list_models(http: &reqwest::Client, ep: &Endpoint) -> Result<Vec<crate::ModelInfo>, LlmError> {
     let v = crate::json_body(crate::send_with_retry(ep.get(http)).await?).await?;
-    Ok(v["data"]
-        .as_array()
-        .map(|a| a.iter().filter_map(|m| m["id"].as_str().map(String::from)).collect())
-        .unwrap_or_default())
+    Ok(crate::models::from_list(&v))
 }
 
 #[cfg(test)]

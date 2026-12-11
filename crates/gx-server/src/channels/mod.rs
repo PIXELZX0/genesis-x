@@ -211,6 +211,57 @@ pub async fn inbound(st: &AppState, ch: &Channel, m: Inbound) -> anyhow::Result<
     Ok(())
 }
 
+/// Sends a file the agent sent in a channel's session to the channel. When that fails,
+/// the conversation hears which file did not arrive.
+async fn deliver_file(st: &AppState, ch: &Channel, target: &Value, f: &SentFile) {
+    let res = match crate::api::attachments::bytes(st, f.id).await {
+        Ok(data) => match ch.kind.as_str() {
+            "telegram" => telegram::send_file(&ch.secrets.bot_token, target, &f.name, &f.media_type, data).await,
+            _ => slack::send_file(&ch.secrets.bot_token, target, &f.name, data).await,
+        },
+        Err(e) => Err(e),
+    };
+    if let Err(e) = res {
+        tracing::warn!(channel = %ch.id, "could not send a file to the channel: {e:#}");
+        let hint = if ch.kind == "slack" { " (the Slack app needs the files:write scope)" } else { "" };
+        reply(st, ch, target, &format!("I could not attach {}{hint}: {e:#}", f.name)).await;
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct SentFile {
+    id: Uuid,
+    name: String,
+    media_type: String,
+}
+
+/// The files the agent sent since the person last wrote, oldest first.
+fn sent_files(history: &[(i64, gx_llm::Message)]) -> Vec<SentFile> {
+    let mut out = Vec::new();
+    for (_, m) in history.iter().rev() {
+        let words = m
+            .content
+            .iter()
+            .any(|c| matches!(c, ContentBlock::Text { .. } | ContentBlock::Image { .. } | ContentBlock::File { .. }));
+        if m.role == Role::User && words {
+            break;
+        }
+        for b in m.content.iter().rev() {
+            if let ContentBlock::ToolResult { content, .. } = b {
+                for p in content.iter().rev() {
+                    if let gx_llm::ToolResultPart::File { id, name, media_type, .. } = p {
+                        if let Ok(id) = id.parse() {
+                            out.push(SentFile { id, name: name.clone(), media_type: media_type.clone() });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out.reverse();
+    out
+}
+
 /// What the agent said since the person last wrote.
 async fn reply_text(st: &AppState, session: Uuid) -> String {
     let history = runtime::load_history(st, session).await.unwrap_or_default();
@@ -257,6 +308,13 @@ pub fn run_ended(st: &AppState, session: Uuid, status: &str, error: Option<Strin
         };
         if !text.trim().is_empty() {
             reply(&st, &ch, &target, &text).await;
+        }
+        // Files go once the run is over, not when it pauses for an approval.
+        if status != "waiting" {
+            let history = runtime::load_history(&st, session).await.unwrap_or_default();
+            for f in sent_files(&history) {
+                deliver_file(&st, &ch, &target, &f).await;
+            }
         }
     });
 }
@@ -350,5 +408,33 @@ mod tests {
         ch.allowed = vec![];
         ch.kind = "slack".into();
         assert!(allowed(&ch, &m));
+    }
+
+    #[test]
+    fn files_sent_since_the_person_last_wrote() {
+        use gx_llm::{Message, ToolResultPart};
+        let file = |name: &str| ToolResultPart::File {
+            id: Uuid::new_v4().to_string(),
+            name: name.into(),
+            media_type: "text/plain".into(),
+            size: 1,
+        };
+        let result = |parts: Vec<ToolResultPart>| Message {
+            role: Role::User,
+            content: vec![ContentBlock::ToolResult { tool_use_id: "t".into(), content: parts, is_error: false }],
+        };
+        let said = |t: &str| Message { role: Role::Assistant, content: vec![ContentBlock::Text { text: t.into() }] };
+        let h = vec![
+            (1, Message::user_text("make a report")),
+            (2, result(vec![ToolResultPart::Text { text: "Sent".into() }, file("old.txt")])),
+            (3, Message::user_text("and a chart")),
+            (4, said("working")),
+            (5, result(vec![ToolResultPart::Text { text: "Sent".into() }, file("a.txt")])),
+            (6, result(vec![file("b.png")])),
+            (7, said("done")),
+        ];
+        let names: Vec<String> = sent_files(&h).into_iter().map(|f| f.name).collect();
+        assert_eq!(names, ["a.txt", "b.png"]);
+        assert!(sent_files(&h[..3]).is_empty());
     }
 }

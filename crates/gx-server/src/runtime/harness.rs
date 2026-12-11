@@ -190,29 +190,46 @@ impl Harness {
         self.approval_timeout_mins.unwrap_or(DEFAULT_APPROVAL_TIMEOUT_MINS)
     }
 
-    pub fn window(&self, model: &str) -> u64 {
-        self.context_window.map(u64::from).unwrap_or_else(|| guess_window(model))
-    }
-
     pub fn compact_at(&self) -> f64 {
         self.compact_at.unwrap_or(DEFAULT_COMPACT_AT)
     }
 }
 
-/// A conservative context window for a model id. Ids may carry a gateway prefix
-/// (`anthropic/claude-…`) or a region prefix (`us.anthropic.claude-…`).
+/// A context window for a model id, for providers whose model list does not report one.
+/// Ids may carry a gateway prefix (`anthropic/claude-…`), a region prefix
+/// (`us.anthropic.claude-…`) or a version suffix (`…-v1:0`, `@20251001`).
 pub fn guess_window(model: &str) -> u64 {
     let m = model.to_ascii_lowercase();
     let has = |s: &str| m.contains(s);
-    if has("gemini") || has("gpt-4.1") {
+    if let Some(w) = claude_window(&m) {
+        w
+    } else if has("gemini") || has("gpt-4.1") {
         1_000_000
     } else if has("gpt-5") || has("codex") {
         400_000
-    } else if has("claude") || has("o3") || has("o4") {
+    } else if has("o3") || has("o4-") || m.ends_with("o4") {
         200_000
     } else {
         128_000
     }
+}
+
+/// Claude 4.6 and later, and every Fable and Mythos model, take 1M tokens; earlier
+/// models 200K (their 1M beta needs a header Genesis X does not send).
+fn claude_window(m: &str) -> Option<u64> {
+    let i = m.find("claude")?;
+    let rest = &m[i + "claude".len()..];
+    if rest.contains("fable") || rest.contains("mythos") {
+        return Some(1_000_000);
+    }
+    // `claude-opus-4-6`, `claude-sonnet-5`, `claude-haiku-4-5-20251001`; older ids put
+    // the version first (`claude-3-5-sonnet`).
+    let parts: Vec<&str> = rest.split(['-', '.', '@', ':', '_']).filter(|p| !p.is_empty()).collect();
+    let family = parts.iter().position(|p| matches!(*p, "opus" | "sonnet" | "haiku"))?;
+    let num = |s: Option<&&str>| s.filter(|s| s.len() == 1).and_then(|s| s.parse::<u32>().ok());
+    let Some(major) = num(parts.get(family + 1)) else { return Some(200_000) };
+    let minor = num(parts.get(family + 2)).unwrap_or(0);
+    Some(if major >= 5 || (major == 4 && minor >= 6) { 1_000_000 } else { 200_000 })
 }
 
 #[cfg(test)]
@@ -221,13 +238,23 @@ mod tests {
 
     #[test]
     fn windows_by_model() {
-        assert_eq!(guess_window("claude-opus-5-5"), 200_000);
-        assert_eq!(guess_window("us.anthropic.claude-sonnet-5-5"), 200_000);
+        assert_eq!(guess_window("claude-opus-5-5"), 1_000_000);
+        assert_eq!(guess_window("us.anthropic.claude-sonnet-5-5"), 1_000_000);
+        assert_eq!(guess_window("anthropic/claude-opus-4.6"), 1_000_000);
+        assert_eq!(guess_window("global.anthropic.claude-opus-4-6-v1"), 1_000_000);
+        assert_eq!(guess_window("claude-fable-5-2"), 1_000_000);
+        assert_eq!(guess_window("claude-haiku-5-5"), 1_000_000);
+        assert_eq!(guess_window("claude-haiku-4-5-20251001"), 200_000);
+        assert_eq!(guess_window("claude-haiku-4-5@20251001"), 200_000);
+        assert_eq!(guess_window("us.anthropic.claude-sonnet-4-5-20250929-v1:0"), 200_000);
+        assert_eq!(guess_window("claude-sonnet-4-20250514"), 200_000);
+        assert_eq!(guess_window("claude-3-5-sonnet-20241022"), 200_000);
+        assert_eq!(guess_window("claude-opus-4-1"), 200_000);
         assert_eq!(guess_window("gemini-3-pro"), 1_000_000);
         assert_eq!(guess_window("openai/gpt-5.5"), 400_000);
+        assert_eq!(guess_window("o4-mini"), 200_000);
+        assert_eq!(guess_window("gpt-4o"), 128_000);
         assert_eq!(guess_window("llama-4"), 128_000);
-        let h = Harness { context_window: Some(32_000), ..Default::default() };
-        assert_eq!(h.window("claude-opus-5-5"), 32_000);
     }
 
     #[test]

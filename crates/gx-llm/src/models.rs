@@ -1,0 +1,120 @@
+//! What a provider says about the models it serves: their context window and the most
+//! output tokens a request may ask for, where the provider's model list reports them.
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelInfo {
+    pub id: String,
+    /// Input tokens the model takes: its context window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    /// The most tokens one response may have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output: Option<u64>,
+}
+
+/// A positive whole number, written as a number or a string.
+fn count(v: &Value) -> Option<u64> {
+    let n = match v {
+        Value::Number(n) => n.as_u64().or_else(|| n.as_f64().filter(|f| *f >= 1.0).map(|f| f as u64)),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }?;
+    (n > 0).then_some(n)
+}
+
+fn first(m: &Value, paths: &[&[&str]]) -> Option<u64> {
+    paths.iter().find_map(|p| count(p.iter().fold(m, |v, k| &v[*k])))
+}
+
+impl ModelInfo {
+    pub fn bare(id: impl Into<String>) -> Self {
+        Self { id: id.into(), ..Default::default() }
+    }
+
+    /// Read the limits from one entry of a model list, whichever server wrote it:
+    /// - Anthropic: `max_input_tokens`, `max_tokens`
+    /// - Gemini: `inputTokenLimit`, `outputTokenLimit`
+    /// - OpenRouter: `context_length`, `top_provider.context_length` / `.max_completion_tokens`
+    /// - vLLM: `max_model_len`; LM Studio: `max_context_length`
+    /// - others: `context_window`, `max_output_tokens`, `max_completion_tokens`
+    pub fn from_entry(id: impl Into<String>, m: &Value) -> Self {
+        let context_window = first(
+            m,
+            &[
+                &["max_input_tokens"],
+                &["inputTokenLimit"],
+                &["context_length"],
+                &["top_provider", "context_length"],
+                &["context_window"],
+                &["max_context_window"],
+                &["max_model_len"],
+                &["max_context_length"],
+                &["limits", "context"],
+            ],
+        );
+        let mut max_output = first(
+            m,
+            &[
+                &["outputTokenLimit"],
+                &["max_output_tokens"],
+                &["max_completion_tokens"],
+                &["top_provider", "max_completion_tokens"],
+                &["limits", "output"],
+            ],
+        );
+        // `max_tokens` is the output cap where the list also gives `max_input_tokens`
+        // (Anthropic); elsewhere it can mean the whole window, so it is not read.
+        if max_output.is_none() && m.get("max_input_tokens").is_some() {
+            max_output = count(&m["max_tokens"]);
+        }
+        Self { id: id.into(), context_window, max_output }
+    }
+}
+
+/// The entries of an OpenAI-style `{"data": [...]}` list (or a bare array), with limits.
+pub(crate) fn from_list(v: &Value) -> Vec<ModelInfo> {
+    v["data"]
+        .as_array()
+        .or(v.as_array())
+        .map(|a| a.iter().filter_map(|m| Some(ModelInfo::from_entry(m["id"].as_str()?, m))).collect())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reads_every_servers_fields() {
+        let anthropic = json!({ "id": "claude-opus-5-5", "max_input_tokens": 1_000_000, "max_tokens": 128_000 });
+        assert_eq!(
+            ModelInfo::from_entry("claude-opus-5-5", &anthropic),
+            ModelInfo { id: "claude-opus-5-5".into(), context_window: Some(1_000_000), max_output: Some(128_000) }
+        );
+        let gemini = json!({ "name": "models/gemini-3-pro", "inputTokenLimit": 1_048_576, "outputTokenLimit": 65_536 });
+        let g = ModelInfo::from_entry("gemini-3-pro", &gemini);
+        assert_eq!((g.context_window, g.max_output), (Some(1_048_576), Some(65_536)));
+        let openrouter = json!({ "id": "x/y", "context_length": 262_144, "top_provider": { "context_length": 262_144, "max_completion_tokens": null } });
+        let o = ModelInfo::from_entry("x/y", &openrouter);
+        assert_eq!((o.context_window, o.max_output), (Some(262_144), None));
+        let vllm = json!({ "id": "qwen", "max_model_len": 32_768 });
+        assert_eq!(ModelInfo::from_entry("qwen", &vllm).context_window, Some(32_768));
+        let lmstudio = json!({ "id": "m", "max_context_length": "8192" });
+        assert_eq!(ModelInfo::from_entry("m", &lmstudio).context_window, Some(8_192));
+        // A bare `max_tokens` is not taken as the output cap.
+        let openai = json!({ "id": "gpt-x", "max_tokens": 4096, "context_window": 0 });
+        assert_eq!(ModelInfo::from_entry("gpt-x", &openai), ModelInfo::bare("gpt-x"));
+    }
+
+    #[test]
+    fn lists() {
+        let v = json!({ "data": [{ "id": "a", "context_length": 100 }, { "id": "b" }, { "object": "model" }] });
+        let l = from_list(&v);
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0].context_window, Some(100));
+        assert_eq!(l[1], ModelInfo::bare("b"));
+    }
+}

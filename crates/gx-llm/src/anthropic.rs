@@ -42,6 +42,7 @@ fn block_to_wire(b: &ContentBlock) -> Option<Value> {
                     ToolResultPart::Image { media_type, data } => Some(
                         json!({ "type": "image", "source": { "type": "base64", "media_type": media_type, "data": data } }),
                     ),
+                    ToolResultPart::File { .. } => None,
                 })
                 .collect();
             let mut v = json!({ "type": "tool_result", "tool_use_id": tool_use_id, "content": parts });
@@ -316,17 +317,14 @@ impl Accumulator {
     }
 }
 
-pub(crate) async fn list_models(http: &reqwest::Client, p: &Provider) -> Result<Vec<String>, LlmError> {
+pub(crate) async fn list_models(http: &reqwest::Client, p: &Provider) -> Result<Vec<crate::ModelInfo>, LlmError> {
     let key = p.api_key.clone().ok_or_else(|| LlmError::Config("Anthropic API key missing".into()))?;
     let b = http
         .get(format!("{}/v1/models?limit=100", base(p)))
         .header("x-api-key", key)
         .header("anthropic-version", API_VERSION);
     let v: Value = crate::send_with_retry(b).await?.json().await.map_err(|e| LlmError::Protocol(e.to_string()))?;
-    Ok(v["data"]
-        .as_array()
-        .map(|a| a.iter().filter_map(|m| m["id"].as_str().map(String::from)).collect())
-        .unwrap_or_default())
+    Ok(crate::models::from_list(&v))
 }
 
 #[cfg(test)]

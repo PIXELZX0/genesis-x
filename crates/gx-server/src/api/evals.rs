@@ -250,6 +250,7 @@ fn strip_images(content: &[ContentBlock]) -> Value {
                 "content": content.iter().map(|p| match p {
                     ToolResultPart::Text { text } => json!({ "type": "text", "text": text }),
                     ToolResultPart::Image { media_type, .. } => json!({ "type": "image", "media_type": media_type }),
+                    ToolResultPart::File { name, media_type, size, .. } => json!({ "type": "file", "name": name, "media_type": media_type, "size": size }),
                 }).collect::<Vec<_>>(),
             }),
             ContentBlock::Opaque { provider, .. } => json!({ "type": "opaque", "provider": provider }),
@@ -295,9 +296,10 @@ fn openai_messages(system: &str, history: &[(i64, gx_llm::Message)]) -> Vec<Valu
                     if let ContentBlock::ToolResult { tool_use_id, content, .. } = b {
                         let t: Vec<&str> = content
                             .iter()
-                            .map(|p| match p {
-                                ToolResultPart::Text { text } => text.as_str(),
-                                ToolResultPart::Image { .. } => "[image]",
+                            .filter_map(|p| match p {
+                                ToolResultPart::Text { text } => Some(text.as_str()),
+                                ToolResultPart::Image { .. } => Some("[image]"),
+                                ToolResultPart::File { .. } => None,
                             })
                             .collect();
                         out.push(json!({ "role": "tool", "tool_call_id": tool_use_id, "content": t.join("\n") }));

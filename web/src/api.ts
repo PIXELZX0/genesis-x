@@ -142,7 +142,14 @@ export interface Agent {
   can_manage?: boolean
   harness: Harness
   /** What the runtime uses for fields left unset. */
-  harness_defaults: { context_window: number; compact_at: number; max_turns: number }
+  harness_defaults: {
+    context_window: number
+    /** Where the window comes from when the agent leaves it empty. */
+    context_window_source: 'provider' | 'guess'
+    max_output: number | null
+    compact_at: number
+    max_turns: number
+  }
   usage_today: { input_tokens: number; output_tokens: number }
   usage_week: { input_tokens: number; cache_read_tokens: number; cache_write_tokens: number }
 }
@@ -273,6 +280,29 @@ export interface MailServer extends SmtpSettings {
   allowed_recipients: string[]
   created_at: string
   agent_count: number
+  /** The mailbox this server was made for, and the mail host it is on. */
+  mailbox: string | null
+  mail_host: { id: string; name: string; kind: MailHostKind } | null
+}
+
+export type MailHostKind = 'mailcow' | 'mailu'
+
+/** A mail server whose admin API Genesis X creates mailboxes through. */
+export interface MailHost {
+  id: string
+  name: string
+  kind: MailHostKind
+  url: string
+  smtp_host: string
+  smtp_port: number
+  smtp_security: 'starttls' | 'tls'
+  created_at: string
+  mailboxes: number
+}
+
+export interface MailDomain {
+  domain: string
+  active: boolean
 }
 
 export type SystemEmail = { public_url: string } & ({ configured: false } | ({ configured: true; updated_at: string } & SmtpSettings))
@@ -365,7 +395,7 @@ export interface LongTermMemory {
   max: number
 }
 
-export type ToolResultPart = { type: 'text'; text: string } | { type: 'image'; media_type: string; data: string }
+export type ToolResultPart = { type: 'text'; text: string } | { type: 'image'; media_type: string; data: string } | { type: 'file'; id: string; name: string; media_type: string; size: number }
 export type Block =
   | { type: 'text'; text: string }
   | { type: 'image'; media_type: string; data: string }

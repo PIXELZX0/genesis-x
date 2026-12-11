@@ -9,7 +9,7 @@ use crate::{
     state::AppState,
 };
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::HeaderMap,
     Json,
 };
@@ -140,6 +140,10 @@ type ListRow = (
     Vec<String>,
     chrono::DateTime<chrono::Utc>,
     i64,
+    Option<String>,
+    Option<Uuid>,
+    Option<String>,
+    Option<String>,
 );
 
 /// `GET /api/orgs/{org}/mail-servers`
@@ -148,19 +152,39 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid
     let rows: Vec<ListRow> = sqlx::query_as(
         "SELECT m.id, m.name, m.host, m.port, m.security, m.username, m.password_enc IS NOT NULL, m.from_address,
                 m.from_name, m.allowed_recipients, m.created_at,
-                (SELECT COUNT(*) FROM agents a WHERE a.mail_server_id = m.id)
-         FROM mail_servers m WHERE m.org_id = $1 ORDER BY m.created_at",
+                (SELECT COUNT(*) FROM agents a WHERE a.mail_server_id = m.id), m.mailbox, m.mail_host_id, h.name, h.kind
+         FROM mail_servers m LEFT JOIN mail_hosts h ON h.id = m.mail_host_id WHERE m.org_id = $1 ORDER BY m.created_at",
     )
     .bind(org)
     .fetch_all(&st.db)
     .await?;
     Ok(Json(json!(rows
         .into_iter()
-        .map(|(id, name, host, port, security, username, has_pw, from, from_name, allowed, at, agents)| json!({
-            "id": id, "name": name, "host": host, "port": port, "security": security, "username": username,
-            "has_password": has_pw, "from_address": from, "from_name": from_name,
-            "allowed_recipients": allowed, "created_at": at, "agent_count": agents,
-        }))
+        .map(
+            |(
+                id,
+                name,
+                host,
+                port,
+                security,
+                username,
+                has_pw,
+                from,
+                from_name,
+                allowed,
+                at,
+                agents,
+                mailbox,
+                host_id,
+                host_name,
+                host_kind,
+            )| json!({
+                "id": id, "name": name, "host": host, "port": port, "security": security, "username": username,
+                "has_password": has_pw, "from_address": from, "from_name": from_name,
+                "allowed_recipients": allowed, "created_at": at, "agent_count": agents, "mailbox": mailbox,
+            "mail_host": host_id.map(|id| json!({ "id": id, "name": host_name, "kind": host_kind })),
+            })
+        )
         .collect::<Vec<_>>())))
 }
 
@@ -212,7 +236,12 @@ pub async fn create(
 }
 
 async fn org_of(st: &AppState, id: Uuid) -> ApiResult<(Uuid, String)> {
-    sqlx::query_as("SELECT org_id, name FROM mail_servers WHERE id = $1")
+    let (org, name, _, _) = org_mailbox(st, id).await?;
+    Ok((org, name))
+}
+
+async fn org_mailbox(st: &AppState, id: Uuid) -> ApiResult<(Uuid, String, Option<String>, Option<Uuid>)> {
+    sqlx::query_as("SELECT org_id, name, mailbox, mail_host_id FROM mail_servers WHERE id = $1")
         .bind(id)
         .fetch_optional(&st.db)
         .await?
@@ -257,10 +286,26 @@ pub async fn update(
     Ok(Json(json!({ "ok": true })))
 }
 
+#[derive(Deserialize, Default)]
+pub struct DeleteQuery {
+    /// Also delete the mailbox the server was made for on its mail host, with its mail.
+    #[serde(default)]
+    mailbox: bool,
+}
+
 /// `DELETE /api/mail-servers/{id}`: agents that used it can no longer send email.
-pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
-    let (org, name) = org_of(&st, id).await?;
+pub async fn delete(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+    Query(q): Query<DeleteQuery>,
+) -> ApiResult<Json<Value>> {
+    let (org, name, mailbox, host) = org_mailbox(&st, id).await?;
     org_access(&st.db, &actor, org).await?.require_admin()?;
+    if let (true, Some(address)) = (q.mailbox, &mailbox) {
+        super::mail_hosts::delete_mailbox(&st, host, address).await?;
+        audit::record(&st.db, Some(org), By::User(&actor), "mail_host.mailbox.delete", address).await;
+    }
     sqlx::query("DELETE FROM mail_servers WHERE id = $1").bind(id).execute(&st.db).await?;
     audit::record(&st.db, Some(org), By::User(&actor), "mail_server.delete", &name).await;
     Ok(Json(json!({ "ok": true })))

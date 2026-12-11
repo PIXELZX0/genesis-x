@@ -77,7 +77,7 @@ pub(crate) async fn stream(http: &reqwest::Client, p: &Provider, req: ChatReques
     }
 }
 
-pub(crate) async fn list_models(http: &reqwest::Client, p: &Provider) -> Result<Vec<String>, LlmError> {
+pub(crate) async fn list_models(http: &reqwest::Client, p: &Provider) -> Result<Vec<crate::ModelInfo>, LlmError> {
     let region = region(p);
     let host = host(p, &region);
     let ep = Endpoint::new(format!("{host}/v1beta1/publishers/google/models?pageSize=200"));
@@ -87,5 +87,5 @@ pub(crate) async fn list_models(http: &reqwest::Client, p: &Provider) -> Result<
     };
     let v = crate::json_body(crate::send_with_retry(ep.get(http)).await?).await?;
     // The publisher catalog also lists image, embedding and tuning-only models.
-    Ok(gemini::generative_ids(&v, "publisherModels").into_iter().filter(|m| m.starts_with("gemini-")).collect())
+    Ok(gemini::generative_ids(&v, "publisherModels").into_iter().filter(|m| m.id.starts_with("gemini-")).collect())
 }

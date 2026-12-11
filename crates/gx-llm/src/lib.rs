@@ -12,12 +12,14 @@ mod echo;
 mod embed;
 mod gemini;
 mod google_auth;
+mod models;
 mod openai;
 mod responses;
 mod types;
 mod vertex;
 
 pub use embed::{echo_embedding, EmbedTask, ECHO_DIMS};
+pub use models::ModelInfo;
 pub use types::*;
 
 use futures::stream::BoxStream;
@@ -331,6 +333,12 @@ impl Provider {
 
     /// List model ids the endpoint offers (used by "Test connection").
     pub async fn list_models(&self) -> Result<Vec<String>, LlmError> {
+        Ok(self.model_info().await?.into_iter().map(|m| m.id).collect())
+    }
+
+    /// The models the endpoint offers, with the context window and output cap where its
+    /// model list reports them.
+    pub async fn model_info(&self) -> Result<Vec<ModelInfo>, LlmError> {
         let http = Self::http();
         match self.kind {
             ProviderKind::Anthropic => anthropic::list_models(&http, self).await,
@@ -338,7 +346,7 @@ impl Provider {
             ProviderKind::Vertex => vertex::list_models(&http, self).await,
             ProviderKind::Bedrock => bedrock::list_models(&http, self).await,
             ProviderKind::ChatgptCodex => codex::list_models(&http, self).await,
-            ProviderKind::Echo => Ok(vec!["echo".into()]),
+            ProviderKind::Echo => Ok(vec![ModelInfo::bare("echo")]),
             kind => {
                 let g = gateway(kind).expect("remaining kinds are gateways");
                 let ep = Endpoint::new(format!("{}{}", self.root(&g)?, g.models)).bearer(self.key());

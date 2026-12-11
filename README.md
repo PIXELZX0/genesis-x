@@ -32,11 +32,10 @@ Browser (React panel) ──HTTP/WS──► gx-server ─ PostgreSQL
   - **Container** (the default): an isolated container with a size (vCPU, memory) and an image, placed on the least-loaded node that fits.
   - **Whole node**: the node itself is the computer. Tools run as root directly on the host, with no isolation and no limits, and the node runs no other computer. Only the system administrator can create one, on a node that runs no computers and runs a release that supports it. See [Using a whole node as a computer](#using-a-whole-node-as-a-computer).
 - The code, the API and the database still call computers VMs (`/api/orgs/{org}/vms`, `vm_id`, the `vms` table).
+- Every agent picks the computer each tool call runs on with the `computer` parameter, and `list_computers` shows what is attached. A call without `computer` runs on the default computer.
 - Per-agent permissions:
-  - `vm_select`: picks the computer to run on with `computer` on each tool call.
   - `vm_create`: creates new container computers within the team quota (`create_computer`) and attaches them to itself.
   - `vm_destroy`: deletes only computers it created (`destroy_computer`).
-  - Without these permissions the `computer` parameter is hidden and every tool runs on the default computer.
 - Tool groups: `shell` (bash), `files` (read/write/edit/glob/grep), `browser`, `desktop` (computer), `mcp`, `memory`, `email` (`send_email` through an organization mail server, see [Email (SMTP)](#email-smtp)).
 - Memory (the `memory` tool group) gives an agent three things that last across sessions:
   - **Long-term memory**: one document of at most 10,000 characters, placed whole in the system prompt. The agent edits it with `long_term_memory` (`view`, `write`, `edit`, `append`); people edit it in the agent's **Memory** tab. The memory section of the system prompt is built when a session's first run starts and kept for the whole session, so changes apply from the next session.
@@ -154,9 +153,13 @@ The chat shows attached files in the message; clicking one downloads it. The ser
 
 API callers upload first and then send: `POST /api/sessions/{id}/attachments?name=report.pdf` with the file as the body and its type as `Content-Type` returns `{ id, name, media_type, size }`; `POST /api/sessions/{id}/messages` with `"attachments": [id, …]` sends them. `GET /api/attachments/{id}` downloads a file for anyone who can open its chat. API keys with the `run` scope can upload.
 
+### Files from the agent
+
+Agents with the `shell` or `files` tools also get `send_file`. It reads a file from one of the agent's computers (`path`, relative to the home directory unless absolute; `name` to rename it; `computer` to pick the computer) and sends it to the person, at most 25 MB. A folder has to be packed into one archive first. The chat shows the file under the call with a **Download** button, and pictures with a preview. In a Telegram or Slack conversation, the file follows the agent's reply as a document or an upload; if that fails, the conversation is told which file did not arrive. The server keeps the file with the conversation, like attachments, and `GET /api/attachments/{id}` downloads it. The tool result's `file` part (`{ "type": "file", id, name, media_type, size }`) carries its id; the model reads only the result's text. Subagents do not get the tool, because nobody reads their sessions as a chat.
+
 ### Steering a run
 
-You can keep writing while an agent works. A message sent during a run waits under the conversation as **Queued** and reaches the model at its next step: after the current model response, or after the tool calls running now. **Interrupt now** (or Ctrl/⌘+Enter in the message box) stops the current step for it instead: a response being written is dropped, and tool calls still running end with an "interrupted" result (a command may keep running on the computer). If the run ends before reading the message, the message starts the next run. **Stop** keeps queued messages in the conversation without starting a run. API callers get the same behavior: `POST /api/sessions/{id}/messages` with `"interrupt": true` interrupts, and `POST /api/sessions/{id}/interrupt` interrupts for what is already queued.
+You can keep writing while an agent works. A message sent during a run waits under the conversation as **Queued** and reaches the model at its next step: after the current model response, or after the tool calls running now. **Interrupt now** (or Ctrl/⌘+Enter in the message box) stops the current step for it instead: a response being written is dropped, and tool calls still running end with an "interrupted" result (a command may keep running on the computer). If the run ends before reading the message, the message starts the next run. While the agent works and nothing is written, the message box's send button is **Stop**; typing turns it back into send. Stop keeps queued messages in the conversation without starting a run. (Subagent and channel sessions, which have no message box, keep Stop at the top.) API callers get the same behavior: `POST /api/sessions/{id}/messages` with `"interrupt": true` interrupts, and `POST /api/sessions/{id}/interrupt` interrupts for what is already queued.
 
 ### Evals and exporting runs
 
@@ -184,10 +187,10 @@ Each session is reviewed once per new stretch of conversation. Review tokens cou
 
 ### Channels: Telegram and Slack
 
-An agent's **Channels** tab connects it to Telegram bots and Slack apps, so people can talk to it where they already are. Each Telegram chat, Slack DM or Slack thread is its own session (kind `channel`, listed with the others in Chat); when a run ends, the agent's reply is posted back there. If a call waits for approval, the chat gets a link to the Approvals page. `/new` starts a new session for the chat, `/stop` stops the run, and a message sent while a run is going is read at its next step.
+An agent's **Channels** tab connects it to Telegram bots and Slack apps, so people can talk to it where they already are. Each Telegram chat, Slack DM or Slack thread is its own session (kind `channel`, listed with the others in Chat); when a run ends, the agent's reply is posted back there, followed by any files it sent. If a call waits for approval, the chat gets a link to the Approvals page. `/new` starts a new session for the chat, `/stop` stops the run, and a message sent while a run is going is read at its next step.
 
 - **Telegram**: create a bot with @BotFather and paste its token. Genesis X long-polls Telegram (`getUpdates`), so it needs no public URL; it removes a webhook the bot may have. In groups it answers only when mentioned or replied to (or not at all, if you turn groups off).
-- **Slack**: create a Slack app with a bot user and the scopes `chat:write`, `app_mentions:read`, `im:history` and `users:read`. Paste its Bot User OAuth Token and signing secret. Genesis X then shows a request URL (`<public URL>/api/channels/<id>/slack`): turn on Event Subscriptions with it and subscribe to the bot events `app_mention` and `message.im`. Every event is checked against the signing secret and rejected after five minutes. In channels the agent answers mentions, in the thread of the message.
+- **Slack**: create a Slack app with a bot user and the scopes `chat:write`, `app_mentions:read`, `im:history`, `users:read` and `files:write` (for files the agent sends). Paste its Bot User OAuth Token and signing secret. Genesis X then shows a request URL (`<public URL>/api/channels/<id>/slack`): turn on Event Subscriptions with it and subscribe to the bot events `app_mention` and `message.im`. Every event is checked against the signing secret and rejected after five minutes. In channels the agent answers mentions, in the thread of the message.
 
 Only allowed people get answers. On Telegram, list user ids or `@usernames`; an empty list allows nobody. On Slack, list member ids; an empty list allows anyone in the workspace. People who wrote but are not allowed are listed under **Not allowed yet**, with an **Allow** button. Runs from channels are unattended for approvals (Harness → Approvals → Unattended runs). Tokens are stored encrypted.
 
@@ -319,6 +322,23 @@ There are two kinds of mail server:
 - **Email** (organization admins) lists the organization's mail servers. An agent sends email when its settings turn on the **Email** tool and pick one of these servers. It then gets a `send_email` tool (to, cc, bcc, reply_to, subject, a plain-text body and optional HTML, at most 50 recipients). **Allowed recipients** limits where a server sends: addresses (`boss@partner.io`) and domains (`example.com`, including its subdomains). Leave it empty to allow any address. Every email an agent sends is recorded in the audit log.
 
 **Send test** (organization servers) and **Send test email** (system email) send a message to your own address and show the server's error when it fails.
+
+### Mail hosts (Mailcow, Mailu)
+
+Genesis X can create mailboxes itself on mail servers it knows the admin API of: [Mailcow](https://mailcow.email) and [Mailu](https://mailu.io). An organization connects any number of them. On the **Email** page, an organization admin picks **Connect mail host** and gives:
+
+- **Name**, and **Server**: Mailcow or Mailu.
+- **URL**: where the server answers, such as `https://mail.example.com`. A path (`/admin`, `/SOGo`) is dropped.
+- **API key**:
+  - Mailcow: a read-write key from **System › Configuration › Access › API**. Allow the control plane's IP address for the key there.
+  - Mailu: `API_TOKEN` from `mailu.env`, with the API turned on (`API=true`).
+- **SMTP host** and **port**: where agents send mail. 587 uses STARTTLS and 465 TLS. The host defaults to the one in the URL.
+
+The key is tried before anything is saved, and encrypted at rest with `GX_MASTER_KEY`.
+
+**New mailbox** (on a host's row, or **Create a mailbox** next to an agent's mail server setting, which asks which host when there are several) takes the part before the @, one of the host's domains, a display name, a quota in MB (default 1024; 0 is no limit on Mailcow if the key may set it, and the domain's default on Mailu) and the recipients agents may send to. Genesis X creates the mailbox with a random 33-character password and adds it as a mail server that logs in as that mailbox. Nobody sees the password; reset it on the mail server if a person needs to sign in. From an agent's settings, the new server is picked for the agent; save the settings to keep it.
+
+Deleting a mail server made this way asks whether to delete the mailbox on its host as well, with its mail. Disconnecting a host leaves its mailboxes in place, and their mail servers keep sending. Connecting, creating and deleting are recorded in the audit log.
 
 ### Upgrading PostgreSQL
 

@@ -58,7 +58,7 @@ struct AgentHarnessView: View {
             }
             .pickerStyle(.segmented)
         } header: { Text(t("harness.context")) } footer: {
-            Text(t("harness.windowHint", ["model": a.model, "n": Fmt.number(d?.context_window ?? 0)]) + "\n" + t("harness.compactBody", ["pct": "\(Int((at * 100).rounded()))"]))
+            Text(t(d?.context_window_source == "provider" ? "harness.windowHintProvider" : "harness.windowHint", ["model": a.model, "n": Fmt.number(d?.context_window ?? 0)]) + "\n" + t("harness.compactBody", ["pct": "\(Int((at * 100).rounded()))"]))
         }
 
         policy

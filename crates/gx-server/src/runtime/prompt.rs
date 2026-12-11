@@ -66,6 +66,8 @@ pub struct Caps {
     pub delegate: bool,
     /// Some calls may wait for a person's approval.
     pub approvals: bool,
+    /// It can send files to the person (`send_file`).
+    pub send_file: bool,
 }
 
 impl Caps {
@@ -82,6 +84,7 @@ impl Caps {
             email: agent.has("email"),
             delegate,
             approvals,
+            send_file: false,
         }
     }
 }
@@ -133,6 +136,9 @@ pub fn guidance(c: Caps) -> String {
     }
     if c.shell {
         s.push_str("\n- Each bash call starts a fresh shell in the home directory: use absolute paths or `cd dir && …`, and nothing interactive (pass -y, use non-interactive flags). Run something that outlasts the timeout in the background with its output sent to a log file, then check the log.\n- For a service that should keep running (a web server, a database, a bot), use systemd when the computer runs it (`/run/systemd/system` exists): install or write a unit, start it with `sudo systemctl enable --now`, and read its logs with `journalctl -u`. Never stop gx-vm.service: it is how your tools reach the computer.");
+    }
+    if c.send_file {
+        s.push_str("\n- When the person should get a file you made (a report, a spreadsheet, an image, an archive), send it with send_file rather than pasting its contents. Files they attach to their messages are saved under ~/uploads.");
     }
     if c.browser {
         s.push_str("\n- In the browser, read pages with get_text rather than screenshots when the text is what you need; take a screenshot to check layout or when a selector does not work.");
@@ -244,8 +250,17 @@ mod tests {
         let none = guidance(Caps::default());
         assert!(none.contains("# How you work") && none.contains("run in parallel"));
         assert!(!none.contains("read_file") && !none.contains("bash call") && !none.contains("delegate_task"));
-        let all = guidance(Caps { shell: true, files: true, delegate: true, approvals: true, ..Default::default() });
+        assert!(!none.contains("send_file"));
+        let all = guidance(Caps {
+            shell: true,
+            files: true,
+            delegate: true,
+            approvals: true,
+            send_file: true,
+            ..Default::default()
+        });
         assert!(all.contains("read_file") && all.contains("bash call") && all.contains("delegate_task"));
+        assert!(all.contains("send_file") && all.contains("~/uploads"));
         assert!(all.contains("approval"));
     }
 

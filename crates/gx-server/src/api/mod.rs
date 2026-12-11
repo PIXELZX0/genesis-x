@@ -7,6 +7,7 @@ pub mod channels;
 pub mod evals;
 pub mod keys;
 pub mod mail;
+pub mod mail_hosts;
 pub mod nodes;
 pub mod orgs;
 pub mod passkeys;
@@ -80,6 +81,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/orgs/{org}/mail-servers", get(mail::list).post(mail::create))
         .route("/api/mail-servers/{id}", axum::routing::patch(mail::update).delete(mail::delete))
         .route("/api/mail-servers/{id}/test", post(mail::test))
+        // Mail hosts (Mailcow, Mailu): Genesis X creates mailboxes, each one a mail server
+        .route("/api/orgs/{org}/mail-hosts", get(mail_hosts::list).post(mail_hosts::create))
+        .route("/api/mail-hosts/{id}", axum::routing::patch(mail_hosts::update).delete(mail_hosts::delete))
+        .route("/api/mail-hosts/{id}/domains", get(mail_hosts::domains))
+        .route("/api/mail-hosts/{id}/mailboxes", post(mail_hosts::create_mailbox))
         // API keys
         .route("/api/orgs/{org}/keys", get(keys::list).post(keys::create))
         .route("/api/keys/{id}", delete(keys::delete))

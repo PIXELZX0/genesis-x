@@ -75,16 +75,33 @@ fn default_models(kind: ProviderKind) -> Vec<String> {
 /// gateways) stay empty and agents type a model id.
 const MAX_LISTED_MODELS: usize = 60;
 
-/// When no models were given, ask the endpoint which it serves.
-async fn discover_models(p: &Provider) -> Vec<String> {
-    match tokio::time::timeout(Duration::from_secs(15), p.list_models()).await {
-        Ok(Ok(mut models)) if !models.is_empty() && models.len() <= MAX_LISTED_MODELS => {
-            models.sort();
-            models.dedup();
-            models
-        }
-        _ => vec![],
+/// Ask the endpoint which models it serves, with their limits.
+async fn list_endpoint(p: &Provider) -> Option<Vec<gx_llm::ModelInfo>> {
+    match tokio::time::timeout(Duration::from_secs(15), p.model_info()).await {
+        Ok(Ok(models)) => Some(models),
+        _ => None,
     }
+}
+
+/// The model menu from an endpoint's list: empty when the list is too long to be one.
+fn menu(models: &[gx_llm::ModelInfo]) -> Vec<String> {
+    let mut ids: Vec<String> = models.iter().map(|m| m.id.clone()).collect();
+    ids.sort();
+    ids.dedup();
+    if ids.len() > MAX_LISTED_MODELS {
+        ids.clear();
+    }
+    ids
+}
+
+/// Read the provider's model list in the background and keep the limits it reports.
+fn refresh_limits(st: &AppState, id: Uuid) {
+    let st = st.clone();
+    tokio::spawn(async move {
+        if let Err(e) = crate::runtime::limits::refresh(&st, id).await {
+            tracing::debug!(%id, "could not read the model list: {e}");
+        }
+    });
 }
 
 struct NewProvider {
@@ -100,6 +117,7 @@ async fn insert(st: &AppState, actor: &Actor, org: Uuid, mut p: NewProvider) -> 
     if p.models.is_empty() {
         p.models = default_models(p.kind);
     }
+    let mut listed = None;
     if p.models.is_empty() {
         let probe = Provider {
             kind: p.kind,
@@ -107,7 +125,8 @@ async fn insert(st: &AppState, actor: &Actor, org: Uuid, mut p: NewProvider) -> 
             api_key: p.secret.clone(),
             region: p.region.clone(),
         };
-        p.models = discover_models(&probe).await;
+        listed = list_endpoint(&probe).await;
+        p.models = listed.as_deref().map(menu).unwrap_or_default();
     }
     let id = Uuid::new_v4();
     sqlx::query(
@@ -130,6 +149,11 @@ async fn insert(st: &AppState, actor: &Actor, org: Uuid, mut p: NewProvider) -> 
         sqlx::Error::Database(d) if d.is_unique_violation() => bad("a provider with this name already exists"),
         e => e.into(),
     })?;
+    match listed {
+        Some(models) => crate::runtime::limits::store(st, id, &models).await?,
+        None if p.kind != ProviderKind::Echo => refresh_limits(st, id),
+        None => {}
+    }
     audit::record(&st.db, Some(org), By::User(actor), "provider.create", &p.name).await;
     Ok(id)
 }
@@ -200,9 +224,12 @@ pub async fn update(
     let (org, _, kind) = org_of(&st, id).await?;
     org_access(&st.db, &actor, org).await?.require_admin()?;
     let kind = ProviderKind::parse(&kind).ok_or_else(|| bad(format!("unknown provider kind {kind}")))?;
-    if let Some(k) = trimmed(b.api_key.as_deref()) {
-        store_secret(&st, id, kind, &check_secret(kind, &k)?).await?;
+    let new_key = trimmed(b.api_key.as_deref());
+    if let Some(k) = &new_key {
+        store_secret(&st, id, kind, &check_secret(kind, k)?).await?;
     }
+    let endpoint_changed =
+        new_key.is_some() || trimmed(b.base_url.as_deref()).is_some() || trimmed(b.region.as_deref()).is_some();
     sqlx::query(
         "UPDATE provider_credentials SET name = COALESCE($2, name), base_url = COALESCE($3, base_url),
             region = COALESCE($4, region), models = COALESCE($5, models)
@@ -215,6 +242,9 @@ pub async fn update(
     .bind(b.models)
     .execute(&st.db)
     .await?;
+    if endpoint_changed && kind != ProviderKind::Echo {
+        refresh_limits(&st, id);
+    }
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -235,9 +265,12 @@ pub async fn test(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>
         Err(e) => return Ok(Json(json!({ "ok": false, "error": e.to_string() }))),
     };
     let started = std::time::Instant::now();
-    match p.list_models().await {
+    match p.model_info().await {
         Ok(models) => {
-            Ok(Json(json!({ "ok": true, "models": models, "latency_ms": started.elapsed().as_millis() as u64 })))
+            let latency = started.elapsed().as_millis() as u64;
+            crate::runtime::limits::store(&st, id, &models).await?;
+            let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+            Ok(Json(json!({ "ok": true, "models": ids, "limits": models, "latency_ms": latency })))
         }
         Err(list_err) => {
             let (models,): (Vec<String>,) = sqlx::query_as("SELECT models FROM provider_credentials WHERE id = $1")

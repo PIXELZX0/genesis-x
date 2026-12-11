@@ -44,7 +44,8 @@ struct ConversationView: View {
                 }
             }
             ToolbarItemGroup(placement: .primaryAction) {
-                if model.state.busy {
+                // Chats you can write in stop from the message box; these have none.
+                if model.state.busy, model.detail?.parent != nil || model.detail?.channel != nil {
                     ActionButton(action: { try await model.cancel() }) {
                         Label(t("vm.stop"), systemImage: "stop.circle")
                     }
@@ -138,7 +139,7 @@ struct ConversationView: View {
             } else if let c = d.channel {
                 Footnote(text: t("chat.channelNoReply", ["kind": c.kind == "slack" ? "Slack" : "Telegram", "name": c.name]))
             } else {
-                Composer(model: model, agentName: d.agent.name, vmLabel: model.agent?.defaultVm?.name)
+                Composer(model: model, agentName: d.agent.name)
             }
         }
     }
@@ -213,6 +214,8 @@ private struct MessageView: View {
                     MarkdownText(text: s)
                 case .toolUse(let id, let name, let input) where name == "delegate_task":
                     DelegateCard(input: input, result: results[id], child: model.children[id])
+                case .toolUse(let id, let name, let input) where name == "send_file" && !(results[id]?.isError ?? model.state.live[id]?.result?.isError ?? false):
+                    SentFilesView(input: input, files: results[id].map { $0.content.compactMap(\.file) } ?? model.state.live[id]?.result?.files, vm: model.state.live[id]?.vm)
                 case .toolUse(let id, let name, let input):
                     ToolCard(name: name, input: input, result: results[id], live: model.state.live[id], approval: model.approvals[id], model: model)
                 default:
@@ -539,7 +542,6 @@ private struct PendingFile: Identifiable {
 private struct Composer: View {
     let model: ConversationModel
     let agentName: String
-    let vmLabel: String?
     @State private var text = ""
     @State private var images: [ImageData] = []
     @State private var files: [PendingFile] = []
@@ -548,6 +550,7 @@ private struct Composer: View {
     @State private var showFiles = false
     @State private var showCamera = false
     @State private var sending = false
+    @State private var stopping = false
     @State private var error: String?
     @FocusState private var focused: Bool
 
@@ -600,22 +603,36 @@ private struct Composer: View {
                     .focused($focused)
                     .padding(.vertical, 8)
                     .accessibilityIdentifier("composer")
-                Button { send(interrupt: false) } label: {
-                    Group {
-                        if sending || uploading { ProgressView().controlSize(.small).tint(GX.onInk) } else { Image(systemName: "arrow.up").font(.system(size: 15, weight: .semibold)) }
+                if stopMode {
+                    // While the agent works, the button stops it until something is written.
+                    Button(action: stop) {
+                        Group {
+                            if stopping { ProgressView().controlSize(.small).tint(GX.onInk) } else { RoundedRectangle(cornerRadius: 2).fill(GX.onInk).frame(width: 12, height: 12) }
+                        }
+                        .frame(width: 32, height: 32)
+                        .background(Circle().fill(GX.ink))
                     }
-                    .foregroundStyle(GX.onInk)
-                    .frame(width: 32, height: 32)
-                    .background(Circle().fill(GX.ink.opacity(canSend || uploading ? 1 : 0.4)))
-                }
-                .disabled(!canSend)
-                .contextMenu {
-                    if busy {
-                        Button(t("chat.interruptNow"), systemImage: "bolt") { send(interrupt: true) }
+                    .disabled(stopping)
+                    .accessibilityIdentifier("stop")
+                    .accessibilityLabel(t("vm.stop"))
+                } else {
+                    Button { send(interrupt: false) } label: {
+                        Group {
+                            if sending || uploading { ProgressView().controlSize(.small).tint(GX.onInk) } else { Image(systemName: "arrow.up").font(.system(size: 15, weight: .semibold)) }
+                        }
+                        .foregroundStyle(GX.onInk)
+                        .frame(width: 32, height: 32)
+                        .background(Circle().fill(GX.ink.opacity(canSend || uploading ? 1 : 0.4)))
                     }
+                    .disabled(!canSend)
+                    .contextMenu {
+                        if busy {
+                            Button(t("chat.interruptNow"), systemImage: "bolt") { send(interrupt: true) }
+                        }
+                    }
+                    .accessibilityIdentifier("send")
+                    .accessibilityLabel(uploading ? t("chat.uploading") : busy ? t("chat.queueTitle") : t("ios.chat.send"))
                 }
-                .accessibilityIdentifier("send")
-                .accessibilityLabel(uploading ? t("chat.uploading") : busy ? t("chat.queueTitle") : t("ios.chat.send"))
             }
             .padding(.leading, 6)
             .padding(.trailing, 5)
@@ -623,16 +640,14 @@ private struct Composer: View {
             .background(RoundedRectangle(cornerRadius: 20).fill(GX.surface))
             .overlay(RoundedRectangle(cornerRadius: 20).stroke(GX.border, lineWidth: 1))
 
-            HStack(spacing: 6) {
-                if let vmLabel {
-                    Image(systemName: "server.rack").font(.system(size: 10))
-                    Text(t("chat.runsOn", ["vm": vmLabel]))
+            if busy || !model.state.inbox.isEmpty {
+                HStack(spacing: 6) {
+                    Spacer()
+                    if busy { Text(t("ios.chat.steerHint")) }
+                    if !model.state.inbox.isEmpty { Text(t("chat.queuedCount", ["n": model.state.inbox.count])) }
                 }
-                Spacer()
-                if busy { Text(t("ios.chat.steerHint")) }
-                if !model.state.inbox.isEmpty { Text(t("chat.queuedCount", ["n": model.state.inbox.count])) }
+                .font(.mono(11)).foregroundStyle(GX.text3).padding(.horizontal, 8)
             }
-            .font(.mono(11)).foregroundStyle(GX.text3).padding(.horizontal, 8)
             if let error { ErrorText(error).padding(.horizontal, 8) }
         }
         .padding(.horizontal, 12)
@@ -690,6 +705,20 @@ private struct Composer: View {
     }
 
     var uploading: Bool { files.contains { $0.uploaded == nil && $0.error == nil } }
+
+    /// The agent is working and nothing is written yet: the button stops the run.
+    var stopMode: Bool {
+        model.state.busy && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && images.isEmpty && files.isEmpty && !sending
+    }
+
+    func stop() {
+        stopping = true
+        error = nil
+        Task {
+            defer { stopping = false }
+            do { try await model.cancel() } catch { self.error = error.localizedDescription }
+        }
+    }
 
     var canSend: Bool {
         let ready = files.contains { $0.uploaded != nil }
@@ -806,14 +835,107 @@ struct FileChip: View {
         Task {
             defer { loading = false }
             do {
-                let dir = FileManager.default.temporaryDirectory.appendingPathComponent("attachments/\(file.id)", isDirectory: true)
-                let url = dir.appendingPathComponent(file.name)
-                if !FileManager.default.fileExists(atPath: url.path) {
-                    let data = try await app.api.download("/api/attachments/\(file.id)")
-                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                    try data.write(to: url)
+                preview = try await localCopy(of: file, app: app)
+            } catch {
+                app.check(error)
+                self.error = error.localizedDescription
+            }
+        }
+    }
+}
+
+/// A file in a chat, downloaded once into the temporary folder.
+@MainActor
+func localCopy(of file: FileRef, app: AppModel) async throws -> URL {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("attachments/\(file.id)", isDirectory: true)
+    let url = dir.appendingPathComponent(file.name)
+    if !FileManager.default.fileExists(atPath: url.path) {
+        let data = try await app.api.download("/api/attachments/\(file.id)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try data.write(to: url)
+    }
+    return url
+}
+
+/// A send_file call (design: 16-iphone-agent-sends-file): the files the agent sent,
+/// opened in Quick Look on a tap. Pictures show a preview.
+private struct SentFilesView: View {
+    let input: [String: JSONValue]
+    let files: [FileRef]?
+    let vm: String?
+
+    var body: some View {
+        if let files {
+            ForEach(files) { SentFileCard(file: $0, vm: vm) }
+        } else {
+            let path = input["path"]?.string ?? ""
+            let name = input["name"]?.string ?? (path as NSString).lastPathComponent
+            HStack(spacing: 10) {
+                Image(systemName: fileSymbol(name: name, type: "")).font(.system(size: 15)).foregroundStyle(GX.text3).frame(width: 36, height: 36)
+                Text(t("chat.sendingFile", ["name": name])).font(.gx(14)).foregroundStyle(GX.text2).lineLimit(1)
+                Spacer(minLength: 4)
+                ProgressView().controlSize(.small).tint(GX.text3)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(GX.borderStrong, lineWidth: 1))
+        }
+    }
+}
+
+private struct SentFileCard: View {
+    let file: FileRef
+    let vm: String?
+    @Environment(AppModel.self) private var app
+    @State private var preview: URL?
+    @State private var image: UIImage?
+    @State private var loading = false
+    @State private var error: String?
+
+    var body: some View {
+        Button(action: open) {
+            VStack(spacing: 0) {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 220)
+                        .background(GX.surface)
+                        .overlay(alignment: .bottom) { Rectangle().fill(GX.border).frame(height: 1) }
                 }
-                preview = url
+                HStack(spacing: 10) {
+                    Image(systemName: fileSymbol(name: file.name, type: file.media_type)).font(.system(size: 16)).foregroundStyle(GX.text2)
+                        .frame(width: 36, height: 36).background(RoundedRectangle(cornerRadius: 8).fill(GX.surface))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(file.name).font(.gx(15, .medium)).foregroundStyle(GX.text1).lineLimit(1)
+                        Text([(file.name as NSString).pathExtension.uppercased(), Fmt.bytes(file.size), vm ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.mono(11.5)).foregroundStyle(GX.text3).lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    if loading { ProgressView().controlSize(.small).tint(GX.text3) } else { Image(systemName: "arrow.down.circle").font(.system(size: 19)).foregroundStyle(GX.text2) }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                .background(GX.surface.opacity(0.6))
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(GX.borderStrong, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(loading)
+        .accessibilityLabel("\(file.name), \(Fmt.bytes(file.size))")
+        .accessibilityHint(t("chat.download"))
+        .task(id: file.id) {
+            // Pictures up to 10 MB show a preview; the copy is kept for Quick Look.
+            guard file.media_type.hasPrefix("image/"), file.size <= 10 << 20, image == nil else { return }
+            if let url = try? await localCopy(of: file, app: app), let data = try? Data(contentsOf: url) { image = UIImage(data: data) }
+        }
+        .quickLookPreview($preview)
+        .errorAlert($error)
+    }
+
+    func open() {
+        loading = true
+        Task {
+            defer { loading = false }
+            do {
+                preview = try await localCopy(of: file, app: app)
             } catch {
                 app.check(error)
                 self.error = error.localizedDescription

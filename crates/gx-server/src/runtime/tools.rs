@@ -46,7 +46,9 @@ pub const AGENT_COLS: &str = "id, org_id, team_id, name, description, system_pro
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
 pub struct Perms {
-    /// Choose which attached computer each tool call runs on.
+    /// No longer read: every agent picks the computer each call runs on (`computer`),
+    /// and calls without it run on the default computer. Kept so older clients that
+    /// show the setting still find it.
     #[serde(default)]
     pub vm_select: bool,
     /// Create new computers (within the team quota); they are attached automatically.
@@ -102,6 +104,8 @@ pub struct AgentCtx {
     skills: Vec<(String, String)>,
     /// Agents it may delegate to (itself first); empty when it may not delegate.
     delegates: Vec<(Uuid, String, Vec<String>)>,
+    /// A subagent's run, whose session nobody reads as a chat.
+    subagent: bool,
 }
 
 fn schema(props: Value, required: &[&str]) -> Value {
@@ -162,15 +166,25 @@ impl AgentCtx {
         };
         let skills = super::skills::visible(st, &agent).await;
         let delegates = super::delegate::targets(st, &agent).await;
-        Ok(Self { st: st.clone(), perms, agent, session, vms: RwLock::new(vms), mcp, mail, plugins, skills, delegates })
+        Ok(Self {
+            st: st.clone(),
+            perms,
+            agent,
+            session,
+            vms: RwLock::new(vms),
+            mcp,
+            mail,
+            plugins,
+            skills,
+            delegates,
+            subagent: limits.is_some(),
+        })
     }
 
     pub async fn specs(&self) -> Vec<ToolSpec> {
         let vm_prop = json!({ "type": "string", "description": "Name of the attached computer to run on. Omit to use the default computer." });
         let with_vm = |mut s: Value| {
-            if self.perms.vm_select {
-                s["properties"][COMPUTER_ARG] = vm_prop.clone();
-            }
+            s["properties"][COMPUTER_ARG] = vm_prop.clone();
             s
         };
         let spec = |name: &str, desc: &str, s: Value| ToolSpec {
@@ -204,6 +218,16 @@ impl AgentCtx {
             v.push(spec("grep", "Search file contents with a regular expression; returns path:line:text.",
                 schema(json!({ "pattern": {"type":"string"}, "path": {"type":"string"}, "glob": {"type":"string","description":"Only files matching this glob, e.g. *.py"}, "case_insensitive": {"type":"boolean"} }), &["pattern"])));
         }
+        if self.sends_files() {
+            v.push(spec(
+                "send_file",
+                "Send a file from the computer to the person you are working for. It appears in the chat (or the Slack or Telegram conversation), where they can download it. Use it for files they should have: a report, a spreadsheet, an image, an archive. At most 25 MB; pack a folder into one archive first. Paths are relative to the home directory unless absolute.",
+                schema(json!({
+                    "path": { "type": "string" },
+                    "name": { "type": "string", "description": "File name the person sees. Default: the file's own name." }
+                }), &["path"]),
+            ));
+        }
         if self.agent.has("browser") {
             v.push(spec("browser", "Control a Chromium browser on the computer. Actions: navigate(url), click(selector), type(selector, text), press(key: Enter|Tab|Escape|Backspace|Arrow*), screenshot, get_text(selector?), eval(script), back. Selectors are CSS selectors.",
                 schema(json!({
@@ -219,13 +243,11 @@ impl AgentCtx {
                     "text": {"type":"string"}, "keys": {"type":"string"}, "direction": {"type":"string","enum":["up","down","left","right"]}, "amount": {"type":"integer"}
                 }), &["action"])));
         }
-        if self.perms.vm_select || self.perms.vm_create {
-            v.push(ToolSpec {
-                name: "list_computers".into(),
-                description: "List the computers attached to you, their status and which is the default.".into(),
-                input_schema: schema(json!({}), &[]),
-            });
-        }
+        v.push(ToolSpec {
+            name: "list_computers".into(),
+            description: "List the computers attached to you, their status and which is the default.".into(),
+            input_schema: schema(json!({}), &[]),
+        });
         if self.perms.vm_create {
             v.push(ToolSpec {
                 name: "create_computer".into(),
@@ -287,7 +309,9 @@ impl AgentCtx {
         let vms = self.vms.read().await;
         let info = super::prompt::SessionInfo::load(&self.st, self.session).await;
         let mut s = super::prompt::identity(&self.agent.name, &self.agent.description, &info.org);
-        s.push_str(&super::prompt::guidance(super::prompt::Caps::of(&self.agent, !self.delegates.is_empty())));
+        let mut caps = super::prompt::Caps::of(&self.agent, !self.delegates.is_empty());
+        caps.send_file = self.sends_files();
+        s.push_str(&super::prompt::guidance(caps));
         s.push_str(&super::prompt::instructions(&self.agent.name, &self.agent.system_prompt));
         s.push_str(
             "\n\n# Environment\nYour tools run on Linux computers, not on the user's own device. Attached computers:\n",
@@ -309,11 +333,9 @@ impl AgentCtx {
                 }
             ));
         }
-        if self.perms.vm_select {
-            s.push_str(&format!(
-                "Pass `{COMPUTER_ARG}` with a computer name to run a tool on a specific computer; without it the default computer is used.\n"
-            ));
-        }
+        s.push_str(&format!(
+            "Pass `{COMPUTER_ARG}` with a computer name to run a tool on a specific computer; without it the default computer is used.\n"
+        ));
         if self.perms.vm_create {
             s.push_str(
                 "You may create additional computers with create_computer when the task benefits from a separate machine.\n",
@@ -341,19 +363,17 @@ impl AgentCtx {
 
     async fn pick_vm(&self, input: &Value) -> Result<vmops::Vm, String> {
         let vms = self.vms.read().await;
-        if self.perms.vm_select {
-            if let Some(want) = computer_arg(input) {
-                return vms
-                    .iter()
-                    .find(|a| a.vm.name == want || a.vm.id.to_string() == want)
-                    .map(|a| a.vm.clone())
-                    .ok_or_else(|| {
-                        format!(
-                            "computer {want:?} is not attached to you. Attached: {}",
-                            vms.iter().map(|a| a.vm.name.as_str()).collect::<Vec<_>>().join(", ")
-                        )
-                    });
-            }
+        if let Some(want) = computer_arg(input) {
+            return vms
+                .iter()
+                .find(|a| a.vm.name == want || a.vm.id.to_string() == want)
+                .map(|a| a.vm.clone())
+                .ok_or_else(|| {
+                    format!(
+                        "computer {want:?} is not attached to you. Attached: {}",
+                        vms.iter().map(|a| a.vm.name.as_str()).collect::<Vec<_>>().join(", ")
+                    )
+                });
         }
         vms.iter()
             .find(|a| a.is_default)
@@ -424,6 +444,11 @@ impl AgentCtx {
             (vec![ToolResultPart::Text { text: why }], true)
         } else if input.get(INVALID_JSON_KEY).is_some() {
             (vec![ToolResultPart::Text { text: "The tool input was not valid JSON (it may have been cut off). Call the tool again with complete arguments.".into() }], true)
+        } else if name == "send_file" && self.sends_files() {
+            match self.send_file(&input).await {
+                Ok(parts) => (parts, false),
+                Err(e) => (vec![ToolResultPart::Text { text: e }], true),
+            }
         } else {
             match self.dispatch(&id, &name, &input).await {
                 Ok(o) => (out_to_parts(&o), o.is_error),
@@ -446,6 +471,13 @@ impl AgentCtx {
                 _ => None,
             })
             .collect();
+        let files: Vec<Value> = parts
+            .iter()
+            .filter_map(|p| match p {
+                ToolResultPart::File { .. } => serde_json::to_value(p).ok(),
+                _ => None,
+            })
+            .collect();
         let _ = sqlx::query(
             "UPDATE tool_calls SET output = $3, is_error = $4, duration_ms = $5 WHERE session_id = $1 AND id = $2",
         )
@@ -459,7 +491,7 @@ impl AgentCtx {
         super::hooks::after_tool(st, &self.agent, self.session, (&id, &name, &input), &text, is_error, ms);
         st.runtime.emit(
             self.session,
-            json!({ "type": "tool_result", "id": id, "text": text, "images": images, "is_error": is_error, "duration_ms": ms }),
+            json!({ "type": "tool_result", "id": id, "text": text, "images": images, "files": files, "is_error": is_error, "duration_ms": ms }),
         );
         ContentBlock::ToolResult { tool_use_id: id, content: parts, is_error }
     }
@@ -488,9 +520,7 @@ impl AgentCtx {
             "computer" if self.agent.has("desktop") => {
                 (VmRequest::Desktop { action: desktop_action(&args)? }, Duration::from_secs(60))
             }
-            _ if computer_tool(name) == Some("list_computers") && (self.perms.vm_select || self.perms.vm_create) => {
-                return Ok(self.list_vms().await)
-            }
+            _ if computer_tool(name) == Some("list_computers") => return Ok(self.list_vms().await),
             _ if computer_tool(name) == Some("create_computer") && self.perms.vm_create => {
                 return self.create_vm(&args).await
             }
@@ -527,6 +557,44 @@ impl AgentCtx {
         };
         let vm = self.pick_vm(input).await?;
         vmops::call(&self.st, &vm, req, timeout).await
+    }
+
+    /// Whether the agent gets `send_file`: it works on a computer, and someone reads
+    /// its session as a chat.
+    fn sends_files(&self) -> bool {
+        (self.agent.has("files") || self.agent.has("shell")) && !self.subagent
+    }
+
+    /// `send_file`: reads the file off the computer and keeps it with the session. The
+    /// result's text tells the model it was sent; its `file` part shows it in the chat.
+    async fn send_file(&self, input: &Value) -> Result<Vec<ToolResultPart>, String> {
+        let path = input["path"].as_str().filter(|p| !p.trim().is_empty()).ok_or("path is required")?;
+        let vm = self.pick_vm(input).await?;
+        let sent = crate::api::attachments::from_computer(
+            &self.st,
+            &vm,
+            self.agent.org_id,
+            self.session,
+            path,
+            input["name"].as_str(),
+        )
+        .await?;
+        Ok(vec![
+            ToolResultPart::Text {
+                text: format!(
+                    "Sent {} ({}, {}) to the user. They can download it from the chat.",
+                    sent.name,
+                    sent.media_type,
+                    gx_llm::human_size(sent.size)
+                ),
+            },
+            ToolResultPart::File {
+                id: sent.id.to_string(),
+                name: sent.name,
+                media_type: sent.media_type,
+                size: sent.size,
+            },
+        ])
     }
 
     async fn list_vms(&self) -> VmOutput {
@@ -598,12 +666,7 @@ impl AgentCtx {
         let node = vm.node_name.clone().unwrap_or_default();
         self.vms.write().await.push(Attached { vm, is_default: false });
         Ok(VmOutput::text(format!(
-            "Created computer {name} on node {node} and attached it to you.{}",
-            if self.perms.vm_select {
-                format!(" Pass {COMPUTER_ARG}={name:?} to run tools on it.")
-            } else {
-                String::new()
-            }
+            "Created computer {name} on node {node} and attached it to you. Pass {COMPUTER_ARG}={name:?} to run tools on it."
         )))
     }
 

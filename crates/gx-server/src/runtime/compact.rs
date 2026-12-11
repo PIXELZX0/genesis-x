@@ -43,6 +43,7 @@ pub fn block_tokens(b: &ContentBlock) -> u64 {
             .map(|p| match p {
                 ToolResultPart::Text { text } => text_tokens(text),
                 ToolResultPart::Image { .. } => IMAGE_TOKENS,
+                ToolResultPart::File { .. } => 0,
             })
             .sum(),
         ContentBlock::File { .. } => text_tokens(&b.file_note().unwrap_or_default()),
@@ -126,9 +127,10 @@ pub fn transcript(messages: &[(i64, Message)], result_chars: usize) -> String {
                 (_, ContentBlock::ToolResult { content, is_error, .. }) => {
                     let text: Vec<&str> = content
                         .iter()
-                        .map(|p| match p {
-                            ToolResultPart::Text { text } => text.as_str(),
-                            ToolResultPart::Image { .. } => "[image]",
+                        .filter_map(|p| match p {
+                            ToolResultPart::Text { text } => Some(text.as_str()),
+                            ToolResultPart::Image { .. } => Some("[image]"),
+                            ToolResultPart::File { .. } => None,
                         })
                         .collect();
                     let tag = if *is_error { "tool error" } else { "tool result" };

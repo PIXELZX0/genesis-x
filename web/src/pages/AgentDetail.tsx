@@ -7,6 +7,7 @@ import { AgentPlugins } from '../components/AgentPlugins'
 import { ModelSelect } from '../components/NewAgent'
 import { kindInfo } from '../providers'
 import { NewVmModal, TeamSelect } from '../components/NewVm'
+import { NewMailboxModal, useMailHosts } from '../components/MailHosts'
 import { Page } from '../components/Page'
 import { HARNESS_FORM, HarnessTab } from './AgentHarness'
 import { SKILLS_FORM, SkillsTab } from './AgentSkills'
@@ -126,8 +127,11 @@ function RunTaskModal({ agent, onClose }: { agent: Agent; onClose: () => void })
 }
 
 /** The organization mail server the Email tool sends through. */
-function MailServerSelect({ value, onChange }: { value: string | null; onChange: (id: string | null) => void }) {
-  const { org } = useOrg()
+function MailServerSelect({ value, onChange, agentName }: { value: string | null; onChange: (id: string | null) => void; agentName: string }) {
+  const { org, isAdmin } = useOrg()
+  const hosts = useMailHosts()
+  const [creating, setCreating] = useState(false)
+  const slug = agentName.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '')
   const servers = useQuery({ queryKey: ['mail-servers', org.id], queryFn: () => api<MailServer[]>(`/api/orgs/${org.id}/mail-servers`) })
   const picked = servers.data?.find((m) => m.id === value)
   const hint = !servers.data
@@ -151,6 +155,14 @@ function MailServerSelect({ value, onChange }: { value: string | null; onChange:
           ))}
         </Select>
       </Field>
+      {isAdmin && !!hosts.data?.length && (
+        <div className="flex items-end pb-[1px]">
+          <Button icon={<Plus size={14} />} onClick={() => setCreating(true)}>
+            {t('mailhost.newMailboxFor')}
+          </Button>
+        </div>
+      )}
+      {creating && <NewMailboxModal initial={{ local: slug, display: agentName, name: agentName }} onClose={() => setCreating(false)} onCreated={(id) => onChange(id)} />}
     </div>
   )
 }
@@ -256,7 +268,7 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
               ))}
             </div>
           </div>
-          {f.tools.includes('email') && <MailServerSelect value={f.mail_server_id} onChange={(id) => setF({ ...f, mail_server_id: id })} />}
+          {f.tools.includes('email') && <MailServerSelect value={f.mail_server_id} onChange={(id) => setF({ ...f, mail_server_id: id })} agentName={f.name} />}
         </fieldset>
         <ErrorText error={save.error} />
         {save.isSuccess && !save.isPending && <p className="text-[13px] text-ok">{t('agent.saved')}</p>}
@@ -277,7 +289,6 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
         <Panel title={t('agent.perms')}>
           {(
             [
-              ['vm_select', t('perm.vm_select'), t('perm.vm_select.sub')],
               ['vm_create', t('perm.vm_create'), t('perm.vm_create.sub')],
               ['vm_destroy', t('perm.vm_destroy'), t('perm.vm_destroy.sub')],
             ] as const

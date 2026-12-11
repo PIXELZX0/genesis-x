@@ -11,8 +11,21 @@ pub enum Role {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToolResultPart {
-    Text { text: String },
-    Image { media_type: String, data: String },
+    Text {
+        text: String,
+    },
+    Image {
+        media_type: String,
+        data: String,
+    },
+    /// A file the agent sent to the person (`send_file`). The chat offers it for
+    /// download; the model reads only the result's text, never this part.
+    File {
+        id: String,
+        name: String,
+        media_type: String,
+        size: u64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

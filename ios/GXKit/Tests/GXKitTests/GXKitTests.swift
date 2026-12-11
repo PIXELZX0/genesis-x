@@ -54,6 +54,22 @@ final class GXKitTests: XCTestCase {
         XCTAssertTrue(ChatMessage(id: 1, role: "user", content: [failed]).hasWords)
     }
 
+    func testSentFilesDecodeFromResultsAndEvents() throws {
+        let json = #"{"type":"tool_result","tool_use_id":"t1","is_error":false,"content":[{"type":"text","text":"Sent q3.pdf"},{"type":"file","id":"f1","name":"q3.pdf","media_type":"application/pdf","size":2048}]}"#
+        guard case .toolResult(_, let parts, _) = try JSONDecoder().decode(Block.self, from: Data(json.utf8)) else { return XCTFail("not a tool result") }
+        XCTAssertEqual(parts.compactMap(\.file), [FileRef(id: "f1", name: "q3.pdf", media_type: "application/pdf", size: 2048)])
+        XCTAssertNil(parts[0].file)
+        var s = ConversationState()
+        let ev = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"type":"tool_result","id":"t1","text":"Sent","images":[],"files":[{"type":"file","id":"f1","name":"q3.pdf","media_type":"application/pdf","size":2048}],"is_error":false,"duration_ms":5}"#.utf8))
+        _ = s.apply(ev)
+        XCTAssertEqual(s.live["t1"]?.result?.files.map(\.name), ["q3.pdf"])
+        // Older servers send no files, and agents' permissions may lack vm_select.
+        _ = s.apply(try JSONDecoder().decode(JSONValue.self, from: Data(#"{"type":"tool_result","id":"t2","text":"x","images":[],"is_error":false}"#.utf8)))
+        XCTAssertEqual(s.live["t2"]?.result?.files, [])
+        let p = try JSONDecoder().decode(Perms.self, from: Data(#"{"vm_create":true}"#.utf8))
+        XCTAssertEqual(p, Perms(vm_create: true))
+    }
+
     func testRoomsDecodeAndEvents() throws {
         let list = #"""
         [{"id":"r1","kind":"team","name":"platform","title":"platform","team_id":"t1","created_at":"2026-12-10T00:00:00Z",
@@ -213,5 +229,16 @@ final class GXKitTests: XCTestCase {
         XCTAssertTrue(c.turnEnd(5))
         XCTAssertEqual(c.turnText(3), "a1\n\na2")
         XCTAssertEqual(c.turnText(5), "b")
+    }
+
+    func testMailHostsDecode() throws {
+        let hosts = try JSONDecoder().decode([MailHost].self, from: Data(#"[{"id":"h1","name":"Acme mail","kind":"mailcow","url":"https://mail.acme.dev","smtp_host":"mail.acme.dev","smtp_port":587,"smtp_security":"starttls","created_at":"x","mailboxes":2},{"id":"h2","name":"Lab","kind":"mailu","url":"https://mx.lab","smtp_host":"mx.lab","smtp_port":465,"smtp_security":"tls","created_at":"x","mailboxes":0}]"#.utf8))
+        XCTAssertEqual(hosts.map(\.kindLabel), ["Mailcow", "Mailu"])
+        let servers = try JSONDecoder().decode([MailServer].self, from: Data(#"[{"id":"s1","name":"billing","host":"mail.acme.dev","port":587,"security":"starttls","username":"billing@acme.dev","has_password":true,"from_address":"billing@acme.dev","from_name":null,"allowed_recipients":[],"created_at":"x","agent_count":0,"mailbox":"billing@acme.dev","mail_host":{"id":"h1","name":"Acme mail","kind":"mailcow"}},{"id":"s2","name":"ops","host":"smtp.x","port":25,"security":"none","username":null,"has_password":false,"from_address":"a@b.c","from_name":null,"allowed_recipients":[],"created_at":"x","agent_count":1,"mailbox":null,"mail_host":null}]"#.utf8))
+        XCTAssertEqual(servers.map(\.mailbox), ["billing@acme.dev", nil])
+        XCTAssertEqual(servers.first?.mail_host?.name, "Acme mail")
+        XCTAssertNil(servers.last?.mail_host)
+        let domains = try JSONDecoder().decode([MailDomain].self, from: Data(#"[{"domain":"acme.dev","active":true}]"#.utf8))
+        XCTAssertEqual(domains.first?.id, "acme.dev")
     }
 }

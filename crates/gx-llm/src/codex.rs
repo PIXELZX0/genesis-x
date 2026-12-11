@@ -199,15 +199,19 @@ pub(crate) async fn stream(http: &reqwest::Client, p: &Provider, req: ChatReques
     responses::stream(http, &ep, body).await
 }
 
-pub(crate) async fn list_models(http: &reqwest::Client, p: &Provider) -> Result<Vec<String>, LlmError> {
+pub(crate) async fn list_models(http: &reqwest::Client, p: &Provider) -> Result<Vec<crate::ModelInfo>, LlmError> {
     let ep = endpoint(p, "/models?client_version=1.0.0", None)?;
     let v = crate::json_body(crate::send_with_retry(ep.get(http)).await?).await?;
-    let ids: Vec<String> = v["models"]
+    let models = v["models"]
         .as_array()
         .or(v["data"].as_array())
-        .map(|a| a.iter().filter_map(|m| m["slug"].as_str().or(m["id"].as_str()).map(String::from)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|m| Some(crate::ModelInfo::from_entry(m["slug"].as_str().or(m["id"].as_str())?, m)))
+                .collect()
+        })
         .unwrap_or_default();
-    Ok(ids)
+    Ok(models)
 }
 
 #[cfg(test)]

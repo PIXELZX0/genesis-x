@@ -75,6 +75,8 @@ public struct Vm: Codable, Hashable, Sendable, Identifiable {
 }
 
 public struct Perms: Codable, Hashable, Sendable {
+    /// No longer read by servers since agents always pick their computer; kept so the
+    /// app sends back what it got.
     public var vm_select: Bool
     public var vm_create: Bool
     public var vm_destroy: Bool
@@ -83,6 +85,13 @@ public struct Perms: Codable, Hashable, Sendable {
         self.vm_select = vm_select
         self.vm_create = vm_create
         self.vm_destroy = vm_destroy
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        vm_select = try c.decodeIfPresent(Bool.self, forKey: .vm_select) ?? false
+        vm_create = try c.decodeIfPresent(Bool.self, forKey: .vm_create) ?? false
+        vm_destroy = try c.decodeIfPresent(Bool.self, forKey: .vm_destroy) ?? false
     }
 }
 
@@ -167,6 +176,9 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
 
     public struct HarnessDefaults: Codable, Hashable, Sendable {
         public let context_window: Int
+        /// "provider" when the provider's model list reports the window, "guess" otherwise.
+        public let context_window_source: String?
+        public let max_output: Int?
         public let compact_at: Double
         public let max_turns: Int
     }
@@ -246,13 +258,27 @@ public struct ToolResultPart: Codable, Hashable, Sendable {
     public let text: String?
     public let media_type: String?
     public let data: String?
+    /// A `file` part (a file the agent sent with `send_file`): its attachment id, name
+    /// and size.
+    public let id: String?
+    public let name: String?
+    public let size: Int?
 
     // The app builds parts for live tool results; a memberwise init is internal to GXKit.
-    public init(type: String, text: String?, media_type: String?, data: String?) {
+    public init(type: String, text: String?, media_type: String?, data: String?, id: String? = nil, name: String? = nil, size: Int? = nil) {
         self.type = type
         self.text = text
         self.media_type = media_type
         self.data = data
+        self.id = id
+        self.name = name
+        self.size = size
+    }
+
+    /// The file a `file` part offers for download.
+    public var file: FileRef? {
+        guard type == "file", let id, let name else { return nil }
+        return FileRef(id: id, name: name, media_type: media_type ?? "application/octet-stream", size: size ?? 0)
     }
 }
 
@@ -624,6 +650,36 @@ public struct MailServer: Codable, Hashable, Sendable, Identifiable {
     public let allowed_recipients: [String]
     public let created_at: String
     public let agent_count: Int
+    /// The mailbox this server was made for, and the mail host it is on.
+    public let mailbox: String?
+    public let mail_host: HostRef?
+
+    public struct HostRef: Codable, Hashable, Sendable {
+        public let id: ID
+        public let name: String
+        public let kind: String
+    }
+}
+
+/// A mail server (Mailcow, Mailu) whose admin API Genesis X creates mailboxes through.
+public struct MailHost: Codable, Hashable, Sendable, Identifiable {
+    public let id: ID
+    public let name: String
+    public let kind: String
+    public let url: String
+    public let smtp_host: String
+    public let smtp_port: Int
+    public let smtp_security: String
+    public let mailboxes: Int
+
+    public static let kinds = ["mailcow": "Mailcow", "mailu": "Mailu"]
+    public var kindLabel: String { Self.kinds[kind] ?? kind }
+}
+
+public struct MailDomain: Codable, Hashable, Sendable, Identifiable {
+    public let domain: String
+    public let active: Bool
+    public var id: String { domain }
 }
 
 public struct SystemEmail: Codable, Hashable, Sendable {

@@ -47,6 +47,33 @@ pub async fn send(token: &str, target: &Value, text: &str) -> anyhow::Result<()>
     Ok(())
 }
 
+/// Uploads a file into the conversation (in the thread, if any). Needs the `files:write`
+/// scope.
+pub async fn send_file(token: &str, target: &Value, name: &str, data: Vec<u8>) -> anyhow::Result<()> {
+    let len = data.len().to_string();
+    let v: Value = HTTP
+        .post(format!("{}/files.getUploadURLExternal", base()))
+        .bearer_auth(token)
+        .form(&[("filename", name), ("length", len.as_str())])
+        .send()
+        .await?
+        .json()
+        .await?;
+    if v["ok"].as_bool() != Some(true) {
+        anyhow::bail!("Slack files.getUploadURLExternal: {}", v["error"].as_str().unwrap_or("failed"));
+    }
+    let (Some(url), Some(file)) = (v["upload_url"].as_str(), v["file_id"].as_str()) else {
+        anyhow::bail!("Slack files.getUploadURLExternal: no upload URL");
+    };
+    HTTP.post(url).body(data).send().await?.error_for_status()?;
+    let mut body = json!({ "files": [{ "id": file, "title": name }], "channel_id": target["channel"] });
+    if let Some(ts) = target.get("thread_ts").filter(|t| !t.is_null()) {
+        body["thread_ts"] = ts.clone();
+    }
+    call(token, "files.completeUploadExternal", body).await?;
+    Ok(())
+}
+
 pub fn signature(secret: &str, ts: &str, body: &[u8]) -> String {
     let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("any key length");
     mac.update(format!("v0:{ts}:").as_bytes());

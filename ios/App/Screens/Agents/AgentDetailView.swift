@@ -359,7 +359,6 @@ struct AgentSettingsView: View {
             }
         }
         Section {
-            Toggle(isOn: binding.perms.vm_select) { titled("perm.vm_select") }
             Toggle(isOn: binding.perms.vm_create) { titled("perm.vm_create") }
             Toggle(isOn: binding.perms.vm_destroy) { titled("perm.vm_destroy") }
         } header: { Text(t("agent.perms")) } footer: {

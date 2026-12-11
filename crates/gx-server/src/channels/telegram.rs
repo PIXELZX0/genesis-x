@@ -41,6 +41,29 @@ pub async fn send(token: &str, target: &Value, text: &str) -> anyhow::Result<()>
     Ok(())
 }
 
+/// Sends a file as a document.
+pub async fn send_file(token: &str, target: &Value, name: &str, media_type: &str, data: Vec<u8>) -> anyhow::Result<()> {
+    let chat = match &target["chat_id"] {
+        Value::String(s) => s.clone(),
+        v => v.to_string(),
+    };
+    let part = reqwest::multipart::Part::bytes(data).file_name(name.to_string()).mime_str(media_type)?;
+    let form = reqwest::multipart::Form::new().text("chat_id", chat).part("document", part);
+    let res = HTTP
+        .post(format!("{}/bot{token}/sendDocument", base()))
+        .timeout(Duration::from_secs(300))
+        .multipart(form)
+        .send()
+        .await?;
+    let status = res.status();
+    let v: Value = res.json().await.unwrap_or(Value::Null);
+    if v.get("ok") != Some(&Value::Bool(true)) {
+        let why = v["description"].as_str().map(str::to_string).unwrap_or_else(|| format!("HTTP {status}"));
+        anyhow::bail!("Telegram sendDocument: {why}");
+    }
+    Ok(())
+}
+
 /// Fetch updates for one channel until it is disabled, deleted or changed (then the
 /// supervisor in [`super::spawn`] aborts this task and starts a new one).
 pub async fn poll(st: AppState, id: Uuid) {

@@ -507,14 +507,14 @@ pub(crate) async fn stream(http: &reqwest::Client, p: &Provider, req: ChatReques
     Ok(s)
 }
 
-pub(crate) async fn list_models(http: &reqwest::Client, p: &Provider) -> Result<Vec<String>, LlmError> {
+pub(crate) async fn list_models(http: &reqwest::Client, p: &Provider) -> Result<Vec<crate::ModelInfo>, LlmError> {
     let host = format!("bedrock.{}.amazonaws.com", region(p));
     let query = "byOutputModality=TEXT";
     let b = request(http, p, reqwest::Method::GET, &host, "/foundation-models", query, Vec::new())?;
     let v = crate::json_body(crate::send_with_retry(b).await?).await?;
     Ok(v["modelSummaries"]
         .as_array()
-        .map(|a| a.iter().filter_map(|m| m["modelId"].as_str().map(String::from)).collect())
+        .map(|a| a.iter().filter_map(|m| m["modelId"].as_str().map(crate::ModelInfo::bare)).collect())
         .unwrap_or_default())
 }
 

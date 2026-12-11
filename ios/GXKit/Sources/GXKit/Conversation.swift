@@ -6,6 +6,8 @@ public struct LiveTool: Hashable, Sendable {
     public struct Result: Hashable, Sendable {
         public let text: String
         public let images: [ImageData]
+        /// Files the agent sent (`send_file`).
+        public var files: [FileRef] = []
         public let isError: Bool
         public let durationMs: Int?
     }
@@ -97,7 +99,8 @@ public struct ConversationState: Sendable {
             guard let id = ev["id"]?.string else { break }
             var l = live[id] ?? newTool()
             let images = (try? ev["images"]?.decode([ImageData].self)) ?? []
-            l.result = .init(text: ev["text"]?.string ?? "", images: images, isError: ev["is_error"]?.bool ?? false,
+            let files = ((try? ev["files"]?.decode([ToolResultPart].self)) ?? []).compactMap(\.file)
+            l.result = .init(text: ev["text"]?.string ?? "", images: images, files: files, isError: ev["is_error"]?.bool ?? false,
                              durationMs: ev["duration_ms"]?.number.map { Int($0) })
             live[id] = l
         case "steer":

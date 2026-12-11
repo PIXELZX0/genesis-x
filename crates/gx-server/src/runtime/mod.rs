@@ -11,6 +11,7 @@ pub mod evals;
 pub mod harness;
 pub mod history;
 pub mod hooks;
+pub mod limits;
 pub mod mcp;
 pub mod memory;
 pub mod plugins;
@@ -555,6 +556,12 @@ fn request_messages(
             rest.extend(files.iter().filter_map(|f| f.file_note()).map(|text| ContentBlock::Text { text }));
             m.content = rest;
         }
+        // Files the agent sent are for the chat; the result's text already says so.
+        for b in &mut m.content {
+            if let ContentBlock::ToolResult { content, .. } = b {
+                content.retain(|p| !matches!(p, ToolResultPart::File { .. }));
+            }
+        }
         if let Some(text) = recalls.get(id) {
             m.content.push(ContentBlock::Text { text: text.clone() });
         }
@@ -655,11 +662,11 @@ async fn compact_now(
     provider: &Provider,
     model: &str,
     harness: &harness::Harness,
+    window: u64,
     previous: &Option<compact::Compaction>,
     history: &[(i64, Message)],
     before: u64,
 ) -> Result<Option<compact::Compaction>, RunError> {
-    let window = harness.window(model);
     let Some(i) = compact::split_point(history, compact::tail_budget(window, harness.compact_at())) else {
         return Ok(None);
     };
@@ -771,7 +778,7 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
     chain.extend(harness.fallbacks.iter().map(|f| (Some(f.credential_id), f.model.clone())));
     let mut active = 0;
     let mut provider = provider_for(st, ctx.agent.credential_id).await?;
-    let window = harness.window(&ctx.agent.model);
+    let mut lim = limits::for_run(st, ctx.agent.credential_id, &ctx.agent.model, &harness).await;
 
     let mut compaction = compact::latest(st, session).await.map_err(re)?;
     let mut history: Vec<(i64, Message)> = load_history(st, session).await.map_err(re)?;
@@ -837,10 +844,10 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
         }
         let step = st.runtime.step(session, cancel);
         let est = compact::request_tokens(&system, &specs, &request_messages(&compaction, &history, &recall));
-        if force_compact || est as f64 > window as f64 * harness.compact_at() {
+        if force_compact || est as f64 > lim.context_window as f64 * harness.compact_at() {
             force_compact = false;
             let done = tokio::select! {
-                r = compact_now(st, session, sess.agent_id, &provider, &chain[active].1, &harness, &compaction, &history, est) => r?,
+                r = compact_now(st, session, sess.agent_id, &provider, &chain[active].1, &harness, lim.context_window, &compaction, &history, est) => r?,
                 _ = cancel.cancelled() => return Ok(Outcome::Cancelled),
             };
             if let Some(c) = done {
@@ -854,7 +861,8 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
                 system: system.clone(),
                 messages: request_messages(&compaction, &history, &recall),
                 tools: specs.clone(),
-                max_tokens: MAX_TOKENS,
+                // Within what the model allows, when its provider says.
+                max_tokens: lim.max_output.map_or(MAX_TOKENS, |m| m.min(u64::from(MAX_TOKENS)) as u32),
                 effort: ctx.agent.effort.clone(),
                 session_id: Some(session.to_string()),
                 long_cache: harness.long_cache(),
@@ -894,6 +902,7 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
                     );
                     active = i;
                     provider = p;
+                    lim = limits::for_run(st, chain[i].0, &chain[i].1, &harness).await;
                 }
                 Err(e) => return Err(RunError(e.message)),
             }
@@ -1139,7 +1148,8 @@ mod tests {
             computer: Some("pc".into()),
             error: None,
         };
-        let h = vec![(1, Message { role: Role::User, content: vec![file, ContentBlock::Text { text: "sum it".into() }] })];
+        let h =
+            vec![(1, Message { role: Role::User, content: vec![file, ContentBlock::Text { text: "sum it".into() }] })];
         let m = request_messages(&None, &h, &HashMap::from([(1, "R".to_string())]));
         assert_eq!(m[0].content.len(), 3);
         assert!(m[0].text().starts_with("sum it[The user attached a file: q3.csv (text/csv, 10 B)"), "{}", m[0].text());

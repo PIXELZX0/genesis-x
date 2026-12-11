@@ -1,7 +1,9 @@
-//! Files people attach to chat messages. The panel uploads each file to the session
-//! first (`POST /api/sessions/{id}/attachments`), then sends the message with the
-//! attachment ids. Sending copies every file onto the agent's default computer, under
-//! `~/uploads`, and the message's `file` block tells the model where it is.
+//! Files in chats, both ways. People attach files to messages: the panel uploads each
+//! file to the session first (`POST /api/sessions/{id}/attachments`), then sends the
+//! message with the attachment ids. Sending copies every file onto the agent's default
+//! computer, under `~/uploads`, and the message's `file` block tells the model where it
+//! is. Agents send files with the `send_file` tool: [`from_computer`] reads the file off
+//! the computer into this table, and the tool result's `file` part offers it in the chat.
 use crate::{
     api::sessions,
     auth::Actor,
@@ -251,6 +253,122 @@ async fn place(st: &AppState, vm: &vmops::Vm, id: Uuid, name: &str) -> Result<St
     }
 }
 
+/// Raw bytes per piece read back from a computer: the daemon's responses have no size
+/// limit, so this only bounds what one call holds in memory.
+const READ_CHUNK: u64 = 4 << 20;
+
+/// A file an agent sent, as its tool result's `file` part describes it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sent {
+    pub id: Uuid,
+    pub name: String,
+    pub media_type: String,
+    pub size: u64,
+}
+
+/// The script that checks the file at `path` (relative to the home directory unless
+/// absolute) and splits it into pieces under `tmp`. It prints `GXSEND:<size>:<real
+/// path>` or `GXERR:<why>`.
+fn split_script(path: &str, tmp: &str) -> String {
+    format!(
+        "p={path}\ncase \"$p\" in /*) ;; \"~\"/*) p=\"$HOME/${{p#\"~\"/}}\" ;; *) p=\"$HOME/$p\" ;; esac\n\
+         if [ -d \"$p\" ]; then echo \"GXERR:$p is a directory; pack it into one file first (for example tar czf or zip)\"; exit 0; fi\n\
+         if [ ! -f \"$p\" ]; then echo \"GXERR:$p does not exist\"; exit 0; fi\n\
+         if [ ! -r \"$p\" ]; then echo \"GXERR:$p is not readable\"; exit 0; fi\n\
+         s=$(stat -c %s \"$p\")\n\
+         if [ \"$s\" -eq 0 ]; then echo \"GXERR:$p is empty\"; exit 0; fi\n\
+         if [ \"$s\" -gt {max} ]; then echo \"GXERR:$p is $s bytes; files sent in a chat are at most {mb} MB\"; exit 0; fi\n\
+         rm -rf {tmp} && mkdir -p {tmp} && split -b {chunk} -d -a 5 --additional-suffix=.png \"$p\" {tmp}/ \
+         || {{ echo \"GXERR:could not copy $p for sending\"; exit 0; }}\n\
+         printf 'GXSEND:%s:%s\\n' \"$s\" \"$(readlink -f \"$p\")\"",
+        path = sh_quote(path),
+        tmp = sh_quote(tmp),
+        max = MAX_SIZE,
+        mb = MAX_SIZE >> 20,
+        chunk = READ_CHUNK,
+    )
+}
+
+/// Reads the file at `path` off a computer and keeps it with the session, as a file the
+/// agent sent. `name` overrides the file's own name.
+///
+/// The bytes come back through the daemon's `read_file`, which returns a file whose name
+/// ends in `.png` whole, as base64, on every version of the daemon. So the file is split
+/// into pieces with that suffix in a temporary folder and each piece is read.
+pub async fn from_computer(
+    st: &AppState,
+    vm: &vmops::Vm,
+    org: Uuid,
+    session: Uuid,
+    path: &str,
+    name: Option<&str>,
+) -> Result<Sent, String> {
+    let id = Uuid::new_v4();
+    let tmp = format!("/tmp/.gx-send-{}", id.simple());
+    let exec =
+        |command: String| VmRequest::Exec { command, cwd: None, timeout_ms: Some(120_000), env: Default::default() };
+    let timeout = Duration::from_secs(150);
+    let o = vmops::call(st, vm, exec(split_script(path, &tmp)), timeout).await?;
+    let line = o.text.lines().find(|l| l.starts_with("GXSEND:") || l.starts_with("GXERR:"));
+    let (size, real) = match line.and_then(|l| l.strip_prefix("GXSEND:")).and_then(|r| r.split_once(':')) {
+        Some((s, p)) => (s.trim().parse::<u64>().map_err(|_| format!("unexpected size {s:?}"))?, p.to_string()),
+        None => {
+            return Err(match line.and_then(|l| l.strip_prefix("GXERR:")) {
+                Some(e) => e.to_string(),
+                None => o.text.trim().chars().take(300).collect(),
+            })
+        }
+    };
+    let mut data = Vec::with_capacity(size as usize);
+    let pieces = size.div_ceil(READ_CHUNK);
+    let read = async {
+        for i in 0..pieces {
+            let o = vmops::call(
+                st,
+                vm,
+                VmRequest::ReadFile { path: format!("{tmp}/{i:05}.png"), offset: None, limit: None },
+                timeout,
+            )
+            .await?;
+            let piece = match o.images.first() {
+                Some(img) if !o.is_error => img.data.as_str(),
+                _ => return Err(o.text),
+            };
+            let bytes = base64::engine::general_purpose::STANDARD.decode(piece).map_err(|e| e.to_string())?;
+            data.extend_from_slice(&bytes);
+        }
+        Ok(())
+    };
+    let res = read.await;
+    let _ = vmops::call(st, vm, exec(format!("rm -rf {}", sh_quote(&tmp))), timeout).await;
+    res?;
+    if data.len() as u64 != size {
+        return Err(format!("read {} of {size} bytes; the file may have changed while it was sent", data.len()));
+    }
+    let name = clean_name(name.filter(|n| !n.trim().is_empty()).unwrap_or(&real));
+    let media_type = mime_guess::from_path(&name).first_or_octet_stream().essence_str().to_string();
+    sqlx::query(
+        "INSERT INTO attachments (id, org_id, session_id, user_id, name, media_type, size, data, sent)
+         VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, true)",
+    )
+    .bind(id)
+    .bind(org)
+    .bind(session)
+    .bind(&name)
+    .bind(&media_type)
+    .bind(size as i64)
+    .bind(&data)
+    .execute(&st.db)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(Sent { id, name, media_type, size })
+}
+
+/// The bytes of a file in a session, for delivering it to a channel.
+pub async fn bytes(st: &AppState, id: Uuid) -> anyhow::Result<Vec<u8>> {
+    Ok(sqlx::query_scalar("SELECT data FROM attachments WHERE id = $1").bind(id).fetch_one(&st.db).await?)
+}
+
 /// Drops uploads that no message carried within a day.
 pub async fn sweep(st: &AppState) -> anyhow::Result<()> {
     sqlx::query("DELETE FROM attachments WHERE NOT sent AND created_at < now() - interval '1 day'")
@@ -284,6 +402,36 @@ mod tests {
         assert_eq!(h("Text/Plain; charset=utf-8"), "text/plain");
         assert_eq!(h("text/html\"><script>"), "application/octet-stream");
         assert_eq!(media_type(&HeaderMap::new()), "application/octet-stream");
+    }
+
+    #[test]
+    fn the_split_script_runs_in_bash() {
+        let dir = std::env::temp_dir().join(format!("gx-split-{}", Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("it's a file.bin");
+        let data: Vec<u8> = (0..(READ_CHUNK + 10)).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&file, &data).unwrap();
+        let tmp = dir.join("pieces");
+        let run = |path: &str| {
+            let o = std::process::Command::new("bash")
+                .arg("-c")
+                .arg(split_script(path, tmp.to_str().unwrap()))
+                .env("HOME", &dir)
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&o.stdout).to_string()
+        };
+        // Relative to the home directory, and a name that needs quoting.
+        let out = run("it's a file.bin");
+        assert_eq!(out.trim(), format!("GXSEND:{}:{}", data.len(), file.display()));
+        let a = std::fs::read(tmp.join("00000.png")).unwrap();
+        let b = std::fs::read(tmp.join("00001.png")).unwrap();
+        assert_eq!((a.len() as u64, b.len()), (READ_CHUNK, 10));
+        assert_eq!([a, b].concat(), data);
+        assert!(run(dir.to_str().unwrap()).starts_with("GXERR:") && run("nope").contains("does not exist"));
+        std::fs::write(dir.join("empty"), b"").unwrap();
+        assert!(run("~/empty").contains("is empty"), "{}", run("~/empty"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

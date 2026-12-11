@@ -9,6 +9,14 @@ import FoundationNetworking
 /// set to a fresh test server with an `echo`-capable node, for example:
 ///
 ///     GX_LIVE_URL=http://127.0.0.1:18090 swift test --filter LiveTests
+extension Data {
+    func repeated(_ n: Int) -> Data {
+        var out = Data(capacity: count * n)
+        for _ in 0..<n { out.append(self) }
+        return out
+    }
+}
+
 final class LiveTests: XCTestCase {
     var base: URL!
 
@@ -179,6 +187,50 @@ final class LiveTests: XCTestCase {
         XCTAssertEqual(ref.path?.hasSuffix("/uploads/data 1.bin"), true, "path: \(ref.path ?? "-")")
         let got = try await c.download("/api/attachments/\(up.id)")
         XCTAssertEqual(got, bytes)
+
+        // A message that runs to the end, and the results of the tool calls it made.
+        func ask(_ text: String) async throws -> [(content: [ToolResultPart], isError: Bool)] {
+            let before: SessionDetail = try await c.get("/api/sessions/\(session.id)")
+            let _: JSONValue = try await c.post("/api/sessions/\(session.id)/messages", Msg(text: text, images: [], interrupt: false))
+            let d: SessionDetail = try await waitFor(text) {
+                let d: SessionDetail = try await c.get("/api/sessions/\(session.id)")
+                return d.messages.count >= before.messages.count + 4 && d.status != "running" && d.status != "queued" ? d : nil
+            }
+            return d.messages.dropFirst(before.messages.count).flatMap(\.content).compactMap {
+                if case .toolResult(_, let content, let isError) = $0 { return (content, isError) } else { return nil }
+            }
+        }
+
+        // Every agent picks the computer a call runs on; a name it does not have is an error.
+        let onResults = try await ask(#"tool: bash {"command":"echo picked","computer":"ios-live-pc"}"#)
+        let on = try XCTUnwrap(onResults.first)
+        XCTAssertFalse(on.isError)
+        XCTAssertEqual(on.content.first?.text?.contains("picked"), true, "\(on.content)")
+        let offResults = try await ask(#"tool: bash {"command":"true","computer":"nope"}"#)
+        let off = try XCTUnwrap(offResults.first)
+        XCTAssertTrue(off.isError)
+        XCTAssertEqual(off.content.first?.text?.contains("not attached"), true, "\(off.content)")
+
+        // The agent sends files back: the upload under another name, and a file of several pieces.
+        let backResults = try await ask(#"tool: send_file {"path":"uploads/data 1.bin","name":"back.bin"}"#)
+        let back = try XCTUnwrap(backResults.first)
+        XCTAssertFalse(back.isError, "\(back.content)")
+        let backFile = try XCTUnwrap(back.content.compactMap(\.file).first)
+        XCTAssertEqual(backFile.name, "back.bin")
+        XCTAssertEqual(backFile.size, bytes.count)
+        let backBytes = try await c.download("/api/attachments/\(backFile.id)")
+        XCTAssertEqual(backBytes, bytes)
+        _ = try await ask("run: yes abcdefghi | head -c 9000000 > ~/big.txt")
+        let bigResults = try await ask(#"tool: send_file {"path":"~/big.txt"}"#)
+        let big = try XCTUnwrap(bigResults.first)
+        let bigFile = try XCTUnwrap(big.content.compactMap(\.file).first, "\(big.content)")
+        XCTAssertEqual(bigFile.media_type, "text/plain")
+        let bigBytes = try await c.download("/api/attachments/\(bigFile.id)")
+        XCTAssertEqual(bigBytes, Data(Data("abcdefghi\n".utf8).repeated(900_000)))
+        let missingResults = try await ask(#"tool: send_file {"path":"nope.txt"}"#)
+        let missing = try XCTUnwrap(missingResults.first)
+        XCTAssertTrue(missing.isError)
+        XCTAssertEqual(missing.content.first?.text?.contains("does not exist"), true, "\(missing.content)")
 
         // Every list the app shows decodes into its model.
         try await decodeEverything(c, org: org.id, agent: agent.id, vm: vmId, session: session.id, sysadmin: me.is_superadmin)

@@ -153,7 +153,7 @@ interface LiveTool {
   name: string
   input?: Record<string, unknown>
   vm?: string | null
-  result?: { text: string; images: { media_type: string; data: string }[]; is_error: boolean; duration_ms: number }
+  result?: { text: string; images: { media_type: string; data: string }[]; files?: SentPart[]; is_error: boolean; duration_ms: number }
 }
 
 function Conversation({ id }: { id: string }) {
@@ -215,7 +215,7 @@ function Conversation({ id }: { id: string }) {
             setLive((l) => ({ ...l, [ev.id]: { ...(l[ev.id] ?? {}), name: ev.name, input: ev.input, vm: ev.vm } }))
             break
           case 'tool_result':
-            setLive((l) => ({ ...l, [ev.id]: { ...(l[ev.id] ?? { name: '' }), result: { text: ev.text, images: ev.images, is_error: ev.is_error, duration_ms: ev.duration_ms } } }))
+            setLive((l) => ({ ...l, [ev.id]: { ...(l[ev.id] ?? { name: '' }), result: { text: ev.text, images: ev.images, files: ev.files, is_error: ev.is_error, duration_ms: ev.duration_ms } } }))
             break
           case 'steer':
             setInbox((q) => (q.some((x) => x.id === ev.item.id) ? q : [...q, ev.item]))
@@ -285,7 +285,6 @@ function Conversation({ id }: { id: string }) {
   const d = s.data
   const a = agent.data
   const usedVms = [...new Set(Object.values(live).map((t) => t.vm).filter(Boolean) as string[])]
-  const defaultVm = a?.vms.find((v) => v.is_default) ?? a?.vms[0]
 
   if (s.error) return <div className="flex-1 p-8"><ErrorText error={s.error} /></div>
 
@@ -305,7 +304,8 @@ function Conversation({ id }: { id: string }) {
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {d && !d.parent && <AgentHistory agentId={d.agent.id} current={id} />}
-            {busy && (
+            {/* Chats you can write in stop from the message box; these have none. */}
+            {busy && (d?.parent || d?.channel) && (
               <Button icon={<Square size={14} />} onClick={() => cancel.mutate()} disabled={cancel.isPending}>
                 {t('vm.stop')}
               </Button>
@@ -361,7 +361,7 @@ function Conversation({ id }: { id: string }) {
         ) : d?.channel ? (
           <p className="border-t border-line px-6 py-4 text-center text-[12.5px] text-fg-3">{t('chat.channelNoReply', { kind: d.channel.kind === 'slack' ? 'Slack' : 'Telegram', name: d.channel.name })}</p>
         ) : (
-          <Composer sessionId={id} agentName={d?.agent.name ?? ''} busy={busy} vmLabel={defaultVm?.name} queued={inbox.length} />
+          <Composer sessionId={id} agentName={d?.agent.name ?? ''} busy={busy} queued={inbox.length} onStop={() => cancel.mutate()} stopping={cancel.isPending} />
         )}
       </div>
       <RunContext detail={d} agent={a} status={status} usedVms={usedVms} toolCount={Object.keys(live).length} />
@@ -489,6 +489,7 @@ function MessageView({ m, results, live, approvals, children }: { m: ChatMessage
       {m.content.map((b, i) => {
         if (b.type === 'text') return b.text.trim() ? <Markdown key={i} text={b.text} /> : null
         if (b.type === 'tool_use' && b.name === 'delegate_task') return <DelegateCard key={b.id} input={b.input} result={results[b.id]} child={children[b.id]} />
+        if (b.type === 'tool_use' && b.name === 'send_file' && !(results[b.id]?.is_error ?? live[b.id]?.result?.is_error)) return <SentFiles key={b.id} input={b.input} result={results[b.id]} live={live[b.id]} />
         if (b.type === 'tool_use') return <ToolCard key={b.id} name={b.name} input={b.input} result={results[b.id]} live={live[b.id]} approval={approvals[b.id]} />
         return null
       })}
@@ -521,6 +522,49 @@ function FileChip({ file }: { file: FileBlock }) {
       {file.error && <TriangleAlert size={13} className="text-warn" />}
       <Download size={13} className="ml-auto opacity-70" />
     </a>
+  )
+}
+
+type SentPart = Extract<ToolResultPart, { type: 'file' }>
+
+/** A send_file call: the file the agent sent, to download (pictures show a preview). */
+function SentFiles({ input, result, live }: { input: Record<string, unknown>; result?: Extract<Block, { type: 'tool_result' }>; live?: LiveTool }) {
+  const files = (result?.content.filter((p) => p.type === 'file') as SentPart[] | undefined) ?? live?.result?.files
+  if (!files) {
+    const name = String(input.name || String(input.path ?? '').split('/').pop() || '')
+    return (
+      <div className="flex h-[54px] w-full max-w-[440px] items-center gap-2.5 rounded-ui border border-line-strong px-3 text-[13px] text-fg-2">
+        <span className="text-fg-3">{fileIcon(name, '', 16)}</span>
+        <span className="animate-pulse">{t('chat.sendingFile', { name })}</span>
+      </div>
+    )
+  }
+  return (
+    <>
+      {files.map((f) => {
+        const href = `/api/attachments/${f.id}`
+        const ext = f.name.includes('.') ? f.name.split('.').pop()!.toUpperCase() : f.media_type
+        return (
+          <div key={f.id} className="w-full max-w-[440px] overflow-hidden rounded-ui border border-line-strong">
+            {f.media_type.startsWith('image/') && (
+              <a href={href} download={f.name} className="block border-b border-line bg-surface">
+                <img src={href} alt={f.name} className="mx-auto max-h-[280px] object-contain" />
+              </a>
+            )}
+            <div className="flex items-center gap-2.5 px-3 py-2.5">
+              <span className="flex size-[34px] shrink-0 items-center justify-center rounded-[6px] bg-surface text-fg-2">{fileIcon(f.name, f.media_type, 16)}</span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[13px] font-medium">{f.name}</p>
+                <p className="truncate font-mono text-[11px] text-fg-3">{[ext, fileSize(f.size), live?.vm].filter(Boolean).join(' · ')}</p>
+              </div>
+              <a href={href} download={f.name} className="flex h-7 shrink-0 items-center gap-1.5 rounded-[6px] border border-line-strong px-2.5 text-[12.5px] hover:bg-surface">
+                <Download size={13} /> {t('chat.download')}
+              </a>
+            </div>
+          </div>
+        )
+      })}
+    </>
   )
 }
 
@@ -675,7 +719,7 @@ const MAX_FILES = 10
 const VISION = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
 let pendingKey = 0
 
-function Composer({ sessionId, agentName, busy, vmLabel, queued }: { sessionId: string; agentName: string; busy: boolean; vmLabel?: string; queued: number }) {
+function Composer({ sessionId, agentName, busy, queued, onStop, stopping }: { sessionId: string; agentName: string; busy: boolean; queued: number; onStop: () => void; stopping: boolean }) {
   const qc = useQueryClient()
   const [text, setText] = useState('')
   const [images, setImages] = useState<{ media_type: string; data: string; name: string }[]>([])
@@ -702,6 +746,8 @@ function Composer({ sessionId, agentName, busy, vmLabel, queued }: { sessionId: 
   })
   const ready = files.filter((f) => f.id).length
   const canSend = (text.trim() || images.length || ready) && !uploading && !send.isPending
+  // While the agent works, the send button stops it until something is written.
+  const stopMode = busy && !text.trim() && !images.length && !files.length
   const patchFile = (key: number, p: Partial<Pending>) => setFiles((fs) => fs.map((f) => (f.key === key ? { ...f, ...p } : f)))
 
   async function addFiles(list: FileList | File[] | null) {
@@ -823,11 +869,6 @@ function Composer({ sessionId, agentName, busy, vmLabel, queued }: { sessionId: 
           className="block w-full resize-none bg-transparent px-3 pt-3 text-[14px] outline-none placeholder:text-fg-3"
         />
         <div className="flex items-center gap-2 px-3 pb-2.5">
-          {vmLabel && (
-            <span className="flex h-7 items-center gap-1.5 rounded-ui border border-line-strong px-2.5 font-mono text-[12px] text-fg-2">
-              <Server size={13} /> {t('chat.runsOn', { vm: vmLabel })}
-            </span>
-          )}
           <button type="button" className="cursor-pointer text-fg-3 hover:text-fg" title={t('chat.attach')} aria-label={t('chat.attach')} onClick={() => fileRef.current?.click()}>
             <Paperclip size={15} />
           </button>
@@ -841,9 +882,15 @@ function Composer({ sessionId, agentName, busy, vmLabel, queued }: { sessionId: 
               e.target.value = ''
             }}
           />
-          <button disabled={!canSend} onClick={() => send.mutate(false)} title={uploading ? t('chat.uploading') : busy ? t('chat.queueTitle') : undefined} className="ml-auto flex size-[30px] cursor-pointer items-center justify-center rounded-ui bg-ink text-on-ink disabled:opacity-40">
-            <ArrowUp size={16} />
-          </button>
+          {stopMode ? (
+            <button disabled={stopping} onClick={onStop} title={t('vm.stop')} aria-label={t('vm.stop')} data-testid="stop" className="ml-auto flex size-[30px] cursor-pointer items-center justify-center rounded-ui bg-ink text-on-ink disabled:opacity-40">
+              <Square size={12} fill="currentColor" />
+            </button>
+          ) : (
+            <button disabled={!canSend} onClick={() => send.mutate(false)} title={uploading ? t('chat.uploading') : busy ? t('chat.queueTitle') : undefined} aria-label={t('chat.send')} data-testid="send" className="ml-auto flex size-[30px] cursor-pointer items-center justify-center rounded-ui bg-ink text-on-ink disabled:opacity-40">
+              <ArrowUp size={16} />
+            </button>
+          )}
         </div>
       </div>
       {(busy || queued > 0) && (
