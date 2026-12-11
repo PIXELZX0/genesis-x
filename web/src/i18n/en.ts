@@ -268,6 +268,11 @@ export const en = {
   'size.small': 'Small',
   'size.medium': 'Medium',
   'size.large': 'Large',
+  'size.custom': 'Custom',
+  'size.customSub': 'vCPU · RAM',
+  'size.memory': 'Memory',
+  'size.cpusRange': 'A whole number from {min} to {max}.',
+  'size.memoryRange': 'From {min} to {max} GB.',
 
   'team.none': 'None (organization-wide)',
 

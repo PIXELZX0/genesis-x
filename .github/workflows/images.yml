@@ -1,8 +1,11 @@
 # Builds and publishes the container images to GHCR:
 #   ghcr.io/pixelzx0/genesis-x            control plane (gx-server + gx-node)   :latest, :<version>, :sha-<sha>
 #   ghcr.io/pixelzx0/genesis-x-vm      VM images                             :server, :desktop, :kali, :kali-desktop (+ -<version>, -sha-<sha>)
+#                                      their QEMU disks (gx-node --provider qemu) :qemu-server, :qemu-desktop, :qemu-kali, :qemu-kali-desktop (same suffixes)
+#   ghcr.io/pixelzx0/genesis-x:qemu-*  the node with QEMU                    :qemu-latest, :qemu-<version>, :qemu-sha-<sha>
 # Pushes to main publish only the :sha-<sha> tags. The moving tags (:latest, :server,
-# :desktop, :kali, :kali-desktop) and version tags move only on a release, i.e. a v* tag.
+# :desktop, :kali, :kali-desktop, their qemu- forms, :qemu-latest) and version tags move
+# only on a release, i.e. a v* tag.
 # Each architecture builds natively (amd64 and arm64 runners); a final job merges the
 # per-arch digests into multi-arch manifests.
 name: images
@@ -34,7 +37,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
-        image: [server, desktop, kali, kali-desktop, control-plane]
+        image: [server, desktop, kali, kali-desktop, control-plane, node-qemu]
         include:
           - { arch: amd64, runner: ubuntu-24.04 }
           - { arch: arm64, runner: ubuntu-24.04-arm }
@@ -43,6 +46,7 @@ jobs:
           - { image: kali, repo: genesis-x-vm, file: images/vm/Dockerfile, target: server, base: kalilinux/kali-rolling, distro: Kali, extra_packages: kali-linux-core kali-tools-top10 }
           - { image: kali-desktop, repo: genesis-x-vm, file: images/vm/Dockerfile, target: desktop, base: kalilinux/kali-rolling, distro: Kali, extra_packages: kali-linux-core kali-tools-top10 }
           - { image: control-plane, repo: genesis-x, file: deploy/Dockerfile, target: '' }
+          - { image: node-qemu, repo: genesis-x, file: deploy/Dockerfile, target: node-qemu }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
@@ -83,8 +87,85 @@ jobs:
           path: /tmp/digests/*
           retention-days: 1
 
-  publish:
+  # QEMU disks of the VM images: the qemu stage (the image plus a kernel) built after the
+  # images themselves, to reuse their cache, then turned into a qcow2 disk by
+  # images/vm/qemu-disk.sh and packed in an image of its own.
+  qemu:
+    name: qemu disk (${{ matrix.image }}, ${{ matrix.arch }})
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        image: [server, desktop, kali, kali-desktop]
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+          - { image: server, from: server }
+          - { image: desktop, from: desktop }
+          - { image: kali, from: server, base: kalilinux/kali-rolling, distro: Kali, extra_packages: kali-linux-core kali-tools-top10 }
+          - { image: kali-desktop, from: desktop, base: kalilinux/kali-rolling, distro: Kali, extra_packages: kali-linux-core kali-tools-top10 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Make room
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo mkdir -p /mnt/gx && sudo chown "$USER" /mnt/gx
+          df -h / /mnt
+      - name: Install qemu-img
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-utils
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build the qemu stage
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: images/vm/Dockerfile
+          target: qemu
+          build-args: |
+            BASE=${{ matrix.base || 'debian:bookworm-slim' }}
+            DISTRO=${{ matrix.distro || 'Debian' }}
+            EXTRA_PACKAGES=${{ matrix.extra_packages }}
+            QEMU_FROM=${{ matrix.from }}
+          platforms: linux/${{ matrix.arch }}
+          cache-from: |
+            type=gha,scope=${{ matrix.image }}-${{ matrix.arch }}
+            type=gha,scope=qemu-${{ matrix.image }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=qemu-${{ matrix.image }}-${{ matrix.arch }}
+          load: true
+          tags: gx-qemu-root:local
+      - name: Make the disk
+        run: sudo TMPDIR=/mnt/gx images/vm/qemu-disk.sh gx-qemu-root:local /mnt/gx/out
+      - name: Pack${{ github.event_name != 'pull_request' && ' and push by digest' || '' }}
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: /mnt/gx/out
+          platforms: linux/${{ matrix.arch }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          outputs: ${{ github.event_name != 'pull_request' && format('type=image,name={0}/{1}/genesis-x-vm,push-by-digest=true,name-canonical=true,push=true', env.REGISTRY, env.OWNER) || 'type=cacheonly' }}
+      - name: Export digest
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p /tmp/digests/qemu-${{ matrix.image }}
+          touch "/tmp/digests/qemu-${{ matrix.image }}/${DIGEST#sha256:}"
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+      - uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request'
+        with:
+          name: digests-qemu-${{ matrix.image }}-${{ matrix.arch }}
+          path: /tmp/digests/*
+          retention-days: 1
+
+  publish:
+    needs: [build, qemu]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     steps:
@@ -116,9 +197,11 @@ jobs:
             docker buildx imagetools create "${args[@]}" $(cd "/tmp/digests/$dir" && printf "$image@sha256:%s " *)
             docker buildx imagetools inspect "$image:$1"
           }
-          for v in server desktop kali kali-desktop; do
+          for v in server desktop kali kali-desktop qemu-server qemu-desktop qemu-kali qemu-kali-desktop; do
             tags=("$v-$short"); [ -n "$version" ] && tags+=("$v" "$v-$version")
             merge "$v" genesis-x-vm "${tags[@]}"
           done
           tags=("$short"); [ -n "$version" ] && tags+=(latest "$version")
           merge control-plane genesis-x "${tags[@]}"
+          tags=("qemu-$short"); [ -n "$version" ] && tags+=(qemu-latest "qemu-$version")
+          merge node-qemu genesis-x "${tags[@]}"

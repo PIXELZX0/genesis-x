@@ -20,8 +20,17 @@
 # and gx-init drops it again before systemd starts. Agents manage services with
 # `sudo systemctl`; gx-vm's logs are in `journalctl -u gx-vm`, not `docker logs`.
 # Without the capability they fall back to gx-vm under tini.
+#
+# qemu:    a variant for the node's qemu provider: QEMU virtual machines with their own
+#          kernel. QEMU_FROM picks what it adds the kernel to (server or desktop):
+#
+#   docker build -f images/vm/Dockerfile --target qemu --build-arg QEMU_FROM=desktop .
+#
+#          images/vm/qemu-disk.sh turns that into the disk image the node pulls,
+#          ghcr.io/pixelzx0/genesis-x-vm:qemu-<variant>.
 
 ARG BASE=debian:bookworm-slim
+ARG QEMU_FROM=server
 
 FROM rust:1-bookworm AS build
 WORKDIR /src
@@ -80,3 +89,29 @@ RUN chmod +x /usr/local/bin/desktop-entrypoint.sh
 ENV DISPLAY=:1 GX_VNC_PORT=5900
 LABEL org.opencontainers.image.description="Genesis X VM image (${DISTRO}, desktop: Xfce + VNC + browser)"
 CMD ["/usr/local/bin/desktop-entrypoint.sh"]
+
+# A real machine: a kernel and initramfs (booted directly by QEMU), udev, and DHCP on
+# eth0 (QEMU's user network). The root filesystem is /dev/vda, grown to the disk's size
+# at boot. Docker's ENV and CMD are not in a disk, so they are saved for gx-init --qemu.
+FROM ${QEMU_FROM} AS qemu
+ARG QEMU_FROM
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends -o Acquire::Retries=5 \
+        "linux-image-$(dpkg --print-architecture)" initramfs-tools udev kmod iproute2 \
+        libnss-myhostname e2fsprogs \
+    && rm -rf /var/lib/apt/lists/* \
+    && printf '%s\n' virtio_pci virtio_blk virtio_net ext4 >> /etc/initramfs-tools/modules \
+    && update-initramfs -u -k all \
+    && ls /boot/vmlinuz-* /boot/initrd.img-*
+COPY images/vm/gx-qemu.service /etc/systemd/system/gx-qemu.service
+RUN systemctl unmask systemd-udevd.service systemd-modules-load.service systemd-remount-fs.service \
+        sys-kernel-config.mount sys-kernel-debug.mount sys-kernel-tracing.mount \
+        dev-hugepages.mount sys-fs-fuse-connections.mount \
+    && systemctl enable gx-qemu.service systemd-networkd.service \
+    && printf '[Match]\nName=eth*\n\n[Network]\nDHCP=yes\n' > /etc/systemd/network/20-gx.network \
+    && printf '/dev/vda / ext4 rw,errors=remount-ro,x-systemd.growfs 0 1\n' > /etc/fstab \
+    && mkdir -p /etc/gx-vm \
+    && export -p | grep -v -e ' QEMU_FROM=' -e ' HOSTNAME=' -e ' PWD=' > /etc/gx-vm/image.env \
+    && case "$QEMU_FROM" in desktop) cmd=/usr/local/bin/desktop-entrypoint.sh ;; *) cmd=/usr/local/bin/gx-vm ;; esac \
+    && printf '%s\0' "$cmd" > /etc/gx-vm/cmd
+LABEL org.opencontainers.image.description="Genesis X VM image for QEMU (root filesystem)"

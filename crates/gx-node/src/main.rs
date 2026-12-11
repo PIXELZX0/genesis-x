@@ -10,6 +10,8 @@ enum ProviderArg {
     Docker,
     /// Containers via the podman CLI.
     Podman,
+    /// QEMU virtual machines, each with its own kernel (KVM when /dev/kvm is usable).
+    Qemu,
     /// gx-vm processes on this host, no isolation (development only, or a whole-node computer).
     Local,
 }
@@ -33,12 +35,21 @@ pub struct Args {
     labels: String,
     #[arg(long, env = "GX_NODE_DATA", default_value = "/var/lib/genesis-x/node")]
     data_dir: PathBuf,
-    /// Default computer image (docker/podman).
+    /// Default computer image (docker/podman; qemu uses its QEMU variant, tagged qemu-<tag>).
     #[arg(long, env = "GX_VM_IMAGE", default_value = "ghcr.io/pixelzx0/genesis-x-vm:server")]
     image: String,
     /// Container network for computers (docker/podman).
     #[arg(long, env = "GX_NODE_NETWORK", default_value = "gx-net")]
     network: String,
+    /// QEMU system emulator (qemu provider); empty: qemu-system-<this machine's arch>.
+    #[arg(long, env = "GX_QEMU_BIN", default_value = "")]
+    qemu_bin: String,
+    /// qemu-img (qemu provider).
+    #[arg(long, env = "GX_QEMU_IMG", default_value = "qemu-img")]
+    qemu_img: String,
+    /// Disk size of each computer in GB (qemu provider). Disks are sparse.
+    #[arg(long, env = "GX_QEMU_DISK_GB", default_value_t = 40)]
+    qemu_disk_gb: u32,
     /// gx-vm binary (local provider).
     #[arg(long, env = "GX_VM_BIN", default_value = "gx-vm")]
     vm_bin: PathBuf,
@@ -67,6 +78,20 @@ async fn main() -> anyhow::Result<()> {
                     .await?,
             )
         }
+        ProviderArg::Qemu => Arc::new(
+            provider::qemu::Qemu::new(
+                provider::qemu::QemuConfig {
+                    qemu_bin: args.qemu_bin.clone(),
+                    img_bin: args.qemu_img.clone(),
+                    docker_bin: "docker".into(),
+                    default_image: args.image.clone(),
+                    disk_gb: args.qemu_disk_gb,
+                },
+                args.network.clone(),
+                &args.data_dir,
+            )
+            .await?,
+        ),
         ProviderArg::Local => Arc::new(provider::local::Local::new(resolve_bin(&args.vm_bin), &args.data_dir)?),
     };
     provider.recover().await?;

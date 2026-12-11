@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, post, put, type Agent, type NodeInfo, type Vm } from '../api'
 import { useOrg } from '../ctx'
-import { Choice, shortImage, SIZES } from './Choice'
+import { Choice, CUSTOM_SIZE, shortImage, SIZES } from './Choice'
 import { TriangleAlert } from 'lucide-react'
 import { Button, ErrorText, Field, Input, Modal, Select } from './ui'
 import { mem } from '../format'
@@ -23,6 +23,16 @@ export function TeamSelect({ value, onChange, allowNone }: { value: string; onCh
   )
 }
 
+/** An input with its unit shown inside, on the right. */
+function Unit({ unit, children }: { unit: string; children: ReactNode }) {
+  return (
+    <div className="relative [&_input]:pr-14 [&_input::-webkit-inner-spin-button]:appearance-none [&_input::-webkit-outer-spin-button]:appearance-none [&_input]:[appearance:textfield]">
+      {children}
+      <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 font-mono text-[11.5px] text-fg-3">{unit}</span>
+    </div>
+  )
+}
+
 export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachTo?: string }) {
   const { org, me, isAdmin } = useOrg()
   const qc = useQueryClient()
@@ -31,7 +41,9 @@ export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachT
   const [team, setTeam] = useState(isAdmin ? '' : (org.teams[0]?.id ?? ''))
   const [desktop, setDesktop] = useState(false)
   const [kali, setKali] = useState(false)
-  const [size, setSize] = useState<(typeof SIZES)[number]['id']>('medium')
+  const [size, setSize] = useState<(typeof SIZES)[number]['id'] | 'custom'>('medium')
+  const [customCpus, setCustomCpus] = useState('2')
+  const [customGb, setCustomGb] = useState('4')
   const [node, setNode] = useState('')
   const [kind, setKind] = useState<'container' | 'host'>('container')
   const [agent, setAgent] = useState(attachTo ?? '')
@@ -40,7 +52,7 @@ export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachT
 
   const create = useMutation({
     mutationFn: async () => {
-      const s = SIZES.find((x) => x.id === size)!
+      const s = spec!
       const vm = await post<Vm>(`/api/orgs/${org.id}/vms`, {
         name: name.trim(),
         team_id: team || null,
@@ -77,6 +89,13 @@ export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachT
     setNode('')
   }
   const nodeName = online.find((n) => n.id === node)?.name
+  // The chosen size; a custom one is null while its numbers are out of range.
+  const custom = size === 'custom'
+  const cpusN = Number(customCpus)
+  const gbN = Number(customGb)
+  const cpusOk = customCpus !== '' && Number.isInteger(cpusN) && cpusN >= CUSTOM_SIZE.minCpus && cpusN <= CUSTOM_SIZE.maxCpus
+  const gbOk = customGb !== '' && gbN >= CUSTOM_SIZE.minMemoryGb && gbN <= CUSTOM_SIZE.maxMemoryGb
+  const spec = custom ? (cpusOk && gbOk ? { cpus: cpusN, memory_mb: Math.round(gbN * 1024) } : null) : SIZES.find((x) => x.id === size)!
 
   return (
     <Modal
@@ -86,7 +105,7 @@ export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachT
       footer={
         <>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
-          <Button variant="primary" disabled={!name.trim() || (host && !node) || create.isPending} onClick={() => create.mutate()}>
+          <Button variant="primary" disabled={!name.trim() || (host && !node) || (!host && !spec) || create.isPending} onClick={() => create.mutate()}>
             {t('newVm.create')}
           </Button>
         </>
@@ -127,8 +146,23 @@ export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachT
               {SIZES.map((s) => (
                 <Choice key={s.id} title={t(`size.${s.id}`)} sub={`${s.cpus} vCPU · ${s.memory_mb / 1024} GB`} active={size === s.id} onClick={() => setSize(s.id)} />
               ))}
+              <Choice title={t('size.custom')} sub={t('size.customSub')} active={custom} onClick={() => setSize('custom')} />
             </div>
           </Field>
+          {custom && (
+            <div className="grid grid-cols-2 gap-4">
+              <Field label="vCPU" hint={!cpusOk ? t('size.cpusRange', { min: CUSTOM_SIZE.minCpus, max: CUSTOM_SIZE.maxCpus }) : undefined}>
+                <Unit unit={`${CUSTOM_SIZE.minCpus}–${CUSTOM_SIZE.maxCpus}`}>
+                  <Input mono type="number" inputMode="numeric" min={CUSTOM_SIZE.minCpus} max={CUSTOM_SIZE.maxCpus} step={1} value={customCpus} onChange={(e) => setCustomCpus(e.target.value)} />
+                </Unit>
+              </Field>
+              <Field label={t('size.memory')} hint={!gbOk ? t('size.memoryRange', { min: CUSTOM_SIZE.minMemoryGb, max: CUSTOM_SIZE.maxMemoryGb }) : undefined}>
+                <Unit unit="GB">
+                  <Input mono type="number" inputMode="decimal" min={CUSTOM_SIZE.minMemoryGb} max={CUSTOM_SIZE.maxMemoryGb} step={0.5} value={customGb} onChange={(e) => setCustomGb(e.target.value)} />
+                </Unit>
+              </Field>
+            </div>
+          )}
         </>
       )}
       <div className="grid grid-cols-2 gap-4">

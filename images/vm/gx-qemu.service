@@ -1,0 +1,15 @@
+[Unit]
+Description=Genesis X VM settings from QEMU
+# Only in the qemu-* images: in a container gx-init saves these before systemd starts.
+DefaultDependencies=no
+After=local-fs.target systemd-modules-load.service
+Before=gx-vm.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/gx-init --qemu
+
+[Install]
+RequiredBy=gx-vm.service

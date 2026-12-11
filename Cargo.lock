@@ -1137,6 +1137,7 @@ dependencies = [
  "clap",
  "futures",
  "gx-proto",
+ "libc",
  "reqwest",
  "serde",
  "serde_json",
