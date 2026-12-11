@@ -61,6 +61,8 @@ enum Clipboard {
 /// The software keyboard a field wants. Macs have a hardware keyboard: nothing to pick.
 enum KeyboardKind {
     case url, email, number, decimal
+    /// Digits and a minus sign.
+    case signedNumber
 }
 
 /// What a field holds, for autofill.
@@ -105,6 +107,7 @@ extension View {
         case .email: keyboardType(.emailAddress)
         case .number: keyboardType(.numberPad)
         case .decimal: keyboardType(.decimalPad)
+        case .signedNumber: keyboardType(.numbersAndPunctuation)
         }
         #else
         self

@@ -5,7 +5,15 @@ use super::policy::{self, Action, Rule};
 use serde::{Deserialize, Serialize};
 
 /// Model turns per run when the agent sets no limit.
-pub const DEFAULT_MAX_TURNS: u32 = 200;
+pub const DEFAULT_MAX_TURNS: i32 = 200;
+/// A turn limit of -1 means no limit: the run goes on until the model stops calling
+/// tools, is cancelled, or runs out of its token budget.
+pub const UNLIMITED_TURNS: i32 = -1;
+
+/// Whether a turn limit is -1 (no limit) or 1–1,000.
+fn valid_turns(t: i32) -> bool {
+    t == UNLIMITED_TURNS || (1..=1_000).contains(&t)
+}
 pub const MAX_FALLBACKS: usize = 5;
 
 /// Another provider and model to try when the agent's own fails.
@@ -48,7 +56,7 @@ pub enum CacheTtl {
 }
 
 /// Turns a subagent may take when the agent sets no limit.
-pub const DEFAULT_DELEGATE_TURNS: u32 = 30;
+pub const DEFAULT_DELEGATE_TURNS: i32 = 30;
 
 /// Whether the agent may hand tasks to subagents, and their limits.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -56,8 +64,9 @@ pub struct Delegation {
     /// Other agents it may delegate to; it may always delegate to itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agents: Vec<uuid::Uuid>,
+    /// Turns a subagent may take; -1 for no limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_turns: Option<u32>,
+    pub max_turns: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_tokens: Option<u64>,
 }
@@ -103,9 +112,9 @@ pub struct Harness {
     /// Tried in order when the agent's provider fails (rate limits, outages, auth).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fallbacks: Vec<Fallback>,
-    /// Model turns per run.
+    /// Model turns per run; -1 for no limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_turns: Option<u32>,
+    pub max_turns: Option<i32>,
     /// Input plus output tokens one session may use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_tokens: Option<u64>,
@@ -161,16 +170,16 @@ impl Harness {
             return Err("every fallback needs a model".into());
         }
         if let Some(t) = self.max_turns {
-            if !(1..=1_000).contains(&t) {
-                return Err("turns per run must be between 1 and 1,000".into());
+            if !valid_turns(t) {
+                return Err("turns per run must be between 1 and 1,000, or -1 for no limit".into());
             }
         }
         if self.session_tokens == Some(0) || self.daily_tokens == Some(0) {
             return Err("token budgets must be above zero (leave them empty for no limit)".into());
         }
         if let Some(d) = &self.delegation {
-            if d.max_turns.is_some_and(|t| !(1..=1_000).contains(&t)) {
-                return Err("turns per subagent must be between 1 and 1,000".into());
+            if d.max_turns.is_some_and(|t| !valid_turns(t)) {
+                return Err("turns per subagent must be between 1 and 1,000, or -1 for no limit".into());
             }
             if d.session_tokens == Some(0) {
                 return Err("tokens per subagent must be above zero (leave it empty for no limit)".into());
@@ -182,8 +191,10 @@ impl Harness {
         policy::validate(&self.policy)
     }
 
-    pub fn max_turns(&self) -> usize {
-        self.max_turns.unwrap_or(DEFAULT_MAX_TURNS) as usize
+    /// Model turns one run may take; None when there is no limit.
+    pub fn max_turns(&self) -> Option<usize> {
+        let t = self.max_turns.unwrap_or(DEFAULT_MAX_TURNS);
+        usize::try_from(t).ok()
     }
 
     pub fn approval_timeout_mins(&self) -> u32 {
@@ -271,8 +282,13 @@ mod tests {
         let f = |model: &str| Fallback { credential_id: uuid::Uuid::nil(), model: model.into() };
         let ok = Harness { fallbacks: vec![f("a")], max_turns: Some(10), daily_tokens: Some(1), ..Default::default() };
         assert!(ok.validate().is_ok());
-        assert_eq!(ok.max_turns(), 10);
-        assert_eq!(Harness::default().max_turns(), DEFAULT_MAX_TURNS as usize);
+        assert_eq!(ok.max_turns(), Some(10));
+        assert_eq!(Harness::default().max_turns(), Some(DEFAULT_MAX_TURNS as usize));
+        let unlimited = Harness { max_turns: Some(UNLIMITED_TURNS), ..Default::default() };
+        assert!(unlimited.validate().is_ok());
+        assert_eq!(unlimited.max_turns(), None);
+        assert!(Harness { max_turns: Some(-2), ..Default::default() }.validate().is_err());
+        assert!(Harness { max_turns: Some(1_001), ..Default::default() }.validate().is_err());
         assert!(Harness { fallbacks: vec![f(" ")], ..Default::default() }.validate().is_err());
         assert!(Harness { fallbacks: vec![f("a"); 6], ..Default::default() }.validate().is_err());
         assert!(Harness { max_turns: Some(0), ..Default::default() }.validate().is_err());
@@ -288,6 +304,8 @@ mod tests {
         assert!(d(None, None).validate().is_ok());
         assert!(d(Some(30), Some(1000)).validate().is_ok());
         assert!(d(Some(0), None).validate().is_err());
+        assert!(d(Some(-1), None).validate().is_ok());
+        assert!(d(Some(-5), None).validate().is_err());
         assert!(d(None, Some(0)).validate().is_err());
         let h: Harness = serde_json::from_value(serde_json::json!({ "delegation": {} })).unwrap();
         assert_eq!(h.delegation, Some(Delegation::default()));

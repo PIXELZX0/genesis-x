@@ -74,7 +74,7 @@ struct AgentHarnessView: View {
         fallbacks(providers)
 
         Section {
-            NumberField(t("harness.maxTurns"), value: hb.max_turns, placeholder: "\(d?.max_turns ?? 0)")
+            NumberField(t("harness.maxTurns"), value: hb.max_turns, placeholder: "\(d?.max_turns ?? 0)", allowsUnlimited: true)
             NumberField(t("harness.sessionTokens"), value: hb.session_tokens, placeholder: t("harness.noLimit"))
             NumberField(t("harness.dailyTokens"), value: hb.daily_tokens, placeholder: t("harness.noLimit"))
             let used = (a.usage_today?.input_tokens ?? 0) + (a.usage_today?.output_tokens ?? 0)
@@ -206,7 +206,7 @@ struct AgentHarnessView: View {
                 } else if chosen.isEmpty {
                     Text(t("harness.onlyItself")).font(.gx(13)).foregroundStyle(GX.text3)
                 }
-                NumberField(t("harness.subTurns"), value: Binding(get: { d.max_turns }, set: { var n = d; n.max_turns = $0; setD(n) }), placeholder: "30")
+                NumberField(t("harness.subTurns"), value: Binding(get: { d.max_turns }, set: { var n = d; n.max_turns = $0; setD(n) }), placeholder: "30", allowsUnlimited: true)
                 NumberField(t("harness.subTokens"), value: Binding(get: { d.session_tokens }, set: { var n = d; n.session_tokens = $0; setD(n) }), placeholder: t("harness.noLimit"))
             }
         } header: { Text(t("harness.subagents")) } footer: { Text(t("harness.subagentHelp")) }
@@ -236,23 +236,34 @@ struct NumberField: View {
     @Binding var value: Int?
     var placeholder = ""
     var unit: String?
+    /// Also takes -1, meaning no limit.
+    var allowsUnlimited = false
+    /// Kept apart from `value` so a lone "-" survives while -1 is typed.
+    @State private var draft: String?
 
-    init(_ label: String, value: Binding<Int?>, placeholder: String = "", unit: String? = nil) {
+    init(_ label: String, value: Binding<Int?>, placeholder: String = "", unit: String? = nil, allowsUnlimited: Bool = false) {
         self.label = label
         _value = value
         self.placeholder = placeholder
         self.unit = unit
+        self.allowsUnlimited = allowsUnlimited
     }
 
     var body: some View {
         HStack {
             Text(label)
             Spacer()
-            TextField(placeholder, text: Binding(get: { value.map { Fmt.number($0) } ?? "" }, set: { s in
+            TextField(placeholder, text: Binding(get: { draft ?? value.map { Fmt.number($0) } ?? "" }, set: { s in
                 let digits = s.filter(\.isNumber)
-                value = Int(digits).flatMap { $0 > 0 ? $0 : nil }
+                let negative = allowsUnlimited && s.hasPrefix("-")
+                draft = negative && digits.isEmpty ? "-" : nil
+                if negative {
+                    value = digits == "1" ? -1 : nil
+                } else {
+                    value = Int(digits).flatMap { $0 > 0 ? $0 : nil }
+                }
             }))
-            .font(.mono(14)).multilineTextAlignment(.trailing).keyboard(.number).frame(maxWidth: 150)
+            .font(.mono(14)).multilineTextAlignment(.trailing).keyboard(allowsUnlimited ? .signedNumber : .number).frame(maxWidth: 150)
             if let unit { Text(unit).font(.gx(12)).foregroundStyle(GX.text3) }
         }
     }

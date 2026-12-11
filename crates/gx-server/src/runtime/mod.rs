@@ -830,7 +830,7 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
     let mut overflow_retried = false;
 
     let max_turns = harness.max_turns();
-    'turns: for _ in 0..max_turns {
+    'turns: for _ in (0..).take_while(|t| max_turns.is_none_or(|m| *t < m)) {
         if cancel.is_cancelled() {
             return Ok(Outcome::Cancelled);
         }
@@ -974,10 +974,10 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
         let id = save_message(st, session, &m).await.map_err(re)?;
         history.push((id, m));
     }
-    Err(RunError(if max_turns == 1 {
-        "stopped after 1 model turn".into()
-    } else {
-        format!("stopped after {max_turns} model turns")
+    Err(RunError(match max_turns {
+        Some(1) => "stopped after 1 model turn".into(),
+        Some(n) => format!("stopped after {n} model turns"),
+        None => unreachable!("an unlimited run only ends from inside the loop"),
     }))
 }
 

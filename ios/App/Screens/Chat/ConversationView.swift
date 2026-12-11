@@ -82,7 +82,7 @@ struct ConversationView: View {
                     if let p = d.parent {
                         NavigationLink(value: Route.session(p.id)) {
                             Banner(icon: "arrow.triangle.branch", text: t("chat.subagentOf", ["agent": p.agent, "title": p.title.isEmpty ? t("chat.new") : p.title]),
-                                   trailing: p.limits.map { "\($0.tools.joined(separator: " · ")) · \(t("chat.maxTurns", ["n": $0.max_turns]))" })
+                                   trailing: p.limits.map { "\($0.tools.joined(separator: " · ")) · \($0.max_turns < 0 ? t("chat.unlimitedTurns") : t("chat.maxTurns", ["n": $0.max_turns]))" })
                         }
                         .buttonStyle(.plain)
                     }

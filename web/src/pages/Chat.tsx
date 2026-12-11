@@ -325,7 +325,7 @@ function Conversation({ id }: { id: string }) {
               <Link to={`/chat/${d.parent.id}`} className="flex items-center gap-2 rounded-ui border border-line px-3 py-2 text-[12.5px] text-fg-2 hover:text-fg">
                 <GitFork size={13} className="text-fg-3" />
                 {t('chat.subagentOf', { agent: d.parent.agent, title: d.parent.title || t('chat.new') })}
-                {d.parent.limits && <span className="ml-auto font-mono text-[11px] text-fg-3">{d.parent.limits.tools.join(' · ')} · {t('chat.maxTurns', { n: d.parent.limits.max_turns })}</span>}
+                {d.parent.limits && <span className="ml-auto font-mono text-[11px] text-fg-3">{d.parent.limits.tools.join(' · ')} · {d.parent.limits.max_turns < 0 ? t('chat.unlimitedTurns') : t('chat.maxTurns', { n: d.parent.limits.max_turns })}</span>}
               </Link>
             )}
             {d?.forked_from && <ForkBanner from={d.forked_from} at={d.created_at} />}

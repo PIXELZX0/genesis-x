@@ -65,6 +65,27 @@ export function num(v: string): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined
 }
 
+/** A turn limit: a positive number, or -1 for no limit. */
+function TurnsInput({ value, placeholder, onChange }: { value: number | undefined; placeholder: string; onChange: (v: number | undefined) => void }) {
+  // Kept as text so a lone "-" survives while -1 is typed.
+  const [text, setText] = useState(value?.toString() ?? '')
+  useEffect(() => {
+    setText((cur) => (cur === '-' && value === undefined ? cur : value?.toString() ?? ''))
+  }, [value])
+  return (
+    <Input
+      mono
+      value={text}
+      placeholder={placeholder}
+      onChange={(e) => {
+        const v = e.target.value.replace(/[^\d-]/g, '')
+        setText(v)
+        onChange(v.trim() === '-1' ? -1 : num(v))
+      }}
+    />
+  )
+}
+
 function ContextPanel({ agent, h, set }: PanelProps) {
   const at = h.compact_at ?? agent.harness_defaults.compact_at
   return (
@@ -271,8 +292,8 @@ function BudgetsPanel({ agent, h, set }: PanelProps) {
     <Panel title={t('harness.budgets')}>
       <div className="flex flex-col gap-4 p-4">
         <div className="grid grid-cols-3 gap-4">
-          <Field label={t('harness.maxTurns')}>
-            <Input mono inputMode="numeric" value={h.max_turns ?? ''} placeholder={String(agent.harness_defaults.max_turns)} onChange={(e) => set({ max_turns: num(e.target.value) })} />
+          <Field label={t('harness.maxTurns')} hint={t('harness.turnsHint')}>
+            <TurnsInput value={h.max_turns} placeholder={String(agent.harness_defaults.max_turns)} onChange={(v) => set({ max_turns: v })} />
           </Field>
           <Field label={t('harness.sessionTokens')}>
             <Input mono inputMode="numeric" value={h.session_tokens?.toLocaleString() ?? ''} placeholder={t('harness.noLimit')} onChange={(e) => set({ session_tokens: num(e.target.value) })} />
@@ -348,8 +369,8 @@ function SubagentsPanel({ agent, h, set }: PanelProps) {
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3 border-b border-line px-4 py-3">
-            <Field label={t('harness.subTurns')}>
-              <Input mono inputMode="numeric" value={d?.max_turns ?? ''} placeholder="30" onChange={(e) => setD({ max_turns: num(e.target.value) })} />
+            <Field label={t('harness.subTurns')} hint={t('harness.turnsHint')}>
+              <TurnsInput value={d?.max_turns} placeholder="30" onChange={(v) => setD({ max_turns: v })} />
             </Field>
             <Field label={t('harness.subTokens')}>
               <Input mono inputMode="numeric" value={d?.session_tokens?.toLocaleString() ?? ''} placeholder={t('harness.noLimit')} onChange={(e) => setD({ session_tokens: num(e.target.value) })} />

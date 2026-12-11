@@ -38,6 +38,7 @@ impl ModelInfo {
     /// - Gemini: `inputTokenLimit`, `outputTokenLimit`
     /// - OpenRouter: `context_length`, `top_provider.context_length` / `.max_completion_tokens`
     /// - vLLM: `max_model_len`; LM Studio: `max_context_length`
+    /// - OpenCode Zen/Go (models.dev): `limit.input` (else `limit.context`), `limit.output`
     /// - others: `context_window`, `max_output_tokens`, `max_completion_tokens`
     pub fn from_entry(id: impl Into<String>, m: &Value) -> Self {
         let context_window = first(
@@ -52,6 +53,8 @@ impl ModelInfo {
                 &["max_model_len"],
                 &["max_context_length"],
                 &["limits", "context"],
+                &["limit", "input"],
+                &["limit", "context"],
             ],
         );
         let mut max_output = first(
@@ -62,6 +65,7 @@ impl ModelInfo {
                 &["max_completion_tokens"],
                 &["top_provider", "max_completion_tokens"],
                 &["limits", "output"],
+                &["limit", "output"],
             ],
         );
         // `max_tokens` is the output cap where the list also gives `max_input_tokens`
@@ -74,11 +78,16 @@ impl ModelInfo {
 }
 
 /// The entries of an OpenAI-style `{"data": [...]}` list (or a bare array), with limits.
+/// Entries the list marks as another kind of model (`"type": "embedding"`, `"image"`, …)
+/// are left out: agents can only chat with a model.
 pub(crate) fn from_list(v: &Value) -> Vec<ModelInfo> {
+    let chat = |m: &Value| m["type"].as_str().is_none_or(|t| matches!(t, "chat" | "llm" | "language"));
     v["data"]
         .as_array()
         .or(v.as_array())
-        .map(|a| a.iter().filter_map(|m| Some(ModelInfo::from_entry(m["id"].as_str()?, m))).collect())
+        .map(|a| {
+            a.iter().filter(|m| chat(m)).filter_map(|m| Some(ModelInfo::from_entry(m["id"].as_str()?, m))).collect()
+        })
         .unwrap_or_default()
 }
 
@@ -107,6 +116,12 @@ mod tests {
         // A bare `max_tokens` is not taken as the output cap.
         let openai = json!({ "id": "gpt-x", "max_tokens": 4096, "context_window": 0 });
         assert_eq!(ModelInfo::from_entry("gpt-x", &openai), ModelInfo::bare("gpt-x"));
+        // OpenCode Zen and Go: `limit`, with `input` below `context` when output shares it.
+        let go = json!({ "id": "glm-5.3", "limit": { "context": 1_000_000, "output": 131_072 } });
+        let g = ModelInfo::from_entry("glm-5.3", &go);
+        assert_eq!((g.context_window, g.max_output), (Some(1_000_000), Some(131_072)));
+        let zen = json!({ "id": "gpt-5.5", "limit": { "context": 1_050_000, "input": 922_000, "output": 128_000 } });
+        assert_eq!(ModelInfo::from_entry("gpt-5.5", &zen).context_window, Some(922_000));
     }
 
     #[test]
@@ -116,5 +131,7 @@ mod tests {
         assert_eq!(l.len(), 2);
         assert_eq!(l[0].context_window, Some(100));
         assert_eq!(l[1], ModelInfo::bare("b"));
+        let v = json!({ "data": [{ "id": "a", "type": "chat" }, { "id": "e", "type": "embedding" }, { "id": "i", "type": "image" }] });
+        assert_eq!(from_list(&v), vec![ModelInfo::bare("a")]);
     }
 }

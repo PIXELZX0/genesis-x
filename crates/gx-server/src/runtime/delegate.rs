@@ -2,7 +2,10 @@
 //! another agent it may delegate to. The subagent runs inside the parent's tool call
 //! with its own context, limited tools and budget, and its final reply becomes the
 //! call's result. Subagents cannot delegate again and cannot wait for approvals.
-use super::{harness::DEFAULT_DELEGATE_TURNS, tools::AgentRow};
+use super::{
+    harness::{DEFAULT_DELEGATE_TURNS, UNLIMITED_TURNS},
+    tools::AgentRow,
+};
 use crate::state::AppState;
 use gx_llm::{ContentBlock, Message, ToolSpec};
 use gx_proto::vm::VmOutput;
@@ -18,7 +21,8 @@ pub const MAX_PARALLEL: usize = 4;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Limits {
     pub tools: Vec<String>,
-    pub max_turns: u32,
+    /// -1 for no limit.
+    pub max_turns: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_tokens: Option<u64>,
 }
@@ -118,7 +122,13 @@ pub async fn run(
         None => target_tools.clone(),
     };
     let cap = d.max_turns.unwrap_or(DEFAULT_DELEGATE_TURNS);
-    let max_turns = args.get("max_turns").and_then(Value::as_u64).map(|t| (t as u32).clamp(1, cap)).unwrap_or(cap);
+    // The model may ask for fewer turns than the cap, never more; with no cap, any number.
+    let asked = args.get("max_turns").and_then(Value::as_u64).map(|t| t.clamp(1, i32::MAX as u64) as i32);
+    let max_turns = match asked {
+        Some(t) if cap == UNLIMITED_TURNS => t,
+        Some(t) => t.min(cap),
+        None => cap,
+    };
     let limits = Limits { tools: tools.clone(), max_turns, session_tokens: d.session_tokens };
 
     {
