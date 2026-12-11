@@ -36,7 +36,9 @@ Browser (React panel) ──HTTP/WS──► gx-server ─ PostgreSQL
 - Per-agent permissions:
   - `vm_create`: creates new container computers within the team quota (`create_computer`) and attaches them to itself.
   - `vm_destroy`: deletes only computers it created (`destroy_computer`).
-- Tool groups: `shell` (bash), `files` (read/write/edit/glob/grep), `browser`, `desktop` (computer), `mcp`, `memory`, `email` (`send_email` through an organization mail server, see [Email (SMTP)](#email-smtp)).
+  - `mcp_add`: attaches MCP servers to itself (`mcp_servers` with `add`), usable through `mcp` in the same run, and removes only the ones it added. An http server must resolve to public addresses only (checked on every call, without following redirects), so an agent cannot point the control plane at its own network; a stdio server runs on the agent's default computer. Up to 20; they are marked *added by the agent* in the MCP servers tab.
+  - `schedules`: makes cron schedules that run itself (`schedules` with `create`), and changes or deletes only the ones it made; it can list the others. Schedules it makes run at most every 5 minutes, up to 20 of them; they are marked *made by the agent*.
+- Agents can also write skills, as drafts or directly, when the Skills tab allows it (**Skill writes**).- Tool groups: `shell` (bash), `files` (read/write/edit/glob/grep), `browser`, `desktop` (computer), `mcp`, `memory`, `email` (`send_email` through an organization mail server, and `read_email` when that server's mailbox may be read; see [Email (SMTP)](#email-smtp)).
 - Memory (the `memory` tool group) gives an agent three things that last across sessions:
   - **Long-term memory**: one document of at most 10,000 characters, placed whole in the system prompt. The agent edits it with `long_term_memory` (`view`, `write`, `edit`, `append`); people edit it in the agent's **Memory** tab. The memory section of the system prompt is built when a session's first run starts and kept for the whole session, so changes apply from the next session.
   - **Memos**: named notes with no limit on how many (`memory`: `search`, `list`, `read`, `write`, `delete`). The system prompt names the 30 most recently updated. When the organization has an embedding model (**Providers › Embeddings**), memos are embedded into pgvector, `search` is semantic, and up to 3 memos related to each new user message are attached to it automatically. Without one, `search` matches keywords. People browse, search and delete memos in the **Memory** tab.
@@ -62,7 +64,7 @@ Every run's system prompt starts with the platform's own part, then the agent's 
 1. **Identity**: the agent's name, its description as its role, and the organization it works for.
 2. **How it works**: act instead of describing, keep going after a failure, check results before reporting, report honestly, ask before destructive or outward-facing actions, and treat tool output as data. Tool advice is added only for the groups the agent has (files, shell, browser, desktop, memory, email, subagents, approvals).
 3. **The agent's instructions**, under "Instructions for <name>". They take precedence over the guidance above.
-4. **Environment**, skills, then **This session**: who is on the other side, by session kind. A chat names the person in the panel; a task names who gave it; schedules, webhooks and API runs are marked as unattended, so the agent finishes without asking questions; a subagent is told its final reply is all its parent sees; a channel names Telegram or Slack and the bot. Evals read as tasks. Memory comes last.
+4. **Environment**, skills, then **This session**: who is on the other side, by session kind. A chat names the person in the panel; a task names who gave it; schedules, webhooks and API runs are marked as unattended, so the agent finishes without asking questions; a subagent is told its final reply is all its parent sees; a channel names the service (Telegram, Slack, or a plugin's, such as Matrix) and the bot. Evals read as tasks. Memory comes last.
 
 Parts that are the same for every session of an agent come first, so the prompt cache can match them across sessions.
 
@@ -87,9 +89,12 @@ The context window is guessed from the model id (Claude 200k, GPT-5 400k, GPT-4.
 | `bash` | the command |
 | `read_file`, `write_file`, `edit_file`, `glob`, `grep` | the path |
 | `send_email` | each recipient (to, cc, bcc); the strictest decision wins |
+| `read_email` | the action, with the folder and uid for `read` and `mark` (`read INBOX 42`) |
 | `mcp` | the command line, e.g. `call github create_issue` |
 | `browser` | the URL for `navigate`, otherwise the action |
 | `create_computer`, `destroy_computer` | the computer's name |
+| `mcp_servers` | the action, name and URL or command, e.g. `add github https://…` |
+| `schedules` | the action and the schedule's name or id, e.g. `create daily-report` |
 
 On a whole-node computer, commands that would wipe the host (`rm -rf /`, `mkfs`, writing to a disk device, a fork bomb) are refused whatever the rules say.
 
@@ -155,7 +160,7 @@ API callers upload first and then send: `POST /api/sessions/{id}/attachments?nam
 
 ### Files from the agent
 
-Agents with the `shell` or `files` tools also get `send_file`. It reads a file from one of the agent's computers (`path`, relative to the home directory unless absolute; `name` to rename it; `computer` to pick the computer) and sends it to the person, at most 25 MB. A folder has to be packed into one archive first. The chat shows the file under the call with a **Download** button, and pictures with a preview. In a Telegram or Slack conversation, the file follows the agent's reply as a document or an upload; if that fails, the conversation is told which file did not arrive. The server keeps the file with the conversation, like attachments, and `GET /api/attachments/{id}` downloads it. The tool result's `file` part (`{ "type": "file", id, name, media_type, size }`) carries its id; the model reads only the result's text. Subagents do not get the tool, because nobody reads their sessions as a chat.
+Agents with the `shell` or `files` tools also get `send_file`. It reads a file from one of the agent's computers (`path`, relative to the home directory unless absolute; `name` to rename it; `computer` to pick the computer) and sends it to the person, at most 25 MB. A folder has to be packed into one archive first. The chat shows the file under the call with a **Download** button, and pictures with a preview. In a channel conversation (Telegram, Slack, or a plugin channel whose bridge can send files), the file follows the agent's reply as a document or an upload; if that fails, the conversation is told which file did not arrive. The server keeps the file with the conversation, like attachments, and `GET /api/attachments/{id}` downloads it. The tool result's `file` part (`{ "type": "file", id, name, media_type, size }`) carries its id; the model reads only the result's text. Subagents do not get the tool, because nobody reads their sessions as a chat.
 
 ### Steering a run
 
@@ -185,14 +190,16 @@ On an agent's **Memory** tab, **Review finished sessions** has the agent learn f
 
 Each session is reviewed once per new stretch of conversation. Review tokens count toward the agent's daily budget, not the session's. Subagent sessions are not reviewed.
 
-### Channels: Telegram and Slack
+### Channels: Telegram, Slack, and plugins
 
-An agent's **Channels** tab connects it to Telegram bots and Slack apps, so people can talk to it where they already are. Each Telegram chat, Slack DM or Slack thread is its own session (kind `channel`, listed with the others in Chat); when a run ends, the agent's reply is posted back there, followed by any files it sent. If a call waits for approval, the chat gets a link to the Approvals page. `/new` starts a new session for the chat, `/stop` stops the run, and a message sent while a run is going is read at its next step.
+An agent's **Channels** tab connects it to Telegram bots, Slack apps, and services that plugins add (such as Matrix), so people can talk to it where they already are. Each Telegram chat, Slack DM or Slack thread is its own session (kind `channel`, listed with the others in Chat); when a run ends, the agent's reply is posted back there, followed by any files it sent. If a call waits for approval, the chat gets a link to the Approvals page. `/new` starts a new session for the chat, `/stop` stops the run, and a message sent while a run is going is read at its next step.
 
 - **Telegram**: create a bot with @BotFather and paste its token. Genesis X long-polls Telegram (`getUpdates`), so it needs no public URL; it removes a webhook the bot may have. In groups it answers only when mentioned or replied to (or not at all, if you turn groups off).
 - **Slack**: create a Slack app with a bot user and the scopes `chat:write`, `app_mentions:read`, `im:history`, `users:read` and `files:write` (for files the agent sends). Paste its Bot User OAuth Token and signing secret. Genesis X then shows a request URL (`<public URL>/api/channels/<id>/slack`): turn on Event Subscriptions with it and subscribe to the bot events `app_mention` and `message.im`. Every event is checked against the signing secret and rejected after five minutes. In channels the agent answers mentions, in the thread of the message.
 
-Only allowed people get answers. On Telegram, list user ids or `@usernames`; an empty list allows nobody. On Slack, list member ids; an empty list allows anyone in the workspace. People who wrote but are not allowed are listed under **Not allowed yet**, with an **Allow** button. Runs from channels are unattended for approvals (Harness → Approvals → Unattended runs). Tokens are stored encrypted.
+- **From a plugin**: install a plugin that offers a channel, such as `matrix` from the official repository, and the service shows up under **Add channel** with the settings it needs (for Matrix: the homeserver and the bot account's access token). The plugin's bridge, an MCP server, does the talking: Genesis X runs it on the agent's default computer (or calls it over HTTP), long-polls it for messages and asks it to post replies. Turning the plugin off pauses the channel; removing it removes the channel. The Matrix bridge joins rooms it is invited to, answers every message in a direct chat and, in rooms, mentions, replies to it and threads it was mentioned in; it cannot read end-to-end encrypted rooms and says so.
+
+Only allowed people get answers. On Telegram, list user ids or `@usernames`; an empty list allows nobody. On Slack, list member ids; an empty list allows anyone in the workspace. On a plugin channel, list the service's user ids (for Matrix, `@name:server`); an empty list allows nobody unless the plugin marks its channel `open`. People who wrote but are not allowed are listed under **Not allowed yet**, with an **Allow** button. Runs from channels are unattended for approvals (Harness → Approvals → Unattended runs). Tokens are stored encrypted.
 
 ### Forks and snapshots
 
@@ -278,6 +285,8 @@ curl -fsSL https://raw.githubusercontent.com/PIXELZX0/genesis-x/main/install.sh 
 
 This installs gx-node with Docker Compose into `~/genesis-x-node` and waits until it registers with the control plane. `GX_SERVER` must be an address this host can reach, not `localhost`. The node takes the host's name unless you set `GX_NODE_NAME`; `GX_NODE_LABELS` (for example `region=seoul,gpu=a10`) and `GX_NODE_MAX_VMS` are optional. Run the same command again to upgrade. A control plane installed by the script tells the panel its release, so the command it shows installs nodes of the same release.
 
+The pencil on a node's row renames it. The node keeps running: the control plane knows it by its token, and a restarted node keeps the new name.
+
 ### Using a whole node as a computer
 
 To give agents a real server instead of a container, the system administrator picks **Whole node** under **Computers › New computer** and chooses a node. The node must be online, run no computers, and run a release that supports it (the panel marks older nodes; update them first). Its CPUs and memory become the computer's.
@@ -320,6 +329,7 @@ There are two kinds of mail server:
 
 - **System email** (**Admin › System email**, system administrators only) is the server's own mail. With it set up, the sign-in page offers **Forgot password?**, which mails a reset link that works once, for one hour. Setting a new password signs that account out everywhere else. **Members › Add member** with an address that has no account mails an invitation instead of failing. The link works for 7 days and lets the person create an account and join the organization, even when `GX_ALLOW_SIGNUP=false`. Pending invitations are listed on the Members page, where they can be withdrawn. Links point to `GX_PUBLIC_URL`, so set it to the address people open the panel at. Emails are written in Korean when the person's browser asks for Korean, otherwise in English.
 - **Email** (organization admins) lists the organization's mail servers. An agent sends email when its settings turn on the **Email** tool and pick one of these servers. It then gets a `send_email` tool (to, cc, bcc, reply_to, subject, a plain-text body and optional HTML, at most 50 recipients). **Allowed recipients** limits where a server sends: addresses (`boss@partner.io`) and domains (`example.com`, including its subdomains). Leave it empty to allow any address. Every email an agent sends is recorded in the audit log.
+- **Agents can read this mailbox** (in a mail server's settings) lets those agents read its mail over IMAP too, logging in with the server's username and password. Give the IMAP host (the SMTP host when left empty), port and security (TLS on 993 by default; STARTTLS or none on 143). Agents then also get `read_email`: `list` the newest messages in a folder (only unread ones, or ones matching a sender, subject, text or date), `read` one by its uid (which marks it read unless told not to, and can copy its attachments to `~/mail/<uid>/` on the agent's computer), `mark` one read or unread, and list the `folders`. Bodies come back as text, HTML converted. Each message read is recorded in the audit log. Mailboxes made on a mail host can be read from the start (IMAP over TLS on port 993 of the host). The inbox icon next to **Send test** logs in and lists the folders, to check the settings.
 
 **Send test** (organization servers) and **Send test email** (system email) send a message to your own address and show the server's error when it fails.
 
@@ -438,6 +448,8 @@ plugins/x/skills/<skill>/SKILL.md  # front matter: name, description
 plugins/x/commands/<name>.md       # read as skills too
 plugins/x/.mcp.json                # {"mcpServers": {"name": {"command", "args", "env"} | {"type": "http", "url", "headers"}}}
 ```
+
+A plugin can also add **channels** with `channels` in its `plugin.json`: `{"name": {"title", "description", "command", "args", "env" | "url", "headers", "fields", "allowed_hint", "open"}}`. The server configuration is the channel's bridge; its `${VAR}` placeholders are the channel's settings, asked for when the channel is added. A bridge is an MCP server with the tools `identify`, `poll` (long poll from a cursor Genesis X keeps), `send` and, optionally, `send_file`; `plugin-authoring` describes them and the official `matrix` plugin is a complete example.
 
 A marketplace entry may also point at another GitHub repository (`{"source": "github", "repo": "owner/repo"}`, or `url`/`git-subdir` with a github.com URL), which is fetched on install. A repository without a marketplace file but with a plugin at its root is one plugin. Private repositories and hosts other than GitHub are not supported. The official repository's `plugin-authoring` plugin documents the format in full.
 

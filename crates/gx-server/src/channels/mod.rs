@@ -1,6 +1,9 @@
-//! Channels: people talk to an agent from Telegram (long polling) or Slack (Events
-//! API). Each Telegram chat, Slack DM or Slack thread is one session of kind `channel`;
-//! when a run ends, its reply is posted back where the message came from.
+//! Channels: people talk to an agent from Telegram (long polling), Slack (Events API),
+//! or a service a plugin brings, such as Matrix (through the plugin's bridge, see
+//! [`plugin`]). Each conversation (a Telegram chat, a Slack DM or thread, a Matrix room)
+//! is one session of kind `channel`; when a run ends, its reply is posted back where the
+//! message came from.
+pub mod plugin;
 pub mod slack;
 pub mod telegram;
 
@@ -11,7 +14,12 @@ use serde_json::Value;
 use std::{sync::LazyLock, time::Duration};
 use uuid::Uuid;
 
-pub const KINDS: &[&str] = &["telegram", "slack"];
+pub const KINDS: &[&str] = &["telegram", "slack", "plugin"];
+
+/// SQL for the service a channel `c` talks on ("Telegram", "Slack", or the plugin
+/// channel's title), given its plugin joined as `p`.
+pub const SERVICE_SQL: &str = "CASE c.kind WHEN 'telegram' THEN 'Telegram' WHEN 'slack' THEN 'Slack'
+     ELSE COALESCE(p.channels -> c.plugin_channel ->> 'title', c.plugin_channel, c.kind) END";
 /// Longest message accepted from a channel.
 const MAX_TEXT: usize = 20_000;
 
@@ -25,9 +33,13 @@ pub(crate) static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Secrets {
+    #[serde(default)]
     pub bot_token: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signing_secret: Option<String>,
+    /// A plugin channel's settings, by placeholder name.
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub vars: std::collections::HashMap<String, String>,
 }
 
 #[derive(Debug, Clone)]
@@ -39,19 +51,31 @@ pub struct Channel {
     pub allowed: Vec<String>,
     pub groups: bool,
     pub info: Value,
+    /// Anyone may talk when nobody is listed (a closed workspace such as Slack's).
+    pub open: bool,
+    /// For a plugin channel: the installed plugin and its channel's name.
+    pub plugin: Option<(Uuid, String)>,
 }
 
-/// An enabled channel.
+/// An enabled channel (whose plugin, if any, is enabled too).
 pub async fn load(st: &AppState, id: Uuid) -> anyhow::Result<Option<Channel>> {
-    let row: Option<(Uuid, Uuid, String, Vec<u8>, Vec<String>, bool, Value)> = sqlx::query_as(
-        "SELECT id, agent_id, kind, secrets_enc, allowed, groups, info FROM agent_channels WHERE id = $1 AND enabled",
+    type Row = (Uuid, Uuid, String, Vec<u8>, Vec<String>, bool, Value, Option<Uuid>, Option<String>, bool);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT c.id, c.agent_id, c.kind, c.secrets_enc, c.allowed, c.groups, c.info, c.plugin_id, c.plugin_channel,
+                COALESCE((p.channels -> c.plugin_channel ->> 'open')::boolean, false)
+         FROM agent_channels c LEFT JOIN agent_plugins p ON p.id = c.plugin_id
+         WHERE c.id = $1 AND c.enabled AND (c.plugin_id IS NULL OR p.enabled)",
     )
     .bind(id)
     .fetch_optional(&st.db)
     .await?;
-    let Some((id, agent_id, kind, enc, allowed, groups, info)) = row else { return Ok(None) };
+    let Some((id, agent_id, kind, enc, allowed, groups, info, plugin_id, plugin_channel, open)) = row else {
+        return Ok(None);
+    };
     let secrets = serde_json::from_slice(&st.crypto.open(&enc)?)?;
-    Ok(Some(Channel { id, agent_id, kind, secrets, allowed, groups, info }))
+    let open = open || kind == "slack";
+    let plugin = plugin_id.zip(plugin_channel);
+    Ok(Some(Channel { id, agent_id, kind, secrets, allowed, groups, info, open, plugin }))
 }
 
 /// A message someone sent the bot.
@@ -71,7 +95,7 @@ pub struct Inbound {
 fn allowed(ch: &Channel, m: &Inbound) -> bool {
     if ch.allowed.is_empty() {
         // A Slack workspace is already a closed group; a Telegram bot is public.
-        return ch.kind == "slack";
+        return ch.open;
     }
     let mut keys = vec![m.user_id.to_lowercase()];
     if let Some(u) = &m.username {
@@ -83,6 +107,7 @@ fn allowed(ch: &Channel, m: &Inbound) -> bool {
 async fn reply(st: &AppState, ch: &Channel, target: &Value, text: &str) {
     let res = match ch.kind.as_str() {
         "telegram" => telegram::send(&ch.secrets.bot_token, target, text).await,
+        "plugin" => plugin::send(st, ch, target, text).await,
         _ => slack::send(&ch.secrets.bot_token, target, text).await,
     };
     if let Err(e) = res {
@@ -217,6 +242,7 @@ async fn deliver_file(st: &AppState, ch: &Channel, target: &Value, f: &SentFile)
     let res = match crate::api::attachments::bytes(st, f.id).await {
         Ok(data) => match ch.kind.as_str() {
             "telegram" => telegram::send_file(&ch.secrets.bot_token, target, &f.name, &f.media_type, data).await,
+            "plugin" => plugin::send_file(st, ch, target, &f.name, &f.media_type, data).await,
             _ => slack::send_file(&ch.secrets.bot_token, target, &f.name, data).await,
         },
         Err(e) => Err(e),
@@ -342,26 +368,37 @@ pub(crate) fn chunks(text: &str, max: usize) -> Vec<String> {
     out
 }
 
-/// Keep one Telegram poller running per enabled Telegram channel.
+/// Keep one poller running per enabled Telegram or plugin channel. A changed channel, or
+/// an updated plugin, restarts its poller.
 pub fn spawn(st: AppState) {
     tokio::spawn(async move {
         let mut running: std::collections::HashMap<Uuid, (chrono::DateTime<chrono::Utc>, tokio::task::JoinHandle<()>)> =
             Default::default();
         loop {
-            let rows: Vec<(Uuid, chrono::DateTime<chrono::Utc>)> =
-                sqlx::query_as("SELECT id, updated_at FROM agent_channels WHERE kind = 'telegram' AND enabled")
-                    .fetch_all(&st.db)
-                    .await
-                    .unwrap_or_default();
+            let rows: Vec<(Uuid, String, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+                "SELECT c.id, c.kind, GREATEST(c.updated_at, p.updated_at) FROM agent_channels c
+                 LEFT JOIN agent_plugins p ON p.id = c.plugin_id
+                 WHERE c.kind IN ('telegram', 'plugin') AND c.enabled AND (c.plugin_id IS NULL OR p.enabled)",
+            )
+            .fetch_all(&st.db)
+            .await
+            .unwrap_or_default();
             running.retain(|id, (at, task)| {
-                let keep = rows.iter().any(|(i, a)| i == id && a == at) && !task.is_finished();
+                let keep = rows.iter().any(|(i, _, a)| i == id && a == at) && !task.is_finished();
                 if !keep {
                     task.abort();
                 }
                 keep
             });
-            for (id, at) in rows {
-                running.entry(id).or_insert_with(|| (at, tokio::spawn(telegram::poll(st.clone(), id))));
+            for (id, kind, at) in rows {
+                running.entry(id).or_insert_with(|| {
+                    let task = if kind == "plugin" {
+                        tokio::spawn(plugin::poll(st.clone(), id))
+                    } else {
+                        tokio::spawn(telegram::poll(st.clone(), id))
+                    };
+                    (at, task)
+                });
             }
             tokio::time::sleep(Duration::from_secs(3)).await;
         }
@@ -390,6 +427,8 @@ mod tests {
             allowed: vec![],
             groups: true,
             info: json!({}),
+            open: false,
+            plugin: None,
         };
         let m = Inbound {
             key: "1".into(),
@@ -406,7 +445,7 @@ mod tests {
         ch.allowed = vec!["42".into()];
         assert!(allowed(&ch, &m));
         ch.allowed = vec![];
-        ch.kind = "slack".into();
+        ch.open = true;
         assert!(allowed(&ch, &m));
     }
 

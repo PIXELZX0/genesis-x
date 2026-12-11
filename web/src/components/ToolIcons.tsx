@@ -18,7 +18,7 @@ export const TOOL_META: Record<string, { label: string; icon: React.ReactNode; s
   desktop: meta(() => t('tools.desktop'), <Monitor size={15} />, () => t('tools.desktop.sub')),
   mcp: meta(() => t('tools.mcp'), <Plug size={15} />, () => t('tools.mcp.sub')),
   memory: meta(() => t('tools.memory'), <Brain size={15} />, () => t('tools.memory.sub')),
-  email: meta(() => t('tools.email'), <Mail size={15} />, () => 'send_email'),
+  email: meta(() => t('tools.email'), <Mail size={15} />, () => 'send_email · read_email'),
 }
 
 export function ToolIcons({ tools }: { tools: string[] }) {

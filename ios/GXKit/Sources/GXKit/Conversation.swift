@@ -28,6 +28,8 @@ public struct ConversationState: Sendable {
     public var status: String = "idle"
     /// Text of the assistant turn being written.
     public var streaming: String = ""
+    /// Reasoning of the assistant turn being written, as the model shows it.
+    public var thinking: String = ""
     public var live: [String: LiveTool] = [:]
     public var error: String?
     public var compactions: [Compaction] = []
@@ -78,10 +80,15 @@ public struct ConversationState: Sendable {
             if busy { error = nil }
         case "text_delta":
             streaming += ev["text"]?.string ?? ""
+        case "thinking_delta":
+            thinking += ev["text"]?.string ?? ""
         case "message":
             if let m = try? ev["message"]?.decode(ChatMessage.self) {
                 if !messages.contains(where: { $0.id == m.id }) { messages.append(m) }
-                if !m.isUser { streaming = "" }
+                if !m.isUser {
+                    streaming = ""
+                    thinking = ""
+                }
             }
         case "tool_start":
             guard let id = ev["id"]?.string else { break }
@@ -113,6 +120,7 @@ public struct ConversationState: Sendable {
         case "retry":
             // The streamed turn failed: drop what it showed before it is tried again.
             streaming = ""
+            thinking = ""
             live = live.filter { $0.value.input != nil || $0.value.result != nil }
         case "model_fallback":
             fallback = ev["to"]?.string
@@ -125,6 +133,7 @@ public struct ConversationState: Sendable {
             error = ev["message"]?.string
         case "done", "resync":
             streaming = ""
+            thinking = ""
             compacting = false
             fallback = nil
             return .reload
@@ -186,5 +195,136 @@ public struct ConversationState: Sendable {
             .flatMap { $0.content.compactMap { $0.text?.trimmingCharacters(in: .whitespacesAndNewlines) } }
             .filter { !$0.isEmpty }
             .joined(separator: "\n\n")
+    }
+
+    /// What the chat shows, in order: the agent's thinking and tool calls folded into one
+    /// group per run of steps, like Claude does. Text between two steps goes inside the
+    /// group; the answer after the last step stays out. A port of `Transcript` in
+    /// web/src/pages/Chat.tsx. `actions` places the per-turn copy and fork row.
+    public func transcript(actions: Bool) -> [TranscriptItem] {
+        enum Node {
+            case step(Step)
+            case text(String, String)
+            case other(TranscriptItem)
+        }
+        let results = self.results
+        let blank = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        var nodes: [Node] = []
+        for (i, m) in messages.enumerated() {
+            for c in compactions where c.through_message_id == m.id { nodes.append(.other(.compaction(c))) }
+            if m.isUser {
+                if m.hasWords { nodes.append(.other(.user(m))) }
+            } else {
+                for (k, b) in m.content.enumerated() {
+                    let key = "m\(m.id).\(k)"
+                    if let th = b.thought {
+                        if !blank(th) { nodes.append(.step(.thinking(id: key, text: th))) }
+                        continue
+                    }
+                    switch b {
+                    case .text(let s) where !blank(s):
+                        nodes.append(.text(key, s))
+                    case .toolUse(let id, let name, let input) where name == "delegate_task":
+                        nodes.append(.other(.delegate(id: id, input: input)))
+                    case .toolUse(let id, let name, let input) where name == "send_file" && !(results[id]?.isError ?? live[id]?.result?.isError ?? false):
+                        nodes.append(.other(.sentFiles(id: id, input: input)))
+                    case .toolUse(let id, let name, let input):
+                        nodes.append(.step(.tool(id: id, name: name, input: input)))
+                    default:
+                        break
+                    }
+                }
+            }
+            if actions, turnEnd(i), !(busy && i == messages.count - 1) { nodes.append(.other(.actions(index: i, message: m))) }
+        }
+        // What the model is producing right now.
+        if !blank(thinking) { nodes.append(.step(.thinking(id: "live-thinking", text: thinking))) }
+        if !streaming.isEmpty { nodes.append(.text("live-text", streaming)) }
+        for p in pendingTools { nodes.append(.step(.tool(id: p.id, name: p.tool.name, input: p.tool.input ?? [:]))) }
+
+        var out: [TranscriptItem] = []
+        var group: [Step] = []
+        var held: [Step] = []
+        func flush() {
+            if let first = group.first { out.append(.steps(id: "g" + first.id, steps: group, active: false)) }
+            for case .text(let id, let text) in held { out.append(.text(id: id, text: text)) }
+            group = []
+            held = []
+        }
+        for n in nodes {
+            switch n {
+            case .step(let s):
+                group += held + [s]
+                held = []
+            case .text(let id, let text):
+                if group.isEmpty { out.append(.text(id: id, text: text)) } else { held.append(.text(id: id, text: text)) }
+            case .other(let item):
+                flush()
+                out.append(item)
+            }
+        }
+        flush()
+        // The group still being worked on: the last one, with no message from a person after it.
+        if busy, let g = out.lastIndex(where: { if case .steps = $0 { return true } else { return false } }),
+           !out[g...].contains(where: { if case .user = $0 { return true } else { return false } }),
+           case .steps(let id, let steps, _) = out[g] {
+            out[g] = .steps(id: id, steps: steps, active: true)
+        }
+        return out
+    }
+}
+
+/// One step of the agent's work, shown folded together with its neighbours.
+public enum Step: Identifiable, Hashable, Sendable {
+    case thinking(id: String, text: String)
+    /// What the agent said between two steps.
+    case text(id: String, text: String)
+    case tool(id: String, name: String, input: [String: JSONValue])
+
+    public var id: String {
+        switch self {
+        case .thinking(let id, _), .text(let id, _), .tool(let id, _, _): return id
+        }
+    }
+}
+
+/// One row of the chat.
+public enum TranscriptItem: Identifiable, Hashable, Sendable {
+    case compaction(Compaction)
+    case user(ChatMessage)
+    /// Copy and fork, after the message that ends a turn.
+    case actions(index: Int, message: ChatMessage)
+    case text(id: String, text: String)
+    case delegate(id: String, input: [String: JSONValue])
+    case sentFiles(id: String, input: [String: JSONValue])
+    /// A run of thinking and tool calls; `active` while the agent is still on it.
+    case steps(id: String, steps: [Step], active: Bool)
+
+    public var id: String {
+        switch self {
+        case .compaction(let c): return "c\(c.id)"
+        case .user(let m): return "u\(m.id)"
+        case .actions(_, let m): return "a\(m.id)"
+        case .text(let id, _), .delegate(let id, _), .sentFiles(let id, _), .steps(let id, _, _): return id
+        }
+    }
+}
+
+extension Block {
+    /// The visible text of a provider's reasoning block (Anthropic thinking, OpenAI
+    /// reasoning summaries, Bedrock reasoning): nil when the block is not one, empty when
+    /// the provider hides the text.
+    public var thought: String? {
+        guard case .other(let v) = self, v["type"]?.string == "opaque", let r = v["raw"] else { return nil }
+        switch r["type"]?.string {
+        case "thinking": return r["thinking"]?.string ?? ""
+        case "redacted_thinking": return ""
+        case "reasoning": return (r["summary"]?.array ?? []).compactMap { $0["text"]?.string }.joined(separator: "\n\n")
+        default:
+            if r["kind"]?.string == "reasoning" || r["reasoningContent"] != nil {
+                return r["reasoningContent"]?["reasoningText"]?["text"]?.string ?? r["text"]?.string ?? ""
+            }
+            return nil
+        }
     }
 }

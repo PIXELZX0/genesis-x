@@ -77,9 +77,11 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
     .bind(id)
     .fetch_optional(&st.db)
     .await?;
-    let channel: Option<(String, String)> = sqlx::query_as(
-        "SELECT c.kind, c.name FROM channel_threads t JOIN agent_channels c ON c.id = t.channel_id WHERE t.session_id = $1",
-    )
+    let channel: Option<(String, String, String)> = sqlx::query_as(&format!(
+        "SELECT c.kind, c.name, {} FROM channel_threads t JOIN agent_channels c ON c.id = t.channel_id
+         LEFT JOIN agent_plugins p ON p.id = c.plugin_id WHERE t.session_id = $1",
+        crate::channels::SERVICE_SQL
+    ))
     .bind(id)
     .fetch_optional(&st.db)
     .await?;
@@ -109,7 +111,7 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
         "children": children.into_iter().map(|(cid, call, agent, status, error, tokens, turns)| json!({
             "id": cid, "tool_call_id": call, "agent": agent, "status": status, "error": error, "tokens": tokens, "turns": turns,
         })).collect::<Vec<_>>(),
-        "channel": channel.map(|(kind, name)| json!({ "kind": kind, "name": name })),
+        "channel": channel.map(|(kind, name, service)| json!({ "kind": kind, "name": name, "service": service })),
         "forked_from": forked.map(|(fid, title, mid)| json!({ "id": fid, "title": title, "message_id": mid })),
         "parent": parent.map(|(pid, agent, title, limits)| json!({ "id": pid, "agent": agent, "title": title, "limits": limits })),
         "compactions": compactions.into_iter().map(|(cid, through, summary, before, after, fallback, at)| json!({

@@ -47,14 +47,16 @@ type SchedRow = (
     Option<chrono::DateTime<chrono::Utc>>,
     Option<Uuid>,
     Option<String>,
+    Option<Uuid>,
 );
 
-const SCHED_SQL: &str = "SELECT s.id, s.agent_id, a.name, s.name, s.cron, s.prompt, s.enabled, s.next_run_at, s.last_run_at, s.last_session_id, ls.status
+const SCHED_SQL: &str = "SELECT s.id, s.agent_id, a.name, s.name, s.cron, s.prompt, s.enabled, s.next_run_at, s.last_run_at, s.last_session_id, ls.status, s.created_by_agent
     FROM schedules s JOIN agents a ON a.id = s.agent_id LEFT JOIN sessions ls ON ls.id = s.last_session_id";
 
 fn sched_json(r: SchedRow) -> Value {
     json!({ "id": r.0, "agent_id": r.1, "agent": r.2, "name": r.3, "cron": r.4, "prompt": r.5, "enabled": r.6,
-            "next_run_at": r.7, "last_run_at": r.8, "last_session_id": r.9, "last_status": r.10 })
+            "next_run_at": r.7, "last_run_at": r.8, "last_session_id": r.9, "last_status": r.10,
+            "made_by_agent": r.11.is_some() })
 }
 
 pub async fn org_schedules(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid>) -> ApiResult<Json<Value>> {

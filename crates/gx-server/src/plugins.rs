@@ -13,6 +13,11 @@
 //!   `${GX_PLUGIN_ROOT}` (or `${CLAUDE_PLUGIN_ROOT}`) is the plugin's folder on the VM.
 //! * `.genesis-x/plugin.json` or `.claude-plugin/plugin.json` (optional): name, version,
 //!   description, author, and extra `skills`, `commands` or `mcpServers` locations.
+//! * `channels` in the manifest (inline, or the path of a JSON file): services people
+//!   talk to the agent from, such as Matrix. Each names a bridge, an MCP server
+//!   configuration (`command`/`args`/`env` or `url`/`headers`) whose `${VAR}`
+//!   placeholders are the channel's settings, asked for when the channel is added. See
+//!   `crate::channels::plugin` for the tools a bridge offers.
 //!
 //! Repositories are downloaded as one tarball from codeload.github.com, so syncing costs
 //! no GitHub API calls. Plugins a marketplace takes from another GitHub repository
@@ -492,6 +497,9 @@ pub struct Plugin {
     pub skills: Vec<Skill>,
     /// MCP server configurations by name.
     pub mcp: Map<String, Value>,
+    /// Channel declarations by name: a bridge server configuration plus `title`,
+    /// `description`, `fields`, `open` and `allowed_hint`.
+    pub channels: Map<String, Value>,
     pub vars: Vec<Var>,
     pub files: usize,
     pub size: usize,
@@ -588,6 +596,74 @@ fn mcp_servers(v: &Value) -> Map<String, Value> {
         .collect()
 }
 
+/// Channel declarations with a usable bridge (stdio or http).
+fn channel_configs(o: &Map<String, Value>) -> Map<String, Value> {
+    o.iter()
+        .filter(|(name, c)| {
+            valid_name(name)
+                && c.is_object()
+                && (c.get("command").is_some() || c.get("url").is_some())
+                && matches!(transport(c), "stdio" | "http")
+        })
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
+/// The keys of a channel declaration that configure its bridge server.
+const BRIDGE_KEYS: &[&str] = &["command", "args", "env", "url", "headers"];
+
+/// The settings a channel asks for when it is added: the `${VAR}` placeholders of its
+/// bridge, described by its `fields` (`label`, `secret`, `placeholder`, `help`), an
+/// object by name or an array of objects with `name`. An array keeps its order;
+/// otherwise settings that are not secret come first.
+pub fn channel_fields(c: &Value) -> Vec<Value> {
+    let mut found = BTreeMap::new();
+    for k in BRIDGE_KEYS {
+        if let Some(v) = c.get(*k) {
+            walk_strings(v, &mut |s| placeholders(s, &mut found));
+        }
+    }
+    let described: Vec<(String, Value)> = match c.get("fields") {
+        Some(Value::Object(o)) => o.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        Some(Value::Array(a)) => {
+            a.iter().filter_map(|f| Some((str_field(f, "name")?.to_string(), f.clone()))).collect()
+        }
+        _ => Vec::new(),
+    };
+    let ordered = matches!(c.get("fields"), Some(Value::Array(_)));
+    let mut names: Vec<String> = described.iter().map(|(k, _)| k.clone()).filter(|k| found.contains_key(k)).collect();
+    names.extend(found.keys().filter(|k| !names.contains(k)).cloned().collect::<Vec<_>>());
+    let mut out: Vec<Value> = names
+        .into_iter()
+        .map(|name| {
+            let d = described.iter().find(|(k, _)| *k == name).map(|(_, v)| v.clone()).unwrap_or_else(|| json!({}));
+            let upper = name.to_uppercase();
+            let guess = ["TOKEN", "SECRET", "PASSWORD", "KEY"].iter().any(|w| upper.contains(w));
+            json!({
+                "name": name,
+                "label": str_field(&d, "label").unwrap_or(&name),
+                "required": found[&name],
+                "secret": d.get("secret").and_then(Value::as_bool).unwrap_or(guess),
+                "placeholder": str_field(&d, "placeholder"),
+                "help": str_field(&d, "help"),
+            })
+        })
+        .collect();
+    if !ordered {
+        // Stable: among equals, described fields keep coming first.
+        out.sort_by_key(|f| f["secret"].as_bool() == Some(true));
+    }
+    out
+}
+
+/// A channel as catalogs and installed-plugin lists show it.
+pub fn channel_summary(channels: &Map<String, Value>) -> Vec<Value> {
+    channels
+        .iter()
+        .map(|(n, c)| json!({ "name": n, "title": str_field(c, "title").unwrap_or(n), "transport": transport(c) }))
+        .collect()
+}
+
 /// The transport a server configuration uses: stdio, http, or an unsupported one.
 pub fn transport(c: &Value) -> &str {
     if c.get("command").is_some() {
@@ -680,6 +756,17 @@ pub fn read_plugin(tree: &Tree, dir: &str, entry: &Value) -> Result<Plugin, Stri
         Some(Value::String(p)) => tree.json(&at(p))?.map(|v| mcp_servers(&v)).unwrap_or_default(),
         _ => tree.json(&at(".mcp.json"))?.map(|v| mcp_servers(&v)).unwrap_or_default(),
     };
+    let declared = manifest.get("channels").or(entry.get("channels"));
+    let channels = match declared {
+        Some(Value::Object(o)) => channel_configs(o),
+        Some(Value::String(p)) => tree
+            .json(&at(p))?
+            .map(|v| {
+                channel_configs(v.get("channels").and_then(Value::as_object).or(v.as_object()).unwrap_or(&Map::new()))
+            })
+            .unwrap_or_default(),
+        _ => Map::new(),
+    };
     let mut found = BTreeMap::new();
     walk_strings(&Value::Object(mcp.clone()), &mut |s| placeholders(s, &mut found));
     let vars = found.into_iter().map(|(name, required)| Var { name, required }).collect();
@@ -694,6 +781,7 @@ pub fn read_plugin(tree: &Tree, dir: &str, entry: &Value) -> Result<Plugin, Stri
         name,
         skills,
         mcp,
+        channels,
         vars,
         files,
         size,
@@ -745,6 +833,7 @@ pub fn summary(p: &Plugin) -> Value {
         "category": p.category,
         "skills": p.skills.iter().map(|s| json!({ "name": s.name, "description": s.description })).collect::<Vec<_>>(),
         "mcp": mcp_summary(&p.mcp),
+        "channels": channel_summary(&p.channels),
         "vars": p.vars,
         "files": p.files,
         "size": p.size,
@@ -766,7 +855,7 @@ fn listing_summary(l: &Listing) -> Value {
         "author": author(e),
         "homepage": str_field(e, "homepage"),
         "category": str_field(e, "category"),
-        "skills": [], "mcp": [], "vars": [],
+        "skills": [], "mcp": [], "channels": [], "vars": [],
     })
 }
 
@@ -948,6 +1037,41 @@ mod tests {
         assert!(back.contains(&"skills/x/scripts/run.sh".to_string()));
         // Same files, same digest.
         assert_eq!(read_plugin(&t, "", &json!({})).unwrap().digest, p.digest);
+    }
+
+    #[test]
+    fn reads_channels() {
+        let t = tree(&[(
+            ".genesis-x/plugin.json",
+            r#"{"name":"matrix","channels":{
+                "matrix":{"title":"Matrix","command":"python3","args":["${GX_PLUGIN_ROOT}/bridge.py"],
+                    "env":{"HS":"${MATRIX_HOMESERVER}","T":"${MATRIX_ACCESS_TOKEN}","N":"${NAME:-bot}"},
+                    "fields":{"MATRIX_HOMESERVER":{"label":"Homeserver","secret":false},"UNUSED":{}}},
+                "nobridge":{"title":"x"},
+                "Bad Name":{"command":"x"}
+            }}"#,
+        )]);
+        let m = marketplace(&t, &src()).unwrap();
+        let p = read_plugin(&t, "", &m.plugins[0].entry).unwrap();
+        assert_eq!(p.channels.keys().collect::<Vec<_>>(), ["matrix"]);
+        // Channel settings are asked for per channel, not at install.
+        assert!(p.vars.is_empty());
+        let f = channel_fields(&p.channels["matrix"]);
+        let names: Vec<_> = f.iter().map(|f| f["name"].as_str().unwrap()).collect();
+        // Settings that are not secret come first.
+        assert_eq!(names, ["MATRIX_HOMESERVER", "NAME", "MATRIX_ACCESS_TOKEN"]);
+        assert_eq!(f[0]["label"], "Homeserver");
+        assert_eq!((f[0]["secret"].as_bool(), f[2]["secret"].as_bool()), (Some(false), Some(true)));
+        assert_eq!((f[2]["required"].as_bool(), f[1]["required"].as_bool()), (Some(true), Some(false)));
+        assert_eq!(summary(&p)["channels"], json!([{ "name": "matrix", "title": "Matrix", "transport": "stdio" }]));
+        // An array keeps its order, secret or not.
+        let c = json!({ "command": "x", "env": { "A": "${A_TOKEN}", "B": "${B_URL}" },
+            "fields": [{ "name": "A_TOKEN" }, { "name": "B_URL" }] });
+        let names: Vec<_> = channel_fields(&c).into_iter().map(|f| f["name"].as_str().unwrap().to_string()).collect();
+        assert_eq!(names, ["A_TOKEN", "B_URL"]);
+        let c = json!({ "command": "x", "env": { "A": "${A_TOKEN}", "B": "${B_URL}" } });
+        let names: Vec<_> = channel_fields(&c).into_iter().map(|f| f["name"].as_str().unwrap().to_string()).collect();
+        assert_eq!(names, ["B_URL", "A_TOKEN"]);
     }
 
     #[test]

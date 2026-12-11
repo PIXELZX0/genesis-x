@@ -81,6 +81,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/orgs/{org}/mail-servers", get(mail::list).post(mail::create))
         .route("/api/mail-servers/{id}", axum::routing::patch(mail::update).delete(mail::delete))
         .route("/api/mail-servers/{id}/test", post(mail::test))
+        .route("/api/mail-servers/{id}/test-reading", post(mail::test_reading))
         // Mail hosts (Mailcow, Mailu): Genesis X creates mailboxes, each one a mail server
         .route("/api/orgs/{org}/mail-hosts", get(mail_hosts::list).post(mail_hosts::create))
         .route("/api/mail-hosts/{id}", axum::routing::patch(mail_hosts::update).delete(mail_hosts::delete))
@@ -162,7 +163,7 @@ pub fn router() -> Router<AppState> {
         // Nodes
         .route("/api/nodes", get(nodes::list).post(nodes::create))
         .route("/api/nodes/update", post(system::request_all_nodes))
-        .route("/api/nodes/{id}", delete(nodes::delete))
+        .route("/api/nodes/{id}", axum::routing::patch(nodes::rename).delete(nodes::delete))
         .route("/api/nodes/{id}/update", post(system::request_node))
         .route("/api/system/updates", get(system::get).post(system::request))
         .route("/api/system/email", get(mail::get_system).put(mail::put_system).delete(mail::delete_system))

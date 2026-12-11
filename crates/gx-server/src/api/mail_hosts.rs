@@ -259,8 +259,8 @@ pub async fn create_mailbox(
     let id = Uuid::new_v4();
     let saved = sqlx::query(
         "INSERT INTO mail_servers (id, org_id, name, host, port, security, username, password_enc, from_address, from_name,
-                                   allowed_recipients, created_by, mail_host_id, mailbox)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $7, $9, $10, $11, $12, $7)",
+                                   allowed_recipients, created_by, mail_host_id, mailbox, imap_host, imap_port, imap_security)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $7, $9, $10, $11, $12, $7, $4, 993, 'tls')",
     )
     .bind(id)
     .bind(org)

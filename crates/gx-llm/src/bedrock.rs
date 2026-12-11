@@ -419,6 +419,9 @@ impl Accumulator {
                     }
                     if let Some(t) = r["text"].as_str() {
                         append(b, "text", t);
+                        if !t.is_empty() {
+                            out.push(StreamEvent::ThinkingDelta(t.into()));
+                        }
                     }
                     if let Some(s) = r["signature"].as_str() {
                         append(b, "signature", s);
@@ -591,7 +594,8 @@ mod tests {
             evs.extend(acc.feed(&f).unwrap());
         }
         assert!(pending.is_empty());
-        assert_eq!(evs[0], StreamEvent::TextDelta("Hi".into()));
+        assert_eq!(evs[0], StreamEvent::ThinkingDelta("hmm".into()));
+        assert_eq!(evs[1], StreamEvent::TextDelta("Hi".into()));
         let StreamEvent::Done { content, stop_reason, usage } = evs.last().unwrap() else { panic!() };
         assert_eq!(*stop_reason, StopReason::ToolUse);
         assert_eq!(usage.output_tokens, 4);

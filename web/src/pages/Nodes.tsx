@@ -1,17 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { HardDrive, Plus, Trash2 } from 'lucide-react'
+import { HardDrive, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
-import { api, del, post, type NodeInfo } from '../api'
+import { api, del, patch, post, type NodeInfo } from '../api'
 import { Page } from '../components/Page'
 import { Button, Copyable, Empty, ErrorText, Field, Input, Meter, Modal, PageHeader, Panel, Status, Tag, Td, Th } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago, mem } from '../format'
-import { t } from '../i18n'
+import { t, tr } from '../i18n'
 
 export default function Nodes() {
   const { me } = useOrg()
   const qc = useQueryClient()
   const [adding, setAdding] = useState(false)
+  const [renaming, setRenaming] = useState<NodeInfo | null>(null)
   const nodes = useQuery({ queryKey: ['nodes'], queryFn: () => api<NodeInfo[]>('/api/nodes'), refetchInterval: 5000, enabled: me.is_superadmin })
   const remove = useMutation({ mutationFn: (id: string) => del(`/api/nodes/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['nodes'] }) })
   if (!me.is_superadmin) return <Page><Empty title={t('common.adminsOnly')}>{t('nodes.adminsOnlyBody')}</Empty></Page>
@@ -42,7 +43,7 @@ export default function Nodes() {
                 <Th className="w-[170px]">{t('col.memory')}</Th>
                 <Th className="w-[100px]">{t('col.vms')}</Th>
                 <Th className="w-[90px]">{t('col.seen')}</Th>
-                <Th className="w-[50px]" />
+                <Th className="w-[70px]" />
               </tr>
             </thead>
             <tbody>
@@ -82,9 +83,14 @@ export default function Nodes() {
                     <Td className="font-mono text-[12.5px]">{n.vm_count}</Td>
                     <Td className="font-mono text-[12px] text-fg-3">{n.last_seen_at ? t('time.ago', { t: ago(n.last_seen_at) }) : t('time.never')}</Td>
                     <Td>
-                      <button title={t('nodes.remove')} className="cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('nodes.removeConfirm', { name: n.name })) && remove.mutate(n.id)}>
-                        <Trash2 size={15} />
-                      </button>
+                      <div className="flex items-center justify-end gap-3">
+                        <button title={t('nodes.rename')} className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => setRenaming(n)}>
+                          <Pencil size={15} />
+                        </button>
+                        <button title={t('nodes.remove')} className="cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('nodes.removeConfirm', { name: n.name })) && remove.mutate(n.id)}>
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
                     </Td>
                   </tr>
                 )
@@ -94,7 +100,43 @@ export default function Nodes() {
         )}
       </Panel>
       {adding && <AddNode onClose={() => setAdding(false)} />}
+      {renaming && <RenameNode node={renaming} onClose={() => setRenaming(null)} />}
     </Page>
+  )
+}
+
+function RenameNode({ node, onClose }: { node: NodeInfo; onClose: () => void }) {
+  const qc = useQueryClient()
+  const [name, setName] = useState(node.name)
+  const save = useMutation({
+    mutationFn: () => patch(`/api/nodes/${node.id}`, { name: name.trim() }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['nodes'] })
+      qc.invalidateQueries({ queryKey: ['vms'] })
+      onClose()
+    },
+  })
+  const changed = name.trim() !== '' && name.trim() !== node.name
+  return (
+    <Modal
+      title={t('nodes.rename')}
+      subtitle={[node.name, node.provider, tr('nodes.computers', node.vm_count === 1 ? 'one' : 'other', { n: node.vm_count })].filter(Boolean).join(' · ')}
+      onClose={onClose}
+      width={440}
+      footer={
+        <>
+          <ErrorText error={save.error} />
+          <Button onClick={onClose}>{t('common.cancel')}</Button>
+          <Button variant="primary" disabled={!changed || save.isPending} onClick={() => save.mutate()}>
+            {t('common.save')}
+          </Button>
+        </>
+      }
+    >
+      <Field label={t('common.name')} hint={t('nodes.renameHint')}>
+        <Input mono autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && changed && save.mutate()} />
+      </Field>
+    </Modal>
   )
 }
 

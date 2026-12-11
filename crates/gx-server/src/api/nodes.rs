@@ -142,6 +142,41 @@ pub async fn register_local(db: &sqlx::PgPool, tok: &str, name: &str) -> anyhow:
     anyhow::bail!("could not register the node on this host: the names {base} to {base}-100 are taken")
 }
 
+/// `PATCH /api/nodes/{id}`: rename a node. The node is known by its token, so it keeps
+/// working under the new name; the name it was started with (`GX_NODE_NAME`) is not read.
+pub async fn rename(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+    Json(b): Json<Body>,
+) -> ApiResult<Json<Value>> {
+    require_su(&actor)?;
+    let name = b.name.trim();
+    if !crate::vmops::valid_name(name) {
+        return Err(bad("node names use letters, digits, '-', '_' or '.'"));
+    }
+    let taken: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM nodes WHERE name = $1 AND id <> $2")
+        .bind(name)
+        .bind(id)
+        .fetch_optional(&st.db)
+        .await?;
+    if taken.is_some() {
+        return Err(AppError::Conflict(format!("another node is named {name}")));
+    }
+    let (old,): (String,) = sqlx::query_as(
+        "UPDATE nodes n SET name = $2 FROM (SELECT name FROM nodes WHERE id = $1) o WHERE n.id = $1 RETURNING o.name",
+    )
+    .bind(id)
+    .bind(name)
+    .fetch_optional(&st.db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("node".into()))?;
+    if old != name {
+        audit::record(&st.db, None, By::User(&actor), "node.rename", &format!("{old} → {name}")).await;
+    }
+    Ok(Json(json!({ "ok": true, "name": name })))
+}
+
 pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     require_su(&actor)?;
     let (vms,): (i64,) =

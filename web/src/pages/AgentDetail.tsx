@@ -291,6 +291,8 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
             [
               ['vm_create', t('perm.vm_create'), t('perm.vm_create.sub')],
               ['vm_destroy', t('perm.vm_destroy'), t('perm.vm_destroy.sub')],
+              ['mcp_add', t('perm.mcp_add'), t('perm.mcp_add.sub')],
+              ['schedules', t('perm.schedules'), t('perm.schedules.sub')],
             ] as const
           ).map(([k, title, s]) => (
             <div key={k} className="flex items-center justify-between gap-4 border-b border-line px-4 py-3 last:border-b-0">
@@ -298,7 +300,7 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
                 <p className="text-[14px]">{title}</p>
                 <p className="text-[12.5px] text-fg-3">{s}</p>
               </div>
-              <Toggle checked={f.permissions[k]} onChange={(v) => setPerm(k, v)} disabled={ro} />
+              <Toggle checked={!!f.permissions[k]} onChange={(v) => setPerm(k, v)} disabled={ro} />
             </div>
           ))}
         </Panel>
@@ -709,7 +711,10 @@ function Mcp({ agent }: { agent: Agent }) {
             <tbody>
               {list.data?.map((m) => (
                 <tr key={m.id}>
-                  <Td className="font-mono text-[13px]">{m.name}</Td>
+                  <Td className="font-mono text-[13px]">
+                    {m.name}
+                    {m.added_by_agent && <span className="ml-2 font-sans text-[11.5px] text-fg-3">{t('mcp.byAgent')}</span>}
+                  </Td>
                   <Td>
                     <Tag>{m.transport}</Tag>
                   </Td>
@@ -806,7 +811,10 @@ function Schedules({ agent }: { agent: Agent }) {
               {mine.map((s) => (
                 <tr key={s.id}>
                   <Td>
-                    <div className="truncate">{s.name}</div>
+                    <div className="truncate">
+                      {s.name}
+                      {s.made_by_agent && <span className="ml-2 text-[11.5px] text-fg-3">{t('automation.byAgent')}</span>}
+                    </div>
                     <div className="truncate text-[12px] text-fg-3">{s.prompt}</div>
                   </Td>
                   <Td className="font-mono text-[12.5px]">{s.cron}</Td>

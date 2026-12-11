@@ -1,17 +1,28 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Ellipsis, Hash, Plus, Send, X } from 'lucide-react'
+import { Ellipsis, Hash, MessagesSquare, Plus, Send, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, del, patch, post, type Agent } from '../api'
 import { Button, Copyable, ErrorText, Field, Input, Modal, Panel, Segmented, Toggle, cx } from '../components/ui'
 import { ago } from '../format'
 import { t, tr } from '../i18n'
 
-type Kind = 'telegram' | 'slack'
+type Kind = 'telegram' | 'slack' | 'plugin'
+
+interface Setting {
+  name: string
+  set: boolean
+  value: string | null
+}
 
 interface Channel {
   id: string
   kind: Kind
   name: string
+  /** Telegram, Slack, or the plugin channel's title. */
+  service: string
+  /** For a channel a plugin brings. */
+  plugin: { id: string; name: string; channel: string; missing: boolean } | null
+  settings: Setting[] | null
   allowed: string[]
   groups: boolean
   enabled: boolean
@@ -20,6 +31,29 @@ interface Channel {
   last_event_at: string | null
   conversations: number
   request_url: string | null
+}
+
+/** A setting a plugin channel asks for. */
+interface PluginField {
+  name: string
+  label: string
+  required: boolean
+  secret: boolean
+  placeholder: string | null
+  help: string | null
+}
+
+/** A channel one of the agent's plugins offers. */
+interface Available {
+  plugin_id: string
+  plugin: string
+  channel: string
+  title: string
+  description: string
+  allowed_hint: string | null
+  allowed_placeholder: string | null
+  open: boolean
+  fields: PluginField[]
 }
 
 interface Refused {
@@ -32,14 +66,18 @@ interface Refused {
 const split = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean)
 
 const KindIcon = ({ kind }: { kind: Kind }) => (
-  <span className="flex size-[30px] shrink-0 items-center justify-center rounded-[6px] border border-line-strong">{kind === 'telegram' ? <Send size={15} /> : <Hash size={15} />}</span>
+  <span className="flex size-[30px] shrink-0 items-center justify-center rounded-[6px] border border-line-strong">
+    {kind === 'telegram' ? <Send size={15} /> : kind === 'slack' ? <Hash size={15} /> : <MessagesSquare size={15} />}
+  </span>
 )
 
-/** The Channels tab: Telegram and Slack bots that talk to the agent. */
+const availableId = (a: { plugin_id: string; channel: string }) => `plugin:${a.plugin_id}:${a.channel}`
+
+/** The Channels tab: Telegram and Slack bots, and channels from plugins, that talk to the agent. */
 export function ChannelsTab({ agent }: { agent: Agent }) {
   const qc = useQueryClient()
   const key = ['channels', agent.id]
-  const q = useQuery({ queryKey: key, queryFn: () => api<{ channels: Channel[]; refused: Refused[] }>(`/api/agents/${agent.id}/channels`), refetchInterval: 10000 })
+  const q = useQuery({ queryKey: key, queryFn: () => api<{ channels: Channel[]; available: Available[]; refused: Refused[] }>(`/api/agents/${agent.id}/channels`), refetchInterval: 10000 })
   const [editing, setEditing] = useState<Channel | 'new' | null>(null)
   const [created, setCreated] = useState<{ name: string; request_url: string | null } | null>(null)
   const done = () => qc.invalidateQueries({ queryKey: key })
@@ -48,6 +86,7 @@ export function ChannelsTab({ agent }: { agent: Agent }) {
   const dismiss = useMutation({ mutationFn: (r: Refused) => post(`/api/agents/${agent.id}/channels/${r.channel_id}/dismiss`, { user_key: r.user_key }), onSettled: done })
   const channels = q.data?.channels ?? []
   const refused = q.data?.refused ?? []
+  const available = q.data?.available ?? []
   const byId = Object.fromEntries(channels.map((c) => [c.id, c]))
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_380px] items-start gap-6">
@@ -58,7 +97,7 @@ export function ChannelsTab({ agent }: { agent: Agent }) {
               <KindIcon kind={c.kind} />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[13.5px] font-medium">{c.name}</p>
-                <p className="truncate text-[12px] text-fg-3">{describe(c)}</p>
+                <p className="truncate text-[12px] text-fg-3">{describe(c, available)}</p>
               </div>
               <span className="flex w-[130px] shrink-0 items-center gap-1.5 font-mono text-[11px] text-fg-2" title={c.last_error ?? undefined}>
                 <span className={cx('size-[7px] rounded-full', !c.enabled ? 'bg-fg-3' : c.status === 'connected' ? 'bg-ok' : c.status === 'error' ? 'bg-err' : 'bg-warn')} />
@@ -79,7 +118,9 @@ export function ChannelsTab({ agent }: { agent: Agent }) {
             <button type="button" onClick={() => setEditing('new')} className="flex cursor-pointer items-center gap-2 text-[13px] hover:text-fg">
               <Plus size={14} /> {t('channels.add')}
             </button>
-            <span className="font-mono text-[11px] text-fg-3">Telegram · Slack</span>
+            <span className="font-mono text-[11px] text-fg-3" title={t('channels.morePlugins')}>
+              {['Telegram', 'Slack', ...available.map((a) => a.title)].join(' · ')}
+            </span>
           </div>
         </Panel>
         {refused.length > 0 && (
@@ -88,7 +129,7 @@ export function ChannelsTab({ agent }: { agent: Agent }) {
               <div key={r.channel_id + r.user_key} className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0">
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[13px]">{r.display}</p>
-                  <p className="truncate text-[12px] text-fg-3">{t('channels.refusedSub', { kind: byId[r.channel_id]?.kind === 'slack' ? 'Slack' : 'Telegram', id: r.user_key, bot: byId[r.channel_id]?.name ?? '', when: ago(r.at) })}</p>
+                  <p className="truncate text-[12px] text-fg-3">{t('channels.refusedSub', { kind: byId[r.channel_id]?.service ?? '', id: r.user_key, bot: byId[r.channel_id]?.name ?? '', when: ago(r.at) })}</p>
                 </div>
                 <Button size="sm" disabled={allow.isPending} onClick={() => allow.mutate(r)}>
                   {t('channels.allow')}
@@ -105,11 +146,13 @@ export function ChannelsTab({ agent }: { agent: Agent }) {
         <p>{t('channels.how1')}</p>
         <p className="font-mono text-[11.5px] text-fg-3">{t('channels.commands')}</p>
         <p>{t('channels.how2')}</p>
+        <p>{t('channels.how3')}</p>
       </Panel>
       {editing && (
         <ChannelModal
           agent={agent}
           channel={editing === 'new' ? null : editing}
+          available={available}
           onClose={() => setEditing(null)}
           onCreated={(r) => {
             setEditing(null)
@@ -129,7 +172,9 @@ export function ChannelsTab({ agent }: { agent: Agent }) {
   )
 }
 
-function describe(c: Channel) {
+function describe(c: Channel, available: Available[]) {
+  const offer = c.plugin ? available.find((a) => a.plugin_id === c.plugin!.id && a.channel === c.plugin!.channel) : undefined
+  if (c.plugin?.missing) return t('channels.pluginMissing', { plugin: c.plugin.name, channel: c.plugin.channel })
   const who =
     c.allowed.length > 0
       ? c.allowed.length === 1
@@ -137,9 +182,22 @@ function describe(c: Channel) {
         : t('channels.people', { n: c.allowed.length })
       : c.kind === 'slack'
         ? t('channels.anyoneSlack')
-        : t('channels.nobody')
-  const where = c.kind === 'telegram' ? (c.groups ? t('channels.tgGroups') : t('channels.tgPrivate')) : c.groups ? t('channels.slackMentions') : t('channels.slackDms')
-  return `${c.kind === 'telegram' ? 'Telegram' : 'Slack'} · ${where} · ${who}`
+        : offer?.open
+          ? t('channels.anyone')
+          : t('channels.nobody')
+  const where =
+    c.kind === 'telegram'
+      ? c.groups
+        ? t('channels.tgGroups')
+        : t('channels.tgPrivate')
+      : c.kind === 'slack'
+        ? c.groups
+          ? t('channels.slackMentions')
+          : t('channels.slackDms')
+        : c.groups
+          ? t('channels.pluginGroups')
+          : t('channels.tgPrivate')
+  return `${c.service}${c.plugin ? ` (${c.plugin.name})` : ''} · ${where} · ${who}`
 }
 
 function ChannelMenu({ agent, channel, onEdit }: { agent: Agent; channel: Channel; onEdit: () => void }) {
@@ -178,18 +236,37 @@ function ChannelMenu({ agent, channel, onEdit }: { agent: Agent; channel: Channe
   )
 }
 
-function ChannelModal({ agent, channel, onClose, onCreated }: { agent: Agent; channel: Channel | null; onClose: () => void; onCreated: (r: { name: string; request_url: string | null }) => void }) {
+function ChannelModal({
+  agent,
+  channel,
+  available,
+  onClose,
+  onCreated,
+}: {
+  agent: Agent
+  channel: Channel | null
+  available: Available[]
+  onClose: () => void
+  onCreated: (r: { name: string; request_url: string | null }) => void
+}) {
   const qc = useQueryClient()
   const [f, setF] = useState({
-    kind: channel?.kind ?? ('telegram' as Kind),
+    // telegram, slack, or plugin:<plugin id>:<channel>
+    kind: channel ? (channel.plugin ? availableId({ plugin_id: channel.plugin.id, channel: channel.plugin.channel }) : channel.kind) : 'telegram',
     token: '',
     secret: '',
     allowed: channel?.allowed.join(', ') ?? '',
     groups: channel?.groups ?? true,
+    vars: Object.fromEntries((channel?.settings ?? []).map((s) => [s.name, s.value ?? ''])) as Record<string, string>,
   })
+  const offer = available.find((a) => availableId(a) === f.kind)
+  const before = Object.fromEntries((channel?.settings ?? []).map((s) => [s.name, s.value ?? '']))
   const save = useMutation({
     mutationFn: () => {
-      const body = { kind: f.kind, bot_token: f.token.trim() || undefined, signing_secret: f.secret.trim() || undefined, allowed: split(f.allowed), groups: f.groups }
+      const common = { allowed: split(f.allowed), groups: f.groups }
+      const body = offer
+        ? { ...common, kind: 'plugin', plugin_id: offer.plugin_id, channel: offer.channel, vars: Object.fromEntries(Object.entries(f.vars).map(([k, v]) => [k, v.trim()]).filter(([k, v]) => v && v !== before[k])) }
+        : { ...common, kind: f.kind, bot_token: f.token.trim() || undefined, signing_secret: f.secret.trim() || undefined }
       return channel ? patch(`/api/agents/${agent.id}/channels/${channel.id}`, body) : post<{ name: string; request_url: string | null }>(`/api/agents/${agent.id}/channels`, body)
     },
     onSuccess: (r) => {
@@ -199,7 +276,13 @@ function ChannelModal({ agent, channel, onClose, onCreated }: { agent: Agent; ch
     },
   })
   const tg = f.kind === 'telegram'
-  const ready = channel ? true : f.token.trim() && (tg || f.secret.trim())
+  const isSet = (name: string) => channel?.settings?.some((s) => s.name === name && s.set) ?? false
+  const ready = channel
+    ? true
+    : offer
+      ? offer.fields.every((x) => !x.required || f.vars[x.name]?.trim() || isSet(x.name))
+      : f.token.trim() && (tg || f.secret.trim())
+  const services = [{ id: 'telegram', label: 'Telegram' }, { id: 'slack', label: 'Slack' }, ...available.map((a) => ({ id: availableId(a), label: a.title }))]
   return (
     <Modal
       title={channel ? t('channels.edit') : t('channels.add')}
@@ -217,25 +300,44 @@ function ChannelModal({ agent, channel, onClose, onCreated }: { agent: Agent; ch
       }
     >
       {!channel && (
-        <Field label={t('channels.service')}>
-          <Segmented value={f.kind} onChange={(kind) => setF({ ...f, kind })} options={[{ id: 'telegram', label: 'Telegram' }, { id: 'slack', label: 'Slack' }]} className="self-start" />
+        <Field label={t('channels.service')} hint={offer ? t('channels.fromPlugin', { plugin: offer.plugin, description: offer.description }) : undefined}>
+          <Segmented value={f.kind} onChange={(kind) => setF({ ...f, kind })} options={services} className="self-start" />
         </Field>
       )}
-      <Field label={t('channels.token')} hint={channel ? t('channels.keepToken') : tg ? t('channels.tokenHintTg') : t('channels.tokenHintSlack')}>
-        <Input mono autoFocus type="password" value={f.token} placeholder={tg ? '8124432210:AAH…' : 'xoxb-…'} onChange={(e) => setF({ ...f, token: e.target.value })} />
-      </Field>
-      {!tg && (
-        <Field label={t('channels.signingSecret')} hint={channel ? t('channels.keepToken') : t('channels.signingHint')}>
-          <Input mono type="password" value={f.secret} onChange={(e) => setF({ ...f, secret: e.target.value })} />
-        </Field>
+      {offer ? (
+        offer.fields.map((x, i) => (
+          <Field key={x.name} label={x.label} hint={x.secret && isSet(x.name) ? `${x.help ? `${x.help} ` : ''}${t('channels.keepToken')}` : (x.help ?? undefined)}>
+            <Input
+              mono
+              autoFocus={i === 0}
+              type={x.secret ? 'password' : 'text'}
+              value={f.vars[x.name] ?? ''}
+              placeholder={x.placeholder ?? undefined}
+              onChange={(e) => setF({ ...f, vars: { ...f.vars, [x.name]: e.target.value } })}
+            />
+          </Field>
+        ))
+      ) : channel?.plugin ? (
+        <p className="text-[12.5px] text-err">{t('channels.pluginMissing', { plugin: channel.plugin.name, channel: channel.plugin.channel })}</p>
+      ) : (
+        <>
+          <Field label={t('channels.token')} hint={channel ? t('channels.keepToken') : tg ? t('channels.tokenHintTg') : t('channels.tokenHintSlack')}>
+            <Input mono autoFocus type="password" value={f.token} placeholder={tg ? '8124432210:AAH…' : 'xoxb-…'} onChange={(e) => setF({ ...f, token: e.target.value })} />
+          </Field>
+          {!tg && (
+            <Field label={t('channels.signingSecret')} hint={channel ? t('channels.keepToken') : t('channels.signingHint')}>
+              <Input mono type="password" value={f.secret} onChange={(e) => setF({ ...f, secret: e.target.value })} />
+            </Field>
+          )}
+        </>
       )}
-      <Field label={t('channels.allowed')} hint={tg ? t('channels.allowedHintTg') : t('channels.allowedHintSlack')}>
-        <Input mono value={f.allowed} placeholder={tg ? '518274113, @yuchan' : 'U024BE7LH'} onChange={(e) => setF({ ...f, allowed: e.target.value })} />
+      <Field label={t('channels.allowed')} hint={offer ? (offer.allowed_hint ?? (offer.open ? t('channels.allowedHintOpen') : t('channels.allowedHintPlugin'))) : tg ? t('channels.allowedHintTg') : t('channels.allowedHintSlack')}>
+        <Input mono value={f.allowed} placeholder={offer ? (offer.allowed_placeholder ?? undefined) : tg ? '518274113, @yuchan' : 'U024BE7LH'} onChange={(e) => setF({ ...f, allowed: e.target.value })} />
       </Field>
       <div className="flex items-center justify-between gap-4">
         <div>
-          <p className="text-[14px]">{tg ? t('channels.groups') : t('channels.mentions')}</p>
-          <p className="text-[12.5px] text-fg-3">{tg ? t('channels.groupsSub') : t('channels.mentionsSub')}</p>
+          <p className="text-[14px]">{offer || tg ? (offer ? t('channels.rooms') : t('channels.groups')) : t('channels.mentions')}</p>
+          <p className="text-[12.5px] text-fg-3">{offer || tg ? t('channels.groupsSub') : t('channels.mentionsSub')}</p>
         </div>
         <Toggle checked={f.groups} onChange={(groups) => setF({ ...f, groups })} />
       </div>

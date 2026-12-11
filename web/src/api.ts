@@ -116,6 +116,10 @@ export interface Perms {
   vm_select: boolean
   vm_create: boolean
   vm_destroy: boolean
+  /** Add MCP servers to itself; change or remove only those it added. */
+  mcp_add?: boolean
+  /** Make schedules that run itself; change or delete only those it made. */
+  schedules?: boolean
 }
 
 export interface Agent {
@@ -283,6 +287,8 @@ export interface MailServer extends SmtpSettings {
   /** The mailbox this server was made for, and the mail host it is on. */
   mailbox: string | null
   mail_host: { id: string; name: string; kind: MailHostKind } | null
+  /** Where agents read the mailbox over IMAP; null when they cannot. */
+  imap: { host: string; port: number; security: SmtpSecurity } | null
 }
 
 export type MailHostKind = 'mailcow' | 'mailu'
@@ -309,6 +315,8 @@ export type SystemEmail = { public_url: string } & ({ configured: false } | ({ c
 
 export interface MailTest {
   ok: boolean
+  /** Reading tests: how many folders the login sees. */
+  folders?: number
   to?: string
   latency_ms?: number
   error?: string
@@ -435,8 +443,8 @@ export interface SessionDetail {
   tool_calls: { id: string; vm: string | null; duration_ms: number | null; started_at: string }[]
   /** Set on a fork: the session it was copied from (id null once that is deleted). */
   forked_from: { id: string | null; title: string | null; message_id: number } | null
-  /** Set when people talk to the agent in this session from Telegram or Slack. */
-  channel: { kind: 'telegram' | 'slack'; name: string } | null
+  /** Set when people talk to the agent in this session from Telegram, Slack or a plugin's channel. */
+  channel: { kind: 'telegram' | 'slack' | 'plugin'; name: string; service?: string } | null
 }
 
 export interface SteerItem {
@@ -497,6 +505,8 @@ export interface Schedule {
   last_run_at: string | null
   last_session_id: string | null
   last_status: string | null
+  /** Made by the agent itself (with the schedules permission). */
+  made_by_agent?: boolean
 }
 
 export interface Webhook {
@@ -545,6 +555,8 @@ export interface McpServer {
   args: string[]
   url: string | null
   has_env: boolean
+  /** Added by the agent itself (with the mcp_add permission). */
+  added_by_agent?: boolean
 }
 
 export interface SessionListItem {
@@ -602,6 +614,8 @@ export interface CatalogPlugin {
   category: string | null
   skills: { name: string; description: string }[]
   mcp: { name: string; transport: string }[]
+  /** Channels the plugin adds (people talk to the agent from them). */
+  channels?: { name: string; title: string; transport: string }[]
   vars: PluginVar[]
   files?: number
   size?: number
@@ -640,6 +654,8 @@ export interface InstalledPlugin {
   updated_at: string
   skills: { name: string; description: string }[]
   mcp: { name: string; transport: string }[]
+  /** Channels the plugin adds (people talk to the agent from them). */
+  channels?: { name: string; title: string; transport: string }[]
   vars: (PluginVar & { set: boolean })[]
   update: { version: string | null } | null
   repo_removed: boolean

@@ -99,25 +99,32 @@ struct ConversationView: View {
                         Text(t("chat.sendToStart", ["name": d.agent.name])).font(.gx(14)).foregroundStyle(GX.text3)
                             .frame(maxWidth: .infinity).padding(.vertical, 40)
                     }
-                    ForEach(Array(s.messages.enumerated()), id: \.element.id) { i, m in
-                        ForEach(s.compactions.filter { $0.through_message_id == m.id }) { CompactionMark(c: $0) }
-                        MessageView(message: m, results: results, model: model)
-                        if d.parent == nil, s.turnEnd(i), !(s.busy && i == s.messages.count - 1) {
+                    let items = s.transcript(actions: d.parent == nil)
+                    ForEach(items) { item in
+                        switch item {
+                        case .compaction(let c):
+                            CompactionMark(c: c)
+                        case .user(let m):
+                            UserBubble(message: m)
+                        case .actions(let i, let m):
                             TurnActions(text: s.turnText(i)) {
                                 do { opened = try await model.fork(at: m.id) } catch { self.error = error.localizedDescription }
                             }
+                        case .text(_, let text):
+                            MarkdownText(text: text)
+                        case .delegate(let id, let input):
+                            DelegateCard(input: input, result: results[id], child: model.children[id])
+                        case .sentFiles(let id, let input):
+                            SentFilesView(input: input, files: results[id].map { $0.content.compactMap(\.file) } ?? s.live[id]?.result?.files, vm: s.live[id]?.vm)
+                        case .steps(_, let steps, let active):
+                            StepsView(steps: steps, active: active, results: results, model: model)
                         }
-                    }
-                    if !s.streaming.isEmpty {
-                        MarkdownText(text: s.streaming)
-                    }
-                    ForEach(s.pendingTools, id: \.id) { p in
-                        ToolCard(name: p.tool.name, input: p.tool.input ?? [:], result: nil, live: p.tool, approval: model.approvals[p.id], model: model)
                     }
                     ForEach(s.inbox) { QueuedView(item: $0, model: model) }
                     if s.status == "waiting" { Text(t("chat.waiting")).font(.mono(12)).foregroundStyle(GX.warn) }
                     if let f = s.fallback, s.busy { Text(t("chat.fallback", ["model": f])).font(.mono(12)).foregroundStyle(GX.warn) }
-                    if s.busy && s.streaming.isEmpty {
+                    // An open group says it is working in its own header.
+                    if s.busy && s.streaming.isEmpty && !items.contains(where: { if case .steps(_, _, true) = $0 { return true } else { return false } }) {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.mini).tint(GX.text3)
                             Text(s.compacting ? t("chat.compacting") : s.status == "queued" ? t("chat.queued") : t("chat.working"))
@@ -137,7 +144,7 @@ struct ConversationView: View {
             if d.parent != nil {
                 Footnote(text: t("chat.subagentNoReply"))
             } else if let c = d.channel {
-                Footnote(text: t("chat.channelNoReply", ["kind": c.kind == "slack" ? "Slack" : "Telegram", "name": c.name]))
+                Footnote(text: t("chat.channelNoReply", ["kind": c.service ?? (c.kind == "slack" ? "Slack" : "Telegram"), "name": c.name]))
             } else {
                 Composer(model: model, agentName: d.agent.name)
             }
@@ -199,33 +206,10 @@ private struct CompactionMark: View {
     }
 }
 
-private struct MessageView: View {
+private struct UserBubble: View {
     let message: ChatMessage
-    let results: [String: (content: [ToolResultPart], isError: Bool)]
-    let model: ConversationModel
 
     var body: some View {
-        if message.isUser {
-            userBubble
-        } else {
-            ForEach(Array(message.content.enumerated()), id: \.offset) { _, b in
-                switch b {
-                case .text(let s) where !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
-                    MarkdownText(text: s)
-                case .toolUse(let id, let name, let input) where name == "delegate_task":
-                    DelegateCard(input: input, result: results[id], child: model.children[id])
-                case .toolUse(let id, let name, let input) where name == "send_file" && !(results[id]?.isError ?? model.state.live[id]?.result?.isError ?? false):
-                    SentFilesView(input: input, files: results[id].map { $0.content.compactMap(\.file) } ?? model.state.live[id]?.result?.files, vm: model.state.live[id]?.vm)
-                case .toolUse(let id, let name, let input):
-                    ToolCard(name: name, input: input, result: results[id], live: model.state.live[id], approval: model.approvals[id], model: model)
-                default:
-                    EmptyView()
-                }
-            }
-        }
-    }
-
-    @ViewBuilder var userBubble: some View {
         let texts = message.content.compactMap(\.text)
         let images: [PlatformImage] = message.content.compactMap { if case .image(_, let d) = $0 { return decodeImage(d) } else { return nil } }
         let files = message.content.compactMap(\.file)
@@ -250,6 +234,99 @@ private struct MessageView: View {
         guard let start = s.range(of: "<task>\n"), let end = s.range(of: "\n</task>", options: .backwards), start.upperBound <= end.lowerBound,
               s[end.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return s }
         return String(s[start.upperBound..<end.lowerBound])
+    }
+}
+
+/// A run of thinking and tool calls behind one line that says what happened, like Claude
+/// shows its work (design: 69-chat-grouped-steps).
+private struct StepsView: View {
+    let steps: [Step]
+    let active: Bool
+    let results: [String: (content: [ToolResultPart], isError: Bool)]
+    let model: ConversationModel
+    @State private var open: Bool?
+
+    static let reads: Set<String> = ["read_file", "glob", "grep"]
+    static let edits: Set<String> = ["write_file", "edit_file"]
+
+    var body: some View {
+        let live = model.state.live
+        let tools: [(id: String, name: String)] = steps.compactMap { if case .tool(let id, let name, _) = $0 { return (id, name) } else { return nil } }
+        let failed = tools.filter { results[$0.id]?.isError ?? live[$0.id]?.result?.isError ?? false }.count
+        let waiting = tools.contains { model.approvals[$0.id]?.status == "pending" && results[$0.id] == nil && live[$0.id]?.result == nil }
+        let expanded = open ?? (active || waiting)
+        let commands = tools.filter { $0.name == "bash" }.count
+        let read = tools.filter { Self.reads.contains($0.name) }.count
+        let edited = tools.filter { Self.edits.contains($0.name) }.count
+        let other = tools.count - commands - read - edited
+        let thought = steps.contains { if case .thinking = $0 { return true } else { return false } }
+        let thinkingNow: Bool = { if active, case .thinking = steps.last { return true } else { return false } }()
+        let plural = { (n: Int) in n == 1 ? "one" : "other" }
+        let parts: [String] = [
+            thought ? t(thinkingNow ? "chat.steps.thinking" : "chat.steps.thought") : "",
+            commands > 0 ? L.tr("chat.steps.commands", plural(commands), ["n": commands]) : "",
+            read > 0 ? L.tr("chat.steps.read", plural(read), ["n": read]) : "",
+            edited > 0 ? L.tr("chat.steps.edited", plural(edited), ["n": edited]) : "",
+            other > 0 ? L.tr("chat.steps.tools", plural(other), ["n": other]) : "",
+        ].filter { !$0.isEmpty }
+        let line = parts.joined(separator: ", ")
+        let ms = tools.reduce(0) { $0 + (live[$1.id]?.result?.durationMs ?? 0) }
+
+        VStack(alignment: .leading, spacing: 10) {
+            Button { withAnimation(.easeOut(duration: 0.15)) { open = !expanded } } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(GX.text3).frame(width: 12)
+                    Text(line.prefix(1).uppercased() + line.dropFirst()).font(.gx(13.5)).foregroundStyle(GX.text2).lineLimit(1)
+                    if waiting { TagView(t("approval.needs"), tone: .warn) }
+                    if failed > 0 { Text(t("chat.steps.failed", ["n": failed])).font(.mono(11)).foregroundStyle(GX.err) }
+                    if active {
+                        ProgressView().controlSize(.mini).tint(GX.text3)
+                    } else if ms >= 1000 {
+                        Text(Fmt.duration(ms)).font(.mono(11)).foregroundStyle(GX.text3)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("steps")
+
+            if expanded {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(steps) { step in
+                        switch step {
+                        case .thinking(_, let text):
+                            ThinkingView(text: text)
+                        case .text(_, let text):
+                            MarkdownText(text: text).opacity(0.75)
+                        case .tool(let id, let name, let input):
+                            ToolCard(name: name, input: input, result: results[id], live: live[id], approval: model.approvals[id], model: model, folded: true)
+                        }
+                    }
+                }
+                .padding(.leading, 14)
+                .overlay(alignment: .leading) { Rectangle().fill(GX.borderStrong).frame(width: 1) }
+                .padding(.leading, 6)
+            }
+        }
+    }
+}
+
+private struct ThinkingView: View {
+    let text: String
+    @State private var all = false
+
+    var body: some View {
+        let long = text.count > 600
+        VStack(alignment: .leading, spacing: 4) {
+            Label(t("chat.steps.thinking"), systemImage: "brain").font(.gx(12)).foregroundStyle(GX.text3)
+            Text(text.trimmingCharacters(in: .whitespacesAndNewlines)).font(.gx(13.5)).foregroundStyle(GX.text3)
+                .lineLimit(long && !all ? 6 : nil)
+                .textSelection(.enabled)
+            if long {
+                Button(all ? t("chat.steps.less") : t("chat.steps.more")) { all.toggle() }
+                    .font(.gx(12)).foregroundStyle(GX.text3).buttonStyle(.plain)
+            }
+        }
     }
 }
 
@@ -288,6 +365,7 @@ func toolIcon(_ name: String) -> String {
     case "memory", "long_term_memory": return "brain"
     case "session_history": return "clock.arrow.circlepath"
     case "send_email": return "envelope"
+    case "read_email": return "tray"
     case "skill": return "book"
     default:
         if name == "mcp" || name.hasPrefix("mcp__") { return "powerplug" }
@@ -303,6 +381,8 @@ struct ToolCard: View {
     let live: LiveTool?
     let approval: Approval?
     let model: ConversationModel?
+    /// Inside a folded group: the group is what opens, so a bash card stays shut.
+    var folded = false
     @State private var open: Bool?
 
     var body: some View {
@@ -313,7 +393,7 @@ struct ToolCard: View {
         let done = parts != nil
         let images = (parts ?? []).filter { $0.type == "image" }.compactMap { $0.data.flatMap(decodeImage) }
         let waiting = approval?.status == "pending" && !done
-        let expanded = open ?? (!images.isEmpty || name == "bash" || isError || waiting)
+        let expanded = open ?? (!images.isEmpty || (name == "bash" && !folded) || isError || waiting)
         let text = (parts ?? []).compactMap { $0.type == "text" ? $0.text : nil }.joined(separator: "\n")
         let head = toolSummary(name, input)
 

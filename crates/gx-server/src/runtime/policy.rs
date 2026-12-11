@@ -126,8 +126,23 @@ pub fn subjects(tool: &str, input: &Value) -> Vec<String> {
             }
             v
         }
+        // e.g. `list`, `read INBOX 42`
+        "read_email" => vec![format!(
+            "{} {}",
+            s("action"),
+            if input.get("uid").is_some() {
+                format!("{} {}", input.get("folder").and_then(Value::as_str).unwrap_or("INBOX"), input["uid"])
+            } else {
+                String::new()
+            }
+        )
+        .trim()
+        .to_string()],
         "create_computer" => vec![s("name")],
         "skill" => vec![format!("{} {}", s("action"), s("name"))],
+        // e.g. `add github https://…`, `create daily-report`
+        "mcp_servers" => vec![format!("{} {} {}{}", s("action"), s("name"), s("url"), s("command")).trim().to_string()],
+        "schedules" => vec![format!("{} {}{}", s("action"), s("name"), s("id")).trim().to_string()],
         "destroy_computer" => vec![s("computer")],
         _ => vec![input.to_string()],
     }

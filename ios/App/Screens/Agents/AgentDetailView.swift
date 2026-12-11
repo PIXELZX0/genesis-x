@@ -273,7 +273,7 @@ struct AgentSettingsView: View {
         ("desktop", "tools.desktop", "tools.desktop.sub", "display"),
         ("mcp", "tools.mcp", "tools.mcp.sub", "powerplug"),
         ("memory", "tools.memory", "tools.memory.sub", "brain"),
-        ("email", "tools.email", "send_email", "envelope"),
+        ("email", "tools.email", "send_email · read_email", "envelope"),
     ]
     static let efforts = ["low", "medium", "high", "xhigh", "max"]
 
@@ -361,6 +361,8 @@ struct AgentSettingsView: View {
         Section {
             Toggle(isOn: binding.perms.vm_create) { titled("perm.vm_create") }
             Toggle(isOn: binding.perms.vm_destroy) { titled("perm.vm_destroy") }
+            Toggle(isOn: binding.perms.mcp_add) { titled("perm.mcp_add") }
+            Toggle(isOn: binding.perms.schedules) { titled("perm.schedules") }
         } header: { Text(t("agent.perms")) } footer: {
             if binding.wrappedValue.perms != a.permissions { Text(t("agent.permsAfterSave")).foregroundStyle(GX.warn) }
         }

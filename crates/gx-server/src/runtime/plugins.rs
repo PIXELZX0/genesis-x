@@ -29,7 +29,21 @@ pub struct PluginSet {
 /// Longest skill description shown in the system prompt.
 const PROMPT_DESCRIPTION: usize = 300;
 
+/// One lock per (VM, plugin), so two runs or channels never unpack the same plugin on
+/// the same VM at once.
+fn unpack_lock(vm: Uuid, plugin: Uuid) -> std::sync::Arc<Mutex<()>> {
+    static LOCKS: std::sync::LazyLock<std::sync::Mutex<HashMap<(Uuid, Uuid), std::sync::Arc<Mutex<()>>>>> =
+        std::sync::LazyLock::new(Default::default);
+    let mut m = LOCKS.lock().expect("lock");
+    m.retain(|_, l| std::sync::Arc::strong_count(l) > 1);
+    m.entry((vm, plugin)).or_default().clone()
+}
+
 impl PluginSet {
+    /// A set of the given plugins, e.g. the one a channel's bridge comes from.
+    pub fn of(list: Vec<Installed>) -> Self {
+        PluginSet { list, ..Default::default() }
+    }
     /// The agent's enabled plugins. Bundles stay in the database until a VM needs them.
     pub async fn load(st: &AppState, agent: Uuid) -> Self {
         let rows: Vec<(Uuid, String, String, Value, Value, Option<Vec<u8>>)> = sqlx::query_as(
@@ -114,6 +128,8 @@ impl PluginSet {
         if let Some(r) = roots.get(&key) {
             return Ok(r.clone());
         }
+        let lock = unpack_lock(vm.id, p.id);
+        let _unpacking = lock.lock().await;
         let dir = format!(".genesis-x/plugins/{}", p.name);
         let exec =
             |command: String| VmRequest::Exec { command, cwd: None, timeout_ms: Some(120_000), env: HashMap::new() };

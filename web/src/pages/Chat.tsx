@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, ArrowUpRight, Brain, Copy, Download, GitBranch, GitFork, Hourglass, Layers, Check, History, ChevronDown, ChevronUp, FileArchive, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench } from 'lucide-react'
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowUp, ArrowUpRight, Brain, Copy, Download, GitBranch, GitFork, Hourglass, Layers, Check, History, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench } from 'lucide-react'
+import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type SteerItem, type SubagentRun, type ToolResultPart } from '../api'
 import { TerminalView } from '../components/TerminalView'
@@ -163,6 +163,7 @@ function Conversation({ id }: { id: string }) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [status, setStatus] = useState('idle')
   const [streaming, setStreaming] = useState('')
+  const [thinking, setThinking] = useState('')
   const [live, setLive] = useState<Record<string, LiveTool>>({})
   const [error, setError] = useState<string | null>(null)
   const [compactions, setCompactions] = useState<Compaction[]>([])
@@ -204,9 +205,15 @@ function Conversation({ id }: { id: string }) {
           case 'text_delta':
             setStreaming((t) => t + ev.text)
             break
+          case 'thinking_delta':
+            setThinking((t) => t + ev.text)
+            break
           case 'message':
             setMessages((m) => (m.some((x) => x.id === ev.message.id) ? m : [...m, ev.message]))
-            if (ev.message.role === 'assistant') setStreaming('')
+            if (ev.message.role === 'assistant') {
+              setStreaming('')
+              setThinking('')
+            }
             break
           case 'tool_start':
             setLive((l) => ({ ...l, [ev.id]: { ...(l[ev.id] ?? {}), name: ev.name } }))
@@ -232,6 +239,7 @@ function Conversation({ id }: { id: string }) {
           case 'retry':
             // The streamed turn failed: drop what it showed before it is tried again.
             setStreaming('')
+            setThinking('')
             setLive((l) => Object.fromEntries(Object.entries(l).filter(([, v]) => v.input || v.result)))
             break
           case 'model_fallback':
@@ -250,6 +258,7 @@ function Conversation({ id }: { id: string }) {
           case 'done':
           case 'resync':
             setStreaming('')
+            setThinking('')
             setCompacting(false)
             setFallback(null)
             qc.invalidateQueries({ queryKey: ['session', id] })
@@ -272,7 +281,7 @@ function Conversation({ id }: { id: string }) {
   useEffect(() => {
     const el = scroller.current
     if (el && stick.current) el.scrollTop = el.scrollHeight
-  }, [messages, streaming, live])
+  }, [messages, streaming, thinking, live])
 
   const results = useMemo(() => {
     const m: Record<string, Extract<Block, { type: 'tool_result' }>> = {}
@@ -280,6 +289,7 @@ function Conversation({ id }: { id: string }) {
     return m
   }, [messages])
 
+  const durations = useMemo(() => Object.fromEntries((s.data?.tool_calls ?? []).map((c) => [c.id, c.duration_ms ?? 0])), [s.data])
   const busy = status === 'running' || status === 'queued'
   const cancel = useMutation({ mutationFn: () => post(`/api/sessions/${id}/cancel`) })
   const d = s.data
@@ -330,36 +340,30 @@ function Conversation({ id }: { id: string }) {
             )}
             {d?.forked_from && <ForkBanner from={d.forked_from} at={d.created_at} />}
             {messages.length === 0 && d && <p className="py-10 text-center text-[14px] text-fg-3">{t('chat.sendToStart', { name: d.agent.name })}</p>}
-            {messages.map((m, i) => (
-              <div key={m.id} className="contents">
-                {compactions
-                  .filter((c) => c.through_message_id === m.id)
-                  .map((c) => (
-                    <CompactionMark key={c.id} c={c} />
-                  ))}
-                <MessageView m={m} results={results} live={live} approvals={approvals} children={children} />
-                {!d?.parent && turnEnd(messages, i) && !(busy && i === messages.length - 1) && <TurnActions sessionId={id} messages={messages} index={i} />}
-              </div>
-            ))}
-            {streaming && <Markdown text={streaming} />}
-            {Object.entries(live)
-              .filter(([tid, t]) => t.name && !messages.some((m) => m.content.some((b) => b.type === 'tool_use' && b.id === tid)))
-              .map(([tid, t]) => (
-                <ToolCard key={tid} name={t.name} input={t.input ?? {}} live={t} />
-              ))}
+            <Transcript
+              sessionId={id}
+              messages={messages}
+              compactions={compactions}
+              streaming={streaming}
+              thinking={thinking}
+              live={live}
+              busy={busy}
+              actions={!d?.parent}
+              ctx={{ results, live, approvals, children, durations }}
+              working={busy && !streaming && <p className="animate-pulse font-mono text-[12px] text-fg-3">{compacting ? t('chat.compacting') : status === 'queued' ? t('chat.queued') : t('chat.working')}</p>}
+            />
             {inbox.map((q) => (
               <Queued key={q.id} item={q} sessionId={id} />
             ))}
             {status === 'waiting' && <p className="font-mono text-[12px] text-warn">{t('chat.waiting')}</p>}
             {fallback && busy && <p className="font-mono text-[12px] text-warn">{t('chat.fallback', { model: fallback })}</p>}
-            {busy && !streaming && <p className="animate-pulse font-mono text-[12px] text-fg-3">{compacting ? t('chat.compacting') : status === 'queued' ? t('chat.queued') : t('chat.working')}</p>}
             {error && !busy && <ErrorText error={error} />}
           </div>
         </div>
         {d?.parent ? (
           <p className="border-t border-line px-6 py-4 text-center text-[12.5px] text-fg-3">{t('chat.subagentNoReply')}</p>
         ) : d?.channel ? (
-          <p className="border-t border-line px-6 py-4 text-center text-[12.5px] text-fg-3">{t('chat.channelNoReply', { kind: d.channel.kind === 'slack' ? 'Slack' : 'Telegram', name: d.channel.name })}</p>
+          <p className="border-t border-line px-6 py-4 text-center text-[12.5px] text-fg-3">{t('chat.channelNoReply', { kind: d.channel.service ?? (d.channel.kind === 'slack' ? 'Slack' : 'Telegram'), name: d.channel.name })}</p>
         ) : (
           <Composer sessionId={id} agentName={d?.agent.name ?? ''} busy={busy} queued={inbox.length} onStop={() => cancel.mutate()} stopping={cancel.isPending} />
         )}
@@ -456,44 +460,208 @@ function CompactionMark({ c }: { c: Compaction }) {
   )
 }
 
-function MessageView({ m, results, live, approvals, children }: { m: ChatMessage; results: Record<string, Extract<Block, { type: 'tool_result' }>>; live: Record<string, LiveTool>; approvals: Record<string, Approval>; children: Record<string, SubagentRun> }) {
-  if (m.role === 'user') {
-    const texts = m.content.filter((b) => b.type === 'text') as { text: string }[]
-    const imgs = m.content.filter((b) => b.type === 'image') as { media_type: string; data: string }[]
-    const files = m.content.filter((b) => b.type === 'file') as FileBlock[]
-    if (!texts.length && !imgs.length && !files.length) return null
-    return (
-      <div className="flex justify-end">
-        <div className="max-w-[80%] rounded-[8px] bg-ink px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap text-on-ink">
-          {imgs.map((i, k) => (
-            <img key={k} src={`data:${i.media_type};base64,${i.data}`} className="mb-2 max-h-48 rounded" />
-          ))}
-          {files.length > 0 && (
-            <div className={cx('flex min-w-[260px] flex-col gap-1.5', texts.length > 0 && 'mb-2')}>
-              {files.map((f) => (
-                <FileChip key={f.id} file={f} />
-              ))}
-            </div>
-          )}
-          {texts
-            .map((t) => t.text)
-            .join('\n')
-            // A subagent's instructions: show the task, not the framing around it.
-            .replace(/^[\s\S]*?<task>\n([\s\S]*?)\n<\/task>\s*$/, '$1')}
-        </div>
+function UserMessage({ m }: { m: ChatMessage }) {
+  const texts = m.content.filter((b) => b.type === 'text') as { text: string }[]
+  const imgs = m.content.filter((b) => b.type === 'image') as { media_type: string; data: string }[]
+  const files = m.content.filter((b) => b.type === 'file') as FileBlock[]
+  if (!texts.length && !imgs.length && !files.length) return null
+  return (
+    <div className="flex justify-end">
+      <div className="max-w-[80%] rounded-[8px] bg-ink px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap text-on-ink">
+        {imgs.map((i, k) => (
+          <img key={k} src={`data:${i.media_type};base64,${i.data}`} className="mb-2 max-h-48 rounded" />
+        ))}
+        {files.length > 0 && (
+          <div className={cx('flex min-w-[260px] flex-col gap-1.5', texts.length > 0 && 'mb-2')}>
+            {files.map((f) => (
+              <FileChip key={f.id} file={f} />
+            ))}
+          </div>
+        )}
+        {texts
+          .map((t) => t.text)
+          .join('\n')
+          // A subagent's instructions: show the task, not the framing around it.
+          .replace(/^[\s\S]*?<task>\n([\s\S]*?)\n<\/task>\s*$/, '$1')}
       </div>
-    )
+    </div>
+  )
+}
+
+type ToolUse = Extract<Block, { type: 'tool_use' }>
+interface Ctx {
+  results: Record<string, Extract<Block, { type: 'tool_result' }>>
+  live: Record<string, LiveTool>
+  approvals: Record<string, Approval>
+  children: Record<string, SubagentRun>
+  durations: Record<string, number>
+}
+/** One step of the agent's work: folded together with its neighbours, like Claude does. */
+type Step = { key: string; kind: 'thinking'; text: string } | { key: string; kind: 'tool'; tool: ToolUse; live?: LiveTool }
+type Item =
+  | { key: string; kind: 'step'; step: Step }
+  | { key: string; kind: 'text'; text: string }
+  | { key: string; kind: 'other'; el: ReactNode; user?: boolean }
+type Shown = Item | { key: string; kind: 'group'; items: (Step | { key: string; kind: 'text'; text: string })[]; active: boolean }
+
+/** The visible text of a provider's reasoning block, when it has one. */
+function thought(b: Block): string | null {
+  if (b.type !== 'opaque') return null
+  const r = b.raw as Record<string, any> | null
+  if (!r || typeof r !== 'object') return null
+  if (r.type === 'thinking' && typeof r.thinking === 'string') return r.thinking
+  if (r.type === 'redacted_thinking') return ''
+  if (r.type === 'reasoning') return Array.isArray(r.summary) ? r.summary.map((s: any) => s?.text ?? '').filter(Boolean).join('\n\n') : ''
+  if (r.kind === 'reasoning' || r.reasoningContent) return r.reasoningContent?.reasoningText?.text ?? r.text ?? ''
+  return null
+}
+
+/**
+ * The conversation, with the agent's thinking and tool calls folded into one line per run
+ * of steps (text between two steps goes inside; the answer after the last one stays out).
+ */
+function Transcript({ sessionId, messages, compactions, streaming, thinking, live, busy, actions, ctx, working }: { sessionId: string; messages: ChatMessage[]; compactions: Compaction[]; streaming: string; thinking: string; live: Record<string, LiveTool>; busy: boolean; actions: boolean; ctx: Ctx; working: ReactNode }) {
+  const nodes: Item[] = []
+  messages.forEach((m, i) => {
+    for (const c of compactions.filter((c) => c.through_message_id === m.id)) nodes.push({ key: `c${c.id}`, kind: 'other', el: <CompactionMark c={c} /> })
+    if (m.role === 'user') {
+      if (hasWords(m)) nodes.push({ key: `u${m.id}`, kind: 'other', el: <UserMessage m={m} />, user: true })
+    } else {
+      m.content.forEach((b, k) => {
+        const key = `m${m.id}.${k}`
+        const th = thought(b)
+        if (th !== null) {
+          if (th.trim()) nodes.push({ key, kind: 'step', step: { key, kind: 'thinking', text: th } })
+        } else if (b.type === 'text') {
+          if (b.text.trim()) nodes.push({ key, kind: 'text', text: b.text })
+        } else if (b.type === 'tool_use' && b.name === 'delegate_task') {
+          nodes.push({ key: b.id, kind: 'other', el: <DelegateCard input={b.input} result={ctx.results[b.id]} child={ctx.children[b.id]} /> })
+        } else if (b.type === 'tool_use' && b.name === 'send_file' && !(ctx.results[b.id]?.is_error ?? ctx.live[b.id]?.result?.is_error)) {
+          nodes.push({ key: b.id, kind: 'other', el: <SentFiles input={b.input} result={ctx.results[b.id]} live={ctx.live[b.id]} /> })
+        } else if (b.type === 'tool_use') {
+          nodes.push({ key: b.id, kind: 'step', step: { key: b.id, kind: 'tool', tool: b } })
+        }
+      })
+    }
+    if (actions && turnEnd(messages, i) && !(busy && i === messages.length - 1)) nodes.push({ key: `a${m.id}`, kind: 'other', el: <TurnActions sessionId={sessionId} messages={messages} index={i} /> })
+  })
+  // What the model is producing right now.
+  if (thinking.trim()) nodes.push({ key: 'live-thinking', kind: 'step', step: { key: 'live-thinking', kind: 'thinking', text: thinking } })
+  if (streaming) nodes.push({ key: 'live-text', kind: 'text', text: streaming })
+  for (const [tid, l] of Object.entries(live)) {
+    if (!l.name || messages.some((m) => m.content.some((b) => b.type === 'tool_use' && b.id === tid))) continue
+    nodes.push({ key: tid, kind: 'step', step: { key: tid, kind: 'tool', tool: { type: 'tool_use', id: tid, name: l.name, input: l.input ?? {} }, live: l } })
   }
+
+  const out: Shown[] = []
+  let group: Extract<Shown, { kind: 'group' }> | null = null
+  let held: Extract<Item, { kind: 'text' }>[] = []
+  const flush = () => {
+    if (group) out.push(group)
+    out.push(...held)
+    group = null
+    held = []
+  }
+  for (const n of nodes) {
+    if (n.kind === 'step') {
+      if (group) group.items.push(...held, n.step)
+      else group = { key: `g${n.key}`, kind: 'group', items: [n.step], active: false }
+      held = []
+    } else if (n.kind === 'text') {
+      if (group) held.push(n)
+      else out.push(n)
+    } else {
+      flush()
+      out.push(n)
+    }
+  }
+  flush()
+  // The group still being worked on: the last one, with no message from a person after it.
+  const lastUser = out.map((n) => n.kind === 'other' && !!n.user).lastIndexOf(true)
+  const lastGroup = out.map((n) => n.kind === 'group').lastIndexOf(true)
+  const activeGroup = busy && lastGroup > lastUser
+  if (activeGroup) (out[lastGroup] as Extract<Shown, { kind: 'group' }>).active = true
+
   return (
     <>
-      {m.content.map((b, i) => {
-        if (b.type === 'text') return b.text.trim() ? <Markdown key={i} text={b.text} /> : null
-        if (b.type === 'tool_use' && b.name === 'delegate_task') return <DelegateCard key={b.id} input={b.input} result={results[b.id]} child={children[b.id]} />
-        if (b.type === 'tool_use' && b.name === 'send_file' && !(results[b.id]?.is_error ?? live[b.id]?.result?.is_error)) return <SentFiles key={b.id} input={b.input} result={results[b.id]} live={live[b.id]} />
-        if (b.type === 'tool_use') return <ToolCard key={b.id} name={b.name} input={b.input} result={results[b.id]} live={live[b.id]} approval={approvals[b.id]} />
-        return null
-      })}
+      {out.map((n) =>
+        n.kind === 'group' ? (
+          <Steps key={n.key} items={n.items} active={n.active} ctx={ctx} />
+        ) : n.kind === 'text' ? (
+          <Markdown key={n.key} text={n.text} />
+        ) : n.kind === 'other' ? (
+          <Fragment key={n.key}>{n.el}</Fragment>
+        ) : null,
+      )}
+      {!activeGroup && working}
     </>
+  )
+}
+
+const READS = ['read_file', 'glob', 'grep']
+const EDITS = ['write_file', 'edit_file']
+
+/** A run of thinking and tool calls behind one line that says what happened. */
+function Steps({ items, active, ctx }: { items: (Step | { key: string; kind: 'text'; text: string })[]; active: boolean; ctx: Ctx }) {
+  const tools = items.filter((s) => s.kind === 'tool') as Extract<Step, { kind: 'tool' }>[]
+  const failed = tools.filter((s) => ctx.results[s.tool.id]?.is_error ?? ctx.live[s.tool.id]?.result?.is_error).length
+  const waiting = tools.some((s) => ctx.approvals[s.tool.id]?.status === 'pending' && !ctx.results[s.tool.id] && !ctx.live[s.tool.id]?.result)
+  const [open, setOpen] = useState<boolean | null>(null)
+  const expanded = open ?? (active || waiting)
+  const count = (pick: (n: string) => boolean) => tools.filter((s) => pick(s.tool.name)).length
+  const n = { commands: count((x) => x === 'bash'), read: count((x) => READS.includes(x)), edited: count((x) => EDITS.includes(x)) }
+  const other = tools.length - n.commands - n.read - n.edited
+  const last = items[items.length - 1]
+  const parts = [
+    items.some((s) => s.kind === 'thinking') ? (active && last.kind === 'thinking' ? t('chat.steps.thinking') : t('chat.steps.thought')) : '',
+    ...(['commands', 'read', 'edited'] as const).map((k) => (n[k] ? tr(`chat.steps.${k}`, n[k] === 1 ? 'one' : 'other', { n: n[k] }) : '')),
+    other ? tr('chat.steps.tools', other === 1 ? 'one' : 'other', { n: other }) : '',
+  ].filter(Boolean)
+  const line = parts.join(', ')
+  const ms = tools.reduce((sum, s) => sum + (ctx.live[s.tool.id]?.result?.duration_ms ?? ctx.durations[s.tool.id] ?? 0), 0)
+  return (
+    <div className="flex flex-col gap-2.5">
+      <button type="button" onClick={() => setOpen(!expanded)} className="flex w-fit max-w-full cursor-pointer items-center gap-2 text-left text-fg-2 hover:text-fg">
+        {expanded ? <ChevronDown size={14} className="shrink-0 text-fg-3" /> : <ChevronRight size={14} className="shrink-0 text-fg-3" />}
+        <span className="truncate text-[13px]">{line.charAt(0).toUpperCase() + line.slice(1)}</span>
+        {waiting && <Tag tone="warn" className="h-[20px]">{t('approval.needs')}</Tag>}
+        {failed > 0 && <span className="shrink-0 font-mono text-[11px] text-err">{t('chat.steps.failed', { n: failed })}</span>}
+        <span className={cx('shrink-0 font-mono text-[11px] text-fg-3', active && 'animate-pulse')}>{active ? t('chat.working') : ms >= 1000 ? duration(ms) : ''}</span>
+      </button>
+      {expanded && (
+        <div className="ml-[6px] flex flex-col gap-2.5 border-l border-line-strong pl-[14px]">
+          {items.map((s) =>
+            s.kind === 'thinking' ? (
+              <Thinking key={s.key} text={s.text} />
+            ) : s.kind === 'text' ? (
+              <div key={s.key} className="text-fg-2 [&_p]:text-[13px]">
+                <Markdown text={s.text} />
+              </div>
+            ) : (
+              <ToolCard key={s.key} name={s.tool.name} input={s.tool.input} result={ctx.results[s.tool.id]} live={s.live ?? ctx.live[s.tool.id]} approval={ctx.approvals[s.tool.id]} folded />
+            ),
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Thinking({ text }: { text: string }) {
+  const [all, setAll] = useState(false)
+  const long = text.length > 600
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center gap-1.5 text-[12px] text-fg-3">
+        <Brain size={13} /> {t('chat.steps.thinking')}
+      </div>
+      <div className={cx('text-[13px] leading-relaxed whitespace-pre-wrap text-fg-3', long && !all && 'line-clamp-6')}>{text.trim()}</div>
+      {long && (
+        <button type="button" className="w-fit cursor-pointer text-[12px] text-fg-3 hover:text-fg" onClick={() => setAll(!all)}>
+          {all ? t('chat.steps.less') : t('chat.steps.more')}
+        </button>
+      )}
+    </div>
   )
 }
 
@@ -612,14 +780,15 @@ function DelegateCard({ input, result, child }: { input: Record<string, unknown>
 const toolIcon = (name: string) =>
   name === 'bash' ? <SquareTerminal size={15} /> : ['read_file', 'write_file', 'edit_file', 'glob', 'grep'].includes(name) ? <FileText size={15} /> : name === 'browser' ? <Globe size={15} /> : name === 'computer' ? <Monitor size={15} /> : name === 'mcp' || name.startsWith('mcp__') ? <Plug size={15} /> : name === 'memory' || name === 'long_term_memory' ? <Brain size={15} /> : name === 'session_history' ? <History size={15} /> : name.includes('vm') ? <Server size={15} /> : <Wrench size={15} />
 
-function ToolCard({ name, input, result, live, approval }: { name: string; input: Record<string, unknown>; result?: Extract<Block, { type: 'tool_result' }>; live?: LiveTool; approval?: Approval }) {
+function ToolCard({ name, input, result, live, approval, folded }: { name: string; input: Record<string, unknown>; result?: Extract<Block, { type: 'tool_result' }>; live?: LiveTool; approval?: Approval; folded?: boolean }) {
   const parts: ToolResultPart[] | undefined = result?.content ?? (live?.result ? [{ type: 'text', text: live.result.text }, ...live.result.images.map((i) => ({ type: 'image' as const, ...i }))] : undefined)
   const isError = result?.is_error ?? live?.result?.is_error
   const done = !!parts
   const hasImage = parts?.some((p) => p.type === 'image')
   const [open, setOpen] = useState<boolean | null>(null)
   const waiting = approval?.status === 'pending' && !done
-  const expanded = open ?? (hasImage || name === 'bash' || !!isError || waiting)
+  // Inside a folded group the group is what opens; a card there opens itself only when it needs a look.
+  const expanded = open ?? (hasImage || (name === 'bash' && !folded) || !!isError || waiting)
   const text = parts?.filter((p) => p.type === 'text').map((p) => (p as { text: string }).text).join('\n') ?? ''
   const head = summary(name, input)
 

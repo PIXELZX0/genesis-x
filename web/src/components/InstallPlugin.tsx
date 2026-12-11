@@ -72,6 +72,9 @@ export function InstallPluginModal({ repo, plugin: p, preselect, onClose, onDone
           {p.mcp.map((m) => (
             <Tag key={m.name}>{t('plugins.mcpTag', { name: m.name, transport: m.transport })}</Tag>
           ))}
+          {(p.channels ?? []).map((c) => (
+            <Tag key={c.name}>{t('plugins.channelTag', { name: c.title })}</Tag>
+          ))}
         </div>
         {p.external && <p className="text-[12px] text-fg-3">{t('plugins.externalHint', { source: p.external })}</p>}
         {(p.author || p.homepage) && (

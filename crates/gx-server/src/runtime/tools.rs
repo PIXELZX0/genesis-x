@@ -57,6 +57,12 @@ pub struct Perms {
     /// Destroy computers this agent created.
     #[serde(default)]
     pub vm_destroy: bool,
+    /// Add MCP servers to itself, and change or remove the ones it added.
+    #[serde(default)]
+    pub mcp_add: bool,
+    /// Make schedules that run itself, and change or delete the ones it made.
+    #[serde(default)]
+    pub schedules: bool,
 }
 
 impl AgentRow {
@@ -97,7 +103,8 @@ pub struct AgentCtx {
     session: Uuid,
     perms: Perms,
     vms: RwLock<Vec<Attached>>,
-    mcp: McpSet,
+    /// Reloaded when the agent adds or removes a server (`mcp_servers`).
+    mcp: RwLock<McpSet>,
     plugins: Arc<PluginSet>,
     mail: Option<crate::mail::Server>,
     /// Name and description of the skills this agent sees, read once per run.
@@ -141,6 +148,8 @@ impl AgentCtx {
             agent.tools.retain(|t| l.tools.contains(t));
             perms.vm_create = false;
             perms.vm_destroy = false;
+            perms.mcp_add = false;
+            perms.schedules = false;
             let mut h = agent.harness();
             h.max_turns = Some(l.max_turns);
             h.session_tokens = match (h.session_tokens, l.session_tokens) {
@@ -159,7 +168,11 @@ impl AgentCtx {
             vms[0].is_default = true;
         }
         let plugins = Arc::new(PluginSet::load(st, agent_id).await);
-        let mcp = if agent.has("mcp") { McpSet::load(st, &agent, plugins.clone()).await } else { McpSet::default() };
+        let mcp = if agent.has("mcp") || perms.mcp_add {
+            McpSet::load(st, &agent, plugins.clone()).await
+        } else {
+            McpSet::default()
+        };
         let mail = match agent.mail_server_id.filter(|_| agent.has("email")) {
             Some(id) => crate::mail::server(st, id).await.map_err(re)?,
             None => None,
@@ -172,7 +185,7 @@ impl AgentCtx {
             agent,
             session,
             vms: RwLock::new(vms),
-            mcp,
+            mcp: RwLock::new(mcp),
             mail,
             plugins,
             skills,
@@ -273,6 +286,9 @@ impl AgentCtx {
         }
         if let Some(m) = &self.mail {
             v.push(super::email::spec(m));
+            if m.imap.is_some() {
+                v.push(super::inbox::spec(m));
+            }
         }
         if !self.delegates.is_empty() {
             v.push(super::delegate::spec(&self.delegates));
@@ -286,7 +302,13 @@ impl AgentCtx {
             }
             v.push(s);
         }
-        if !self.mcp.is_empty() {
+        if self.perms.mcp_add {
+            v.push(super::mcp::manage_spec());
+        }
+        if self.perms.schedules {
+            v.push(super::schedules::spec());
+        }
+        if !self.mcp.read().await.is_empty() {
             v.push(ToolSpec {
                 name: "mcp".into(),
                 description: format!(
@@ -343,9 +365,23 @@ impl AgentCtx {
         }
         if let Some(m) = &self.mail {
             s.push_str(&super::email::prompt(m));
+            if m.imap.is_some() {
+                s.push_str(&super::inbox::prompt(m));
+            }
         }
-        if !self.mcp.is_empty() {
-            s.push_str(&format!("MCP servers, used through the `mcp` tool: {}.\n", self.mcp.server_names().join(", ")));
+        {
+            let mcp = self.mcp.read().await;
+            if !mcp.is_empty() {
+                s.push_str(&format!("MCP servers, used through the `mcp` tool: {}.\n", mcp.server_names().join(", ")));
+            }
+        }
+        if self.perms.mcp_add {
+            s.push_str(
+                "You may attach MCP servers to yourself with mcp_servers when a task needs a service one provides.\n",
+            );
+        }
+        if self.perms.schedules {
+            s.push_str("You may make cron schedules that run you, with the schedules tool, when someone asks for recurring work.\n");
         }
         s.push_str(&format!(
             "Files persist on each computer between tool calls. Today is {}.",
@@ -412,16 +448,24 @@ impl AgentCtx {
         let started = Instant::now();
         let st = &self.st;
         let plugin_skill = name == "skill" && self.plugins_skill(&input);
-        let vm_for_log =
-            if ["mcp", "memory", "long_term_memory", "session_history", "send_email", "skill", "delegate_task"]
-                .contains(&name.as_str())
-                && !plugin_skill
-                || computer_tool(&name).is_some()
-            {
-                None
-            } else {
-                self.pick_vm(&input).await.ok()
-            };
+        let vm_for_log = if [
+            "mcp",
+            "memory",
+            "long_term_memory",
+            "session_history",
+            "send_email",
+            "read_email",
+            "skill",
+            "delegate_task",
+        ]
+        .contains(&name.as_str())
+            && !plugin_skill
+            || computer_tool(&name).is_some()
+        {
+            None
+        } else {
+            self.pick_vm(&input).await.ok()
+        };
         st.runtime.emit(
             self.session,
             json!({ "type": "tool_call", "id": id, "name": name, "input": input, "vm": vm_for_log.as_ref().map(|v| v.name.clone()) }),
@@ -544,14 +588,36 @@ impl AgentCtx {
                 let m = self.mail.as_ref().expect("checked");
                 return super::email::run(&self.st, &self.agent, m, &args).await;
             }
+            "read_email" if self.mail.as_ref().is_some_and(|m| m.imap.is_some()) => {
+                let m = self.mail.as_ref().expect("checked");
+                let vm = match args["save_attachments"].as_bool() {
+                    Some(true) => Some(self.pick_vm(input).await?),
+                    _ => None,
+                };
+                return super::inbox::run(&self.st, &self.agent, m, vm, &args).await;
+            }
             "skill" => return super::skills::run(&self.st, &self.agent, &args).await,
             "delegate_task" if !self.delegates.is_empty() => {
                 return super::delegate::run(&self.st, &self.agent, self.session, id, &args).await
             }
-            "mcp" if self.agent.has("mcp") => {
+            "mcp" if self.agent.has("mcp") || self.perms.mcp_add => {
                 // stdio servers always run on the default computer.
                 let vm = self.pick_vm(&json!({})).await?;
-                return self.mcp.run(&self.st, &vm, &args).await;
+                return self.mcp.read().await.run(&self.st, &vm, &args).await;
+            }
+            "mcp_servers" if self.perms.mcp_add => {
+                let (out, changed) = {
+                    let current = self.mcp.read().await;
+                    super::mcp::manage(&self.st, &self.agent, &current, &args).await?
+                };
+                if changed {
+                    let fresh = McpSet::load(&self.st, &self.agent, self.plugins.clone()).await;
+                    *self.mcp.write().await = fresh;
+                }
+                return Ok(out);
+            }
+            "schedules" if self.perms.schedules => {
+                return super::schedules::run(&self.st, &self.agent, self.session, &args).await;
             }
             _ => return Err(format!("unknown or disabled tool: {name}")),
         };

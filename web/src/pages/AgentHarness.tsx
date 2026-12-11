@@ -104,7 +104,7 @@ function ContextPanel({ agent, h, set }: PanelProps) {
 }
 
 /** Tool names offered when writing a rule; any name can be typed. */
-const TOOLS = ['*', 'bash', 'read_file', 'write_file', 'edit_file', 'glob', 'grep', 'browser', 'computer', 'mcp', 'send_email', 'memory', 'long_term_memory', 'session_history', 'create_computer', 'destroy_computer']
+const TOOLS = ['*', 'bash', 'read_file', 'write_file', 'edit_file', 'glob', 'grep', 'browser', 'computer', 'mcp', 'send_email', 'read_email', 'memory', 'long_term_memory', 'session_history', 'create_computer', 'destroy_computer']
 const ACTIONS: PolicyAction[] = ['allow', 'ask', 'deny']
 const actionTone: Record<PolicyAction, string> = { allow: 'text-fg-2 border-line-strong', ask: 'text-warn border-warn/60', deny: 'text-err border-err/60' }
 

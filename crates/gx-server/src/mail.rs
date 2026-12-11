@@ -48,6 +48,13 @@ impl Security {
             Self::None => 25,
         }
     }
+    /// The usual IMAP port for this kind of connection.
+    pub fn imap_port(self) -> u16 {
+        match self {
+            Self::Tls => 993,
+            Self::StartTls | Self::None => 143,
+        }
+    }
 }
 
 /// A mail server and the sender it sends as.
@@ -229,33 +236,66 @@ pub async fn system_configured(st: &AppState) -> bool {
     sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM system_smtp)").fetch_one(&st.db).await.unwrap_or(false)
 }
 
-/// An organization's mail server, with the recipients it allows.
+/// Where a mailbox is read over IMAP, with the login its mail server sends with.
+#[derive(Debug, Clone)]
+pub struct Imap {
+    pub host: String,
+    pub port: u16,
+    pub security: Security,
+    pub username: String,
+    pub password: String,
+}
+
+/// An organization's mail server, with the recipients it allows and, when agents may
+/// read its mailbox, where that is.
 pub struct Server {
     pub name: String,
     pub smtp: Smtp,
     pub allowed: Vec<String>,
+    pub imap: Option<Imap>,
+}
+
+#[derive(sqlx::FromRow)]
+struct ServerRow {
+    name: String,
+    allowed_recipients: Vec<String>,
+    host: String,
+    port: i32,
+    security: String,
+    username: Option<String>,
+    password_enc: Option<Vec<u8>>,
+    from_address: String,
+    from_name: Option<String>,
+    imap_host: Option<String>,
+    imap_port: Option<i32>,
+    imap_security: Option<String>,
 }
 
 pub async fn server(st: &AppState, id: Uuid) -> anyhow::Result<Option<Server>> {
-    let row: Option<(
-        String,
-        Vec<String>,
-        String,
-        i32,
-        String,
-        Option<String>,
-        Option<Vec<u8>>,
-        String,
-        Option<String>,
-    )> = sqlx::query_as(
-        "SELECT name, allowed_recipients, host, port, security, username, password_enc, from_address, from_name
+    let row: Option<ServerRow> = sqlx::query_as(
+        "SELECT name, allowed_recipients, host, port, security, username, password_enc, from_address, from_name,
+                imap_host, imap_port, imap_security
              FROM mail_servers WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(&st.db)
     .await?;
-    let Some((name, allowed, host, port, sec, user, pw, from, from_name)) = row else { return Ok(None) };
-    Ok(Some(Server { name, allowed, smtp: from_row(st, (host, port, sec, user, pw, from, from_name))? }))
+    let Some(r) = row else { return Ok(None) };
+    let smtp = from_row(st, (r.host, r.port, r.security, r.username, r.password_enc, r.from_address, r.from_name))?;
+    let imap = match (r.imap_host, &smtp.username, &smtp.password) {
+        (Some(host), Some(user), Some(pw)) => {
+            let security = r.imap_security.as_deref().and_then(Security::parse).unwrap_or(Security::Tls);
+            Some(Imap {
+                host,
+                port: r.imap_port.map(|p| p as u16).unwrap_or(security.imap_port()),
+                security,
+                username: user.clone(),
+                password: pw.clone(),
+            })
+        }
+        _ => None,
+    };
+    Ok(Some(Server { name: r.name, allowed: r.allowed_recipients, smtp, imap }))
 }
 
 /// Normalized allow-list entries: lower case, `a@b.com` or a domain `b.com`.

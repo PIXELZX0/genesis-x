@@ -80,11 +80,17 @@ public struct Perms: Codable, Hashable, Sendable {
     public var vm_select: Bool
     public var vm_create: Bool
     public var vm_destroy: Bool
+    /// Add MCP servers to itself (and remove those it added).
+    public var mcp_add: Bool
+    /// Make schedules that run itself (and change those it made).
+    public var schedules: Bool
 
-    public init(vm_select: Bool = false, vm_create: Bool = false, vm_destroy: Bool = false) {
+    public init(vm_select: Bool = false, vm_create: Bool = false, vm_destroy: Bool = false, mcp_add: Bool = false, schedules: Bool = false) {
         self.vm_select = vm_select
         self.vm_create = vm_create
         self.vm_destroy = vm_destroy
+        self.mcp_add = mcp_add
+        self.schedules = schedules
     }
 
     public init(from decoder: Decoder) throws {
@@ -92,6 +98,8 @@ public struct Perms: Codable, Hashable, Sendable {
         vm_select = try c.decodeIfPresent(Bool.self, forKey: .vm_select) ?? false
         vm_create = try c.decodeIfPresent(Bool.self, forKey: .vm_create) ?? false
         vm_destroy = try c.decodeIfPresent(Bool.self, forKey: .vm_destroy) ?? false
+        mcp_add = try c.decodeIfPresent(Bool.self, forKey: .mcp_add) ?? false
+        schedules = try c.decodeIfPresent(Bool.self, forKey: .schedules) ?? false
     }
 }
 
@@ -480,6 +488,8 @@ public struct SessionDetail: Codable, Hashable, Sendable, Identifiable {
     public struct Channel: Codable, Hashable, Sendable {
         public let kind: String
         public let name: String
+        /// Telegram, Slack, or the title of a plugin's channel.
+        public let service: String?
     }
 
     public let id: ID

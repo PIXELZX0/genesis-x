@@ -130,6 +130,10 @@ public func toolSummary(_ name: String, _ input: [String: JSONValue]) -> String 
     case "send_email":
         let to = ["to", "cc", "bcc"].flatMap { input[$0]?.array?.compactMap(\.string) ?? [] }
         return join([to.joined(separator: ", "), s("subject")], " · ")
+    case "read_email":
+        let filter = [s("from"), s("subject"), s("text")].first { !$0.isEmpty } ?? ""
+        return join([s("action").isEmpty ? "list" : s("action"), s("folder"), input["uid"]?.number.map { String(Int($0)) } ?? "", filter,
+                     input["unread"]?.bool == true ? "unread" : ""])
     case "create_computer", "destroy_computer": return s("name").isEmpty ? s("computer") : s("name")
     case "glob", "grep": return s("pattern")
     case "browser", "computer":

@@ -38,10 +38,11 @@ impl SessionInfo {
         });
         let Some((kind, org, user)) = row else { return Self::default() };
         let channel = if kind == "channel" {
-            sqlx::query_as(
-                "SELECT c.kind, c.name FROM channel_threads t JOIN agent_channels c ON c.id = t.channel_id
-                 WHERE t.session_id = $1 LIMIT 1",
-            )
+            sqlx::query_as(&format!(
+                "SELECT {}, c.name FROM channel_threads t JOIN agent_channels c ON c.id = t.channel_id
+                     LEFT JOIN agent_plugins p ON p.id = c.plugin_id WHERE t.session_id = $1 LIMIT 1",
+                crate::channels::SERVICE_SQL
+            ))
             .bind(session)
             .fetch_optional(&st.db)
             .await

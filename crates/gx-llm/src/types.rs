@@ -183,8 +183,18 @@ pub struct Usage {
 #[derive(Debug, Clone, PartialEq)]
 pub enum StreamEvent {
     TextDelta(String),
-    ToolUseStart { id: String, name: String },
-    Done { content: Vec<ContentBlock>, stop_reason: StopReason, usage: Usage },
+    /// Reasoning the model shows while it thinks (Anthropic thinking, OpenAI reasoning
+    /// summaries, Bedrock reasoning text). Only for display: the final block carries it.
+    ThinkingDelta(String),
+    ToolUseStart {
+        id: String,
+        name: String,
+    },
+    Done {
+        content: Vec<ContentBlock>,
+        stop_reason: StopReason,
+        usage: Usage,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]

@@ -10,6 +10,8 @@
 //! * a `<memory-review>` request -> JSON proposals from the transcript's `[user] remember: <line>`
 //!   (a long-term memory line) and `[user] memo: <name> | <description> | <content>` lines
 //! * a `<task>…</task>` block (a delegated task) -> handled like its contents
+//! * a first line `think: <thought>` -> a thinking block with that thought, then the rest
+//!   of the text is handled as usual
 //! * after tool results -> summarises the tool output as text
 //! * anything else -> echoes the text back
 //! * model `unavailable` -> fails with HTTP 503 before streaming, for testing fallbacks
@@ -48,7 +50,8 @@ pub(crate) fn stream(req: ChatRequest) -> EventStream {
         return Box::pin(futures::stream::iter([Err(e)]));
     }
     let last = req.messages.last().cloned();
-    let (content, stop) = match last {
+    let mut thought: Option<String> = None;
+    let (mut content, stop) = match last {
         Some(m) if m.role == Role::User => {
             let results: Vec<String> = m
                 .content
@@ -81,6 +84,14 @@ pub(crate) fn stream(req: ChatRequest) -> EventStream {
             // A delegated task: its commands are inside the <task> block.
             let text = match text.split_once("<task>\n").and_then(|(_, r)| r.split_once("\n</task>")) {
                 Some((task, _)) => task.to_string(),
+                None => text,
+            };
+            let text = match text.strip_prefix("think: ") {
+                Some(r) => {
+                    let (a, b) = r.split_once('\n').unwrap_or((r, ""));
+                    thought = Some(a.to_string());
+                    b.to_string()
+                }
                 None => text,
             };
             if let Some((_, judge)) = full.split_once("<eval-judge>") {
@@ -192,9 +203,21 @@ pub(crate) fn stream(req: ChatRequest) -> EventStream {
         }
         _ => (vec![ContentBlock::Text { text: "Echo: (nothing to answer)".into() }], StopReason::EndTurn),
     };
+    if let Some(t) = thought {
+        content.insert(
+            0,
+            ContentBlock::Opaque {
+                provider: "echo".into(),
+                raw: serde_json::json!({ "type": "thinking", "thinking": t }),
+            },
+        );
+    }
     let mut events: Vec<Result<StreamEvent, LlmError>> = Vec::new();
     for b in &content {
         match b {
+            ContentBlock::Opaque { raw, .. } => {
+                events.push(Ok(StreamEvent::ThinkingDelta(raw["thinking"].as_str().unwrap_or_default().into())))
+            }
             ContentBlock::Text { text } => events.push(Ok(StreamEvent::TextDelta(text.clone()))),
             ContentBlock::ToolUse { id, name, .. } => {
                 events.push(Ok(StreamEvent::ToolUseStart { id: id.clone(), name: name.clone() }))

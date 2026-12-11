@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Info, Mail, Pencil, Plug, Plus, Send, Server, Trash2, Unplug } from 'lucide-react'
+import { Inbox, Info, Mail, Pencil, Plug, Plus, Send, Server, Trash2, Unplug } from 'lucide-react'
 import { useState } from 'react'
-import { api, del, patch, post, type MailDomain, type MailHost, type MailServer, type MailTest } from '../api'
+import { api, del, patch, post, type MailDomain, type MailHost, type MailServer, type MailTest, type SmtpSecurity } from '../api'
 import { ConnectHostModal, hostsKey, NewMailboxModal, useMailHosts } from '../components/MailHosts'
 import { Page } from '../components/Page'
 import { SmtpFields, securityLabel, smtpBody, smtpForm, smtpReady, testText } from '../components/SmtpFields'
-import { Button, Checkbox, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Tag, Td, Textarea, Th } from '../components/ui'
+import { Button, Checkbox, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Segmented, Tag, Td, Textarea, Th, Toggle } from '../components/ui'
 import { useOrg } from '../ctx'
 import { t } from '../i18n'
 
@@ -16,7 +16,7 @@ export default function Email() {
   const [editing, setEditing] = useState<MailServer | 'new' | null>(null)
   const [deleting, setDeleting] = useState<MailServer | null>(null)
   const [connecting, setConnecting] = useState(false)
-  const [result, setResult] = useState<{ name: string; r: MailTest } | null>(null)
+  const [result, setResult] = useState<{ name: string; r: MailTest; reading?: boolean } | null>(null)
   const list = useQuery({ queryKey: ['mail-servers', org.id], queryFn: () => api<MailServer[]>(`/api/orgs/${org.id}/mail-servers`) })
   const remove = useMutation({ mutationFn: (id: string) => del(`/api/mail-servers/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['mail-servers', org.id] }) })
   const test = useMutation({
@@ -25,6 +25,13 @@ export default function Email() {
     onSuccess: (r, m) => setResult({ name: m.name, r }),
     onError: (e, m) => setResult({ name: m.name, r: { ok: false, error: (e as Error).message } }),
   })
+  const testReading = useMutation({
+    mutationFn: (m: MailServer) => post<MailTest>(`/api/mail-servers/${m.id}/test-reading`),
+    onMutate: (m) => setResult({ name: m.name, r: { ok: true }, reading: true }),
+    onSuccess: (r, m) => setResult({ name: m.name, r, reading: true }),
+    onError: (e, m) => setResult({ name: m.name, r: { ok: false, error: (e as Error).message }, reading: true }),
+  })
+  const testing = test.isPending || testReading.isPending
 
   return (
     <Page>
@@ -74,6 +81,7 @@ export default function Email() {
                         <div className="truncate font-medium">{m.name}</div>
                         <div className="truncate font-mono text-[11.5px] text-fg-3">
                           {m.mail_host ? `${m.mail_host.kind} · ${m.host}:${m.port}` : `${m.host}:${m.port} · ${securityLabel(m.security)}`}
+                          {m.imap && ` · ${t('email.readsMail')}`}
                         </div>
                       </div>
                     </div>
@@ -100,9 +108,14 @@ export default function Email() {
                   <Td>
                     {isAdmin && (
                       <span className="flex items-center justify-end gap-3">
-                        <Button size="sm" icon={<Send size={12} />} disabled={test.isPending} onClick={() => test.mutate(m)}>
+                        <Button size="sm" icon={<Send size={12} />} disabled={testing} onClick={() => test.mutate(m)}>
                           {t('email.sendTest')}
                         </Button>
+                        {m.imap && (
+                          <button title={t('email.testReading')} disabled={testing} className="cursor-pointer text-fg-3 hover:text-fg disabled:opacity-50" onClick={() => testReading.mutate(m)}>
+                            <Inbox size={14} />
+                          </button>
+                        )}
                         <button title={t('common.edit')} className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => setEditing(m)}>
                           <Pencil size={14} />
                         </button>
@@ -119,13 +132,13 @@ export default function Email() {
         )}
         {result && (
           <div className="flex items-center gap-2 border-t border-line px-4 py-3 text-[12.5px] text-fg-2">
-            {test.isPending ? (
-              <span className="text-fg-3">{t('email.testing', { name: result.name })}</span>
+            {testing ? (
+              <span className="text-fg-3">{t(result.reading ? 'email.testingReading' : 'email.testing', { name: result.name })}</span>
             ) : (
               <>
                 <Dot status={result.r.ok ? 'online' : 'error'} />
                 <span className={result.r.ok ? '' : 'text-err'}>
-                  {result.name}: {testText(result.r)}
+                  {result.name}: {result.reading && result.r.ok ? t('email.readOk', { n: result.r.folders ?? 0, ms: result.r.latency_ms ?? 0 }) : testText(result.r)}
                 </span>
               </>
             )}
@@ -287,9 +300,26 @@ function MailServerModal({ server, onClose }: { server: MailServer | null; onClo
   const [name, setName] = useState(server?.name ?? '')
   const [allowed, setAllowed] = useState(server?.allowed_recipients.join('\n') ?? '')
   const [f, setF] = useState(() => smtpForm(server))
+  const [reading, setReading] = useState(!!server?.imap)
+  const [imap, setImap] = useState(() => ({
+    host: server?.imap?.host ?? '',
+    port: String(server?.imap?.port ?? 993),
+    security: server?.imap?.security ?? ('tls' as SmtpSecurity),
+  }))
+  const setImapSecurity = (security: SmtpSecurity) => {
+    // Follow the usual port of the new mode unless a custom port was typed.
+    const usual = (s: SmtpSecurity) => (s === 'tls' ? '993' : '143')
+    setImap({ ...imap, security, port: !imap.port || imap.port === usual(imap.security) ? usual(security) : imap.port })
+  }
   const save = useMutation({
     mutationFn: () => {
-      const body = { name: name.trim(), allowed_recipients: allowed.split(/[\n,]/).map((s) => s.trim()).filter(Boolean), ...smtpBody(f) }
+      const body = {
+        name: name.trim(),
+        allowed_recipients: allowed.split(/[\n,]/).map((s) => s.trim()).filter(Boolean),
+        ...smtpBody(f),
+        reading,
+        ...(reading ? { imap_host: imap.host.trim() || f.host.trim(), imap_port: Number(imap.port) || null, imap_security: imap.security } : {}),
+      }
       return server ? patch(`/api/mail-servers/${server.id}`, body) : post(`/api/orgs/${org.id}/mail-servers`, body)
     },
     onSuccess: () => {
@@ -319,6 +349,39 @@ function MailServerModal({ server, onClose }: { server: MailServer | null; onClo
       <Field label={t('email.allowed')} hint={t('email.allowedHint')}>
         <Textarea value={allowed} onChange={(e) => setAllowed(e.target.value)} placeholder={'example.com\nboss@partner.io'} className="min-h-[64px] font-mono text-[13px]" />
       </Field>
+      <div className="flex flex-col gap-4 border-t border-line pt-4">
+        <label className="flex cursor-pointer items-center gap-3">
+          <span className="min-w-0 flex-1">
+            <span className="block text-[13px] font-medium">{t('email.reading')}</span>
+            <span className="block text-[12px] leading-snug text-fg-3">{t('email.readingSub')}</span>
+          </span>
+          <Toggle checked={reading} onChange={setReading} />
+        </label>
+        {reading && (
+          <>
+            <div className="grid grid-cols-[1fr_120px] gap-4">
+              <Field label={t('email.imapHost')}>
+                <Input mono value={imap.host} onChange={(e) => setImap({ ...imap, host: e.target.value })} placeholder={f.host.trim() || 'imap.example.com'} />
+              </Field>
+              <Field label={t('smtp.port')}>
+                <Input mono inputMode="numeric" value={imap.port} onChange={(e) => setImap({ ...imap, port: e.target.value.replace(/\D/g, '') })} />
+              </Field>
+            </div>
+            <Field label={t('email.imapSecurity')} hint={t('email.imapSecurityHint')}>
+              <Segmented
+                className="self-start"
+                value={imap.security}
+                onChange={setImapSecurity}
+                options={[
+                  { id: 'tls', label: 'TLS' },
+                  { id: 'starttls', label: 'STARTTLS' },
+                  { id: 'none', label: t('smtp.none') },
+                ]}
+              />
+            </Field>
+          </>
+        )}
+      </div>
       <ErrorText error={save.error} />
     </Modal>
   )

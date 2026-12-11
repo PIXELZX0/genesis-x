@@ -11,6 +11,7 @@ pub mod evals;
 pub mod harness;
 pub mod history;
 pub mod hooks;
+pub mod inbox;
 pub mod limits;
 pub mod mcp;
 pub mod memory;
@@ -18,6 +19,7 @@ pub mod plugins;
 pub mod policy;
 pub mod prompt;
 pub mod review;
+pub mod schedules;
 pub mod skills;
 pub mod steer;
 pub mod tools;
@@ -1066,6 +1068,10 @@ async fn model_turn(
             Some(Ok(StreamEvent::TextDelta(t))) => {
                 shown = true;
                 st.runtime.emit(session, json!({ "type": "text_delta", "text": t }))
+            }
+            Some(Ok(StreamEvent::ThinkingDelta(t))) => {
+                shown = true;
+                st.runtime.emit(session, json!({ "type": "thinking_delta", "text": t }))
             }
             Some(Ok(StreamEvent::ToolUseStart { id, name })) => {
                 shown = true;

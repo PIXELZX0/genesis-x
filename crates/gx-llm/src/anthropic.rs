@@ -243,7 +243,13 @@ impl Accumulator {
                         append(block, "text", t);
                         out.push(StreamEvent::TextDelta(t.to_string()));
                     }
-                    "thinking_delta" => append(block, "thinking", d["thinking"].as_str().unwrap_or("")),
+                    "thinking_delta" => {
+                        let t = d["thinking"].as_str().unwrap_or("");
+                        append(block, "thinking", t);
+                        if !t.is_empty() {
+                            out.push(StreamEvent::ThinkingDelta(t.to_string()));
+                        }
+                    }
                     "signature_delta" => append(block, "signature", d["signature"].as_str().unwrap_or("")),
                     "input_json_delta" => self.partial[i].push_str(d["partial_json"].as_str().unwrap_or("")),
                     "citations_delta" => {

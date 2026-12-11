@@ -62,6 +62,9 @@ export function AgentPlugins({ agent }: { agent: Agent }) {
                 {p.mcp.map((m) => (
                   <Tag key={m.name}>{t('plugins.mcpTag', { name: `${p.name}:${m.name}`, transport: m.transport })}</Tag>
                 ))}
+                {(p.channels ?? []).map((c) => (
+                  <Tag key={c.name}>{t('plugins.channelTag', { name: c.title })}</Tag>
+                ))}
               </div>
               {p.vars.map((v) => (
                 <VarRow key={v.name} agent={agent} plugin={p} name={v.name} set={v.set} required={v.required} onSaved={done} />

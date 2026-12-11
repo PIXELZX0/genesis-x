@@ -231,6 +231,32 @@ final class GXKitTests: XCTestCase {
         XCTAssertEqual(c.turnText(5), "b")
     }
 
+    func testTranscriptFoldsSteps() throws {
+        var c = ConversationState()
+        let think: Block = try JSONDecoder().decode(Block.self, from: Data(#"{"type":"opaque","provider":"anthropic","raw":{"type":"thinking","thinking":"plan","signature":"s"}}"#.utf8))
+        XCTAssertEqual(think.thought, "plan")
+        XCTAssertNil(Block.text("x").thought)
+        c.messages = [
+            ChatMessage(id: 1, role: "user", content: [.text("q")]),
+            ChatMessage(id: 2, role: "assistant", content: [.text("Looking."), think, .toolUse(id: "t1", name: "bash", input: [:])]),
+            ChatMessage(id: 3, role: "user", content: [.toolResult(toolUseId: "t1", content: [], isError: false)]),
+            ChatMessage(id: 4, role: "assistant", content: [.text("Found it."), .toolUse(id: "t2", name: "read_file", input: [:])]),
+            ChatMessage(id: 5, role: "user", content: [.toolResult(toolUseId: "t2", content: [], isError: false)]),
+            ChatMessage(id: 6, role: "assistant", content: [.text("Done.")]),
+        ]
+        let items = c.transcript(actions: true)
+        XCTAssertEqual(items.map(\.id), ["u1", "m2.0", "gm2.1", "m6.0", "a6"])
+        guard case .steps(_, let steps, let active) = items[2] else { return XCTFail("no group") }
+        XCTAssertFalse(active)
+        XCTAssertEqual(steps.map(\.id), ["m2.1", "t1", "m4.0", "t2"])
+        // While it runs, the last group is the open one and takes in what streams.
+        c.status = "running"
+        c.apply(["type": "thinking_delta", "text": "more"])
+        XCTAssertEqual(c.thinking, "more")
+        guard case .steps(_, let live, true) = c.transcript(actions: true).last else { return XCTFail("no live group") }
+        XCTAssertEqual(live.last?.id, "live-thinking")
+    }
+
     func testMailHostsDecode() throws {
         let hosts = try JSONDecoder().decode([MailHost].self, from: Data(#"[{"id":"h1","name":"Acme mail","kind":"mailcow","url":"https://mail.acme.dev","smtp_host":"mail.acme.dev","smtp_port":587,"smtp_security":"starttls","created_at":"x","mailboxes":2},{"id":"h2","name":"Lab","kind":"mailu","url":"https://mx.lab","smtp_host":"mx.lab","smtp_port":465,"smtp_security":"tls","created_at":"x","mailboxes":0}]"#.utf8))
         XCTAssertEqual(hosts.map(\.kindLabel), ["Mailcow", "Mailu"])

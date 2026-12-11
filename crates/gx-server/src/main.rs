@@ -8,6 +8,7 @@ mod channels;
 mod crypto;
 mod error;
 mod hub;
+mod imap;
 mod mail;
 mod mailhost;
 mod plugins;

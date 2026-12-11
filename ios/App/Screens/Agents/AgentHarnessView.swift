@@ -10,7 +10,7 @@ struct AgentHarnessView: View {
     @State private var saved = false
 
     static let compactAt: [Double] = [0.5, 0.6, 0.75, 0.9]
-    static let tools = ["*", "bash", "read_file", "write_file", "edit_file", "glob", "grep", "browser", "computer", "mcp", "send_email", "memory", "long_term_memory", "session_history", "create_computer", "destroy_computer"]
+    static let tools = ["*", "bash", "read_file", "write_file", "edit_file", "glob", "grep", "browser", "computer", "mcp", "send_email", "read_email", "memory", "long_term_memory", "session_history", "create_computer", "destroy_computer"]
 
     var body: some View {
         let a = store.agent!

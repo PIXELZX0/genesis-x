@@ -11,6 +11,10 @@ export function toolSummary(name: string, input: Record<string, unknown>): strin
     const to = ['to', 'cc', 'bcc'].flatMap((k) => (Array.isArray(input[k]) ? (input[k] as string[]) : []))
     return [to.join(', '), s('subject')].filter(Boolean).join(' · ')
   }
+  if (name === 'read_email') {
+    const n = (k: string) => (typeof input[k] === 'number' ? String(input[k]) : '')
+    return [s('action') || 'list', s('folder'), n('uid'), s('from') || s('subject') || s('text'), input.unread ? 'unread' : ''].filter(Boolean).join(' ')
+  }
   if (name === 'create_computer' || name === 'destroy_computer') return s('name') || s('computer')
   if (name === 'glob' || name === 'grep') return s('pattern')
   if (name === 'browser' || name === 'computer') return [s('action'), s('url') || s('selector') || s('text') || s('keys') || (input.x != null ? `${input.x},${input.y}` : '')].filter(Boolean).join(' ')

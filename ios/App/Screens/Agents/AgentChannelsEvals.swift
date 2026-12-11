@@ -15,12 +15,18 @@ struct Channel: Codable, Hashable, Identifiable {
     let last_event_at: String?
     let conversations: Int
     let request_url: String?
+    /// Telegram, Slack, or the title of a plugin's channel (e.g. Matrix).
+    let service: String?
+
+    var serviceName: String { service ?? (kind == "telegram" ? "Telegram" : "Slack") }
 
     var describe: String {
         let who = !allowed.isEmpty ? (allowed.count == 1 ? t("channels.onePerson") : t("channels.people", ["n": "\(allowed.count)"]))
             : kind == "slack" ? t("channels.anyoneSlack") : t("channels.nobody")
-        let where_ = kind == "telegram" ? (groups ? t("channels.tgGroups") : t("channels.tgPrivate")) : (groups ? t("channels.slackMentions") : t("channels.slackDms"))
-        return "\(kind == "telegram" ? "Telegram" : "Slack") · \(where_) · \(who)"
+        let where_ = kind == "telegram" ? (groups ? t("channels.tgGroups") : t("channels.tgPrivate"))
+            : kind == "slack" ? (groups ? t("channels.slackMentions") : t("channels.slackDms"))
+            : (groups ? t("channels.pluginGroups") : t("channels.tgPrivate"))
+        return "\(serviceName) · \(where_) · \(who)"
     }
 }
 
@@ -53,7 +59,7 @@ struct AgentChannelsView: View {
                     ForEach(d.channels) { c in
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 10) {
-                                IconTile(systemName: c.kind == "telegram" ? "paperplane" : "number", size: 30)
+                                IconTile(systemName: c.kind == "telegram" ? "paperplane" : c.kind == "slack" ? "number" : "bubble.left.and.bubble.right", size: 30)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(c.name).font(.gx(14.5, .medium))
                                     Text(c.describe).font(.gx(12)).foregroundStyle(GX.text3).lineLimit(2)
@@ -95,7 +101,7 @@ struct AgentChannelsView: View {
                             let ch = d.channels.first { $0.id == r.channel_id }
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(r.display).font(.gx(14))
-                                Text(t("channels.refusedSub", ["kind": ch?.kind == "slack" ? "Slack" : "Telegram", "id": r.user_key, "bot": ch?.name ?? "", "when": Fmt.ago(r.at)]))
+                                Text(t("channels.refusedSub", ["kind": ch?.serviceName ?? "", "id": r.user_key, "bot": ch?.name ?? "", "when": Fmt.ago(r.at)]))
                                     .font(.gx(12)).foregroundStyle(GX.text3)
                             }
                             .swipeActions {
@@ -154,6 +160,8 @@ private struct ChannelForm: View {
 
     var body: some View {
         let tg = kind == "telegram"
+        // A plugin's channel keeps its settings here; they are changed in the web panel.
+        let plugin = kind == "plugin"
         let ready = channel != nil || (!token.trimmingCharacters(in: .whitespaces).isEmpty && (tg || !secret.trimmingCharacters(in: .whitespaces).isEmpty))
         SheetStack {
             Form {
@@ -166,22 +174,24 @@ private struct ChannelForm: View {
                         .pickerStyle(.segmented)
                     } footer: { Text(t("channels.modalSub", ["name": agent.name])) }
                 }
-                Section {
-                    SecureField(tg ? "8124432210:AAH…" : "xoxb-…", text: $token).font(.mono(14))
-                } header: { Text(t("channels.token")) } footer: { Text(channel != nil ? t("channels.keepToken") : tg ? t("channels.tokenHintTg") : t("channels.tokenHintSlack")) }
-                if !tg {
+                if !plugin {
+                    Section {
+                        SecureField(tg ? "8124432210:AAH…" : "xoxb-…", text: $token).font(.mono(14))
+                    } header: { Text(t("channels.token")) } footer: { Text(channel != nil ? t("channels.keepToken") : tg ? t("channels.tokenHintTg") : t("channels.tokenHintSlack")) }
+                }
+                if !tg && !plugin {
                     Section {
                         SecureField("", text: $secret).font(.mono(14))
                     } header: { Text(t("channels.signingSecret")) } footer: { Text(channel != nil ? t("channels.keepToken") : t("channels.signingHint")) }
                 }
                 Section {
-                    TextField(tg ? "518274113, @name" : "U024BE7LH", text: $allowed).font(.mono(14)).plainInput()
-                } header: { Text(t("channels.allowed")) } footer: { Text(tg ? t("channels.allowedHintTg") : t("channels.allowedHintSlack")) }
+                    TextField(tg ? "518274113, @name" : plugin ? "" : "U024BE7LH", text: $allowed).font(.mono(14)).plainInput()
+                } header: { Text(t("channels.allowed")) } footer: { Text(tg ? t("channels.allowedHintTg") : plugin ? t("channels.allowedHintPlugin") : t("channels.allowedHintSlack")) }
                 Section {
                     Toggle(isOn: $groups) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(tg ? t("channels.groups") : t("channels.mentions"))
-                            Text(tg ? t("channels.groupsSub") : t("channels.mentionsSub")).font(.gx(12)).foregroundStyle(GX.text3)
+                            Text(tg ? t("channels.groups") : plugin ? t("channels.rooms") : t("channels.mentions"))
+                            Text(tg || plugin ? t("channels.groupsSub") : t("channels.mentionsSub")).font(.gx(12)).foregroundStyle(GX.text3)
                         }
                     }
                 }

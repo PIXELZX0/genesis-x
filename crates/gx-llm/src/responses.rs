@@ -213,6 +213,14 @@ impl Accumulator {
                     out.push(StreamEvent::TextDelta(t.into()));
                 }
             }
+            "response.reasoning_summary_text.delta" => {
+                if let Some(t) = v["delta"].as_str().filter(|t| !t.is_empty()) {
+                    out.push(StreamEvent::ThinkingDelta(t.into()));
+                }
+            }
+            "response.reasoning_summary_part.added" if v["summary_index"].as_u64().unwrap_or(0) > 0 => {
+                out.push(StreamEvent::ThinkingDelta("\n\n".into()));
+            }
             "response.output_item.added" if v["item"]["type"] == "function_call" => {
                 out.push(StreamEvent::ToolUseStart {
                     id: v["item"]["call_id"].as_str().unwrap_or_default().into(),

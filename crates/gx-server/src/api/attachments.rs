@@ -215,14 +215,21 @@ fn sh_quote(s: &str) -> String {
 }
 
 /// Copies an attachment to `~/uploads/<name>` on a computer (`<id8>-<name>` when that
-/// name is taken) and returns the absolute path. The bytes go over in base64 chunks,
-/// which every computer's daemon can write, and are decoded there.
+/// name is taken) and returns the absolute path.
 async fn place(st: &AppState, vm: &vmops::Vm, id: Uuid, name: &str) -> Result<String, String> {
     let data: Vec<u8> = sqlx::query_scalar("SELECT data FROM attachments WHERE id = $1")
         .bind(id)
         .fetch_one(&st.db)
         .await
         .map_err(|e| e.to_string())?;
+    place_bytes(st, vm, &data, "uploads", name).await
+}
+
+/// Writes `data` to `~/<dir>/<name>` on a computer (`<random8>-<name>` when that name is
+/// taken) and returns the absolute path. The bytes go over in base64 chunks, which every
+/// computer's daemon can write, and are decoded there.
+pub async fn place_bytes(st: &AppState, vm: &vmops::Vm, data: &[u8], dir: &str, name: &str) -> Result<String, String> {
+    let id = Uuid::new_v4();
     let tmp = format!("/tmp/.gx-upload-{}", id.simple());
     let timeout = Duration::from_secs(120);
     for (i, chunk) in data.chunks(CHUNK).enumerate() {
@@ -234,8 +241,9 @@ async fn place(st: &AppState, vm: &vmops::Vm, id: Uuid, name: &str) -> Result<St
     }
     let short = &id.simple().to_string()[..8];
     let script = format!(
-        "set -e\nd=\"$HOME/uploads\"; mkdir -p \"$d\"\nt=\"$d\"/{name}\n[ -e \"$t\" ] && t=\"$d\"/{alt}\n\
+        "set -e\nd=\"$HOME\"/{dir}; mkdir -p \"$d\"\nt=\"$d\"/{name}\n[ -e \"$t\" ] && t=\"$d\"/{alt}\n\
          cat {tmp}/* | base64 -d > \"$t\"\nrm -rf {tmp}\nprintf 'GXPATH:%s\\n' \"$t\"",
+        dir = sh_quote(dir),
         name = sh_quote(name),
         alt = sh_quote(&format!("{short}-{name}")),
         tmp = sh_quote(&tmp),

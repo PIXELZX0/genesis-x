@@ -27,6 +27,8 @@ pub struct McpRow {
     pub args: Vec<String>,
     pub url: Option<String>,
     pub env_enc: Option<Vec<u8>>,
+    /// Set when the agent added the server itself.
+    pub created_by_agent: Option<Uuid>,
 }
 
 struct Server {
@@ -142,7 +144,7 @@ impl McpSet {
     /// Load the agent's server configurations, and those of its plugins. No server is
     /// contacted here.
     pub async fn load(st: &AppState, agent: &crate::runtime::tools::AgentRow, plugins: Arc<PluginSet>) -> Self {
-        let rows: Vec<McpRow> = sqlx::query_as("SELECT id, name, transport, command, args, url, env_enc FROM mcp_servers WHERE agent_id = $1 ORDER BY name")
+        let rows: Vec<McpRow> = sqlx::query_as("SELECT id, name, transport, command, args, url, env_enc, created_by_agent FROM mcp_servers WHERE agent_id = $1 ORDER BY name")
             .bind(agent.id)
             .fetch_all(&st.db)
             .await
@@ -166,6 +168,42 @@ impl McpSet {
 
     pub fn is_empty(&self) -> bool {
         self.servers.is_empty()
+    }
+
+    /// One server outside the agent's tools: a plugin channel's bridge, declared by
+    /// `config` in plugin `idx` of `plugins`. A stdio bridge runs on the VM under the
+    /// process name `id`.
+    pub fn bridge(plugins: Arc<PluginSet>, idx: usize, id: Uuid, name: &str, config: &Value) -> Option<Self> {
+        let p = plugins.list.get(idx)?;
+        let server = plugin_server(idx, p, name, config, id)?;
+        Some(McpSet { servers: vec![server], plugins, ..Default::default() })
+    }
+
+    /// Call a tool of the first server and return its result as JSON: its
+    /// `structuredContent`, else its text parsed as JSON (or as a string).
+    pub async fn call_json(&self, st: &AppState, vm: &vmops::Vm, tool: &str, args: Value) -> Result<Value, String> {
+        if self.servers.is_empty() {
+            return Err("no server".into());
+        }
+        let resp = self
+            .rpc(st, vm, 0, json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": tool, "arguments": args } }))
+            .await?;
+        let r = &resp["result"];
+        let text: Vec<&str> = r["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|c| c["type"] == "text")
+            .filter_map(|c| c["text"].as_str())
+            .collect();
+        let text = text.join("\n");
+        if r["isError"].as_bool() == Some(true) {
+            return Err(if text.trim().is_empty() { format!("{tool} failed") } else { text });
+        }
+        if let Some(sc) = r.get("structuredContent").filter(|v| !v.is_null()) {
+            return Ok(sc.clone());
+        }
+        Ok(serde_json::from_str(&text).unwrap_or(Value::String(text)))
     }
 
     pub fn server_names(&self) -> Vec<&str> {
@@ -328,7 +366,15 @@ impl McpSet {
         msg: &Value,
     ) -> Result<(Option<String>, Value), String> {
         let url = s.row.url.clone().ok_or("MCP server has no URL")?;
-        let mut b = reqwest::Client::new()
+        // A server an agent added is checked on every call (DNS may change) and may not
+        // redirect: it must not reach the control plane's own network.
+        let client = if s.row.created_by_agent.is_some() {
+            public_url(&url).await?;
+            reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().map_err(|e| e.to_string())?
+        } else {
+            reqwest::Client::new()
+        };
+        let mut b = client
             .post(url)
             .timeout(Duration::from_secs(120))
             .header("accept", "application/json, text/event-stream")
@@ -407,57 +453,309 @@ impl McpSet {
     }
 }
 
+/// Whether an address is on the public internet (not loopback, private, link-local,
+/// shared, multicast or reserved).
+fn public_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v) => {
+            let o = v.octets();
+            !(v.is_loopback()
+                || v.is_private()
+                || v.is_link_local()
+                || v.is_unspecified()
+                || v.is_broadcast()
+                || v.is_multicast()
+                || v.is_documentation()
+                || o[0] == 0
+                || (o[0] == 100 && (64..128).contains(&o[1]))
+                || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+                || o[0] >= 240)
+        }
+        IpAddr::V6(v) => {
+            if let Some(v4) = v.to_ipv4_mapped() {
+                return public_ip(IpAddr::V4(v4));
+            }
+            let s = v.segments();
+            !(v.is_loopback()
+                || v.is_unspecified()
+                || v.is_multicast()
+                || (s[0] & 0xfe00) == 0xfc00
+                || (s[0] & 0xffc0) == 0xfe80
+                || (s[0] == 0x2001 && s[1] == 0x0db8)
+                || (s[0] == 0x64 && s[1] == 0xff9b))
+        }
+    }
+}
+
+/// Refuse a URL unless it is http(s) and every address its host resolves to is public.
+pub async fn public_url(url: &str) -> Result<(), String> {
+    let u = reqwest::Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
+    if !matches!(u.scheme(), "http" | "https") {
+        return Err("the URL must be http or https".into());
+    }
+    let host = u.host_str().ok_or("the URL has no host")?.trim_matches(['[', ']']).to_string();
+    let port = u.port_or_known_default().unwrap_or(443);
+    let addrs: Vec<std::net::IpAddr> = match host.parse::<std::net::IpAddr>() {
+        Ok(ip) => vec![ip],
+        Err(_) => tokio::net::lookup_host((host.as_str(), port))
+            .await
+            .map_err(|e| format!("cannot resolve {host}: {e}"))?
+            .map(|a| a.ip())
+            .collect(),
+    };
+    if addrs.is_empty() || !addrs.into_iter().all(public_ip) {
+        return Err(format!("{host} is not a public address; servers you add must be on the internet"));
+    }
+    Ok(())
+}
+
+/// MCP servers one agent may have added at a time.
+const MAX_OWN: i64 = 20;
+
+/// The `mcp_servers` tool, for agents allowed to add MCP servers to themselves.
+pub fn manage_spec() -> gx_llm::ToolSpec {
+    gx_llm::ToolSpec {
+        name: "mcp_servers".into(),
+        description: format!(
+            "Manage the MCP servers attached to you. list shows them; add attaches one (usable through the `mcp` tool right away); remove detaches one you added. \
+             An http server takes `url` and optional `headers` (e.g. an Authorization header) and must be on the public internet. \
+             A stdio server takes `command`, `args` and `env` and runs on your default computer, so install what it needs there first. \
+             Header and env values are stored encrypted. You may add up to {MAX_OWN}; servers a person added are left alone."
+        ),
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "action": { "type": "string", "enum": ["list", "add", "remove"] },
+                "name": { "type": "string", "description": "add/remove: letters, digits, '-' or '_'." },
+                "url": { "type": "string", "description": "add (http): the server's Streamable HTTP endpoint." },
+                "headers": { "type": "object", "additionalProperties": { "type": "string" }, "description": "add (http): headers sent with each request." },
+                "command": { "type": "string", "description": "add (stdio): the program to run, e.g. npx." },
+                "args": { "type": "array", "items": { "type": "string" } },
+                "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "add (stdio): environment variables." }
+            },
+            "required": ["action"],
+            "additionalProperties": false
+        }),
+    }
+}
+
+/// Run `mcp_servers`. Returns the output and whether the agent's servers changed.
+pub async fn manage(
+    st: &AppState,
+    agent: &crate::runtime::tools::AgentRow,
+    current: &McpSet,
+    args: &Value,
+) -> Result<(VmOutput, bool), String> {
+    let s = |k: &str| args.get(k).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
+    let db = |e: sqlx::Error| format!("MCP servers failed: {e}");
+    let by = crate::audit::By::Agent { id: agent.id, name: &agent.name };
+    let strings = |k: &str| -> Result<HashMap<String, String>, String> {
+        match args.get(k) {
+            None | Some(Value::Null) => Ok(HashMap::new()),
+            Some(Value::Object(o)) => o
+                .iter()
+                .map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string())).ok_or(format!("{k} must be a string")))
+                .collect(),
+            Some(_) => Err(format!("{k} must be an object of strings")),
+        }
+    };
+    match s("action").unwrap_or("list") {
+        "list" => {
+            if current.servers.is_empty() {
+                return Ok((VmOutput::text("You have no MCP servers."), false));
+            }
+            let mut out = String::from("Your MCP servers:\n");
+            for srv in &current.servers {
+                let r = &srv.row;
+                let what = match r.transport.as_str() {
+                    "http" => r.url.clone().unwrap_or_default(),
+                    _ => format!("{} {}", r.command.as_deref().unwrap_or(""), r.args.join(" ")),
+                };
+                let who = if srv.plugin.is_some() || r.name.contains(':') {
+                    "from a plugin"
+                } else if r.created_by_agent == Some(agent.id) {
+                    "added by you"
+                } else {
+                    "added by a person"
+                };
+                out.push_str(&format!("- {} ({}) · {} · {who}\n", r.name, r.transport, what.trim()));
+            }
+            Ok((VmOutput::text(out), false))
+        }
+        "add" => {
+            let name = s("name").ok_or("name is required")?;
+            if name.len() > 64 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                return Err("MCP server names use letters, digits, '-' or '_' (at most 64)".into());
+            }
+            let (url, command) = (s("url"), s("command"));
+            let (transport, env) = match (url, command) {
+                (Some(u), None) => {
+                    public_url(u).await?;
+                    ("http", strings("headers")?)
+                }
+                (None, Some(_)) => ("stdio", strings("env")?),
+                _ => return Err("give either url (http) or command (stdio)".into()),
+            };
+            let cmd_args: Vec<String> = match args.get("args") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(Value::Array(a)) => a
+                    .iter()
+                    .map(|v| v.as_str().map(String::from).ok_or("args must be strings"))
+                    .collect::<Result<_, _>>()?,
+                Some(_) => return Err("args must be an array of strings".into()),
+            };
+            let (own,): (i64,) =
+                sqlx::query_as("SELECT COUNT(*) FROM mcp_servers WHERE agent_id = $1 AND created_by_agent = $1")
+                    .bind(agent.id)
+                    .fetch_one(&st.db)
+                    .await
+                    .map_err(db)?;
+            if own >= MAX_OWN {
+                return Err(format!("you already added {MAX_OWN} MCP servers; remove one first"));
+            }
+            let enc = (!env.is_empty()).then(|| st.crypto.seal(&serde_json::to_vec(&env).unwrap_or_default()));
+            let r = sqlx::query(
+                "INSERT INTO mcp_servers (id, agent_id, name, transport, command, args, url, env_enc, created_by_agent)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$2) ON CONFLICT (agent_id, name) DO NOTHING",
+            )
+            .bind(Uuid::new_v4())
+            .bind(agent.id)
+            .bind(name)
+            .bind(transport)
+            .bind(command)
+            .bind(&cmd_args)
+            .bind(url)
+            .bind(enc)
+            .execute(&st.db)
+            .await
+            .map_err(db)?;
+            if r.rows_affected() == 0 {
+                return Err(format!("you already have an MCP server named {name}"));
+            }
+            sqlx::query(
+                "UPDATE agents SET tools = array_append(tools, 'mcp') WHERE id = $1 AND NOT ('mcp' = ANY(tools))",
+            )
+            .bind(agent.id)
+            .execute(&st.db)
+            .await
+            .map_err(db)?;
+            crate::audit::record(&st.db, Some(agent.org_id), by, "agent.mcp.add", &format!("{} · {name}", agent.name))
+                .await;
+            Ok((
+                VmOutput::text(format!(
+                    "Added MCP server {name} ({transport}). Use it with the `mcp` tool, e.g. `list {name}`."
+                )),
+                true,
+            ))
+        }
+        "remove" => {
+            let name = s("name").ok_or("name is required")?;
+            let row: Option<(Uuid, Option<Uuid>)> =
+                sqlx::query_as("SELECT id, created_by_agent FROM mcp_servers WHERE agent_id = $1 AND name = $2")
+                    .bind(agent.id)
+                    .bind(name)
+                    .fetch_optional(&st.db)
+                    .await
+                    .map_err(db)?;
+            let (id, maker) = row.ok_or_else(|| format!("you have no MCP server named {name} that you can remove"))?;
+            if maker != Some(agent.id) {
+                return Err(format!("{name} was added by a person; you may remove only servers you added"));
+            }
+            sqlx::query("DELETE FROM mcp_servers WHERE id = $1").bind(id).execute(&st.db).await.map_err(db)?;
+            crate::audit::record(
+                &st.db,
+                Some(agent.org_id),
+                by,
+                "agent.mcp.remove",
+                &format!("{} · {name}", agent.name),
+            )
+            .await;
+            Ok((VmOutput::text(format!("Removed MCP server {name}.")), true))
+        }
+        other => Err(format!("unknown action {other:?}: use list, add or remove")),
+    }
+}
+
 /// The MCP servers of the agent's plugins. Placeholders are filled from the values set
 /// at install; for stdio servers the plugin folder is filled in when the server starts.
 fn plugin_servers(plugins: &PluginSet) -> Vec<Server> {
     let mut out = Vec::new();
     for (idx, p) in plugins.list.iter().enumerate() {
         for (name, c) in &p.mcp {
-            let transport = plugins::transport(c);
-            if transport != "stdio" && transport != "http" {
-                continue;
-            }
             // A stable id per plugin version, so gx-vm restarts the server after an update.
             let mut h = Sha256::new();
             h.update(p.id.as_bytes());
             h.update(name.as_bytes());
             h.update(p.digest.as_bytes());
             let id = Uuid::from_slice(&h.finalize()[..16]).unwrap_or_else(|_| Uuid::new_v4());
-            let strings = |k: &str| -> HashMap<String, String> {
-                c.get(k)
-                    .and_then(Value::as_object)
-                    .map(|o| o.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect())
-                    .unwrap_or_default()
-            };
-            let x = |v: &str| plugins::expand(v, &p.env, None);
-            let row = McpRow {
-                id,
-                name: format!("{}:{name}", p.name),
-                transport: transport.into(),
-                command: c.get("command").and_then(Value::as_str).map(String::from),
-                args: c
-                    .get("args")
-                    .and_then(Value::as_array)
-                    .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
-                    .unwrap_or_default(),
-                url: c.get("url").and_then(Value::as_str).map(x),
-                env_enc: None,
-            };
-            let env = if transport == "stdio" {
-                strings("env")
-            } else {
-                // A header whose placeholder was left empty is not sent.
-                strings("headers").into_iter().map(|(k, v)| (k, x(&v))).filter(|(_, v)| !v.trim().is_empty()).collect()
-            };
-            out.push(Server { row, env, plugin: (transport == "stdio").then_some(idx) });
+            out.extend(plugin_server(idx, p, name, c, id));
         }
     }
     out
 }
 
+/// One server a plugin declares, as `<plugin>:<name>`.
+fn plugin_server(idx: usize, p: &super::plugins::Installed, name: &str, c: &Value, id: Uuid) -> Option<Server> {
+    let transport = plugins::transport(c);
+    if transport != "stdio" && transport != "http" {
+        return None;
+    }
+    let strings = |k: &str| -> HashMap<String, String> {
+        c.get(k)
+            .and_then(Value::as_object)
+            .map(|o| o.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect())
+            .unwrap_or_default()
+    };
+    let x = |v: &str| plugins::expand(v, &p.env, None);
+    let row = McpRow {
+        id,
+        name: format!("{}:{name}", p.name),
+        transport: transport.into(),
+        command: c.get("command").and_then(Value::as_str).map(String::from),
+        args: c
+            .get("args")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+            .unwrap_or_default(),
+        url: c.get("url").and_then(Value::as_str).map(x),
+        env_enc: None,
+        created_by_agent: None,
+    };
+    let env = if transport == "stdio" {
+        strings("env")
+    } else {
+        // A header whose placeholder was left empty is not sent.
+        strings("headers").into_iter().map(|(k, v)| (k, x(&v))).filter(|(_, v)| !v.trim().is_empty()).collect()
+    };
+    Some(Server { row, env, plugin: (transport == "stdio").then_some(idx) })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{parse, short, Cmd};
+    use super::{parse, public_ip, short, Cmd};
+
+    #[test]
+    fn only_public_addresses() {
+        for ip in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "::1",
+            "fd00::1",
+            "fe80::1",
+            "::ffff:10.0.0.1",
+        ] {
+            assert!(!public_ip(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["1.1.1.1", "140.82.112.3", "2606:4700::1111"] {
+            assert!(public_ip(ip.parse().unwrap()), "{ip}");
+        }
+    }
     use serde_json::json;
 
     #[test]
