@@ -7,7 +7,10 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
-use tokio_tungstenite::{tungstenite::Message, MaybeTlsStream, WebSocketStream};
+use tokio_tungstenite::{
+    tungstenite::{self, Message},
+    MaybeTlsStream, WebSocketStream,
+};
 
 const DEBUG_PORT: u16 = 9222;
 const MAX_TEXT: usize = 20_000;
@@ -33,6 +36,31 @@ pub fn find_chromium() -> Option<String> {
         }
     }
     None
+}
+
+/// The DevTools websocket is gone (tab closed, Chromium exited or crashed): the
+/// session must be dropped and a new one started.
+#[derive(Debug)]
+struct Disconnected(String);
+
+impl std::fmt::Display for Disconnected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "browser connection closed: {}", self.0)
+    }
+}
+
+impl std::error::Error for Disconnected {}
+
+fn ws_err(e: tungstenite::Error) -> anyhow::Error {
+    use tungstenite::Error as E;
+    match e {
+        E::ConnectionClosed | E::AlreadyClosed | E::Io(_) | E::Protocol(_) => Disconnected(e.to_string()).into(),
+        e => e.into(),
+    }
+}
+
+fn is_disconnect(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.is::<Disconnected>())
 }
 
 fn base() -> String {
@@ -102,10 +130,13 @@ impl Session {
     async fn call(&mut self, method: &str, params: Value) -> anyhow::Result<Value> {
         let id = self.next_id;
         self.next_id += 1;
-        self.ws.send(Message::text(json!({ "id": id, "method": method, "params": params }).to_string())).await?;
+        self.ws
+            .send(Message::text(json!({ "id": id, "method": method, "params": params }).to_string()))
+            .await
+            .map_err(ws_err)?;
         let fut = async {
             while let Some(msg) = self.ws.next().await {
-                let Message::Text(t) = msg? else { continue };
+                let Message::Text(t) = msg.map_err(ws_err)? else { continue };
                 let v: Value = serde_json::from_str(&t)?;
                 if v["id"].as_u64() == Some(id) {
                     if let Some(err) = v.get("error") {
@@ -114,7 +145,7 @@ impl Session {
                     return Ok(v["result"].clone());
                 }
             }
-            anyhow::bail!("browser connection closed")
+            Err(Disconnected("the tab went away".into()).into())
         };
         tokio::time::timeout(Duration::from_secs(60), fut).await.map_err(|_| anyhow::anyhow!("{method} timed out"))?
     }
@@ -132,10 +163,10 @@ impl Session {
 
     async fn wait_ready(&mut self) {
         for _ in 0..60 {
-            if let Ok(v) = self.eval("document.readyState").await {
-                if v == "complete" {
-                    return;
-                }
+            match self.eval("document.readyState").await {
+                Ok(v) if v == "complete" => return,
+                Err(e) if is_disconnect(&e) => return,
+                _ => {}
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
@@ -179,18 +210,25 @@ fn key_params(key: &str) -> (Value, Value) {
 impl Browser {
     pub async fn run(&self, action: BrowserAction) -> anyhow::Result<VmOutput> {
         let mut guard = self.session.lock().await;
-        if guard.is_none() {
-            *guard = Some(Session::start().await?);
-        }
-        let s = guard.as_mut().expect("session");
-        let res = Self::act(s, action).await;
-        if let Err(e) = &res {
-            // Drop a broken connection so the next call reconnects.
-            if e.to_string().contains("connection closed") {
-                *guard = None;
+        let mut retried = false;
+        loop {
+            if guard.is_none() {
+                *guard = Some(Session::start().await?);
+            }
+            let s = guard.as_mut().expect("session");
+            match Self::act(s, action.clone()).await {
+                // The cached connection died since the last call (tab closed, Chromium
+                // restarted): drop it and run the action once more on a fresh one.
+                Err(e) if is_disconnect(&e) => {
+                    *guard = None;
+                    if retried {
+                        return Err(e);
+                    }
+                    retried = true;
+                }
+                res => return res,
             }
         }
-        res
     }
 
     async fn act(s: &mut Session, action: BrowserAction) -> anyhow::Result<VmOutput> {
