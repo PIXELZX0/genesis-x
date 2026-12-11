@@ -24,8 +24,8 @@ struct ConnectView: View {
                     FieldBox(label: t("ios.connect.address"), hint: t("ios.connect.hint"), icon: "globe") {
                         TextField("https://gx.example.com", text: $address)
                             .font(.mono(15))
-                            .keyboardType(.URL)
-                            .textInputAutocapitalization(.never)
+                            .keyboard(.url)
+                            .noCapitalization()
                             .autocorrectionDisabled()
                             .submitLabel(.go)
                             .focused($focused)

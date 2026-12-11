@@ -65,7 +65,7 @@ private struct AddNodeView: View {
     @State private var created: Commands?
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Form {
                 if let c = created {
                     Section { Text(t("nodes.runOne")).font(.gx(13)).foregroundStyle(GX.text2) }
@@ -82,7 +82,7 @@ private struct AddNodeView: View {
             .scrollContentBackground(.hidden)
             .background(GX.bg)
             .navigationTitle(t("nodes.add"))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 if created != nil {
                     ToolbarItem(placement: .confirmationAction) { Button(t("common.done")) { dismiss() } }
@@ -307,7 +307,7 @@ struct UpdatesView: View {
                 .listRowBackground(GX.terminal)
             }
         }
-        .listStyle(.insetGrouped)
+        .groupedList()
     }
 
     func line(_ status: String, _ text: String) -> some View {

@@ -140,7 +140,7 @@ struct AgentMemoryView: View {
                 memos(d, reload: reload)
             }
         }
-        .listStyle(.insetGrouped)
+        .groupedList()
         .gxBackground()
         .searchable(text: $q, prompt: t("memory.search"))
         .modifier(Debounced(text: $q, settled: $query))
@@ -351,7 +351,7 @@ private struct AddMcpView: View {
     @State private var env = ""
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Form {
                 Section {
                     TextField(t("common.name"), text: $name, prompt: Text("github")).font(.mono(15)).plainInput()
@@ -366,7 +366,7 @@ private struct AddMcpView: View {
                         TextField(t("mcp.command"), text: $command, prompt: Text("npx")).font(.mono(14)).plainInput()
                         TextField(t("mcp.args"), text: $args, prompt: Text("-y @modelcontextprotocol/server-github")).font(.mono(14)).plainInput()
                     } else {
-                        TextField(t("col.url"), text: $url, prompt: Text("https://mcp.example.com/mcp")).font(.mono(14)).plainInput().keyboardType(.URL)
+                        TextField(t("col.url"), text: $url, prompt: Text("https://mcp.example.com/mcp")).font(.mono(14)).plainInput().keyboard(.url)
                     }
                 }
                 Section {
@@ -376,7 +376,7 @@ private struct AddMcpView: View {
             .scrollContentBackground(.hidden)
             .background(GX.bg)
             .navigationTitle(t("mcp.add"))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(t("common.cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -408,7 +408,7 @@ private struct AddMcpView: View {
 extension View {
     /// No capitals or autocorrect: names, commands and URLs.
     func plainInput() -> some View {
-        textInputAutocapitalization(.never).autocorrectionDisabled()
+        noCapitalization().autocorrectionDisabled()
     }
 }
 
@@ -508,7 +508,7 @@ struct NewScheduleView: View {
     @State private var picked = ""
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Form {
                 if agentId == nil {
                     Picker(t("col.agent"), selection: $picked) {
@@ -529,7 +529,7 @@ struct NewScheduleView: View {
             .scrollContentBackground(.hidden)
             .background(GX.bg)
             .navigationTitle(t("sched.new"))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(t("common.cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -617,7 +617,7 @@ struct NewWebhookView: View {
     @State private var created: (url: String, secret: String)?
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Form {
                 if let c = created {
                     Section { Text(t("hook.copySecret")).foregroundStyle(GX.warn) }
@@ -642,7 +642,7 @@ struct NewWebhookView: View {
             .scrollContentBackground(.hidden)
             .background(GX.bg)
             .navigationTitle(created == nil ? t("hook.new") : t("hook.created"))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 if created != nil {
                     ToolbarItem(placement: .confirmationAction) { Button(t("common.done")) { dismiss() }.bold() }

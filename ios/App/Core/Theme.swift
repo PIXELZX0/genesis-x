@@ -67,15 +67,11 @@ private extension Font.Weight {
     }
 }
 
-extension UIFont {
-    static func geistMono(_ size: CGFloat) -> UIFont {
-        UIFont(name: "GeistMono-Regular", size: size) ?? .monospacedSystemFont(ofSize: size, weight: .regular)
-    }
-}
-
-/// Dark navigation and tab bars matching the panel.
+/// Dark navigation and tab bars matching the panel. A Mac window takes its dark look
+/// from the scene (`preferredColorScheme`) and its colors from the views.
 enum Appearance {
     static func apply() {
+        #if os(iOS)
         let nav = UINavigationBarAppearance()
         nav.configureWithOpaqueBackground()
         nav.backgroundColor = UIColor(GX.bg)
@@ -110,5 +106,6 @@ enum Appearance {
         UISegmentedControl.appearance().backgroundColor = UIColor(GX.surface)
         UISegmentedControl.appearance().setTitleTextAttributes([.foregroundColor: UIColor(GX.text1), .font: UIFont(name: "Geist-Medium", size: 13) ?? .systemFont(ofSize: 13)], for: .selected)
         UISegmentedControl.appearance().setTitleTextAttributes([.foregroundColor: UIColor(GX.text2), .font: UIFont(name: "Geist-Medium", size: 13) ?? .systemFont(ofSize: 13)], for: .normal)
+        #endif
     }
 }

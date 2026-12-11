@@ -514,6 +514,7 @@
  "ios.account.signOut": "Sign out",
  "ios.account.signOutQ": "Sign out of this server?",
  "ios.account.signedInWith": "Signed in with",
+ "ios.account.signedOut": "Sign in to a server to see your account.",
  "ios.account.switch": "Switch server",
  "ios.account.sysadmin": "system admin",
  "ios.account.system": "Same as the device",

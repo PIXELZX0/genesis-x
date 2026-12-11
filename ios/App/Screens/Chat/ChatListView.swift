@@ -58,7 +58,7 @@ struct ChatListView: View {
             }
         }
         .gxBackground()
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: t("common.search"))
+        .searchBar(text: $query, prompt: t("common.search"))
         .navigationTitle(t("chat.conversations"))
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -229,7 +229,7 @@ struct NewChatView: View {
     @State private var error: String?
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             VStack(spacing: 0) {
                 Picker("", selection: $mode) {
                     Text(t("rooms.agent")).tag(0)
@@ -260,7 +260,7 @@ struct NewChatView: View {
             }
             .background(GX.bg.ignoresSafeArea())
             .navigationTitle(t("rooms.newTitle"))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(t("common.cancel")) { dismiss() } }
                 if mode == 1 {

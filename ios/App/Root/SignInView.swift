@@ -119,7 +119,7 @@ struct SignInView: View {
         VStack(alignment: .leading, spacing: 16) {
             if mode == .register || mode == .invite {
                 FieldBox(label: t("common.name"), icon: "person") {
-                    TextField("", text: $name).textContentType(.name)
+                    TextField("", text: $name).contentKind(.name)
                 }
             }
             if mode == .invite {
@@ -130,9 +130,9 @@ struct SignInView: View {
             if mode == .login || mode == .register || mode == .forgot {
                 FieldBox(label: t("login.email"), icon: "envelope") {
                     TextField("", text: $email)
-                        .textContentType(.username)
-                        .keyboardType(.emailAddress)
-                        .textInputAutocapitalization(.never)
+                        .contentKind(.username)
+                        .keyboard(.email)
+                        .noCapitalization()
                         .autocorrectionDisabled()
                         .accessibilityIdentifier("email")
                 }
@@ -141,7 +141,7 @@ struct SignInView: View {
                 FieldBox(label: mode == .reset ? t("login.newPassword") : t("login.password"),
                          hint: mode == .login ? nil : t("login.passwordHint"), icon: "lock") {
                     SecureField("", text: $password)
-                        .textContentType(mode == .login ? .password : .newPassword)
+                        .contentKind(mode == .login ? .password : .newPassword)
                         .submitLabel(.go)
                         .onSubmit(submit)
                         .accessibilityIdentifier("password")
@@ -154,7 +154,7 @@ struct SignInView: View {
                 FieldBox(label: t("ios.signIn.apiKey"), hint: t("ios.signIn.apiKeyHint"), icon: "key") {
                     SecureField("gx_…", text: $apiKey)
                         .font(.mono(15))
-                        .textInputAutocapitalization(.never)
+                        .noCapitalization()
                         .autocorrectionDisabled()
                         .onSubmit(submit)
                 }

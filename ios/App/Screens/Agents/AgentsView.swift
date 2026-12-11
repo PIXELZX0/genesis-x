@@ -23,7 +23,7 @@ struct AgentsView: View {
             .refreshable { await reload() }
         }
         .gxBackground()
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: t("common.search"))
+        .searchBar(text: $query, prompt: t("common.search"))
         .navigationTitle(t("nav.agents"))
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -70,7 +70,7 @@ struct NewAgentView: View {
     @State private var created: String?
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Remote(load: { () async throws -> ([Provider], [Vm]) in
                 async let p: [Provider] = app.api.get("/api/orgs/\(app.org!.id)/providers")
                 async let v: [Vm] = app.api.get("/api/orgs/\(app.org!.id)/vms")
@@ -80,7 +80,7 @@ struct NewAgentView: View {
             }
             .gxBackground()
             .navigationTitle(t("common.newAgent"))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(t("common.cancel")) { dismiss() } } }
             .navigationDestination(item: $created) { AgentDetailView(id: $0) }
         }
@@ -98,7 +98,7 @@ struct NewAgentView: View {
             Form {
                 Section {
                     TextField(t("common.name"), text: $name, prompt: Text("triage-bot"))
-                        .font(.mono(15)).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .font(.mono(15)).noCapitalization().autocorrectionDisabled()
                         .onChange(of: name) { _, v in name = v.replacingOccurrences(of: " ", with: "-") }
                     TeamPicker(selection: $team, allowNone: app.isAdmin)
                 } footer: { Text(t("newAgent.subtitle")) }
@@ -190,7 +190,7 @@ struct ModelPicker: View {
             Text(t("model.other")).tag("__custom")
         }
         if isCustom {
-            TextField(t("model.idPlaceholder"), text: $value).font(.mono(14)).textInputAutocapitalization(.never).autocorrectionDisabled()
+            TextField(t("model.idPlaceholder"), text: $value).font(.mono(14)).noCapitalization().autocorrectionDisabled()
         }
     }
 }

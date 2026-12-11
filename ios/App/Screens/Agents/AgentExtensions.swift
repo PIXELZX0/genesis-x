@@ -110,7 +110,7 @@ struct AgentPluginsView: View {
                     .listRowBackground(GX.surface)
                 }
             }
-            .listStyle(.insetGrouped)
+            .groupedList()
             .refreshable { await reload() }
         }
         .gxBackground()
@@ -237,7 +237,7 @@ struct AgentHooksView: View {
                 } header: { Text(t("hooks.title")) } footer: { Text(t("hooks.signed") + (list.isEmpty ? ". " + t("hooks.help") : "")) }
                 .listRowBackground(GX.surface)
             }
-            .listStyle(.insetGrouped)
+            .groupedList()
             .refreshable { await reload() }
         }
         .gxBackground()
@@ -246,7 +246,7 @@ struct AgentHooksView: View {
         .sheet(isPresented: $adding, onDismiss: { tick += 1 }) { HookForm(agent: agent, hook: nil) { secret = $0 } }
         .sheet(item: $editing, onDismiss: { tick += 1 }) { HookForm(agent: agent, hook: $0) { secret = $0 } }
         .alert(t("hooks.secretTitle"), isPresented: Binding(get: { secret != nil }, set: { if !$0 { secret = nil } })) {
-            Button(t("common.copy")) { UIPasteboard.general.string = secret }
+            Button(t("common.copy")) { Clipboard.copy(secret) }
             Button(t("common.done"), role: .cancel) {}
         } message: { Text([t("hooks.secretBody"), secret ?? "", t("hooks.verify")].joined(separator: "\n\n")) }
         .alert(t("hooks.test"), isPresented: Binding(get: { result != nil }, set: { if !$0 { result = nil } })) {
@@ -314,7 +314,7 @@ private struct HookForm: View {
     @State private var timeout = "5"
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Form {
                 Section {
                     Picker(t("hooks.event"), selection: $event) {
@@ -324,7 +324,7 @@ private struct HookForm: View {
                     }
                     .pickerStyle(.segmented)
                 } footer: { Text(t("hooks.modalSub")) }
-                Section("URL") { TextField("https://", text: $url).font(.mono(14)).plainInput().keyboardType(.URL) }
+                Section("URL") { TextField("https://", text: $url).font(.mono(14)).plainInput().keyboard(.url) }
                 if event != "run_end" {
                     Section {
                         TextField("bash, mcp", text: $tools).font(.mono(14)).plainInput()
@@ -342,14 +342,14 @@ private struct HookForm: View {
                     HStack {
                         Text(t("hooks.timeout"))
                         Spacer()
-                        TextField("5", text: $timeout).font(.mono(14)).keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 80)
+                        TextField("5", text: $timeout).font(.mono(14)).keyboard(.decimal).multilineTextAlignment(.trailing).frame(width: 80)
                     }
                 }
             }
             .scrollContentBackground(.hidden)
             .background(GX.bg)
             .navigationTitle(hook == nil ? t("hooks.add") : t("hooks.edit"))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(t("common.cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {

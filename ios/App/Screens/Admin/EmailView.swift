@@ -53,11 +53,11 @@ struct SmtpFields: View {
 
     var body: some View {
         Section {
-            TextField("smtp.example.com", text: $f.host).font(.mono(14)).plainInput().keyboardType(.URL)
+            TextField("smtp.example.com", text: $f.host).font(.mono(14)).plainInput().keyboard(.url)
             HStack {
                 Text(t("smtp.port"))
                 Spacer()
-                TextField("587", text: Binding(get: { f.port }, set: { f.port = $0.filter(\.isNumber) })).font(.mono(14)).keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                TextField("587", text: Binding(get: { f.port }, set: { f.port = $0.filter(\.isNumber) })).font(.mono(14)).keyboard(.number).multilineTextAlignment(.trailing)
             }
             Picker(t("smtp.security"), selection: Binding(get: { f.security }, set: { s in
                 // Follow the usual port of the new mode unless a custom port was typed.
@@ -70,11 +70,11 @@ struct SmtpFields: View {
             }
         } header: { Text(t("smtp.host")) } footer: { Text(t("smtp.securityHint")) }
         Section {
-            TextField(t("smtp.username"), text: $f.username, prompt: Text(t("smtp.optional"))).plainInput().textContentType(.username)
-            SecureField(t("smtp.password"), text: $f.password, prompt: Text(hasPassword ? t("smtp.passwordKeep") : t("smtp.optional"))).textContentType(.newPassword)
+            TextField(t("smtp.username"), text: $f.username, prompt: Text(t("smtp.optional"))).plainInput().contentKind(.username)
+            SecureField(t("smtp.password"), text: $f.password, prompt: Text(hasPassword ? t("smtp.passwordKeep") : t("smtp.optional"))).contentKind(.newPassword)
         }
         Section {
-            TextField(t("smtp.fromAddress"), text: $f.fromAddress, prompt: Text("bot@example.com")).plainInput().keyboardType(.emailAddress)
+            TextField(t("smtp.fromAddress"), text: $f.fromAddress, prompt: Text("bot@example.com")).plainInput().keyboard(.email)
             TextField(t("smtp.fromName"), text: $f.fromName, prompt: Text(t("smtp.optional")))
         }
     }
@@ -165,7 +165,7 @@ struct EmailView: View {
                 } header: { Text(t("email.servers")) } footer: { Text(t("email.subtitle", ["org": org.name]) + "\n" + t("email.note")) }
                 .listRowBackground(GX.surface)
             }
-            .listStyle(.insetGrouped)
+            .groupedList()
             .refreshable { await reload() }
             .confirmationDialog(t("email.deleteTitle", ["name": deleting?.name ?? ""]), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { m in
                 Button(t("common.delete")) { remove(m, mailbox: false, then: reload) }
@@ -236,7 +236,7 @@ private struct MailHostView: View {
                     .listRowBackground(GX.surface)
                 }
             }
-            .listStyle(.insetGrouped)
+            .groupedList()
         }
         .gxBackground()
         .navigationTitle(host.name)
@@ -258,7 +258,7 @@ private struct MailHostForm: View {
     @State private var port = "587"
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Form {
                 Section {
                     TextField(t("common.name"), text: $name, prompt: Text("Acme mail"))
@@ -268,24 +268,24 @@ private struct MailHostForm: View {
                     }
                 } footer: { Text(t("mailhost.connectSub")) }
                 Section {
-                    TextField("https://mail.example.com", text: $url).font(.mono(14)).plainInput().keyboardType(.URL)
+                    TextField("https://mail.example.com", text: $url).font(.mono(14)).plainInput().keyboard(.url)
                 } header: { Text("URL") }
                 Section {
                     SecureField(t("mailhost.apiKey"), text: $key, prompt: Text(host != nil ? t("smtp.passwordKeep") : t("mailhost.apiKey"))).font(.mono(14))
                 } header: { Text(t("mailhost.apiKey")) } footer: { Text(kind == "mailu" ? t("mailhost.keyMailu") : t("mailhost.keyMailcow")) }
                 Section {
-                    TextField(URL(string: url.contains("://") ? url : "https://\(url)")?.host ?? "mail.example.com", text: $smtp).font(.mono(14)).plainInput().keyboardType(.URL)
+                    TextField(URL(string: url.contains("://") ? url : "https://\(url)")?.host ?? "mail.example.com", text: $smtp).font(.mono(14)).plainInput().keyboard(.url)
                     HStack {
                         Text(t("mailhost.smtpPort"))
                         Spacer()
-                        TextField("587", text: Binding(get: { port }, set: { port = $0.filter(\.isNumber) })).font(.mono(14)).keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                        TextField("587", text: Binding(get: { port }, set: { port = $0.filter(\.isNumber) })).font(.mono(14)).keyboard(.number).multilineTextAlignment(.trailing)
                     }
                 } header: { Text(t("mailhost.smtpHost")) } footer: { Text(t("mailhost.smtpHint")) }
             }
             .scrollContentBackground(.hidden)
             .background(GX.bg)
             .navigationTitle(host.map { t("email.edit", ["name": $0.name]) } ?? t("mailhost.connect"))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(t("common.cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -335,7 +335,7 @@ private struct NewMailboxForm: View {
     @State private var allowed = ""
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Remote(load: { try await app.api.get("/api/mail-hosts/\(host.id)/domains") as [MailDomain] }) { domains, _ in
                 let active = domains.filter(\.active)
                 Form {
@@ -350,7 +350,7 @@ private struct NewMailboxForm: View {
                         HStack {
                             Text(t("mailhost.quota"))
                             Spacer()
-                            TextField("1024", text: Binding(get: { quota }, set: { quota = $0.filter(\.isNumber) })).font(.mono(14)).keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                            TextField("1024", text: Binding(get: { quota }, set: { quota = $0.filter(\.isNumber) })).font(.mono(14)).keyboard(.number).multilineTextAlignment(.trailing)
                         }
                     } footer: { Text(t("mailhost.quotaHint")) }
                     Section {
@@ -365,7 +365,7 @@ private struct NewMailboxForm: View {
             .scrollContentBackground(.hidden)
             .background(GX.bg)
             .navigationTitle(t("mailhost.newMailboxIn", ["name": host.name]))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(t("common.cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -400,7 +400,7 @@ private struct MailServerForm: View {
     @State private var f = SmtpForm()
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Form {
                 Section { TextField(t("common.name"), text: $name, prompt: Text("ops")) } footer: { Text(t("email.addSub")) }
                 SmtpFields(f: $f, hasPassword: server?.has_password ?? false)
@@ -411,7 +411,7 @@ private struct MailServerForm: View {
             .scrollContentBackground(.hidden)
             .background(GX.bg)
             .navigationTitle(server.map { t("email.edit", ["name": $0.name]) } ?? t("email.add"))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(t("common.cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {

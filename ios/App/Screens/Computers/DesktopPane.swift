@@ -231,7 +231,13 @@ final class VNCBridge: NSObject, WKScriptMessageHandler {
     }
 }
 
-private struct VNCHost: UIViewRepresentable {
+#if os(iOS)
+private typealias WebRepresentable = UIViewRepresentable
+#else
+private typealias WebRepresentable = NSViewRepresentable
+#endif
+
+private struct VNCHost: WebRepresentable {
     let client: GXClient
     let vmId: String
     @Binding var state: VNCBridge.State
@@ -239,16 +245,21 @@ private struct VNCHost: UIViewRepresentable {
 
     func makeCoordinator() -> VNCBridge { VNCBridge(client: client, vmId: vmId) }
 
-    func makeUIView(context: Context) -> WKWebView {
+    func make(context: Context) -> WKWebView {
         let b = context.coordinator
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.userContentController.add(b, name: "vnc")
         let web = WKWebView(frame: .zero, configuration: config)
+        #if os(iOS)
         web.isOpaque = false
         web.backgroundColor = UIColor(GX.terminal)
         web.scrollView.isScrollEnabled = false
         web.scrollView.contentInsetAdjustmentBehavior = .never
+        #else
+        web.underPageBackgroundColor = NSColor(GX.terminal)
+        web.setValue(false, forKey: "drawsBackground")
+        #endif
         b.web = web
         b.onState = { s in DispatchQueue.main.async { state = s } }
         DispatchQueue.main.async { bridge = b }
@@ -256,10 +267,18 @@ private struct VNCHost: UIViewRepresentable {
         return web
     }
 
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
-
-    static func dismantleUIView(_ uiView: WKWebView, coordinator: VNCBridge) {
+    static func dismantle(_ web: WKWebView, coordinator: VNCBridge) {
         coordinator.close()
-        uiView.configuration.userContentController.removeScriptMessageHandler(forName: "vnc")
+        web.configuration.userContentController.removeScriptMessageHandler(forName: "vnc")
     }
+
+    #if os(iOS)
+    func makeUIView(context: Context) -> WKWebView { make(context: context) }
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: VNCBridge) { dismantle(uiView, coordinator: coordinator) }
+    #else
+    func makeNSView(context: Context) -> WKWebView { make(context: context) }
+    func updateNSView(_ nsView: WKWebView, context: Context) {}
+    static func dismantleNSView(_ nsView: WKWebView, coordinator: VNCBridge) { dismantle(nsView, coordinator: coordinator) }
+    #endif
 }

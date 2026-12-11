@@ -1,15 +1,17 @@
-# Genesis X for iPhone and iPad
+# Genesis X for iPhone, iPad and Mac
 
 A native SwiftUI client for a Genesis X control plane. It covers everything the web panel does: chat with agents (live events, steering, approvals, pictures, files from the Files app or the camera, files the agent sends, opened in Quick Look, earlier conversations), chat with people (team chats, direct and group chats, unread counts), agents and every one of their settings (harness, memory, skills, plugins, MCP, hooks, channels, evals, schedules, webhooks), computers with a terminal, a remote desktop, files, activity and snapshots, and the admin pages (members and teams, API keys, providers, plugins, email, nodes, audit log, updates). It speaks to the same HTTP and WebSocket API as the panel, so a server needs no changes beyond being 0.3.0 or later. Chats with people need 0.4.0 or later and attaching files needs 0.4.4 or later; on older servers those parts stay empty or report the server's error.
 
 On iPad it uses a sidebar and split views; on iPhone, tabs. It follows the device language (English or Korean), and the account screen changes it.
 
+The Mac app is the same code built natively for macOS 14 or later (not Mac Catalyst): one window with the iPad's sidebar and split views (design: `design/screens-ios/19-mac-chat.png`, `20-mac-computer.png`), a menu bar with an Account menu (switch server, sign out), Settings (⌘,) for the account and language, Return to send and Option-Return for a new line, and files dropped on the message box to attach them. It has no camera, and swiping to delete becomes a Delete item in the row's context menu.
+
 ## Layout
 
 | Path | What |
 | --- | --- |
-| `project.yml` | XcodeGen spec: the app, its UI tests and the packages |
-| `App/` | The app: `Root/` (connect, sign-in, navigation), `Core/` (theme, state, shared views), `Screens/` |
+| `project.yml` | XcodeGen spec: the iOS app (`GenesisX`), the Mac app (`GenesisXMac`), the UI tests and the packages |
+| `App/` | The app, for both platforms: `Root/` (connect, sign-in, navigation), `Core/` (theme, state, shared views; `Platform.swift` holds what differs between iOS and macOS), `Screens/` |
 | `GXKit/` | Swift package with the client, models, formatting and translations. Foundation only, so it builds and tests on Linux too |
 | `UITests/` | UI tests that run on a simulator |
 | `strings/` | Strings only the app uses; the rest come from the web panel |
@@ -26,11 +28,13 @@ brew install xcodegen
 ios/scripts/generate.sh && open ios/GenesisX.xcodeproj
 ```
 
-Pick the GenesisX scheme and a simulator, then run. To install on your own iPhone or iPad, generate the project with a bundle identifier of your own. `project.yml` signs with the maintainer's team; another team sets `GX_TEAM_ID` as well, so it need not pick it again in Xcode after every generation (a free Apple ID works for personal devices):
+Pick the GenesisX scheme and a simulator, then run. For the Mac app, pick the GenesisXMac scheme and My Mac. To install on your own iPhone or iPad, generate the project with a bundle identifier of your own. `project.yml` signs with the maintainer's team; another team sets `GX_TEAM_ID` as well, so it need not pick it again in Xcode after every generation (a free Apple ID works for personal devices):
 
 ```bash
 GX_BUNDLE_ID=com.example.genesisx ios/scripts/generate.sh
 ```
+
+The Mac app is signed the same way; it runs in the App Sandbox with outgoing network connections and the files you pick or drop. To keep a copy in Applications, choose Product › Archive with the GenesisXMac scheme, then Distribute App › Custom › Copy App (or Direct Distribution, with a paid membership, to notarize it for other Macs).
 
 Your team ID is under Membership details at developer.apple.com, or in Xcode › Settings › Accounts. The script also takes `GX_VERSION` and `GX_BUILD_NUMBER`.
 
@@ -48,6 +52,10 @@ cd ios/GXKit && swift test
 # (see "Development" in the main README). The tests sign up their own users.
 GX_LIVE_URL=http://127.0.0.1:18090 swift test
 
+# The Mac app (it shares the iOS app's sources)
+cd ios && xcodebuild build -project GenesisX.xcodeproj -scheme GenesisXMac \
+  -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO
+
 # The app and its UI tests on a simulator
 cd ios && xcodebuild test -project GenesisX.xcodeproj -scheme GenesisX \
   -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGNING_ALLOWED=NO
@@ -55,7 +63,7 @@ cd ios && xcodebuild test -project GenesisX.xcodeproj -scheme GenesisX \
 
 The UI test that signs in runs only when you pass a server and an account: prefix the variables with `TEST_RUNNER_`, for example `TEST_RUNNER_GX_UI_SERVER=http://… TEST_RUNNER_GX_UI_EMAIL=… TEST_RUNNER_GX_UI_PASSWORD=… xcodebuild test …`.
 
-CI (`.github/workflows/ios.yml`) runs the GXKit tests on Linux against a gx-server and gx-node built from the same commit, then builds the app without signing and runs the tests on an iPhone and an iPad simulator.
+CI (`.github/workflows/ios.yml`) runs the GXKit tests on Linux against a gx-server and gx-node built from the same commit, then builds the iOS and Mac apps without signing and runs the tests on an iPhone and an iPad simulator.
 
 ## Xcode Cloud
 
@@ -93,7 +101,7 @@ CI fails when the tables are out of date (`--check`).
 
 - **Passkeys** work only on the server's own website, because a passkey belongs to the website's domain and the app would need that domain's associated-domains file. Sign in to the app with a password or an API key; you can still add passkeys in the panel.
 - An API key signs in with its scopes. Use a full-access (`*`) key: a `read` or `run` key can look around but cannot start chats, decide approvals or change settings.
-- The app is not on the App Store. Build and sign it yourself, or distribute it to your own testers with Xcode Cloud and TestFlight.
+- The app is not on the App Store. Build and sign it yourself, or distribute it to your own testers with Xcode Cloud and TestFlight. The Mac app shares the iOS app's bundle identifier, so App Store Connect can offer both as one app; give Xcode Cloud a second workflow that archives the GenesisXMac scheme for macOS.
 
 ## Third-party code
 

@@ -36,6 +36,7 @@
   "ios.account.signOutQ": "Sign out of this server?",
   "ios.account.passkeys": "To add or remove passkeys, open the web panel.",
   "ios.account.app": "App version",
+  "ios.account.signedOut": "Sign in to a server to see your account.",
   "ios.chat.send": "Send",
   "ios.chat.steerHint": "Sent while it works: read at its next step",
   "ios.chat.used": "used",

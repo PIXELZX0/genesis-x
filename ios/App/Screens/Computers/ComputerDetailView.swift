@@ -8,7 +8,7 @@ struct ComputerDetailView: View {
 
     let id: String
     @Environment(AppModel.self) private var app
-    @Environment(\.horizontalSizeClass) private var size
+    @Environment(\.isWide) private var wide
     @Environment(\.dismiss) private var dismiss
     @State private var vm: Vm?
     @State private var error: Error?
@@ -35,7 +35,7 @@ struct ComputerDetailView: View {
             }
         }
         .navigationTitle(vm?.name ?? "")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
         .toolbar {
             if let v = vm {
                 ToolbarItem(placement: .principal) {
@@ -45,7 +45,7 @@ struct ComputerDetailView: View {
                     }
                 }
                 ToolbarItemGroup(placement: .primaryAction) {
-                    if size == .compact {
+                    if !wide {
                         Button { info = true } label: { Image(systemName: "info.circle") }.accessibilityLabel(t("vm.details"))
                     }
                     if v.can_manage != false { powerMenu(v) }
@@ -54,11 +54,11 @@ struct ComputerDetailView: View {
         }
         .sheet(isPresented: $info) {
             if let v = vm {
-                NavigationStack {
+                SheetStack {
                     ScrollView { ComputerInfo(vm: v).padding(16) }
                         .gxBackground()
                         .navigationTitle(t("vm.details"))
-                        .navigationBarTitleDisplayMode(.inline)
+                        .inlineTitle()
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button(t("common.done")) { info = false } } }
                 }
                 .presentationDetents([.medium, .large])
@@ -125,15 +125,15 @@ struct ComputerDetailView: View {
             HStack(alignment: .top, spacing: 16) {
                 pane(v)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: size == .regular ? 12 : 0))
+                    .clipShape(RoundedRectangle(cornerRadius: wide ? 12 : 0))
                     .overlay {
-                        if size == .regular { RoundedRectangle(cornerRadius: 12).stroke(GX.border, lineWidth: 1) }
+                        if wide { RoundedRectangle(cornerRadius: 12).stroke(GX.border, lineWidth: 1) }
                     }
-                if size == .regular {
+                if wide {
                     ScrollView { ComputerInfo(vm: v) }.frame(width: 300)
                 }
             }
-            .padding(size == .regular ? 16 : 0)
+            .padding(wide ? 16 : 0)
         }
     }
 
@@ -277,12 +277,12 @@ private struct FileViewer: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Remote(load: { try await app.api.get("/api/vms/\(vmId)/files/content", query: ["path": path]) as ToolOutput }) { f, _ in
                 ScrollView([.vertical, .horizontal]) {
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(Array((f.images ?? []).enumerated()), id: \.offset) { _, i in
-                            if let img = decodeImage(i.data) { Image(uiImage: img).resizable().scaledToFit().frame(maxWidth: 900) }
+                            if let img = decodeImage(i.data) { Image(platformImage: img).resizable().scaledToFit().frame(maxWidth: 900) }
                         }
                         Text(f.text).font(.mono(12)).foregroundStyle(f.is_error ? GX.err : GX.text1).textSelection(.enabled).fixedSize()
                     }
@@ -294,7 +294,7 @@ private struct FileViewer: View {
             }
             .background(GX.terminal.ignoresSafeArea())
             .navigationTitle((path as NSString).lastPathComponent)
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(t("common.close")) { dismiss() } } }
         }
     }
@@ -390,7 +390,7 @@ struct TakeSnapshotView: View {
     @State private var name = ""
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Form {
                 Section {
                     TextField("before-upgrade", text: $name).font(.mono(15)).plainInput()
@@ -399,7 +399,7 @@ struct TakeSnapshotView: View {
             .scrollContentBackground(.hidden)
             .background(GX.bg)
             .navigationTitle(t("snap.take"))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(t("common.cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {

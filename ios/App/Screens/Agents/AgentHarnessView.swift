@@ -131,6 +131,7 @@ struct AgentHarnessView: View {
                     }
                     TextField("*", text: rule.pattern).font(.mono(12.5)).foregroundStyle(GX.text2).plainInput()
                 }
+                .deleteMenu { var p = hb.wrappedValue.policy ?? []; if i < p.count { p.remove(at: i) }; hb.wrappedValue.policy = p }
             }
             .onDelete { idx in hb.wrappedValue.policy = rules.enumerated().filter { !idx.contains($0.offset) }.map(\.element) }
             .onMove { from, to in var p = rules; p.move(fromOffsets: from, toOffset: to); hb.wrappedValue.policy = p }
@@ -144,7 +145,9 @@ struct AgentHarnessView: View {
             HStack {
                 Text(t("harness.policy"))
                 Spacer()
+                #if os(iOS)
                 if !rules.isEmpty { EditButton().font(.gx(12)) }
+                #endif
             }
         } footer: { Text(t("harness.firstMatch") + ". " + t("harness.policyHelp")) }
     }
@@ -161,6 +164,7 @@ struct AgentHarnessView: View {
                     ForEach(providers) { Text($0.name).tag($0.id) }
                 }
                 ModelPicker(models: providers.first { $0.id == fb.wrappedValue.credential_id }?.models ?? [], value: fb.model)
+                    .deleteMenu { var l = hb.wrappedValue.fallbacks ?? []; if i < l.count { l.remove(at: i) }; hb.wrappedValue.fallbacks = l }
             }
             .onDelete { idx in hb.wrappedValue.fallbacks = list.enumerated().filter { !idx.contains($0.offset) }.map(\.element) }
             if list.count < 5, let first = providers.first {
@@ -248,7 +252,7 @@ struct NumberField: View {
                 let digits = s.filter(\.isNumber)
                 value = Int(digits).flatMap { $0 > 0 ? $0 : nil }
             }))
-            .font(.mono(14)).multilineTextAlignment(.trailing).keyboardType(.numberPad).frame(maxWidth: 150)
+            .font(.mono(14)).multilineTextAlignment(.trailing).keyboard(.number).frame(maxWidth: 150)
             if let unit { Text(unit).font(.gx(12)).foregroundStyle(GX.text3) }
         }
     }

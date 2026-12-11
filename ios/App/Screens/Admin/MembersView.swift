@@ -57,7 +57,7 @@ struct MembersView: View {
                 }
                 ForEach(d.teams) { tm in teamSection(tm, d: d, admin: admin, org: org, reload: reload) }
             }
-            .listStyle(.insetGrouped)
+            .groupedList()
             .refreshable { await reload() }
         }
         .gxBackground()
@@ -231,7 +231,7 @@ private struct TeamLimitsRow: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.gx(11)).foregroundStyle(GX.text3)
             TextField("∞", text: Binding(get: { v.wrappedValue }, set: { v.wrappedValue = $0.filter(\.isNumber) }))
-                .font(.mono(13)).keyboardType(.numberPad)
+                .font(.mono(13)).keyboard(.number)
         }
     }
 }
@@ -244,13 +244,13 @@ private struct AddMemberView: View {
     @State private var invited: String?
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Form {
                 if let invited {
                     Section { Label(t("members.invitedBody", ["email": invited]), systemImage: "envelope.badge").foregroundStyle(GX.ok) }
                 } else {
                     Section {
-                        TextField(t("login.email"), text: $email).keyboardType(.emailAddress).textContentType(.emailAddress).plainInput()
+                        TextField(t("login.email"), text: $email).keyboard(.email).contentKind(.email).plainInput()
                         Picker(t("members.role"), selection: $role) {
                             Text(t("members.roleMember")).tag("member")
                             Text(t("members.roleAdmin")).tag("admin")
@@ -262,7 +262,7 @@ private struct AddMemberView: View {
             .scrollContentBackground(.hidden)
             .background(GX.bg)
             .navigationTitle(invited == nil ? t("members.add") : t("members.invited"))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 if invited != nil {
                     ToolbarItem(placement: .confirmationAction) { Button(t("common.done")) { dismiss() } }
@@ -289,14 +289,14 @@ private struct NewTeamView: View {
     @State private var name = ""
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Form {
                 TextField(t("members.teamPh"), text: $name)
             }
             .scrollContentBackground(.hidden)
             .background(GX.bg)
             .navigationTitle(t("members.newTeam"))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(t("common.cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -367,7 +367,7 @@ private struct NewKeyView: View {
 
     var body: some View {
         let base = app.client?.baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) ?? ""
-        NavigationStack {
+        SheetStack {
             Form {
                 if let key {
                     Section { Text(t("keys.shownOnce")).foregroundStyle(GX.warn) }
@@ -406,7 +406,7 @@ private struct NewKeyView: View {
             .scrollContentBackground(.hidden)
             .background(GX.bg)
             .navigationTitle(key == nil ? t("keys.newTitle") : t("keys.copyTitle"))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 if key != nil {
                     ToolbarItem(placement: .confirmationAction) { Button(t("common.done")) { dismiss() } }

@@ -31,7 +31,7 @@ struct ConversationView: View {
         }
         .background(GX.bg.ignoresSafeArea())
         .task(id: id) { await model.start(app) }
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
         .toolbar {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 2) {
@@ -61,7 +61,7 @@ struct ConversationView: View {
             }
         }
         .sheet(isPresented: $showInfo) {
-            NavigationStack { RunContextView(model: model).withRoutes() }
+            SheetStack { RunContextView(model: model).withRoutes() }
                 .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showHistory) {
@@ -227,13 +227,13 @@ private struct MessageView: View {
 
     @ViewBuilder var userBubble: some View {
         let texts = message.content.compactMap(\.text)
-        let images: [UIImage] = message.content.compactMap { if case .image(_, let d) = $0 { return decodeImage(d) } else { return nil } }
+        let images: [PlatformImage] = message.content.compactMap { if case .image(_, let d) = $0 { return decodeImage(d) } else { return nil } }
         let files = message.content.compactMap(\.file)
         if !texts.isEmpty || !images.isEmpty || !files.isEmpty {
             HStack {
                 Spacer(minLength: 48)
                 VStack(alignment: .leading, spacing: 8) {
-                    ForEach(images.indices, id: \.self) { Image(uiImage: images[$0]).resizable().scaledToFit().frame(maxHeight: 200).clipShape(RoundedRectangle(cornerRadius: 6)) }
+                    ForEach(images.indices, id: \.self) { Image(platformImage: images[$0]).resizable().scaledToFit().frame(maxHeight: 200).clipShape(RoundedRectangle(cornerRadius: 6)) }
                     ForEach(files) { FileChip(file: $0) }
                     let text = Self.taskOnly(texts.joined(separator: "\n"))
                     if !text.isEmpty { Text(text).font(.gx(15)).foregroundStyle(GX.onInk).textSelection(.enabled) }
@@ -370,7 +370,7 @@ struct ToolCard: View {
                         .fixedSize(horizontal: false, vertical: text.count < 1500)
                     }
                     ForEach(images.indices, id: \.self) { i in
-                        Image(uiImage: images[i]).resizable().scaledToFit().frame(maxHeight: 360)
+                        Image(platformImage: images[i]).resizable().scaledToFit().frame(maxHeight: 360)
                             .clipShape(RoundedRectangle(cornerRadius: 4))
                             .overlay(RoundedRectangle(cornerRadius: 4).stroke(GX.border, lineWidth: 1))
                     }
@@ -569,7 +569,7 @@ private struct Composer: View {
                         ForEach(images.indices, id: \.self) { i in
                             ZStack(alignment: .topTrailing) {
                                 if let ui = decodeImage(images[i].data) {
-                                    Image(uiImage: ui).resizable().scaledToFill().frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 6))
+                                    Image(platformImage: ui).resizable().scaledToFill().frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 6))
                                 }
                                 Button { images.remove(at: i) } label: {
                                     Image(systemName: "xmark.circle.fill").foregroundStyle(GX.text1, GX.raised)
@@ -586,9 +586,11 @@ private struct Composer: View {
             HStack(alignment: .bottom, spacing: 8) {
                 Menu {
                     Button { showPhotos = true } label: { Label(t("ios.chat.photos"), systemImage: "photo.on.rectangle") }
+                    #if os(iOS)
                     if UIImagePickerController.isSourceTypeAvailable(.camera) {
                         Button { showCamera = true } label: { Label(t("ios.chat.camera"), systemImage: "camera") }
                     }
+                    #endif
                     Button { showFiles = true } label: { Label(t("ios.chat.files"), systemImage: "folder") }
                 } label: {
                     Image(systemName: "paperclip").font(.system(size: 17)).foregroundStyle(GX.text3).frame(width: 32, height: 34)
@@ -603,6 +605,10 @@ private struct Composer: View {
                     .focused($focused)
                     .padding(.vertical, 8)
                     .accessibilityIdentifier("composer")
+                    #if os(macOS)
+                    // Return sends, as in the panel; Option-Return starts a new line.
+                    .onSubmit { send(interrupt: false) }
+                    #endif
                 if stopMode {
                     // While the agent works, the button stops it until something is written.
                     Button(action: stop) {
@@ -662,12 +668,20 @@ private struct Composer: View {
             case .failure(let e): error = e.localizedDescription
             }
         }
+        #if os(iOS)
         .fullScreenCover(isPresented: $showCamera) {
             CameraPicker { photo in
                 if let d = photo.jpegData(compressionQuality: 0.9), let img = ImageData.jpeg(from: d) { images.append(img) }
             }
             .ignoresSafeArea()
         }
+        #else
+        // A Mac takes files and pictures dropped on the message box.
+        .dropDestination(for: URL.self) { urls, _ in
+            addFiles(urls.filter(\.isFileURL))
+            return !urls.isEmpty
+        }
+        #endif
         .onChange(of: picks) { _, items in
             guard !items.isEmpty else { return }
             Task {
@@ -887,7 +901,7 @@ private struct SentFileCard: View {
     let vm: String?
     @Environment(AppModel.self) private var app
     @State private var preview: URL?
-    @State private var image: UIImage?
+    @State private var image: PlatformImage?
     @State private var loading = false
     @State private var error: String?
 
@@ -895,7 +909,7 @@ private struct SentFileCard: View {
         Button(action: open) {
             VStack(spacing: 0) {
                 if let image {
-                    Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 220)
+                    Image(platformImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 220)
                         .background(GX.surface)
                         .overlay(alignment: .bottom) { Rectangle().fill(GX.border).frame(height: 1) }
                 }
@@ -924,7 +938,7 @@ private struct SentFileCard: View {
         .task(id: file.id) {
             // Pictures up to 10 MB show a preview; the copy is kept for Quick Look.
             guard file.media_type.hasPrefix("image/"), file.size <= 10 << 20, image == nil else { return }
-            if let url = try? await localCopy(of: file, app: app), let data = try? Data(contentsOf: url) { image = UIImage(data: data) }
+            if let url = try? await localCopy(of: file, app: app), let data = try? Data(contentsOf: url) { image = PlatformImage(data: data) }
         }
         .quickLookPreview($preview)
         .errorAlert($error)
@@ -944,6 +958,7 @@ private struct SentFileCard: View {
     }
 }
 
+#if os(iOS)
 /// Takes a picture with the camera.
 struct CameraPicker: UIViewControllerRepresentable {
     let taken: (UIImage) -> Void
@@ -974,6 +989,7 @@ struct CameraPicker: UIViewControllerRepresentable {
         }
     }
 }
+#endif
 
 /// Earlier conversations with the agent, and a new one.
 private struct AgentHistoryView: View {
@@ -985,7 +1001,7 @@ private struct AgentHistoryView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Remote(load: { try await app.api.get("/api/orgs/\(app.org!.id)/sessions", query: ["agent": agentId, "limit": "30"]) as [SessionListItem] }) { past, _ in
                 List {
                     Section {
@@ -1021,11 +1037,11 @@ private struct AgentHistoryView: View {
                     } header: { SectionLabel(t("chat.earlier")) }
                     .listRowBackground(GX.surface)
                 }
-                .listStyle(.insetGrouped)
+                .groupedList()
             }
             .gxBackground()
             .navigationTitle(agentName)
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(t("common.done")) { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
@@ -1035,13 +1051,7 @@ private struct AgentHistoryView: View {
 extension ImageData {
     /// A picked photo as JPEG, at most 1568 pixels on its long side (what models read).
     static func jpeg(from data: Data, maxSide: CGFloat = 1568) -> ImageData? {
-        guard let img = UIImage(data: data) else { return nil }
-        let scale = min(1, maxSide / max(img.size.width, img.size.height))
-        let size = CGSize(width: (img.size.width * scale).rounded(), height: (img.size.height * scale).rounded())
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let out = UIGraphicsImageRenderer(size: size, format: format).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
-        guard let jpeg = out.jpegData(compressionQuality: 0.85) else { return nil }
+        guard let jpeg = jpegData(from: data, maxSide: maxSide, quality: 0.85) else { return nil }
         return ImageData(media_type: "image/jpeg", data: jpeg.base64EncodedString())
     }
 }
@@ -1089,10 +1099,10 @@ private struct RunContextView: View {
                 .listRowBackground(GX.surface)
             }
         }
-        .listStyle(.insetGrouped)
+        .groupedList()
         .gxBackground()
         .navigationTitle(t("chat.runContext"))
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button(t("common.done")) { dismiss() } } }
     }
 }

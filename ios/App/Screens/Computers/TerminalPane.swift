@@ -111,18 +111,24 @@ final class TerminalBridge: NSObject, TerminalViewDelegate {
 
     nonisolated func requestOpenLink(source: SwiftTerm.TerminalView, link: String, params: [String: String]) {
         guard let url = URL(string: link) else { return }
-        Task { @MainActor in UIApplication.shared.open(url) }
+        Task { @MainActor in openExternal(url) }
     }
 
     nonisolated func bell(source: SwiftTerm.TerminalView) {}
 
     nonisolated func clipboardCopy(source: SwiftTerm.TerminalView, content: Data) {
         let s = String(data: content, encoding: .utf8)
-        Task { @MainActor in UIPasteboard.general.string = s }
+        Task { @MainActor in Clipboard.copy(s) }
     }
 }
 
-private struct TerminalHost: UIViewRepresentable {
+#if os(iOS)
+private typealias ViewRepresentable = UIViewRepresentable
+#else
+private typealias ViewRepresentable = NSViewRepresentable
+#endif
+
+private struct TerminalHost: ViewRepresentable {
     let client: GXClient
     let vmId: String
     @Binding var state: TerminalBridge.State
@@ -130,31 +136,47 @@ private struct TerminalHost: UIViewRepresentable {
 
     func makeCoordinator() -> TerminalBridge { TerminalBridge(client: client, vmId: vmId) }
 
-    func makeUIView(context: Context) -> SwiftTerm.TerminalView {
+    func make(context: Context) -> SwiftTerm.TerminalView {
         let v = SwiftTerm.TerminalView(frame: .zero)
         let bridge = context.coordinator
         bridge.view = v
         bridge.onState = { s in DispatchQueue.main.async { state = s } }
         bridge.onSize = { s in DispatchQueue.main.async { size = s } }
         v.terminalDelegate = bridge
-        v.font = UIFont.geistMono(13)
-        v.nativeBackgroundColor = UIColor(GX.terminal)
-        v.nativeForegroundColor = UIColor(Color(hex: 0xE5E5E5))
-        v.caretColor = UIColor(Color(hex: 0xFAFAFA))
-        v.selectedTextBackgroundColor = UIColor(Color(hex: 0x3B82F6).opacity(0.35))
-        v.backgroundColor = UIColor(GX.terminal)
+        v.font = PlatformFont.geistMono(13)
+        v.nativeBackgroundColor = PlatformColor(GX.terminal)
+        v.nativeForegroundColor = PlatformColor(Color(hex: 0xE5E5E5))
+        v.caretColor = PlatformColor(Color(hex: 0xFAFAFA))
+        v.selectedTextBackgroundColor = PlatformColor(Color(hex: 0x3B82F6).opacity(0.35))
+        #if os(iOS)
+        v.backgroundColor = PlatformColor(GX.terminal)
+        #endif
         // If no layout pass reports a size soon, connect with what there is.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
             let term = v.getTerminal()
             bridge.connect(cols: max(term.cols, 20), rows: max(term.rows, 5))
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { _ = v.becomeFirstResponder() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            #if os(iOS)
+            _ = v.becomeFirstResponder()
+            #else
+            v.window?.makeFirstResponder(v)
+            #endif
+        }
         return v
     }
 
+    #if os(iOS)
+    func makeUIView(context: Context) -> SwiftTerm.TerminalView { make(context: context) }
     func updateUIView(_ uiView: SwiftTerm.TerminalView, context: Context) {}
-
     static func dismantleUIView(_ uiView: SwiftTerm.TerminalView, coordinator: TerminalBridge) {
         coordinator.close()
     }
+    #else
+    func makeNSView(context: Context) -> SwiftTerm.TerminalView { make(context: context) }
+    func updateNSView(_ nsView: SwiftTerm.TerminalView, context: Context) {}
+    static func dismantleNSView(_ nsView: SwiftTerm.TerminalView, coordinator: TerminalBridge) {
+        coordinator.close()
+    }
+    #endif
 }

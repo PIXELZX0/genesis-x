@@ -52,7 +52,7 @@ struct AgentDetailView: View {
             }
         }
         .navigationTitle(store.agent?.name ?? "")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 ActionButton(action: {
@@ -207,7 +207,7 @@ struct RunTaskView: View {
     @State private var prompt = ""
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Form {
                 Section {
                     TextField(t("agent.describeTask"), text: $prompt, axis: .vertical).lineLimit(5...14)
@@ -216,7 +216,7 @@ struct RunTaskView: View {
             .scrollContentBackground(.hidden)
             .background(GX.bg)
             .navigationTitle(t("agent.runTaskTitle", ["name": agent.name]))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(t("common.cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -453,7 +453,7 @@ struct AgentComputersView: View {
                     .listRowBackground(GX.surface)
                 }
             }
-            .listStyle(.insetGrouped)
+            .groupedList()
             .refreshable { await reload() }
         }
         .gxBackground()

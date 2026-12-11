@@ -27,7 +27,7 @@ struct RoomView: View {
             }
         }
         .background(GX.bg.ignoresSafeArea())
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
         .toolbar {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 2) {
@@ -242,6 +242,9 @@ private struct RoomComposer: View {
                     .padding(.vertical, 8)
                     .padding(.leading, 8)
                     .accessibilityIdentifier("room-composer")
+                    #if os(macOS)
+                    .onSubmit { if canSend { send() } }
+                    #endif
                 Button(action: send) {
                     Group {
                         if sending { ProgressView().controlSize(.small).tint(GX.onInk) } else { Image(systemName: "arrow.up").font(.system(size: 15, weight: .semibold)) }
@@ -300,7 +303,7 @@ private struct RoomInfoView: View {
     @State private var adding = false
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             List {
                 if room.isTeam {
                     Text(t("rooms.teamNote", ["team": room.title])).font(.gx(13)).foregroundStyle(GX.text2).listRowBackground(GX.surface)
@@ -334,10 +337,10 @@ private struct RoomInfoView: View {
                     .listRowBackground(GX.surface)
                 }
             }
-            .listStyle(.insetGrouped)
+            .groupedList()
             .gxBackground()
             .navigationTitle(room.title)
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(t("common.done")) { dismiss() } } }
             .alert(t("rooms.rename"), isPresented: $renaming) {
                 TextField(t("rooms.groupNamePlaceholder"), text: $newName)
@@ -365,10 +368,10 @@ private struct AddPeopleView: View {
     @State private var picked: Set<ID> = []
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             PeoplePicker(picked: $picked, excluding: Set(room.members.map(\.user_id)))
                 .navigationTitle(t("rooms.addPeople"))
-                .navigationBarTitleDisplayMode(.inline)
+                .inlineTitle()
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button(t("common.cancel")) { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {

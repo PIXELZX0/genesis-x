@@ -4,7 +4,7 @@ import SwiftUI
 /// Counts, recent runs, nodes and token use (design: 03-iphone-overview).
 struct OverviewView: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.horizontalSizeClass) private var size
+    @Environment(\.isWide) private var wide
     @State private var sheet: Sheet?
 
     enum Sheet: String, Identifiable {
@@ -21,7 +21,7 @@ struct OverviewView: View {
                     Text(t(org.role == .member ? "overview.yourTeams" : "overview.allTeams", ["org": org.name]))
                         .font(.mono(13)).foregroundStyle(GX.text3).padding(.horizontal, 20).padding(.bottom, 12)
                     stats(d)
-                    if size == .regular {
+                    if wide {
                         HStack(alignment: .top, spacing: 20) {
                             runs(d).frame(maxWidth: .infinity)
                             VStack(spacing: 0) {
@@ -75,7 +75,7 @@ struct OverviewView: View {
             ("\(d.runs_today)", t("overview.runsToday")),
             (Fmt.compact(d.tokens_today), t("overview.tokensToday")),
         ]
-        let cols = Array(repeating: GridItem(.flexible(), spacing: 10), count: size == .regular ? 5 : 2)
+        let cols = Array(repeating: GridItem(.flexible(), spacing: 10), count: wide ? 5 : 2)
         return LazyVGrid(columns: cols, spacing: 10) {
             ForEach(items.indices, id: \.self) { i in
                 Card {

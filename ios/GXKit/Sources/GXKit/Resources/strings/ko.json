@@ -514,6 +514,7 @@
  "ios.account.signOut": "로그아웃",
  "ios.account.signOutQ": "이 서버에서 로그아웃할까요?",
  "ios.account.signedInWith": "로그인 방식",
+ "ios.account.signedOut": "서버에 로그인하면 계정 정보가 여기에 표시됩니다.",
  "ios.account.switch": "서버 바꾸기",
  "ios.account.sysadmin": "시스템 관리자",
  "ios.account.system": "기기 설정과 같게",

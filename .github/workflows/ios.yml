@@ -1,9 +1,9 @@
-# The iOS and iPadOS app (ios/).
+# The iOS, iPadOS and macOS app (ios/).
 #   gxkit: the app's networking and models (GXKit) on Linux, including the live tests
 #          against a real gx-server + gx-node built from this commit, so an API change
 #          that would break the app fails here.
-#   app:   generates the Xcode project, builds the app for devices without signing, and
-#          runs the unit and UI tests on an iPhone and an iPad simulator.
+#   app:   generates the Xcode project, builds the iOS app for devices and the Mac app
+#          without signing, and runs the unit and UI tests on an iPhone and an iPad simulator.
 name: ios
 
 on:
@@ -124,6 +124,13 @@ jobs:
             -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO > /tmp/build.log 2>&1 \
             || { grep -A4 -E "error:" /tmp/build.log | head -n 150; tail -n 30 /tmp/build.log; exit 1; }
           tail -n 20 /tmp/build.log
+      - name: Build the Mac app (unsigned)
+        working-directory: ios
+        run: |
+          xcodebuild build -project GenesisX.xcodeproj -scheme GenesisXMac -destination 'generic/platform=macOS' \
+            -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO > /tmp/build-mac.log 2>&1 \
+            || { grep -A4 -E "error:" /tmp/build-mac.log | head -n 150; tail -n 30 /tmp/build-mac.log; exit 1; }
+          tail -n 20 /tmp/build-mac.log
       # A freshly booted simulator sometimes loses the first app it launches
       # ("Failed to send signal 19 to process …"), so a failed test gets one retry.
       - name: Test on an iPhone and an iPad

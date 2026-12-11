@@ -33,7 +33,7 @@ struct ComputersView: View {
             .refreshable { await reload() }
         }
         .gxBackground()
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: t("vms.search"))
+        .searchBar(text: $query, prompt: t("vms.search"))
         .navigationTitle(t("nav.vms"))
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -90,7 +90,7 @@ struct NewComputerView: View {
     static let sizes: [(id: String, cpus: Double, memory: Int)] = [("small", 1, 2048), ("medium", 2, 4096), ("large", 4, 8192)]
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Remote(load: { () async throws -> ([Agent], [NodeInfo]) in
                 async let a: [Agent] = app.api.get("/api/orgs/\(app.org!.id)/agents")
                 let n: [NodeInfo] = app.isSuperadmin ? ((try? await app.api.get("/api/nodes")) ?? []) : []
@@ -98,7 +98,7 @@ struct NewComputerView: View {
             }) { data, _ in form(agents: data.0, nodes: data.1) }
                 .gxBackground()
                 .navigationTitle(t("common.newVm"))
-                .navigationBarTitleDisplayMode(.inline)
+                .inlineTitle()
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button(t("common.cancel")) { dismiss() } } }
                 .navigationDestination(item: $created) { ComputerDetailView(id: $0) }
         }

@@ -109,7 +109,7 @@ private struct NewSkillView: View {
     @State private var text = ""
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Form {
                 Section {
                     TextField("deploy-preview", text: $name).font(.mono(15)).plainInput()
@@ -125,7 +125,7 @@ private struct NewSkillView: View {
             .scrollContentBackground(.hidden)
             .background(GX.bg)
             .navigationTitle(t("skills.new"))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(t("common.cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -165,7 +165,7 @@ struct SkillDetailView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .gxBackground()
         .navigationTitle(skill?.name ?? "")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
         .task(id: id) { await load() }
     }
 
@@ -308,7 +308,7 @@ struct AutomationView: View {
                 }
                 .listRowBackground(GX.surface)
             }
-            .listStyle(.insetGrouped)
+            .groupedList()
             .refreshable { await reload() }
         }
         .gxBackground()

@@ -4,11 +4,11 @@ import SwiftUI
 /// Tabs on iPhone and in narrow iPad windows; a sidebar on iPad.
 struct MainView: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.horizontalSizeClass) private var size
+    @Environment(\.isWide) private var wide
 
     var body: some View {
         Group {
-            if size == .regular {
+            if wide {
                 SplitMain()
             } else {
                 TabMain()
@@ -237,7 +237,7 @@ struct MoreView: View {
                 Section { ForEach(admin, id: \.self) { row($0) } } header: { SectionLabel(t("nav.admin")) }
             }
         }
-        .listStyle(.insetGrouped)
+        .groupedList()
         .gxBackground()
         .navigationTitle(t("ios.more"))
     }
@@ -319,7 +319,7 @@ struct AccountView: View {
             }
             .listRowBackground(GX.surface)
         }
-        .listStyle(.insetGrouped)
+        .groupedList()
         .gxBackground()
         .navigationTitle(t("ios.account"))
         .confirmationDialog(t("ios.account.signOutQ"), isPresented: $confirmSignOut, titleVisibility: .visible) {

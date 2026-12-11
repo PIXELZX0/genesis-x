@@ -60,7 +60,7 @@ struct PluginsView: View {
                 }
                 RepositoriesSection(repos: repos, admin: app.isAdmin, changed: reload)
             }
-            .listStyle(.insetGrouped)
+            .groupedList()
             .refreshable { await reload() }
         }
         .gxBackground()
@@ -167,7 +167,7 @@ struct InstallPluginView: View {
     var body: some View {
         let p = plugin
         let installed = Set(p.installed_on.map(\.id))
-        NavigationStack {
+        SheetStack {
             Remote(load: { try await app.api.get("/api/orgs/\(app.org!.id)/agents") as [Agent] }) { agents, _ in
                 let manageable = agents.filter { $0.can_manage != false }
                 Form {
@@ -220,7 +220,7 @@ struct InstallPluginView: View {
             }
             .gxBackground()
             .navigationTitle(t("plugins.installTitle", ["name": p.name]))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(t("common.cancel")) { dismiss() } } }
         }
     }

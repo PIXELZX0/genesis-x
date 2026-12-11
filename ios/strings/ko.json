@@ -36,6 +36,7 @@
   "ios.account.signOutQ": "이 서버에서 로그아웃할까요?",
   "ios.account.passkeys": "패스키를 추가하거나 지우려면 웹 패널을 여세요.",
   "ios.account.app": "앱 버전",
+  "ios.account.signedOut": "서버에 로그인하면 계정 정보가 여기에 표시됩니다.",
   "ios.chat.send": "보내기",
   "ios.chat.steerHint": "작업 중에 보내면 다음 단계에서 읽습니다",
   "ios.chat.used": "사용함",

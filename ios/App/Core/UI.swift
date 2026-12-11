@@ -371,7 +371,7 @@ struct SearchField: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundStyle(GX.text3)
             TextField(placeholder, text: $text).font(.gx(15)).foregroundStyle(GX.text1).tint(GX.text1)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .noCapitalization().autocorrectionDisabled()
             if !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(GX.text3) }
             }
@@ -390,7 +390,7 @@ struct CopyButton: View {
 
     var body: some View {
         Button {
-            UIPasteboard.general.string = text
+            Clipboard.copy(text)
             copied = true
             Task {
                 try? await Task.sleep(for: .seconds(1.5))
@@ -403,8 +403,8 @@ struct CopyButton: View {
 }
 
 /// Decodes a base64 image from the API.
-func decodeImage(_ base64: String) -> UIImage? {
-    Data(base64Encoded: base64, options: .ignoreUnknownCharacters).flatMap(UIImage.init(data:))
+func decodeImage(_ base64: String) -> PlatformImage? {
+    Data(base64Encoded: base64, options: .ignoreUnknownCharacters).flatMap(PlatformImage.init(data:))
 }
 
 /// Navigation targets shared by every stack.

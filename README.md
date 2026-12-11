@@ -393,7 +393,7 @@ Tests and lints:
 cargo test --workspace && cargo clippy --workspace --all-targets && (cd web && npm run build)
 ```
 
-An iPhone and iPad app lives in `ios/`: a native SwiftUI client for the same API. See [ios/README.md](ios/README.md) to build it and install it on your devices.
+An iPhone, iPad and Mac app lives in `ios/`: a native SwiftUI client for the same API. See [ios/README.md](ios/README.md) to build it and install it on your devices.
 
 The panel is available in English and Korean. It follows the browser language, and the account menu at the bottom of the sidebar switches it. Strings live in `web/src/i18n/`.
 

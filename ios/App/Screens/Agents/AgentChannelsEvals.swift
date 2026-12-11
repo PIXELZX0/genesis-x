@@ -77,7 +77,7 @@ struct AgentChannelsView: View {
                         .padding(.vertical, 3)
                         .contextMenu {
                             Button(t("common.edit")) { editing = c }
-                            if let u = c.request_url { Button(t("channels.copyUrl")) { UIPasteboard.general.string = u } }
+                            if let u = c.request_url { Button(t("channels.copyUrl")) { Clipboard.copy(u) } }
                             ActionButton(t("common.delete"), role: .destructive, confirm: t("channels.deleteConfirm", ["name": c.name])) {
                                 let _: JSONValue = try await app.api.delete("\(base)/\(c.id)")
                                 await reload()
@@ -121,7 +121,7 @@ struct AgentChannelsView: View {
                 }
                 .listRowBackground(GX.surface)
             }
-            .listStyle(.insetGrouped)
+            .groupedList()
             .refreshable { await reload() }
         }
         .gxBackground()
@@ -130,7 +130,7 @@ struct AgentChannelsView: View {
         .sheet(isPresented: $adding, onDismiss: { tick += 1 }) { ChannelForm(agent: agent, channel: nil) { slackUrl = $0 } }
         .sheet(item: $editing, onDismiss: { tick += 1 }) { ChannelForm(agent: agent, channel: $0) { _ in } }
         .alert(t("channels.slackNext"), isPresented: Binding(get: { slackUrl != nil }, set: { if !$0 { slackUrl = nil } })) {
-            Button(t("common.copy")) { UIPasteboard.general.string = slackUrl?.url }
+            Button(t("common.copy")) { Clipboard.copy(slackUrl?.url) }
             Button(t("common.done"), role: .cancel) {}
         } message: {
             // Joined rather than added: a chain of + here is too slow for the type checker.
@@ -155,7 +155,7 @@ private struct ChannelForm: View {
     var body: some View {
         let tg = kind == "telegram"
         let ready = channel != nil || (!token.trimmingCharacters(in: .whitespaces).isEmpty && (tg || !secret.trimmingCharacters(in: .whitespaces).isEmpty))
-        NavigationStack {
+        SheetStack {
             Form {
                 if channel == nil {
                     Section {
@@ -189,7 +189,7 @@ private struct ChannelForm: View {
             .scrollContentBackground(.hidden)
             .background(GX.bg)
             .navigationTitle(channel == nil ? t("channels.add") : t("channels.edit"))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(t("common.cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -357,7 +357,7 @@ struct AgentEvalsView: View {
                 }
                 .listRowBackground(GX.surface)
             }
-            .listStyle(.insetGrouped)
+            .groupedList()
             .refreshable { await reload() }
         }
         .gxBackground()
@@ -423,17 +423,17 @@ private struct EvalSuiteView: View {
                     Section {
                         Button(t("evals.copyJson")) {
                             let data = try? JSONEncoder.pretty.encode(["name": JSONValue.string(s.name), "cases": try JSONValue(encoding: s.cases)])
-                            UIPasteboard.general.string = data.flatMap { String(data: $0, encoding: .utf8) }
+                            Clipboard.copy(data.flatMap { String(data: $0, encoding: .utf8) })
                         }
                     }
                     .listRowBackground(GX.surface)
                 }
             }
-            .listStyle(.insetGrouped)
+            .groupedList()
             .navigationTitle(s?.name ?? "")
         }
         .gxBackground()
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
     }
 
     @ViewBuilder func result(_ x: EvalResult) -> some View {
@@ -484,7 +484,7 @@ private struct EvalSuiteForm: View {
     @State private var importText = ""
 
     var body: some View {
-        NavigationStack {
+        SheetStack {
             Form {
                 Section {
                     TextField("release-checks", text: $name).font(.mono(15)).plainInput()
@@ -500,6 +500,7 @@ private struct EvalSuiteForm: View {
                                 }
                                 TextField(t("evals.ph.\(cases[i].checks[j].type)"), text: $cases[i].checks[j].value).font(.mono(13)).plainInput()
                             }
+                            .deleteMenu { cases[i].checks.remove(at: j) }
                         }
                         .onDelete { cases[i].checks.remove(atOffsets: $0) }
                         Button { cases[i].checks.append(EvalCheck(type: "contains", value: "")) } label: { Label(t("evals.addCheck"), systemImage: "plus") }
@@ -518,7 +519,7 @@ private struct EvalSuiteForm: View {
             .scrollContentBackground(.hidden)
             .background(GX.bg)
             .navigationTitle(suite == nil ? t("evals.new") : t("evals.edit"))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(t("common.cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {

@@ -108,7 +108,7 @@ struct ProvidersView: View {
                 .listRowBackground(GX.surface)
                 if !list.isEmpty { EmbeddingSection(providers: list, admin: admin) }
             }
-            .listStyle(.insetGrouped)
+            .groupedList()
             .refreshable { await reload() }
         }
         .gxBackground()
@@ -213,7 +213,7 @@ private struct AddProviderView: View {
         let kinds = ProviderKind.all()
         let info = kinds.first { $0.id == kind } ?? kinds[0]
         let deviceFlow = kind == "chatgpt_codex" && !pasteTokens
-        NavigationStack {
+        SheetStack {
             Form {
                 Section {
                     Picker(t("common.provider"), selection: Binding(get: { kind }, set: { pick($0) })) {
@@ -229,7 +229,7 @@ private struct AddProviderView: View {
                 } footer: { if let r = info.region { Text(r.hint) } }
                 if kind == "openai_compat" {
                     Section {
-                        TextField("http://localhost:11434/v1", text: $baseURL).font(.mono(14)).plainInput().keyboardType(.URL)
+                        TextField("http://localhost:11434/v1", text: $baseURL).font(.mono(14)).plainInput().keyboard(.url)
                     } header: { Text(t("providers.baseUrl")) } footer: { Text(t("providers.baseUrlHint")) }
                 }
                 if deviceFlow {
@@ -271,7 +271,7 @@ private struct AddProviderView: View {
                 if let base = info.base {
                     Section {
                         if customBase {
-                            TextField(base, text: $baseURL).font(.mono(13)).plainInput().keyboardType(.URL)
+                            TextField(base, text: $baseURL).font(.mono(13)).plainInput().keyboard(.url)
                         } else {
                             Button(t("providers.customEndpoint")) { customBase = true }.font(.gx(13))
                         }
@@ -281,7 +281,7 @@ private struct AddProviderView: View {
             .scrollContentBackground(.hidden)
             .background(GX.bg)
             .navigationTitle(t("providers.add"))
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(t("common.cancel")) { reset(); dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {

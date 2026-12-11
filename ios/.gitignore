@@ -9,3 +9,5 @@ DerivedData/
 .project.gen.yml
 # Written by ci_scripts/ci_post_xcodebuild.sh on Xcode Cloud
 TestFlight/
+# Written by XcodeGen from project.yml
+Mac/
