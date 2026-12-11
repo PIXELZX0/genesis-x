@@ -16,6 +16,9 @@ export const SIZES = [
   { id: 'large', label: 'Large', cpus: 4, memory_mb: 8192 },
 ] as const
 
+/** Limits of a custom size, as the server checks them (whole vCPUs, memory in GB). */
+export const CUSTOM_SIZE = { minCpus: 1, maxCpus: 64, minMemoryGb: 0.5, maxMemoryGb: 256 } as const
+
 export function shortImage(img: string | null, defaultImage: string) {
   const full = img ?? defaultImage
   return full.split('/').pop() ?? full

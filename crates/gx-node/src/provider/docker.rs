@@ -60,6 +60,11 @@ impl Docker {
         found.is_ok_and(|v| v == "1")
     }
 
+    /// Whether this provider made the computer.
+    pub async fn has(&self, id: Uuid) -> bool {
+        self.state.vms.lock().await.contains_key(&id)
+    }
+
     fn name_of(id: Uuid) -> String {
         format!("gx-vm-{id}")
     }

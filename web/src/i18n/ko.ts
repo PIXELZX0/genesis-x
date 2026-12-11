@@ -270,6 +270,11 @@ export const ko: Record<Key, string> = {
   'size.small': '작게',
   'size.medium': '보통',
   'size.large': '크게',
+  'size.custom': '직접 설정',
+  'size.customSub': 'vCPU · RAM',
+  'size.memory': '메모리',
+  'size.cpusRange': '{min}부터 {max}까지의 정수예요.',
+  'size.memoryRange': '{min}~{max} GB 사이예요.',
 
   'team.none': '없음 (조직 전체)',
 

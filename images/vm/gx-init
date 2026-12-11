@@ -10,14 +10,59 @@
 # Without it (an older node, another runtime, GX_SYSTEMD=0) it runs the command as
 # agent under tini, as images without systemd did.
 #
+# In a QEMU virtual machine (the images' qemu-* variants) the kernel boots systemd
+# itself, and gx-qemu.service runs "gx-init --qemu" before gx-vm.service: it saves the
+# image's environment (/etc/gx-vm/image.env) with the node's settings (fw_cfg entry
+# opt/gx/env: GX_VM_TOKEN and the computer's environment) and the image's command
+# (/etc/gx-vm/cmd) in the same place.
+#
 #   gx-init <command...>   boot (systemd or tini)
 #   gx-init --run          gx-vm.service's ExecStart: exec the saved command
+#   gx-init --qemu         gx-qemu.service's ExecStart: save the settings from QEMU
 set -u
 STATE=/run/gx-vm
 
 if [ "${1:-}" = "--run" ]; then
     mapfile -d '' cmd < "$STATE/cmd"
     exec "${cmd[@]}"
+fi
+
+# save_state <command...>: the environment for gx-vm.service, in systemd's
+# EnvironmentFile syntax, and the command it runs.
+# The env file holds GX_VM_TOKEN: root only. systemd reads it; the command needn't be secret.
+save_state() {
+    mkdir -p "$STATE"
+    ( umask 077 && : > "$STATE/env" )
+    while IFS= read -r -d '' kv; do
+        k=${kv%%=*} v=${kv#*=}
+        case "$k" in container | HOSTNAME | SHLVL | _ | PWD | OLDPWD) continue ;; esac
+        [[ "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && [[ "$v" != *$'\n'* ]] || continue
+        v=${v//\\/\\\\} v=${v//\"/\\\"} v=${v//\$/\\\$} v=${v//\`/\\\`}
+        printf '%s="%s"\n' "$k" "$v" >> "$STATE/env"
+    done < <(env -0)
+    printf '%s\0' "$@" > "$STATE/cmd"
+}
+
+if [ "${1:-}" = "--qemu" ]; then
+    modprobe qemu_fw_cfg 2>/dev/null || true
+    src=/sys/firmware/qemu_fw_cfg/by_name/opt/gx/env/raw
+    for _ in $(seq 100); do [ -r "$src" ] && break; sleep 0.1; done
+    if ! [ -r "$src" ]; then
+        echo "gx-init: no settings from QEMU at $src" >&2
+        exit 1
+    fi
+    # Only the image's environment and the node's: not systemd's for this service.
+    while IFS= read -r v; do unset "$v" 2>/dev/null; done < <(compgen -e)
+    set -a
+    # shellcheck disable=SC1091
+    . /etc/gx-vm/image.env
+    set +a
+    while IFS= read -r -d '' kv; do
+        [[ "$kv" == [A-Za-z_]*=* ]] && export "$kv"
+    done < "$src"
+    mapfile -d '' cmd < /etc/gx-vm/cmd
+    save_state "${cmd[@]}"
+    exit 0
 fi
 
 [ $# -gt 0 ] || set -- /usr/local/bin/gx-vm
@@ -45,18 +90,7 @@ can_boot() {
 
 can_boot || fallback "$@"
 
-# Environment for gx-vm.service, in systemd's EnvironmentFile syntax.
-# The env file holds GX_VM_TOKEN: root only. systemd reads it; the command needn't be secret.
-mkdir -p "$STATE"
-( umask 077 && : > "$STATE/env" )
-while IFS= read -r -d '' kv; do
-    k=${kv%%=*} v=${kv#*=}
-    case "$k" in container | HOSTNAME | SHLVL | _ | PWD | OLDPWD) continue ;; esac
-    [[ "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && [[ "$v" != *$'\n'* ]] || continue
-    v=${v//\\/\\\\} v=${v//\"/\\\"} v=${v//\$/\\\$} v=${v//\`/\\\`}
-    printf '%s="%s"\n' "$k" "$v" >> "$STATE/env"
-done < <(env -0)
-printf '%s\0' "$@" > "$STATE/cmd"
+save_state "$@"
 
 export container=docker
 exec setpriv --bounding-set=-sys_admin -- /lib/systemd/systemd --unit=multi-user.target

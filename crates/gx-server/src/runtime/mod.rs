@@ -1139,7 +1139,8 @@ mod tests {
             computer: Some("pc".into()),
             error: None,
         };
-        let h = vec![(1, Message { role: Role::User, content: vec![file, ContentBlock::Text { text: "sum it".into() }] })];
+        let h =
+            vec![(1, Message { role: Role::User, content: vec![file, ContentBlock::Text { text: "sum it".into() }] })];
         let m = request_messages(&None, &h, &HashMap::from([(1, "R".to_string())]));
         assert_eq!(m[0].content.len(), 3);
         assert!(m[0].text().starts_with("sum it[The user attached a file: q3.csv (text/csv, 10 B)"), "{}", m[0].text());

@@ -1,7 +1,8 @@
 //! Computer backends. A provider turns `VmSpec`s into running machines that run gx-vm:
-//! containers, or the whole node when `VmSpec::host` is set.
+//! containers, QEMU virtual machines, or the whole node when `VmSpec::host` is set.
 pub mod docker;
 pub mod local;
+pub mod qemu;
 
 use async_trait::async_trait;
 use gx_proto::node::{Capacity, VmReport, VmSpec};

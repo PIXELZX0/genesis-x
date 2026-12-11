@@ -15,14 +15,18 @@
 #   GX_PORT         host port the panel listens on (control plane)  default: 8080
 #   GX_PUBLIC_URL   URL people open the panel at (control plane)  default: http://localhost:$GX_PORT
 #
-# On a terminal, a first install asks for the address, port and URL and whether to run a
-# node on this host; settings given above are not asked. Works with "curl ... | sh" too: the answers are read from the terminal.
+# On a terminal, a first install asks for the address, port and URL, whether to run a
+# node on this host, and whether its computers are containers or virtual machines;
+# settings given above are not asked. Works with "curl ... | sh" too: the answers are read from the terminal.
 #   GX_LOCAL_NODE   1: also run a node on this host (control plane; asked on a terminal)  0: not
 #   GX_NODE_TOKEN   node join token (required for a node; optional for the control plane)
 #   GX_SERVER       control plane URL the node dials (node, required)
 #   GX_NODE_NAME    node name                 default: this host's name
 #   GX_NODE_LABELS  placement labels, e.g. region=seoul,gpu=a10 (node)
 #   GX_NODE_MAX_VMS most computers this node accepts, 0 = no limit (node)
+#   GX_NODE_PROVIDER how the node makes computers (asked on a terminal):
+#                   docker (default): containers  qemu: QEMU virtual machines, each with its own kernel
+#   GX_QEMU_DISK_GB disk size of each computer with qemu, in GB  default: 40
 #   GX_AUTO_UPDATE  1 (default) checks for a new release once a day and installs it; 0 turns it off
 #   GX_CHANNEL      stable (default): stable releases only; beta: betas too
 #   GX_INSTALL_DOCKER 1 (default): install Docker (get.docker.com) or its Compose plugin when missing; 0: do not
@@ -55,6 +59,17 @@ if [ -t 1 ]; then B='\033[1m' R='\033[31m' N='\033[0m'; else B='' R='' N=''; fi
 say() { printf "$B==>$N %s\n" "$*"; }
 die() { printf "${R}error:$N %s\n" "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
+# ask <question> <default>: read an answer from the terminal into ANSWER.
+ask() {
+	printf '    %s [%s]: ' "$1" "$2" > /dev/tty
+	IFS= read -r ANSWER < /dev/tty || ANSWER=
+	ANSWER=$(printf '%s' "$ANSWER" | tr -d ' \t\r')
+	[ -n "$ANSWER" ] || ANSWER=$2
+}
+# tell <text>: a line for the person answering the questions.
+tell() { printf '    %s\n' "$*" > /dev/tty; }
+# on_terminal: whether questions can be asked (a first install, not an update).
+on_terminal() { [ -z "${GX_UPDATING:-}" ] && (: </dev/tty) 2>/dev/null; }
 
 fetch() { # fetch <url> [file]
 	if have curl; then
@@ -372,6 +387,85 @@ $min $hour * * * $cron update $logto"
 		"$CHANNEL" "$want" "$schedule" "$MODE" "$VERSION" > update/info
 }
 
+# --- computers: containers or virtual machines -----------------------------
+# choose_provider: GX_NODE_PROVIDER, else the install's, else asked on a terminal, else
+# docker. Sets PROVIDER, keeps it in .env and writes the Compose override. Runs in $DIR.
+choose_provider() {
+	PROVIDER=${GX_NODE_PROVIDER:-$(get_env GX_NODE_PROVIDER)}
+	if [ -z "$PROVIDER" ] && on_terminal; then
+		say "How should the node on this host make computers?"
+		tell "docker: containers. Light and quick to start; they share this host's kernel."
+		tell "qemu:   virtual machines, each with its own kernel. Stronger isolation, more memory."
+		if [ ! -e /dev/kvm ]; then
+			tell "This host has no /dev/kvm (KVM), so QEMU would emulate the CPU: much slower."
+		fi
+		while :; do
+			ask "Computers (docker/qemu)" docker
+			case "$ANSWER" in
+			docker | qemu) break ;;
+			esac
+			tell "Answer docker or qemu."
+		done
+		PROVIDER=$ANSWER
+	fi
+	case "${PROVIDER:=docker}" in
+	docker) ;;
+	qemu)
+		case "$(uname -m)" in
+		x86_64 | amd64 | aarch64 | arm64) ;;
+		*) die "QEMU computers run on x86_64 and aarch64 hosts, not $(uname -m); use GX_NODE_PROVIDER=docker." ;;
+		esac
+		[ -e /dev/kvm ] || say "No /dev/kvm on this host: QEMU computers will be emulated, and slow." ;;
+	*) die "GX_NODE_PROVIDER must be docker or qemu, not '$PROVIDER'." ;;
+	esac
+	set_env GX_NODE_PROVIDER "$PROVIDER"
+	if [ -n "${GX_QEMU_DISK_GB:-}" ]; then
+		case "$GX_QEMU_DISK_GB" in '' | *[!0-9]*) die "GX_QEMU_DISK_GB must be a number of GB, not '$GX_QEMU_DISK_GB'." ;; esac
+		set_env GX_QEMU_DISK_GB "$GX_QEMU_DISK_GB"
+	fi
+	write_override
+}
+
+# ours <file>: whether the installer wrote the file.
+ours() { head -n 1 "$1" 2>/dev/null | grep -q '^# Written by install.sh'; }
+
+# write_override: with qemu, docker-compose.override.yml (which Compose reads by itself)
+# turns the node service into a QEMU node. Otherwise the installer's override goes.
+write_override() {
+	if [ "$PROVIDER" != qemu ]; then
+		if ours docker-compose.override.yml; then rm -f docker-compose.override.yml; fi
+		return 0
+	fi
+	if [ -f docker-compose.override.yml ] && ! ours docker-compose.override.yml; then
+		die "$DIR/docker-compose.override.yml is not the installer's; move it away to use GX_NODE_PROVIDER=qemu."
+	fi
+	{
+		cat <<'EOF'
+# Written by install.sh: the node makes computers as QEMU virtual machines
+# (GX_NODE_PROVIDER=qemu in .env). Run the installer again to change that.
+services:
+  node:
+    image: ghcr.io/pixelzx0/genesis-x:qemu-${GX_VERSION:-latest}
+    # QEMU runs detached from gx-node; the init reaps it.
+    init: true
+    environment:
+      GX_NODE_PROVIDER: qemu
+      GX_QEMU_DISK_GB: ${GX_QEMU_DISK_GB:-40}
+EOF
+		if [ -e /dev/kvm ]; then
+			printf '    devices: ["/dev/kvm:/dev/kvm"]\n'
+		fi
+	} > docker-compose.override.yml
+}
+
+# pull_node: pull the node image, and say so when a release has no QEMU node.
+pull_node() {
+	if ! docker compose pull node; then
+		[ "$PROVIDER" != qemu ] || die "could not pull ghcr.io/pixelzx0/genesis-x:qemu-$VERSION; release $VERSION may have no QEMU node. Use a newer release, or GX_NODE_PROVIDER=docker."
+		die "could not pull the node image."
+	fi
+}
+
 # --- node -----------------------------------------------------------------
 # The node's compose file. The node joins gx-net, the network its computers run on, so it
 # reaches them by address; the network is made outside compose so a control plane on
@@ -431,6 +525,7 @@ install_node() {
 	fi
 	[ -z "${GX_NODE_LABELS:-}" ] || set_env GX_NODE_LABELS "$GX_NODE_LABELS"
 	[ -z "${GX_NODE_MAX_VMS:-}" ] || set_env GX_NODE_MAX_VMS "$GX_NODE_MAX_VMS"
+	choose_provider
 
 	server=$(get_env GX_SERVER)
 	case "$server" in
@@ -441,7 +536,7 @@ install_node() {
 
 	docker network inspect gx-net >/dev/null 2>&1 || docker network create gx-net >/dev/null
 	say "Pulling the node image"
-	docker compose pull node
+	pull_node
 	say "Starting the node"
 	start=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 	docker compose up -d node
@@ -458,9 +553,14 @@ install_node() {
 	done
 	say "Node $(get_env GX_NODE_NAME) is connected to $server"
 	setup_auto_update
+	if [ "$PROVIDER" = qemu ]; then
+		images="Computers are QEMU virtual machines; each image's disk is pulled the first time a computer of it starts here."
+	else
+		images="Computer images are pulled the first time a computer starts here."
+	fi
 	cat <<EOF
 
-  It shows as online under Admin > Nodes. Computer images are pulled the first time a computer starts here.
+  It shows as online under Admin > Nodes. $images
 
   Settings:    $DIR/.env
   Logs:        cd $DIR && docker compose logs -f node
@@ -476,13 +576,6 @@ if [ "$MODE" = node ]; then
 fi
 
 # --- listening ------------------------------------------------------------
-# ask <question> <default>: read an answer from the terminal into ANSWER.
-ask() {
-	printf '    %s [%s]: ' "$1" "$2" > /dev/tty
-	IFS= read -r ANSWER < /dev/tty || ANSWER=
-	ANSWER=$(printf '%s' "$ANSWER" | tr -d ' \t\r')
-	[ -n "$ANSWER" ] || ANSWER=$2
-}
 check_port() {
 	case "$1" in '' | *[!0-9]*) return 1 ;; esac
 	[ "$1" -ge 1 ] && [ "$1" -le 65535 ]
@@ -495,8 +588,6 @@ check_address() {
 	*) printf '%s\n' "$1" | grep -Eq '^(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}$' ;;
 	esac
 }
-# tell <text>: a line for the person answering the questions.
-tell() { printf '    %s\n' "$*" > /dev/tty; }
 # port_taken <port>: whether something on this host listens on the port (TCP).
 port_taken() {
 	if have ss; then
@@ -569,7 +660,7 @@ OLD_URL=$(get_env GX_PUBLIC_URL)
 ADDRESS=${GX_ADDRESS-$OLD_ADDRESS}
 PORT=${GX_PORT:-$(get_env GX_PORT)}
 
-if [ -z "$PORT" ] && [ -z "${GX_UPDATING:-}" ] && (: </dev/tty) 2>/dev/null; then
+if [ -z "$PORT" ] && on_terminal; then
 	say "Where should the panel listen? (Enter keeps the value in brackets)"
 	while :; do
 		ask "Address (0.0.0.0: every network, 127.0.0.1: this host only)" "${ADDRESS:-0.0.0.0}"
@@ -630,8 +721,8 @@ fi
 LOCAL=${GX_LOCAL_NODE:-$(get_env GX_LOCAL_NODE)}
 grep -q GX_LOCAL_NODE_TOKEN docker-compose.yml && CAN_LOCAL=1 || CAN_LOCAL=
 if [ -z "$LOCAL" ] && [ -n "$CAN_LOCAL" ] && [ -z "$(get_env GX_NODE_TOKEN)" ] \
-	&& [ -z "${GX_UPDATING:-}" ] && (: </dev/tty) 2>/dev/null; then
-	say "Run a node on this host too? Computers then run here, in Docker. (Nodes on other hosts can be added later.)"
+	&& on_terminal; then
+	say "Run a node on this host too? Computers then run here. (Nodes on other hosts can be added later.)"
 	while :; do
 		ask "Node on this host (y/n)" y
 		case "$ANSWER" in
@@ -665,13 +756,19 @@ elif [ "$LOCAL" = 0 ] && [ -n "$LOCAL_TOKEN" ]; then
 	if [ -f docker-compose.yml ]; then docker compose rm -sf node >/dev/null 2>&1 || true; fi
 fi
 [ -z "$LOCAL" ] || set_env GX_LOCAL_NODE "$LOCAL"
+if [ -n "$(get_env GX_NODE_TOKEN)" ]; then
+	choose_provider
+else
+	PROVIDER=docker
+	write_override
+fi
 
 # --- start ----------------------------------------------------------------
 SERVICES="postgres server"
 [ -z "$(get_env GX_NODE_TOKEN)" ] || SERVICES="$SERVICES node"
 say "Pulling images"
-# shellcheck disable=SC2086
-docker compose pull $SERVICES
+docker compose pull postgres server
+case "$SERVICES" in *node) pull_node ;; esac
 say "Starting $SERVICES"
 # shellcheck disable=SC2086
 if ! docker compose up -d $SERVICES 2>.up.err; then
