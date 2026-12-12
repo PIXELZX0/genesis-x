@@ -10,10 +10,10 @@
 #     --build-arg EXTRA_PACKAGES="kali-linux-core kali-tools-top10" .
 #   (--target desktop, tagged kali-desktop, for the desktop variant)
 #
-# server:  shell, dev tools and Chromium running headless (no display). Supports the
+# server:  shell, dev tools and Firefox running headless (no display). Supports the
 #          bash, file and browser tools.
 # desktop: server + an X desktop (Xvfb + Xfce), x11vnc and xdotool. Adds the computer
-#          tool and the panel's live Desktop view; Chromium runs visibly on the desktop.
+#          tool and the panel's live Desktop view; Firefox runs visibly on the desktop.
 #
 # Both boot systemd as PID 1 and run gx-vm as gx-vm.service when the container has
 # CAP_SYS_ADMIN: the docker provider adds it to images labelled io.genesis-x.systemd=1,
@@ -49,7 +49,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends -o Acquire::Retries=5 \
         bash curl wget git openssh-client jq less nano procps \
         build-essential python3 python3-pip python3-venv nodejs npm unzip zip \
-        chromium fonts-liberation fonts-noto-cjk fonts-noto-color-emoji tini sudo \
+        firefox-esr fonts-liberation fonts-noto-cjk fonts-noto-color-emoji tini sudo \
         systemd systemd-sysv dbus ${EXTRA_PACKAGES} \
     && rm -rf /var/lib/apt/lists/*
 # Kali's nmap carries cap_net_admin, which containers lack, so it would not run at all.
@@ -66,9 +66,9 @@ RUN systemctl enable gx-vm.service \
         sys-kernel-config.mount sys-kernel-debug.mount sys-kernel-tracing.mount \
         dev-hugepages.mount sys-fs-fuse-connections.mount tmp.mount run-rpc_pipefs.mount \
     && : > /etc/machine-id
-# No DISPLAY: gx-vm starts Chromium with --headless=new. Chromium's own sandbox needs
-# user namespaces that containers usually lack; the VM is the isolation boundary.
-ENV GX_VM_LISTEN=0.0.0.0:7070 GX_CHROMIUM_NO_SANDBOX=1 HOME=/home/agent
+# No DISPLAY: gx-vm starts Firefox with --headless. Firefox's sandbox needs user
+# namespaces that containers usually lack; the VM is the isolation boundary.
+ENV GX_VM_LISTEN=0.0.0.0:7070 GX_BROWSER_NO_SANDBOX=1 HOME=/home/agent
 LABEL org.opencontainers.image.source="https://github.com/PIXELZX0/genesis-x" \
       org.opencontainers.image.description="Genesis X VM image (${DISTRO}, server: headless browser)" \
       io.genesis-x.systemd="1"

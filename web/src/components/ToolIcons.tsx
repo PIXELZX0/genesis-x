@@ -14,7 +14,7 @@ const meta = (label: () => string, icon: React.ReactNode, sub: () => string) => 
 export const TOOL_META: Record<string, { label: string; icon: React.ReactNode; sub: string }> = {
   shell: meta(() => t('tools.shell'), <SquareTerminal size={15} />, () => 'bash'),
   files: meta(() => t('tools.files'), <FileText size={15} />, () => t('tools.files.sub')),
-  browser: meta(() => t('tools.browser'), <Globe size={15} />, () => 'Chromium'),
+  browser: meta(() => t('tools.browser'), <Globe size={15} />, () => 'Firefox'),
   desktop: meta(() => t('tools.desktop'), <Monitor size={15} />, () => t('tools.desktop.sub')),
   mcp: meta(() => t('tools.mcp'), <Plug size={15} />, () => t('tools.mcp.sub')),
   memory: meta(() => t('tools.memory'), <Brain size={15} />, () => t('tools.memory.sub')),

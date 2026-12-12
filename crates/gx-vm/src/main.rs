@@ -167,7 +167,7 @@ async fn info(g: &Shared) -> VmOutput {
         "arch": std::env::consts::ARCH,
         "root": g.root.display().to_string(),
         "desktop": std::env::var_os("DISPLAY").is_some() && has("xdotool"),
-        "browser": browser::find_chromium().is_some(),
+        "browser": browser::available(),
         "version": env!("CARGO_PKG_VERSION"),
     });
     VmOutput { text: data.to_string(), data: Some(data), ..Default::default() }

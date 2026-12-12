@@ -233,7 +233,7 @@ ok = hmac.compare_digest(expected, request.headers["X-GX-Signature"]) and abs(ti
 | Image | Tags | Contents |
 |---|---|---|
 | `ghcr.io/pixelzx0/genesis-x` | `latest`, `<version>` | Control plane (`gx-server`, panel embedded) + node daemon (`gx-node`) |
-| `ghcr.io/pixelzx0/genesis-x-vm` | `server` | Computer image: shell, dev tools, **headless Chromium**. bash/files/browser tools. Also starts whole-node computers |
+| `ghcr.io/pixelzx0/genesis-x-vm` | `server` | Computer image: shell, dev tools, **headless Firefox**. bash/files/browser tools. Also starts whole-node computers |
 | `ghcr.io/pixelzx0/genesis-x-vm` | `desktop` | `server` + Xfce desktop, VNC, xdotool. The computer tool and the panel's Desktop view |
 | `ghcr.io/pixelzx0/genesis-x-vm` | `kali`, `kali-desktop` | The same two on Kali Linux (rolling) instead of Debian 12, with `kali-linux-core` and `kali-tools-top10` (nmap, Metasploit, sqlmap, Hydra, John, Wireshark, …) |
 
@@ -291,7 +291,7 @@ The pencil on a node's row renames it. The node keeps running: the control plane
 
 To give agents a real server instead of a container, the system administrator picks **Whole node** under **Computers › New computer** and chooses a node. The node must be online, run no computers, and run a release that supports it (the panel marks older nodes; update them first). Its CPUs and memory become the computer's.
 
-On a Docker or Podman node, gx-node starts a privileged container from the computer image (`--privileged --pid=host`). gx-vm in it binds its port in the container's network, where the node reaches it as usual, then joins the host's mount, network, UTS and IPC namespaces (`gx-vm --enter-host`). From then on commands, files, terminals and stdio MCP servers are the host's own, as root, working in `/root`. Programs the tools use (bash, git, Chromium for the browser tool) must be installed on the host. Stopping the computer stops what its tools started; deleting it removes only that container and leaves the host's files alone. On a `local` node the computer is a gx-vm process working in the node user's home directory.
+On a Docker or Podman node, gx-node starts a privileged container from the computer image (`--privileged --pid=host`). gx-vm in it binds its port in the container's network, where the node reaches it as usual, then joins the host's mount, network, UTS and IPC namespaces (`gx-vm --enter-host`). From then on commands, files, terminals and stdio MCP servers are the host's own, as root, working in `/root`. Programs the tools use (bash, git, Firefox or Chromium for the browser tool) must be installed on the host. Stopping the computer stops what its tools started; deleting it removes only that container and leaves the host's files alone. On a `local` node the computer is a gx-vm process working in the node user's home directory.
 
 While a node is a computer it takes no other computers, and automatic placement skips it. Delete the computer to use the node for containers again.
 

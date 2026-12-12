@@ -242,7 +242,7 @@ impl AgentCtx {
             ));
         }
         if self.agent.has("browser") {
-            v.push(spec("browser", "Control a Chromium browser on the computer. Actions: navigate(url), click(selector), type(selector, text), press(key: Enter|Tab|Escape|Backspace|Arrow*), screenshot, get_text(selector?), eval(script), back. Selectors are CSS selectors.",
+            v.push(spec("browser", "Control a Firefox browser on the computer. Actions: navigate(url), click(selector), type(selector, text), press(key: Enter|Tab|Escape|Backspace|Arrow*), screenshot, get_text(selector?), eval(script), back. Selectors are CSS selectors.",
                 schema(json!({
                     "action": { "type": "string", "enum": ["navigate","click","type","press","screenshot","get_text","eval","back"] },
                     "url": {"type":"string"}, "selector": {"type":"string"}, "text": {"type":"string"}, "key": {"type":"string"}, "script": {"type":"string"}
@@ -264,7 +264,7 @@ impl AgentCtx {
         if self.perms.vm_create {
             v.push(ToolSpec {
                 name: "create_computer".into(),
-                description: "Create a new computer (an isolated container) and attach it to yourself. Use when work needs a clean or separate machine. Sizes: small (1 vCPU, 2 GB), medium (2 vCPU, 4 GB), large (4 vCPU, 8 GB). desktop=true adds a graphical desktop and Chromium. os=kali gives Kali Linux with its security tools (nmap, Metasploit, sqlmap, ...) instead of Debian 12; use it only for authorized security testing.".into(),
+                description: "Create a new computer (an isolated container) and attach it to yourself. Use when work needs a clean or separate machine. Sizes: small (1 vCPU, 2 GB), medium (2 vCPU, 4 GB), large (4 vCPU, 8 GB). desktop=true adds a graphical desktop and Firefox. os=kali gives Kali Linux with its security tools (nmap, Metasploit, sqlmap, ...) instead of Debian 12; use it only for authorized security testing.".into(),
                 input_schema: schema(json!({ "name": {"type":"string","description":"letters, digits, '-'"}, "size": {"type":"string","enum":["small","medium","large"]}, "desktop": {"type":"boolean"}, "os": {"type":"string","enum":["debian","kali"],"description":"default debian"} }), &["name"]),
             });
         }

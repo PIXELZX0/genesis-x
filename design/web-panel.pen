@@ -5898,7 +5898,7 @@
                                       "fill": "$text-tertiary",
                                       "textGrowth": "fixed-width",
                                       "width": "fill_container",
-                                      "content": "Chromium via CDP",
+                                      "content": "Firefox via WebDriver BiDi",
                                       "lineHeight": 1.4,
                                       "fontFamily": "Geist Mono",
                                       "fontSize": 11,
@@ -24188,9 +24188,9 @@
                                 {
                                   "type": "text",
                                   "id": "i9sEH",
-                                  "name": "+ desktop · Chromium",
+                                  "name": "+ desktop · Firefox",
                                   "fill": "$text-tertiary",
-                                  "content": "+ desktop · Chromium",
+                                  "content": "+ desktop · Firefox",
                                   "fontFamily": "Geist Mono",
                                   "fontSize": 11,
                                   "fontWeight": "normal"
@@ -45614,9 +45614,9 @@
                                 {
                                   "type": "text",
                                   "id": "v9XVDL",
-                                  "name": "+ desktop · Chromium",
+                                  "name": "+ desktop · Firefox",
                                   "fill": "$text-tertiary",
-                                  "content": "+ desktop · Chromium",
+                                  "content": "+ desktop · Firefox",
                                   "fontFamily": "Geist Mono",
                                   "fontSize": 11,
                                   "fontWeight": "normal"
@@ -51512,7 +51512,7 @@
                                       "fill": "$text-tertiary",
                                       "textGrowth": "fixed-width",
                                       "width": "fill_container",
-                                      "content": "Chromium via CDP",
+                                      "content": "Firefox via WebDriver BiDi",
                                       "lineHeight": 1.4,
                                       "fontFamily": "Geist Mono",
                                       "fontSize": 11,
@@ -104452,9 +104452,9 @@
                                 {
                                   "type": "text",
                                   "id": "PfnJI",
-                                  "name": "+ desktop · Chromium",
+                                  "name": "+ desktop · Firefox",
                                   "fill": "$text-tertiary",
-                                  "content": "+ desktop · Chromium",
+                                  "content": "+ desktop · Firefox",
                                   "fontFamily": "Geist Mono",
                                   "fontSize": 11,
                                   "fontWeight": "normal"
@@ -121475,9 +121475,9 @@
                                 {
                                   "type": "text",
                                   "id": "x7SSiW",
-                                  "name": "+ desktop · Chromium",
+                                  "name": "+ desktop · Firefox",
                                   "fill": "$text-tertiary",
-                                  "content": "+ desktop · Chromium",
+                                  "content": "+ desktop · Firefox",
                                   "fontFamily": "Geist Mono",
                                   "fontSize": 11,
                                   "fontWeight": "normal"

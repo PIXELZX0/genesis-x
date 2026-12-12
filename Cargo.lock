@@ -1327,6 +1327,7 @@ dependencies = [
  "ignore",
  "libc",
  "portable-pty",
+ "rand 0.8.8",
  "regex",
  "reqwest",
  "serde",

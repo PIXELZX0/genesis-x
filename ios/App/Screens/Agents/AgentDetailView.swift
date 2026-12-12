@@ -269,7 +269,7 @@ struct AgentSettingsView: View {
     static let toolGroups: [(id: String, label: String, sub: String, icon: String)] = [
         ("shell", "tools.shell", "bash", "terminal"),
         ("files", "tools.files", "tools.files.sub", "doc.text"),
-        ("browser", "tools.browser", "Chromium", "globe"),
+        ("browser", "tools.browser", "Firefox", "globe"),
         ("desktop", "tools.desktop", "tools.desktop.sub", "display"),
         ("mcp", "tools.mcp", "tools.mcp.sub", "powerplug"),
         ("memory", "tools.memory", "tools.memory.sub", "brain"),
