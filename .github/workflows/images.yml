@@ -8,6 +8,12 @@
 # only on a release, i.e. a v* tag.
 # Each architecture builds natively (amd64 and arm64 runners); a final job merges the
 # per-arch digests into multi-arch manifests.
+# The VM images and their QEMU disks build only when what goes into them changed: the
+# plan job hashes their inputs (images/vm, the gx-vm and gx-proto crates, Cargo.toml and
+# Cargo.lock without the workspace version, this file) and every VM tag published also
+# gets a :<image>-src-<hash> tag. When those already exist, the run skips the VM and qemu
+# jobs and points the new tags at the published images. Run the workflow by hand with
+# rebuild_vm to build them anyway (Kali is rolling).
 name: images
 
 on:
@@ -17,6 +23,11 @@ on:
   pull_request:
     paths: ['images/**', 'deploy/Dockerfile', 'crates/**', 'web/**', 'migrations/**', 'Cargo.*', '.github/workflows/images.yml']
   workflow_dispatch:
+    inputs:
+      rebuild_vm:
+        description: Build the VM images and QEMU disks even if their inputs did not change
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -31,13 +42,107 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Hashes what goes into the VM images and checks whether images of that hash are
+  # published already.
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      vm_key: ${{ steps.plan.outputs.vm_key }}
+      vm_build: ${{ steps.plan.outputs.vm_build }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: plan
+        env:
+          FORCE: ${{ inputs.rebuild_vm || false }}
+        run: |
+          set -euo pipefail
+          # The workspace version is left out: a release alone does not rebuild the VMs.
+          key=$({
+            git ls-tree -r HEAD -- images/vm crates/gx-vm crates/gx-proto .github/workflows/images.yml
+            sed -E '/^\[workspace\.package\]/,/^\[/{/^version *=/d}' Cargo.toml
+            awk '/^name = "gx-/{print; getline; if ($0 ~ /^version = /) next} 1' Cargo.lock
+          } | sha256sum | cut -c1-12)
+          build=false
+          if [ "$FORCE" = true ]; then
+            build=true
+          else
+            for v in server desktop kali kali-desktop qemu-server qemu-desktop qemu-kali qemu-kali-desktop; do
+              if ! docker buildx imagetools inspect "$REGISTRY/$OWNER/genesis-x-vm:$v-src-$key" >/dev/null 2>&1; then
+                echo "genesis-x-vm:$v-src-$key is not published"
+                build=true
+                break
+              fi
+            done
+          fi
+          echo "VM inputs $key, build: $build" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "vm_key=$key" >> "$GITHUB_OUTPUT"
+          echo "vm_build=$build" >> "$GITHUB_OUTPUT"
+
   build:
     name: build (${{ matrix.image }}, ${{ matrix.arch }})
     strategy:
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
-        image: [server, desktop, kali, kali-desktop, control-plane, node-qemu]
+        image: [control-plane, node-qemu]
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+          - { image: control-plane, target: '' }
+          - { image: node-qemu, target: node-qemu }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build${{ github.event_name != 'pull_request' && ' and push by digest' || '' }}
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/Dockerfile
+          target: ${{ matrix.target }}
+          platforms: linux/${{ matrix.arch }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.arch }}
+          outputs: ${{ github.event_name != 'pull_request' && format('type=image,name={0}/{1}/{2},push-by-digest=true,name-canonical=true,push=true', env.REGISTRY, env.OWNER, 'genesis-x') || 'type=cacheonly' }}
+      - name: Export digest
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p /tmp/digests/${{ matrix.image }}
+          touch "/tmp/digests/${{ matrix.image }}/${DIGEST#sha256:}"
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+      - uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request'
+        with:
+          name: digests-${{ matrix.image }}-${{ matrix.arch }}
+          path: /tmp/digests/*
+          retention-days: 1
+
+  # The VM images, when their inputs changed (see plan).
+  vm:
+    name: vm (${{ matrix.image }}, ${{ matrix.arch }})
+    needs: plan
+    if: needs.plan.outputs.vm_build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        image: [server, desktop, kali, kali-desktop]
         include:
           - { arch: amd64, runner: ubuntu-24.04 }
           - { arch: arm64, runner: ubuntu-24.04-arm }
@@ -45,8 +150,6 @@ jobs:
           - { image: desktop, repo: genesis-x-vm, file: images/vm/Dockerfile, target: desktop }
           - { image: kali, repo: genesis-x-vm, file: images/vm/Dockerfile, target: server, base: kalilinux/kali-rolling, distro: Kali, extra_packages: kali-linux-core kali-tools-top10 }
           - { image: kali-desktop, repo: genesis-x-vm, file: images/vm/Dockerfile, target: desktop, base: kalilinux/kali-rolling, distro: Kali, extra_packages: kali-linux-core kali-tools-top10 }
-          - { image: control-plane, repo: genesis-x, file: deploy/Dockerfile, target: '' }
-          - { image: node-qemu, repo: genesis-x, file: deploy/Dockerfile, target: node-qemu }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
@@ -92,7 +195,8 @@ jobs:
   # images/vm/qemu-disk.sh and packed in an image of its own.
   qemu:
     name: qemu disk (${{ matrix.image }}, ${{ matrix.arch }})
-    needs: build
+    needs: [plan, vm]
+    if: needs.plan.outputs.vm_build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -165,8 +269,12 @@ jobs:
           retention-days: 1
 
   publish:
-    needs: [build, qemu]
-    if: github.event_name != 'pull_request'
+    needs: [plan, build, vm, qemu]
+    # vm and qemu are skipped when the VM images are published already.
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' &&
+      needs.plan.result == 'success' && needs.build.result == 'success' &&
+      (needs.plan.outputs.vm_build != 'true' || (needs.vm.result == 'success' && needs.qemu.result == 'success'))
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v8
@@ -185,6 +293,8 @@ jobs:
           SHA: ${{ github.sha }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
+          VM_KEY: ${{ needs.plan.outputs.vm_key }}
+          VM_BUILD: ${{ needs.plan.outputs.vm_build }}
         run: |
           set -euo pipefail
           short="sha-${SHA::7}"
@@ -199,7 +309,13 @@ jobs:
           }
           for v in server desktop kali kali-desktop qemu-server qemu-desktop qemu-kali qemu-kali-desktop; do
             tags=("$v-$short"); [ -n "$version" ] && tags+=("$v" "$v-$version")
-            merge "$v" genesis-x-vm "${tags[@]}"
+            if [ "$VM_BUILD" = true ]; then
+              merge "$v" genesis-x-vm "${tags[@]}" "$v-src-$VM_KEY"
+            else # unchanged: the new tags name the published images
+              image="$REGISTRY/$OWNER/genesis-x-vm"
+              args=(); for t in "${tags[@]}"; do args+=(-t "$image:$t"); done
+              docker buildx imagetools create "${args[@]}" "$image:$v-src-$VM_KEY"
+            fi
           done
           tags=("$short"); [ -n "$version" ] && tags+=(latest "$version")
           merge control-plane genesis-x "${tags[@]}"
