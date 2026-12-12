@@ -11,8 +11,8 @@
 # The VM images and their QEMU disks build only when what goes into them changed: the
 # plan job hashes their inputs (images/vm, the gx-vm and gx-proto crates, Cargo.toml and
 # Cargo.lock without the workspace version, this file) and every VM tag published also
-# gets a :<image>-src-<hash> tag. When those already exist, the run skips the VM and qemu
-# jobs and points the new tags at the published images. Run the workflow by hand with
+# gets a :<image>-src-<hash> tag. When those already exist, the run skips the vm job and
+# points the new tags at the published images. Run the workflow by hand with
 # rebuild_vm to build them anyway (Kali is rolling).
 name: images
 
@@ -133,7 +133,10 @@ jobs:
           path: /tmp/digests/*
           retention-days: 1
 
-  # The VM images, when their inputs changed (see plan).
+  # The VM images and their QEMU disks, when their inputs changed (see plan). One runner
+  # does both for an image: it builds and pushes the image, then the qemu stage (the image
+  # plus a kernel) from the same builder's cache, turns that into a qcow2 disk with
+  # images/vm/qemu-disk.sh and packs the disk in an image of its own.
   vm:
     name: vm (${{ matrix.image }}, ${{ matrix.arch }})
     needs: plan
@@ -146,70 +149,17 @@ jobs:
         include:
           - { arch: amd64, runner: ubuntu-24.04 }
           - { arch: arm64, runner: ubuntu-24.04-arm }
-          - { image: server, repo: genesis-x-vm, file: images/vm/Dockerfile, target: server }
-          - { image: desktop, repo: genesis-x-vm, file: images/vm/Dockerfile, target: desktop }
-          - { image: kali, repo: genesis-x-vm, file: images/vm/Dockerfile, target: server, base: kalilinux/kali-rolling, distro: Kali, extra_packages: kali-linux-core kali-tools-top10 }
-          - { image: kali-desktop, repo: genesis-x-vm, file: images/vm/Dockerfile, target: desktop, base: kalilinux/kali-rolling, distro: Kali, extra_packages: kali-linux-core kali-tools-top10 }
+          - { image: server, target: server }
+          - { image: desktop, target: desktop }
+          - { image: kali, target: server, base: kalilinux/kali-rolling, distro: Kali, extra_packages: kali-linux-core kali-tools-top10 }
+          - { image: kali-desktop, target: desktop, base: kalilinux/kali-rolling, distro: Kali, extra_packages: kali-linux-core kali-tools-top10 }
     runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
-        if: github.event_name != 'pull_request'
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build${{ github.event_name != 'pull_request' && ' and push by digest' || '' }}
-        id: build
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: ${{ matrix.file }}
-          target: ${{ matrix.target }}
-          build-args: |
-            BASE=${{ matrix.base || 'debian:bookworm-slim' }}
-            DISTRO=${{ matrix.distro || 'Debian' }}
-            EXTRA_PACKAGES=${{ matrix.extra_packages }}
-          platforms: linux/${{ matrix.arch }}
-          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
-          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.arch }}
-          outputs: ${{ github.event_name != 'pull_request' && format('type=image,name={0}/{1}/{2},push-by-digest=true,name-canonical=true,push=true', env.REGISTRY, env.OWNER, matrix.repo) || 'type=cacheonly' }}
-      - name: Export digest
-        if: github.event_name != 'pull_request'
-        run: |
-          mkdir -p /tmp/digests/${{ matrix.image }}
-          touch "/tmp/digests/${{ matrix.image }}/${DIGEST#sha256:}"
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-      - uses: actions/upload-artifact@v7
-        if: github.event_name != 'pull_request'
-        with:
-          name: digests-${{ matrix.image }}-${{ matrix.arch }}
-          path: /tmp/digests/*
-          retention-days: 1
-
-  # QEMU disks of the VM images: the qemu stage (the image plus a kernel) built after the
-  # images themselves, to reuse their cache, then turned into a qcow2 disk by
-  # images/vm/qemu-disk.sh and packed in an image of its own.
-  qemu:
-    name: qemu disk (${{ matrix.image }}, ${{ matrix.arch }})
-    needs: [plan, vm]
-    if: needs.plan.outputs.vm_build == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [amd64, arm64]
-        image: [server, desktop, kali, kali-desktop]
-        include:
-          - { arch: amd64, runner: ubuntu-24.04 }
-          - { arch: arm64, runner: ubuntu-24.04-arm }
-          - { image: server, from: server }
-          - { image: desktop, from: desktop }
-          - { image: kali, from: server, base: kalilinux/kali-rolling, distro: Kali, extra_packages: kali-linux-core kali-tools-top10 }
-          - { image: kali-desktop, from: desktop, base: kalilinux/kali-rolling, distro: Kali, extra_packages: kali-linux-core kali-tools-top10 }
-    runs-on: ${{ matrix.runner }}
+    env:
+      BUILD_ARGS: |
+        BASE=${{ matrix.base || 'debian:bookworm-slim' }}
+        DISTRO=${{ matrix.distro || 'Debian' }}
+        EXTRA_PACKAGES=${{ matrix.extra_packages }}
+        QEMU_FROM=${{ matrix.target }}
     steps:
       - uses: actions/checkout@v7
       - name: Make room
@@ -226,55 +176,64 @@ jobs:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build the image${{ github.event_name != 'pull_request' && ' and push by digest' || '' }}
+        id: image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: images/vm/Dockerfile
+          target: ${{ matrix.target }}
+          build-args: ${{ env.BUILD_ARGS }}
+          platforms: linux/${{ matrix.arch }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.arch }}
+          outputs: ${{ github.event_name != 'pull_request' && format('type=image,name={0}/{1}/genesis-x-vm,push-by-digest=true,name-canonical=true,push=true', env.REGISTRY, env.OWNER) || 'type=cacheonly' }}
       - name: Build the qemu stage
         uses: docker/build-push-action@v7
         with:
           context: .
           file: images/vm/Dockerfile
           target: qemu
-          build-args: |
-            BASE=${{ matrix.base || 'debian:bookworm-slim' }}
-            DISTRO=${{ matrix.distro || 'Debian' }}
-            EXTRA_PACKAGES=${{ matrix.extra_packages }}
-            QEMU_FROM=${{ matrix.from }}
+          build-args: ${{ env.BUILD_ARGS }}
           platforms: linux/${{ matrix.arch }}
-          cache-from: |
-            type=gha,scope=${{ matrix.image }}-${{ matrix.arch }}
-            type=gha,scope=qemu-${{ matrix.image }}-${{ matrix.arch }}
+          cache-from: type=gha,scope=qemu-${{ matrix.image }}-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=qemu-${{ matrix.image }}-${{ matrix.arch }}
           load: true
           tags: gx-qemu-root:local
       - name: Make the disk
         run: sudo TMPDIR=/mnt/gx images/vm/qemu-disk.sh gx-qemu-root:local /mnt/gx/out
-      - name: Pack${{ github.event_name != 'pull_request' && ' and push by digest' || '' }}
-        id: build
+      - name: Pack the disk${{ github.event_name != 'pull_request' && ' and push by digest' || '' }}
+        id: disk
         uses: docker/build-push-action@v7
         with:
           context: /mnt/gx/out
           platforms: linux/${{ matrix.arch }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           outputs: ${{ github.event_name != 'pull_request' && format('type=image,name={0}/{1}/genesis-x-vm,push-by-digest=true,name-canonical=true,push=true', env.REGISTRY, env.OWNER) || 'type=cacheonly' }}
-      - name: Export digest
+      - name: Export digests
         if: github.event_name != 'pull_request'
         run: |
-          mkdir -p /tmp/digests/qemu-${{ matrix.image }}
-          touch "/tmp/digests/qemu-${{ matrix.image }}/${DIGEST#sha256:}"
+          mkdir -p "/tmp/digests/$IMAGE" "/tmp/digests/qemu-$IMAGE"
+          touch "/tmp/digests/$IMAGE/${IMAGE_DIGEST#sha256:}" "/tmp/digests/qemu-$IMAGE/${DISK_DIGEST#sha256:}"
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
+          IMAGE: ${{ matrix.image }}
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+          DISK_DIGEST: ${{ steps.disk.outputs.digest }}
       - uses: actions/upload-artifact@v7
         if: github.event_name != 'pull_request'
         with:
-          name: digests-qemu-${{ matrix.image }}-${{ matrix.arch }}
+          name: digests-vm-${{ matrix.image }}-${{ matrix.arch }}
           path: /tmp/digests/*
           retention-days: 1
 
   publish:
-    needs: [plan, build, vm, qemu]
-    # vm and qemu are skipped when the VM images are published already.
+    needs: [plan, build, vm]
+    # vm is skipped when the VM images are published already.
     if: >-
       !cancelled() && github.event_name != 'pull_request' &&
       needs.plan.result == 'success' && needs.build.result == 'success' &&
-      (needs.plan.outputs.vm_build != 'true' || (needs.vm.result == 'success' && needs.qemu.result == 'success'))
+      (needs.plan.outputs.vm_build != 'true' || needs.vm.result == 'success')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v8
