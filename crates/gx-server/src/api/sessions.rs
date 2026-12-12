@@ -41,7 +41,7 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
     let (s, agent, _) = load(&st, &actor, id).await?;
     let history = runtime::load_history(&st, id).await?;
     let calls: Vec<(String, Option<String>, Option<i32>, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
-        "SELECT t.id, v.name, t.duration_ms, t.started_at FROM tool_calls t LEFT JOIN vms v ON v.id = t.vm_id WHERE t.session_id = $1",
+        "SELECT t.id, v.name, t.duration_ms, t.started_at FROM tool_calls t LEFT JOIN vms v ON v.id = t.vm_id WHERE t.session_id = $1 ORDER BY t.started_at",
     )
     .bind(id)
     .fetch_all(&st.db)

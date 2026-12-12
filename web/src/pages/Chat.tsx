@@ -294,7 +294,9 @@ function Conversation({ id }: { id: string }) {
   const cancel = useMutation({ mutationFn: () => post(`/api/sessions/${id}/cancel`) })
   const d = s.data
   const a = agent.data
-  const usedVms = [...new Set(Object.values(live).map((t) => t.vm).filter(Boolean) as string[])]
+  const vmCalls = Object.values(live).map((t) => t.vm).filter(Boolean) as string[]
+  const usedVms = [...new Set(vmCalls)]
+  const lastVm = vmCalls[vmCalls.length - 1]
 
   if (s.error) return <div className="flex-1 p-8"><ErrorText error={s.error} /></div>
 
@@ -368,7 +370,7 @@ function Conversation({ id }: { id: string }) {
           <Composer sessionId={id} agentName={d?.agent.name ?? ''} busy={busy} queued={inbox.length} onStop={() => cancel.mutate()} stopping={cancel.isPending} />
         )}
       </div>
-      <RunContext detail={d} agent={a} status={status} usedVms={usedVms} toolCount={Object.keys(live).length} />
+      <RunContext detail={d} agent={a} status={status} usedVms={usedVms} lastVm={lastVm} toolCount={Object.keys(live).length} />
     </>
   )
 }
@@ -1077,9 +1079,10 @@ function Composer({ sessionId, agentName, busy, queued, onStop, stopping }: { se
   )
 }
 
-function RunContext({ detail, agent, status, usedVms, toolCount }: { detail?: SessionDetail; agent?: Agent; status: string; usedVms: string[]; toolCount: number }) {
+function RunContext({ detail, agent, status, usedVms, lastVm, toolCount }: { detail?: SessionDetail; agent?: Agent; status: string; usedVms: string[]; lastVm?: string; toolCount: number }) {
   const [view, setView] = useState<'desktop' | 'terminal'>('desktop')
-  const vm = agent?.vms.find((v) => v.name === usedVms[usedVms.length - 1]) ?? agent?.vms.find((v) => v.is_default) ?? agent?.vms[0]
+  // The computer the agent used last, so a run that switches back to one shows it.
+  const vm = agent?.vms.find((v) => v.name === lastVm) ?? agent?.vms.find((v) => v.is_default) ?? agent?.vms[0]
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000)
