@@ -262,7 +262,7 @@ async fn relay(mut ws: WebSocket, p: Provider, opts: LiveOptions) {
         Ok(l) => l,
         Err(e) => {
             let _ = ws.send(send(json!({ "type": "error", "error": e.to_string() }))).await;
-            let _ = ws.send(Message::Close(None)).await;
+            let _ = ws.send(close(1011)).await;
             return;
         }
     };
@@ -311,7 +311,13 @@ async fn relay(mut ws: WebSocket, p: Provider, opts: LiveOptions) {
             }
         }
     }
-    let _ = ws.send(Message::Close(None)).await;
+    let _ = ws.send(close(1000)).await;
+}
+
+/// A close frame with a status code: Foundation on Linux reports a close without
+/// one as a lost connection.
+fn close(code: u16) -> Message {
+    Message::Close(Some(axum::extract::ws::CloseFrame { code, reason: "".into() }))
 }
 
 /// Transcribe a recording an agent received (a voice note in a channel) with its
