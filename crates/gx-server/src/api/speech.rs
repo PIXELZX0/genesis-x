@@ -317,7 +317,10 @@ async fn relay(mut ws: WebSocket, p: Provider, opts: LiveOptions) {
 /// Closes with a status code (Foundation on Linux reports a close without one as a
 /// lost connection), then waits a little for the client's reply: dropping the
 /// connection at once can reset it before the client read the last messages.
+/// Foundation on Linux also drops messages it has not handed out yet when a close
+/// frame arrives with them, so the close follows the last message after a pause.
 async fn close(mut ws: WebSocket, code: u16) {
+    tokio::time::sleep(Duration::from_millis(250)).await;
     if ws.send(Message::Close(Some(axum::extract::ws::CloseFrame { code, reason: "".into() }))).await.is_err() {
         return;
     }
