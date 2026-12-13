@@ -393,7 +393,9 @@ public final class GXSocket: @unchecked Sendable {
             task.receive { [self] result in
                 switch result {
                 case .failure(let e):
-                    cont.finish(throwing: e)
+                    // The server closed it: the receive still fails (with -1005 on
+                    // Linux, "not connected" on Apple), but the stream simply ends.
+                    if task.closeCode != .invalid { cont.finish() } else { cont.finish(throwing: e) }
                 case .success(let m):
                     switch m {
                     case .string(let s): cont.yield(.text(s))
