@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { Brain, Download, ChevronDown, ChevronRight, MessageCircle, MoreHorizontal, Play, Plus, Search, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { api, del, patch, post, put, type Agent, type LongTermMemory, type McpServer, type MemoryList, type Perms, type Provider, type SessionSummary, type Vm, type Automation, type MailServer } from '../api'
+import { api, del, patch, post, put, type Agent, type LongTermMemory, type McpServer, type MemoryList, type Perms, type Provider, type SessionSummary, type Vm, type Automation, type MailServer, chatProviders } from '../api'
 import { AgentPlugins } from '../components/AgentPlugins'
 import { ModelSelect } from '../components/NewAgent'
 import { kindInfo } from '../providers'
@@ -175,7 +175,7 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
   const { org, isAdmin } = useOrg()
   const qc = useQueryClient()
   const nav = useNavigate()
-  const providers = useQuery({ queryKey: ['providers', org.id], queryFn: () => api<Provider[]>(`/api/orgs/${org.id}/providers`) })
+  const providers = useQuery({ queryKey: ['providers', org.id], queryFn: () => api<Provider[]>(`/api/orgs/${org.id}/providers`), select: chatProviders })
   const [f, setF] = useState(() => ({ ...agent }))
   useEffect(() => setF({ ...agent }), [agent])
   const ro = !agent.can_manage

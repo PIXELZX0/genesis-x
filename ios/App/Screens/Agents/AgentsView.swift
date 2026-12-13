@@ -72,7 +72,7 @@ struct NewAgentView: View {
     var body: some View {
         SheetStack {
             Remote(load: { () async throws -> ([Provider], [Vm]) in
-                async let p: [Provider] = app.api.get("/api/orgs/\(app.org!.id)/providers")
+                async let p: [Provider] = app.api.chatProviders(org: app.org!.id)
                 async let v: [Vm] = app.api.get("/api/orgs/\(app.org!.id)/vms")
                 return try await (p, v)
             }) { data, _ in

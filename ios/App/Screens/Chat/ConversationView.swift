@@ -633,6 +633,7 @@ private struct Composer: View {
     @State private var sending = false
     @State private var stopping = false
     @State private var error: String?
+    @State private var dictation = Dictation()
     @FocusState private var focused: Bool
 
     /// How many files one message carries. How large each may be is the server's
@@ -645,6 +646,7 @@ private struct Composer: View {
     var body: some View {
         let busy = model.state.busy
         VStack(alignment: .leading, spacing: 6) {
+            DictationStatus(dictation: dictation)
             if !images.isEmpty || !files.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -691,6 +693,7 @@ private struct Composer: View {
                     // Return sends, as in the panel; Option-Return starts a new line.
                     .onSubmit { send(interrupt: false) }
                     #endif
+                MicButton(dictation: dictation) { text = LiveDictation.join(text, $0) }
                 if stopMode {
                     // While the agent works, the button stops it until something is written.
                     Button(action: stop) {
@@ -736,7 +739,7 @@ private struct Composer: View {
                 }
                 .font(.mono(11)).foregroundStyle(GX.text3).padding(.horizontal, 8)
             }
-            if let error { ErrorText(error).padding(.horizontal, 8) }
+            if let error = error ?? dictation.error { ErrorText(error).padding(.horizontal, 8) }
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)

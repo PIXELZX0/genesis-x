@@ -92,7 +92,7 @@ pub struct Inbound {
     pub group: bool,
 }
 
-fn allowed(ch: &Channel, m: &Inbound) -> bool {
+pub(super) fn allowed(ch: &Channel, m: &Inbound) -> bool {
     if ch.allowed.is_empty() {
         // A Slack workspace is already a closed group; a Telegram bot is public.
         return ch.open;

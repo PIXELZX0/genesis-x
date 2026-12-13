@@ -77,6 +77,9 @@ final class AppModel {
     /// Whether the vault is open for this sign-in (nil until asked). It opens with the
     /// person's password or a passkey and closes on the server after a while unused.
     var vaultOpen: Bool?
+    /// The organization's speech-to-text setting, for the microphone in message boxes
+    /// (nil until loaded; set to nil to load it again).
+    var speech: SpeechConfig?
 
     private let defaults = UserDefaults.standard
     private let storageKey = "gx.servers"
@@ -240,8 +243,10 @@ final class AppModel {
         vaultOpen = nil
         rooms = []
         roomVersions = [:]
+        speech = nil
         phase = .ready
         shareWithAutoFill()
+        WatchBridge.shared.update(self)
     }
 
     /// AutoFill (passwords and passkeys from the vault) uses the server and organization
@@ -253,6 +258,12 @@ final class AppModel {
         #endif
     }
 
+    /// Loads whether dictation works in this organization, once per organization.
+    func loadSpeech() async {
+        guard speech == nil, let c = client, let org = orgId else { return }
+        speech = (try? await c.speechConfig(org: org)) ?? .off
+    }
+
     func reloadMe() async {
         guard let c = client else { return }
         if let m: Me = try? await c.get("/api/me") { me = m }
@@ -260,6 +271,7 @@ final class AppModel {
 
     func setOrg(_ id: String) {
         orgId = id
+        speech = nil
         if var s = current {
             s.orgId = id
             s.label = [me?.name, org?.name].compactMap { $0 }.joined(separator: " · ")
@@ -267,11 +279,13 @@ final class AppModel {
             upsert(s)
         }
         shareWithAutoFill()
+        WatchBridge.shared.update(self)
     }
 
     func signOut() async {
         if let c = client, case .session = c.auth { await c.logout() }
         if let s = current { Keychain.delete(for: s.id) }
+        WatchBridge.shared.signedOut()
         let url = current?.url
         #if os(iOS)
         if AutoFillAccount.load()?.url == url { AutoFillAccount.clear() }

@@ -52,6 +52,35 @@ pub(crate) async fn new_session(st: &AppState, user: Uuid) -> ApiResult<HeaderMa
     Ok(h)
 }
 
+#[derive(Deserialize)]
+pub struct DeviceSession {
+    /// Which device it is for, for the audit log ("Apple Watch").
+    device: Option<String>,
+}
+
+/// A sign-in of its own for another device of the signed-in person (the iPhone app
+/// gives one to its Apple Watch), so signing out on one does not sign out the other.
+/// Only a sign-in can make one: an API key cannot turn itself into a full session.
+pub async fn device_session(
+    State(st): State<AppState>,
+    actor: Actor,
+    Json(b): Json<DeviceSession>,
+) -> ApiResult<Json<serde_json::Value>> {
+    if actor.key.is_some() {
+        return Err(AppError::Forbidden("sign in with a password or passkey to add a device".into()));
+    }
+    let tok = token("gxs_");
+    sqlx::query("INSERT INTO user_sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + make_interval(days => $3))")
+        .bind(sha256_hex(&tok))
+        .bind(actor.user_id)
+        .bind(SESSION_DAYS as i32)
+        .execute(&st.db)
+        .await?;
+    let device: String = b.device.as_deref().unwrap_or("device").trim().chars().take(60).collect();
+    audit::record(&st.db, None, By::User(&actor), "auth.device_session", &device).await;
+    Ok(Json(json!({ "token": tok, "expires_in_days": SESSION_DAYS })))
+}
+
 /// A pending invitation: (org, email, role).
 async fn invite_for(st: &AppState, tok: &str) -> ApiResult<(Uuid, String, String)> {
     sqlx::query_as("SELECT org_id, email, role FROM org_invites WHERE token_hash = $1 AND expires_at > now()")

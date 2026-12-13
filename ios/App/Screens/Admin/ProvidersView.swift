@@ -19,6 +19,8 @@ struct ProviderKind: Identifiable {
     let secret: Secret?
     var region: (placeholder: String, hint: String)?
     let models: (placeholder: String, hint: String)
+    /// Set for providers agents cannot chat with: "embeddings" or "speech".
+    var only: String?
 
     static func gateway(_ extra: String) -> (placeholder: String, hint: String) { (t("prov.optionalList"), "\(t("prov.gatewayHint")) \(extra)".trimmingCharacters(in: .whitespaces)) }
 
@@ -55,6 +57,10 @@ struct ProviderKind: Identifiable {
                          secret: key(""), models: gateway(t("prov.claudeNative"))),
             ProviderKind(id: "openai_compat", label: "OpenAI-compatible", sub: t("prov.sub.compat"), name: t("prov.compat.name"), base: nil,
                          secret: Secret(label: t("prov.apiKey"), placeholder: "", optional: true), models: ("qwen3-coder, llama-3.3-70b", t("prov.compat.models"))),
+            ProviderKind(id: "voyage", label: "Voyage AI", sub: t("prov.sub.voyage"), name: "Voyage AI", base: "https://api.voyageai.com",
+                         secret: Secret(label: t("prov.apiKey"), placeholder: "pa-…", hint: t("prov.voyage.secretHint")), models: ("", ""), only: "embeddings"),
+            ProviderKind(id: "elevenlabs", label: "ElevenLabs", sub: t("prov.sub.elevenlabs"), name: "ElevenLabs", base: "https://api.elevenlabs.io",
+                         secret: Secret(label: t("prov.apiKey"), placeholder: "sk_…", hint: t("prov.elevenlabs.secretHint")), models: ("", ""), only: "speech"),
             ProviderKind(id: "echo", label: "Echo", sub: t("prov.sub.echo"), name: "Echo", base: nil, secret: nil, models: ("", "")),
         ]
     }
@@ -83,7 +89,7 @@ struct ProvidersView: View {
                                 Spacer()
                                 Text("\(p.agent_count) \(t("col.agents").lowercased())").font(.mono(11.5)).foregroundStyle(GX.text3)
                             }
-                            Text([ProviderKind.label(p.kind), p.region, p.base_url, p.key_hint].compactMap { $0 }.joined(separator: " · "))
+                            Text([ProviderKind.label(p.kind), ProviderKind.all().first { $0.id == p.kind }?.only.map { t("providers.use.\($0)") }, p.region, p.base_url, p.key_hint].compactMap { $0 }.joined(separator: " · "))
                                 .font(.mono(11.5)).foregroundStyle(GX.text3).lineLimit(2)
                             if !p.models.isEmpty { FlowTags(tags: Array(p.models.prefix(3)) + (p.models.count > 3 ? ["+\(p.models.count - 3)"] : [])) }
                             if let r = tests[p.id] {
@@ -106,7 +112,10 @@ struct ProvidersView: View {
                     }
                 } footer: { Text(t("providers.subtitle")) }
                 .listRowBackground(GX.surface)
-                if !list.isEmpty { EmbeddingSection(providers: list, admin: admin) }
+                if !list.isEmpty {
+                    EmbeddingSection(providers: list, admin: admin)
+                    SpeechSection(providers: list, admin: admin)
+                }
             }
             .groupedList()
             .refreshable { await reload() }
@@ -182,6 +191,82 @@ private struct EmbeddingSection: View {
             cfg = try? await app.api.get("/api/orgs/\(app.org!.id)/embedding")
             credential = cfg?.credential_id ?? ""
             model = cfg?.model ?? ""
+        }
+    }
+}
+
+/// The organization's speech-to-text model: dictation in chats and the apps, and
+/// voice messages to agents' channels.
+private struct SpeechSection: View {
+    let providers: [Provider]
+    let admin: Bool
+    @Environment(AppModel.self) private var app
+    @State private var credential = ""
+    @State private var model = ""
+    @State private var liveModel = ""
+    @State private var language = ""
+    @State private var cfg: SpeechConfig?
+    @State private var saved: String?
+
+    var body: some View {
+        let eligible = providers.filter { $0.transcribes == true }
+        let picked = providers.first { $0.id == credential }
+        let defaults = picked.flatMap { cfg?.defaults?[$0.kind] }
+        let live = picked?.transcribes_live == true
+        Section {
+            if eligible.isEmpty && credential.isEmpty {
+                Text(t("speech.none")).font(.gx(13)).foregroundStyle(GX.text2)
+            } else {
+                Picker(t("speech.provider"), selection: Binding(get: { credential }, set: { credential = $0; model = ""; liveModel = "" })) {
+                    Text(t("speech.off")).tag("")
+                    ForEach(eligible) { Text("\($0.name) · \(ProviderKind.label($0.kind))").tag($0.id) }
+                }
+                .disabled(!admin)
+                if !credential.isEmpty {
+                    LabeledContent(t("speech.model")) {
+                        TextField(defaults?.model ?? t("speech.modelPh"), text: $model).font(.mono(13)).plainInput().multilineTextAlignment(.trailing).disabled(!admin)
+                    }
+                    if live {
+                        LabeledContent(t("speech.liveModel")) {
+                            TextField(defaults?.live_model ?? "", text: $liveModel).font(.mono(13)).plainInput().multilineTextAlignment(.trailing).disabled(!admin)
+                        }
+                    }
+                    LabeledContent(t("speech.language")) {
+                        TextField(t("speech.languagePh"), text: $language).font(.mono(13)).plainInput().multilineTextAlignment(.trailing).disabled(!admin)
+                    }
+                }
+                if admin {
+                    ActionButton(t("common.save")) {
+                        struct R: Decodable { let ok: Bool; let model: String? }
+                        let v = { (s: String) -> JSONValue in s.trimmingCharacters(in: .whitespaces).isEmpty ? .null : .string(s.trimmingCharacters(in: .whitespaces)) }
+                        let r: R = try await app.api.put("/api/orgs/\(app.org!.id)/speech", [
+                            "credential_id": credential.isEmpty ? .null : .string(credential),
+                            "model": v(model), "live_model": v(liveModel), "language": v(language),
+                        ] as JSONValue)
+                        saved = r.model
+                        app.speech = nil
+                    }
+                }
+            }
+        } header: {
+            HStack {
+                Text(t("speech.title"))
+                Spacer()
+                Text(t("speech.meta")).font(.mono(10.5)).textCase(nil)
+            }
+        } footer: {
+            Text([saved.map { t("speech.saved", ["model": $0]) }, t("speech.hint"),
+                  picked.map { $0.transcribes_live == true ? t("speech.liveHint") : t("speech.recordOnly", ["name": $0.name]) }]
+                .compactMap { $0 }.joined(separator: " "))
+        }
+        .listRowBackground(GX.surface)
+        .task {
+            guard cfg == nil else { return }
+            cfg = try? await app.api.speechConfig(org: app.org!.id)
+            credential = cfg?.credential_id ?? ""
+            model = cfg?.model ?? ""
+            liveModel = cfg?.live_model ?? ""
+            language = cfg?.language ?? ""
         }
     }
 }
@@ -263,6 +348,8 @@ private struct AddProviderView: View {
                 }
                 if kind == "echo" {
                     Section { Text(t("providers.echoBody", ["code": "run:"])).font(.gx(13)).foregroundStyle(GX.text2) }
+                } else if let only = info.only {
+                    Section { Text(t(only == "embeddings" ? "prov.onlyEmbeddings" : "prov.onlySpeech", ["name": info.label])).font(.gx(13)).foregroundStyle(GX.text2) }
                 } else {
                     Section {
                         TextField(info.models.placeholder, text: $models).font(.mono(13)).plainInput()

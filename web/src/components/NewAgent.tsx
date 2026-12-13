@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { api, post, type Agent, type Provider, type Vm } from '../api'
+import { api, post, type Agent, type Provider, type Vm, chatProviders } from '../api'
 import { useOrg } from '../ctx'
 import { Choice, shortImage } from './Choice'
 import { TeamSelect } from './NewVm'
@@ -30,7 +30,7 @@ export function NewAgentModal({ onClose }: { onClose: () => void }) {
   const { org, me, isAdmin } = useOrg()
   const qc = useQueryClient()
   const nav = useNavigate()
-  const providers = useQuery({ queryKey: ['providers', org.id], queryFn: () => api<Provider[]>(`/api/orgs/${org.id}/providers`) })
+  const providers = useQuery({ queryKey: ['providers', org.id], queryFn: () => api<Provider[]>(`/api/orgs/${org.id}/providers`), select: chatProviders })
   const vms = useQuery({ queryKey: ['vms', org.id], queryFn: () => api<Vm[]>(`/api/orgs/${org.id}/vms`) })
   const [name, setName] = useState('')
   const [team, setTeam] = useState(isAdmin ? '' : (org.teams[0]?.id ?? ''))

@@ -223,16 +223,19 @@ async fn check_mail_server(st: &AppState, org: Uuid, id: Option<Option<Uuid>>) -
 }
 
 async fn check_credential(st: &AppState, org: Uuid, cred: Uuid) -> ApiResult<()> {
-    let (ok,): (bool,) =
-        sqlx::query_as("SELECT EXISTS (SELECT 1 FROM provider_credentials WHERE id = $1 AND org_id = $2)")
+    let kind: Option<(String, String)> =
+        sqlx::query_as("SELECT name, kind FROM provider_credentials WHERE id = $1 AND org_id = $2")
             .bind(cred)
             .bind(org)
-            .fetch_one(&st.db)
+            .fetch_optional(&st.db)
             .await?;
-    if ok {
-        Ok(())
-    } else {
-        Err(bad("unknown provider"))
+    match kind {
+        None => Err(bad("unknown provider")),
+        // Voyage AI and ElevenLabs only embed or transcribe.
+        Some((name, kind)) if gx_llm::ProviderKind::parse(&kind).is_some_and(|k| !k.chats()) => {
+            Err(bad(format!("{name} cannot run agents: it is for embeddings or speech to text")))
+        }
+        Some(_) => Ok(()),
     }
 }
 

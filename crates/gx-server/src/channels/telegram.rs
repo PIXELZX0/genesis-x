@@ -135,7 +135,12 @@ async fn handle(st: &AppState, ch: &super::Channel, m: &Value) -> anyhow::Result
     }
     let Some(chat_id) = m["chat"]["id"].as_i64() else { return Ok(()) };
     let group = m["chat"]["type"].as_str() != Some("private");
-    let Some(mut text) = m["text"].as_str().or(m["caption"].as_str()).map(str::to_string) else { return Ok(()) };
+    // A voice note or audio file is transcribed with the organization's speech model.
+    let voice = m["voice"]["file_id"].as_str().or(m["audio"]["file_id"].as_str()).map(str::to_string);
+    let Some(mut text) = m["text"].as_str().or(m["caption"].as_str()).map(str::to_string).or_else(|| voice.as_ref().map(|_| String::new()))
+    else {
+        return Ok(());
+    };
     if group {
         if !ch.groups {
             return Ok(());
@@ -167,18 +172,43 @@ async fn handle(st: &AppState, ch: &super::Channel, m: &Value) -> anyhow::Result
         Duration::from_secs(10),
     )
     .await;
-    super::inbound(
-        st,
-        ch,
-        Inbound {
-            key: chat_id.to_string(),
-            target: json!({ "chat_id": chat_id }),
-            user_id: from["id"].as_i64().map(|i| i.to_string()).unwrap_or_default(),
-            username,
-            display,
-            text,
-            group,
-        },
-    )
-    .await
+    let mut msg = Inbound {
+        key: chat_id.to_string(),
+        target: json!({ "chat_id": chat_id }),
+        user_id: from["id"].as_i64().map(|i| i.to_string()).unwrap_or_default(),
+        username,
+        display,
+        text,
+        group,
+    };
+    if let Some(file_id) = voice.filter(|_| msg.text.trim().is_empty()) {
+        // Only for people the bot talks to: transcribing costs the organization.
+        msg.text = if super::allowed(ch, &msg) {
+            match voice_text(st, ch, &file_id, m).await {
+                Ok(Some(t)) if !t.is_empty() => format!("(voice message) {t}"),
+                Ok(Some(_)) => "(voice message with no words in it)".into(),
+                Ok(None) => "(voice message: speech to text is off in Genesis X, so it could not be read)".into(),
+                Err(e) => {
+                    tracing::warn!(channel = %ch.id, "could not transcribe a voice message: {e}");
+                    format!("(voice message that could not be transcribed: {e})")
+                }
+            }
+        } else {
+            "(voice message)".into()
+        };
+    }
+    super::inbound(st, ch, msg).await
+}
+
+/// Download a voice note from Telegram and transcribe it; `None` when the organization
+/// has no speech-to-text model.
+async fn voice_text(st: &AppState, ch: &super::Channel, file_id: &str, m: &Value) -> anyhow::Result<Option<String>> {
+    let token = &ch.secrets.bot_token;
+    let f = call(token, "getFile", json!({ "file_id": file_id }), Duration::from_secs(30)).await?;
+    let path = f["file_path"].as_str().ok_or_else(|| anyhow::anyhow!("Telegram gave no file path"))?;
+    let res = HTTP.get(format!("{}/file/bot{token}/{path}", base())).timeout(Duration::from_secs(60)).send().await?;
+    anyhow::ensure!(res.status().is_success(), "Telegram file download: HTTP {}", res.status());
+    let bytes = res.bytes().await?.to_vec();
+    let media_type = m["voice"]["mime_type"].as_str().or(m["audio"]["mime_type"].as_str()).unwrap_or("audio/ogg").to_string();
+    crate::api::speech::transcribe_for_agent(st, ch.agent_id, gx_llm::Audio { bytes, media_type }).await
 }

@@ -79,5 +79,19 @@
   "ios.passkey.deleteConfirm": "Remove the passkey {name}? Signing in with it stops working.",
   "ios.passkey.footer": "Sign in and open the vault with Face ID or Touch ID instead of your password. Passkeys sync through iCloud Keychain.",
   "ios.passkey.addInPanel": "Add passkeys in the web panel (account menu › Passkeys). The app uses them through the server's sign-in page.",
-  "ios.autofill.locked": "Enter your Genesis X password for {server}. The vault stays open while you use it."
+  "ios.autofill.locked": "Enter your Genesis X password for {server}. The vault stays open while you use it.",
+  "ios.dictation.denied": "Genesis X may not use the microphone. Allow it in Settings.",
+  "ios.dictation.noMic": "No microphone is available.",
+  "watch.link.title": "Open Genesis X on your iPhone",
+  "watch.link.body": "Sign in on the iPhone app; it gives this watch a sign-in of its own.",
+  "watch.link.retry": "Try again",
+  "watch.link.unreachable": "Your iPhone is not reachable. Keep it nearby and open the app.",
+  "watch.link.signInOnPhone": "Sign in on the iPhone app first.",
+  "watch.noAgents": "No agents yet. Create one in the panel or the iPhone app.",
+  "watch.chat.empty": "Ask {name} something.",
+  "watch.chat.working": "{name} is working…",
+  "watch.chat.talk": "Talk",
+  "watch.chat.type": "Message",
+  "watch.chat.again": "Say again",
+  "watch.approvals.none": "Nothing is waiting for you."
 }

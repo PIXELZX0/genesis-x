@@ -3,6 +3,7 @@ import { ArrowUp, ArrowUpRight, Bot, Brain, MessagesSquare, Copy, Download, GitB
 import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type SteerItem, type SubagentRun, type ToolResultPart } from '../api'
+import { DictationStatus, MicButton, joinText, useDictation } from '../components/Dictation'
 import { TerminalView } from '../components/TerminalView'
 import { Button, Dot, Empty, ErrorText, SearchBox, Segmented, Tag, cx } from '../components/ui'
 import { VncView } from '../components/VncView'
@@ -955,7 +956,9 @@ let pendingKey = 0
 
 function Composer({ sessionId, agentName, busy, queued, onStop, stopping }: { sessionId: string; agentName: string; busy: boolean; queued: number; onStop: () => void; stopping: boolean }) {
   const qc = useQueryClient()
+  const { org } = useOrg()
   const [text, setText] = useState('')
+  const dictation = useDictation(org.id, (said) => setText((cur) => joinText(cur, said)))
   const [images, setImages] = useState<{ media_type: string; data: string; name: string }[]>([])
   const [files, setFiles] = useState<Pending[]>([])
   const [problem, setProblem] = useState<string>()
@@ -1104,10 +1107,12 @@ function Composer({ sessionId, agentName, busy, queued, onStop, stopping }: { se
           placeholder={dragging ? t('chat.dropFiles') : busy ? t('chat.steerPlaceholder', { name: agentName }) : t('chat.message', { name: agentName })}
           className="block w-full resize-none bg-transparent px-3 pt-3 text-[14px] outline-none placeholder:text-fg-3"
         />
-        <div className="flex items-center gap-2 px-3 pb-2.5">
+        <DictationStatus d={dictation} />
+        <div className="flex items-center gap-2.5 px-3 pb-2.5">
           <button type="button" className="cursor-pointer text-fg-3 hover:text-fg" title={t('chat.attach')} aria-label={t('chat.attach')} onClick={() => fileRef.current?.click()}>
             <Paperclip size={15} />
           </button>
+          <MicButton d={dictation} />
           <input
             ref={fileRef}
             type="file"
@@ -1135,9 +1140,9 @@ function Composer({ sessionId, agentName, busy, queued, onStop, stopping }: { se
           {queued > 0 && <span>{t('chat.queuedCount', { n: queued })}</span>}
         </div>
       )}
-      {(send.error || problem) && (
+      {(send.error || problem || dictation.error) && (
         <div className="mx-auto mt-2 max-w-[760px]">
-          <ErrorText error={send.error ?? problem} />
+          <ErrorText error={send.error ?? problem ?? dictation.error} />
         </div>
       )}
     </div>

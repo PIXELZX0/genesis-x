@@ -450,4 +450,49 @@ extension LiveTests {
         let left = try await c.vault(org: org.id)
         XCTAssertTrue(left.isEmpty)
     }
+
+    /// Speech to text with the echo provider: a recording, live dictation over the
+    /// socket, the watch's own sign-in, and providers agents cannot run on.
+    func testSpeechAndWatchSignIn() async throws {
+        let (c, _, org) = try await signUp()
+        let before = try await c.speechConfig(org: org.id)
+        XCTAssertFalse(before.enabled)
+        let _: JSONValue = try await c.post("/api/orgs/\(org.id)/providers", ["kind": "echo", "name": "Echo"] as JSONValue)
+        let providers: [Provider] = try await c.get("/api/orgs/\(org.id)/providers")
+        let echo = try XCTUnwrap(providers.first)
+        XCTAssertEqual(echo.transcribes_live, true)
+        let _: JSONValue = try await c.put("/api/orgs/\(org.id)/speech", ["credential_id": .string(echo.id), "language": "ko"] as JSONValue)
+        let cfg = try await c.speechConfig(org: org.id)
+        XCTAssertTrue(cfg.enabled && cfg.live)
+        XCTAssertEqual(cfg.language, "ko")
+
+        let heard = try await c.transcribe(org: org.id, audio: Data("안녕 에이전트".utf8), contentType: "audio/mp4")
+        XCTAssertEqual(heard.text, "안녕 에이전트")
+
+        let socket = c.liveDictation(org: org.id)
+        var said = LiveDictation()
+        for try await m in socket.messages() {
+            guard case .text(let s) = m else { continue }
+            let wasReady = said.ready
+            said.apply(text: s)
+            if said.ready && !wasReady {
+                try await socket.send(data: Data("hello ".utf8))
+                try await socket.send(data: Data("watch".utf8))
+                try await socket.commitDictation()
+                try await socket.send(data: Data("again".utf8))
+                try await socket.stopDictation()
+            }
+        }
+        XCTAssertNil(said.error)
+        XCTAssertEqual(said.text, "hello watch again")
+
+        struct Token: Decodable { let token: String }
+        let w: Token = try await c.post("/api/auth/device-session", ["device": "Apple Watch"])
+        let watch = GXClient(baseURL: base, auth: .session(w.token))
+        let me: Me = try await watch.get("/api/me")
+        XCTAssertEqual(me.orgs.first?.id, org.id)
+        await c.logout()
+        let still: Me = try await watch.get("/api/me")
+        XCTAssertEqual(still.id, me.id)
+    }
 }

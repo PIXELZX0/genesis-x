@@ -79,5 +79,19 @@
   "ios.passkey.deleteConfirm": "패스키 {name}을(를) 지울까요? 이 패스키로는 더 이상 로그인할 수 없습니다.",
   "ios.passkey.footer": "비밀번호 대신 Face ID나 Touch ID로 로그인하고 금고를 엽니다. 패스키는 iCloud 키체인으로 동기화됩니다.",
   "ios.passkey.addInPanel": "패스키는 웹 패널(계정 메뉴 › 패스키)에서 추가하세요. 앱은 서버의 로그인 페이지를 거쳐 패스키를 씁니다.",
-  "ios.autofill.locked": "{server}의 Genesis X 비밀번호를 입력하세요. 금고는 쓰는 동안 열려 있습니다."
+  "ios.autofill.locked": "{server}의 Genesis X 비밀번호를 입력하세요. 금고는 쓰는 동안 열려 있습니다.",
+  "ios.dictation.denied": "Genesis X가 마이크를 쓸 수 없습니다. 설정에서 허용하세요.",
+  "ios.dictation.noMic": "사용할 수 있는 마이크가 없습니다.",
+  "watch.link.title": "iPhone에서 Genesis X를 여세요",
+  "watch.link.body": "iPhone 앱에서 로그인하면 이 워치에 별도의 로그인을 넘겨줍니다.",
+  "watch.link.retry": "다시 시도",
+  "watch.link.unreachable": "iPhone에 연결할 수 없습니다. 가까이 두고 앱을 여세요.",
+  "watch.link.signInOnPhone": "먼저 iPhone 앱에서 로그인하세요.",
+  "watch.noAgents": "아직 에이전트가 없습니다. 패널이나 iPhone 앱에서 만드세요.",
+  "watch.chat.empty": "{name}에게 무엇이든 물어보세요.",
+  "watch.chat.working": "{name}이(가) 작업 중…",
+  "watch.chat.talk": "말하기",
+  "watch.chat.type": "메시지",
+  "watch.chat.again": "다시 말하기",
+  "watch.approvals.none": "기다리는 승인이 없습니다."
 }

@@ -20,6 +20,7 @@ chrono.workspace = true
 hmac.workspace = true
 ring = "0.17"
 bytes = "1"
+tokio-tungstenite.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["full"] }

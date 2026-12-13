@@ -1,0 +1,398 @@
+import GXKit
+import SwiftUI
+
+/// The watch's colors: the panel's monochrome on black.
+enum W {
+    static let text2 = Color.white.opacity(0.62)
+    static let text3 = Color.white.opacity(0.42)
+    static let surface = Color.white.opacity(0.10)
+    static let ok = Color(red: 0.30, green: 0.80, blue: 0.50)
+    static let err = Color(red: 0.95, green: 0.33, blue: 0.30)
+    static let run = Color(red: 0.36, green: 0.62, blue: 1.0)
+}
+
+struct WatchRoot: View {
+    @Environment(WatchModel.self) private var model
+
+    var body: some View {
+        if model.client != nil {
+            NavigationStack { HomeView() }
+        } else {
+            LinkView()
+        }
+    }
+}
+
+/// Before the iPhone has given the watch a sign-in.
+struct LinkView: View {
+    @Environment(WatchModel.self) private var model
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 10) {
+                Image(systemName: "iphone.and.arrow.forward").font(.system(size: 30)).foregroundStyle(W.text2)
+                Text(t("watch.link.title")).font(.headline).multilineTextAlignment(.center)
+                Text(t("watch.link.body")).font(.footnote).foregroundStyle(W.text2).multilineTextAlignment(.center)
+                if let e = model.linkError { Text(e).font(.footnote).foregroundStyle(W.err).multilineTextAlignment(.center) }
+                Button {
+                    model.askPhone()
+                } label: {
+                    if model.asking { ProgressView() } else { Text(t("watch.link.retry")) }
+                }
+                .disabled(model.asking)
+            }
+            .padding(.horizontal, 4)
+        }
+    }
+}
+
+/// Agents, and approvals waiting for a decision.
+struct HomeView: View {
+    @Environment(WatchModel.self) private var model
+    @State private var agents: [Agent]?
+    @State private var error: String?
+
+    var body: some View {
+        List {
+            if model.pendingApprovals > 0 {
+                NavigationLink {
+                    ApprovalsView()
+                } label: {
+                    HStack {
+                        Image(systemName: "checkmark.shield").foregroundStyle(.orange)
+                        Text(t("nav.approvals"))
+                        Spacer()
+                        Text("\(model.pendingApprovals)").font(.body.monospacedDigit()).foregroundStyle(.orange)
+                    }
+                }
+            }
+            Section {
+                if let agents {
+                    if agents.isEmpty { Text(t("watch.noAgents")).font(.footnote).foregroundStyle(W.text2) }
+                    ForEach(agents) { a in
+                        NavigationLink {
+                            AgentChatView(agent: a)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(a.name).font(.headline).lineLimit(1)
+                                if !a.description.isEmpty { Text(a.description).font(.caption2).foregroundStyle(W.text3).lineLimit(2) }
+                            }
+                        }
+                    }
+                } else if let error {
+                    Text(error).font(.footnote).foregroundStyle(W.err)
+                } else {
+                    ProgressView()
+                }
+            } header: {
+                Text(model.link?.label ?? t("nav.agents"))
+            }
+        }
+        .navigationTitle("Genesis X")
+        .task { await load() }
+        .refreshable { await load() }
+    }
+
+    func load() async {
+        guard let c = model.client, let org = model.org else { return }
+        do {
+            agents = try await c.get("/api/orgs/\(org)/agents")
+            error = nil
+        } catch {
+            model.check(error)
+            self.error = error.localizedDescription
+        }
+        await model.refresh()
+    }
+}
+
+/// One line of a conversation, as the watch shows it: words only.
+struct Line: Identifiable, Hashable {
+    let id: Int
+    let mine: Bool
+    let text: String
+
+    static func from(_ m: ChatMessage) -> Line? {
+        let words = m.content.compactMap { b -> String? in
+            switch b {
+            case .text(let s): return s
+            case .file(let f): return "📎 \(f.name)"
+            case .image: return "🖼"
+            default: return nil
+            }
+        }
+        let text = words.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : Line(id: m.id, mine: m.isUser, text: text)
+    }
+}
+
+/// A chat with an agent: the latest conversation the person started with it, the
+/// agent's replies as they arrive, and a message by voice, dictation or Scribble.
+struct AgentChatView: View {
+    let agent: Agent
+    @Environment(WatchModel.self) private var model
+    @State private var sessionId: ID?
+    @State private var lines: [Line] = []
+    @State private var status = "idle"
+    @State private var runError: String?
+    @State private var loaded = false
+    @State private var draft = ""
+    @State private var heard: String?
+    @State private var sending = false
+    @State private var error: String?
+    @State private var recorder = VoiceRecorder()
+
+    var busy: Bool { status == "running" || status == "queued" }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            List {
+                if !loaded {
+                    ProgressView()
+                } else if lines.isEmpty {
+                    Text(t("watch.chat.empty", ["name": agent.name])).font(.footnote).foregroundStyle(W.text2)
+                }
+                ForEach(lines.suffix(30)) { l in
+                    Text(markdown(l.text))
+                        .font(.footnote)
+                        .foregroundStyle(l.mine ? W.text2 : .white)
+                        .frame(maxWidth: .infinity, alignment: l.mine ? .trailing : .leading)
+                        .multilineTextAlignment(l.mine ? .trailing : .leading)
+                        .listRowBackground(RoundedRectangle(cornerRadius: 10).fill(l.mine ? W.surface : Color.clear))
+                        .id(l.id)
+                }
+                if busy {
+                    HStack(spacing: 6) {
+                        ProgressView().frame(width: 18, height: 18)
+                        Text(t("watch.chat.working", ["name": agent.name])).font(.caption2).foregroundStyle(W.text3)
+                    }
+                    .id("busy")
+                }
+                if let runError { Text(runError).font(.caption2).foregroundStyle(W.err) }
+                composer.id("composer")
+            }
+            .onChange(of: lines.count) { proxy.scrollTo("composer", anchor: .bottom) }
+            .onChange(of: busy) { proxy.scrollTo("composer", anchor: .bottom) }
+        }
+        .navigationTitle(agent.name)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    sessionId = nil
+                    lines = []
+                    status = "idle"
+                    runError = nil
+                } label: { Image(systemName: "square.and.pencil") }
+                .accessibilityLabel(t("chat.new"))
+            }
+        }
+        .task { await open() }
+        .task(id: sessionId) { await follow() }
+        .sheet(item: Binding(get: { heard.map(Heard.init) }, set: { heard = $0?.text })) { h in
+            ConfirmView(text: h.text, onSend: { send(h.text) }, onRetry: { heard = nil; Task { await talk() } })
+        }
+        .onDisappear { recorder.cancel() }
+    }
+
+    @ViewBuilder var composer: some View {
+        VStack(spacing: 6) {
+            if model.speech.enabled {
+                Button {
+                    Task { await talk() }
+                } label: {
+                    HStack {
+                        switch recorder.state {
+                        case .idle: Image(systemName: "mic.fill"); Text(t("watch.chat.talk"))
+                        case .recording:
+                            Image(systemName: "stop.fill").foregroundStyle(W.err)
+                            if let s = recorder.started { Text(s, style: .timer).monospacedDigit() }
+                        case .transcribing: ProgressView().frame(width: 18, height: 18); Text(t("chat.transcribing"))
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .disabled(recorder.state == .transcribing || sending)
+                .accessibilityIdentifier("talk")
+            }
+            // Dictation, Scribble or the keyboard: watchOS offers what the person set up.
+            TextField(t("watch.chat.type"), text: $draft)
+                .onSubmit { send(draft) }
+                .disabled(sending)
+            if sending { ProgressView() }
+            if let e = error ?? recorder.error { Text(e).font(.caption2).foregroundStyle(W.err) }
+        }
+        .listRowBackground(Color.clear)
+    }
+
+    func talk() async {
+        guard let c = model.client, let org = model.org else { return }
+        switch recorder.state {
+        case .idle:
+            _ = await recorder.start()
+        case .recording:
+            if let text = await recorder.stop(api: c, org: org) { heard = text }
+        case .transcribing:
+            break
+        }
+    }
+
+    /// The latest chat the person started with this agent.
+    func open() async {
+        guard !loaded, let c = model.client, let org = model.org else { return }
+        defer { loaded = true }
+        do {
+            let past: [SessionListItem] = try await c.get("/api/orgs/\(org)/sessions", query: ["agent": agent.id, "limit": "15"])
+            sessionId = past.first { $0.kind == "chat" && $0.mine != false }?.id
+        } catch {
+            model.check(error)
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// Fetches the conversation, again and again while the agent works. (watchOS keeps
+    /// the live event socket for audio-streaming apps, so the watch asks instead.)
+    func follow() async {
+        guard let id = sessionId, let c = model.client else { return }
+        while !Task.isCancelled {
+            do {
+                let s: SessionDetail = try await c.get("/api/sessions/\(id)")
+                lines = s.messages.compactMap(Line.from)
+                status = s.status
+                runError = s.status == "failed" ? s.error : nil
+            } catch {
+                model.check(error)
+                if (error as? GXError)?.isNetwork != true { self.error = error.localizedDescription }
+            }
+            try? await Task.sleep(for: busy ? .seconds(1.5) : .seconds(10))
+        }
+    }
+
+    func send(_ text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !sending, let c = model.client else { return }
+        sending = true
+        error = nil
+        heard = nil
+        Task {
+            defer { sending = false }
+            do {
+                var id = sessionId
+                if id == nil {
+                    struct Created: Decodable { let id: ID }
+                    let s: Created = try await c.post("/api/agents/\(agent.id)/sessions")
+                    id = s.id
+                }
+                struct Body: Encodable { let text: String; let images: [ImageData]; let attachments: [String]; let interrupt: Bool }
+                let _: JSONValue = try await c.post("/api/sessions/\(id!)/messages", Body(text: text, images: [], attachments: [], interrupt: false))
+                draft = ""
+                lines.append(Line(id: Int.max - lines.count, mine: true, text: text))
+                status = "queued"
+                if sessionId != id { sessionId = id }
+            } catch {
+                model.check(error)
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    func markdown(_ s: String) -> AttributedString {
+        (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+    }
+}
+
+private struct Heard: Identifiable {
+    let text: String
+    var id: String { text }
+}
+
+/// What the recording said, to send as it is or say again.
+struct ConfirmView: View {
+    let text: String
+    let onSend: () -> Void
+    let onRetry: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(text).font(.body)
+                Button {
+                    dismiss()
+                    onSend()
+                } label: { Label(t("ios.chat.send"), systemImage: "arrow.up.circle.fill").frame(maxWidth: .infinity) }
+                .tint(W.run)
+                .accessibilityIdentifier("send")
+                Button {
+                    dismiss()
+                    onRetry()
+                } label: { Label(t("watch.chat.again"), systemImage: "mic").frame(maxWidth: .infinity) }
+            }
+        }
+    }
+}
+
+/// Tool calls waiting for a person: approve or deny from the wrist.
+struct ApprovalsView: View {
+    @Environment(WatchModel.self) private var model
+    @State private var items: [Approval]?
+    @State private var error: String?
+
+    var body: some View {
+        List {
+            if let items {
+                if items.isEmpty { Text(t("watch.approvals.none")).font(.footnote).foregroundStyle(W.text2) }
+                ForEach(items) { a in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(a.agent.name).font(.headline)
+                        Text(a.tool).font(.caption.monospaced()).foregroundStyle(W.text2)
+                        if let what = summary(a) { Text(what).font(.caption2.monospaced()).foregroundStyle(W.text3).lineLimit(4) }
+                        HStack {
+                            Button { decide(a, true) } label: { Image(systemName: "checkmark") }.tint(W.ok).accessibilityLabel(t("approval.approve"))
+                            Button { decide(a, false) } label: { Image(systemName: "xmark") }.tint(W.err).accessibilityLabel(t("approval.deny"))
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            } else if let error {
+                Text(error).font(.footnote).foregroundStyle(W.err)
+            } else {
+                ProgressView()
+            }
+        }
+        .navigationTitle(t("nav.approvals"))
+        .task { await load() }
+    }
+
+    /// The part of the call a person decides on: the command, path, URL or recipients.
+    func summary(_ a: Approval) -> String? {
+        for k in ["command", "path", "url", "to", "action", "line", "name"] {
+            if let s = a.input[k]?.string, !s.isEmpty { return s }
+        }
+        return nil
+    }
+
+    func load() async {
+        guard let c = model.client, let org = model.org else { return }
+        do {
+            let all: [Approval] = try await c.get("/api/orgs/\(org)/approvals")
+            items = all.filter { $0.status == "pending" && $0.can_decide }
+            model.pendingApprovals = items?.count ?? 0
+        } catch {
+            model.check(error)
+            self.error = error.localizedDescription
+        }
+    }
+
+    func decide(_ a: Approval, _ approve: Bool) {
+        guard let c = model.client else { return }
+        Task {
+            do {
+                struct Body: Encodable { let approve: Bool; let note: String? }
+                let _: JSONValue = try await c.post("/api/approvals/\(a.id)", Body(approve: approve, note: nil))
+                await load()
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+}

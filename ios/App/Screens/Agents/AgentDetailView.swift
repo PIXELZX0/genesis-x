@@ -283,7 +283,7 @@ struct AgentSettingsView: View {
         let a = store.agent!
         let ro = a.can_manage == false
         Remote(load: { () async throws -> ([Provider], [MailServer]) in
-            async let p: [Provider] = app.api.get("/api/orgs/\(app.org!.id)/providers")
+            async let p: [Provider] = app.api.chatProviders(org: app.org!.id)
             let m: [MailServer] = (try? await app.api.get("/api/orgs/\(app.org!.id)/mail-servers")) ?? []
             return (try await p, m)
         }) { data, _ in

@@ -303,4 +303,51 @@ final class GXKitTests: XCTestCase {
         XCTAssertEqual(Vault.passkeys(items, rpId: "github.com", allowed: [Data([1, 2])]).count, 1)
         XCTAssertEqual(Vault.passkeys(items, rpId: "github.com", allowed: [Data([9])]).count, 0)
     }
+
+    func testLiveDictation() throws {
+        var d = LiveDictation()
+        for m in [#"{"type":"ready"}"#, #"{"type":"partial","text":"hel"}"#, #"{"type":"partial","text":"hello"}"#] { d.apply(text: m) }
+        XCTAssertTrue(d.ready)
+        XCTAssertEqual(d.text, "hello")
+        d.apply(text: #"{"type":"final","text":" hello there "}"#)
+        d.apply(text: #"{"type":"partial","text":"how"}"#)
+        XCTAssertEqual(d.committed, "hello there")
+        XCTAssertEqual(d.text, "hello there how")
+        d.apply(text: #"{"type":"error","error":"quota_exceeded"}"#)
+        XCTAssertEqual(d.error, "quota_exceeded")
+        XCTAssertEqual(LiveDictation.join("Draft:", ""), "Draft:")
+        XCTAssertEqual(LiveDictation.join("", " hi "), "hi")
+
+        let cfg = try JSONDecoder().decode(SpeechConfig.self, from: Data("""
+        {"enabled":true,"live":true,"credential_id":"p","model":"scribe_v2","live_model":"scribe_v2_realtime","language":"ko",
+         "provider":{"id":"p","name":"ElevenLabs","kind":"elevenlabs"},
+         "defaults":{"elevenlabs":{"model":"scribe_v2","live_model":"scribe_v2_realtime"},"openai_compat":{"model":"whisper-1","live_model":null}},
+         "sample_rates":[8000,16000]}
+        """.utf8))
+        XCTAssertTrue(cfg.live)
+        XCTAssertEqual(cfg.defaults?["openai_compat"]?.live_model, nil)
+        XCTAssertFalse(SpeechConfig.off.enabled)
+
+        let ws = GXClient(baseURL: URL(string: "https://h")!, auth: .session("t")).socketRequest("/api/orgs/o/speech/live", query: ["sample_rate": "16000", "language": nil])
+        XCTAssertEqual(ws.url?.absoluteString, "wss://h/api/orgs/o/speech/live?sample_rate=16000")
+    }
+
+    func testPCM() {
+        XCTAssertEqual([UInt8](PCM.int16([0, 1, -1, 2])), [0, 0, 0xFF, 0x7F, 0x01, 0x80, 0xFF, 0x7F])
+        let up = (0..<48).map { Float($0) }
+        let down = PCM.resample(up, from: 48000, to: 16000)
+        XCTAssertEqual(down.count, 16)
+        XCTAssertEqual(down[1], 3)
+        XCTAssertEqual(PCM.resample(up, from: 16000, to: 16000), up)
+    }
+
+    func testWatchLinkRoundTrips() throws {
+        let l = WatchLink(server: URL(string: "https://gx.acme.io")!, auth: .apiKey("gx_k"), orgId: "o", label: "me · Acme")
+        XCTAssertEqual(WatchLink.decode(l.encoded()), l)
+        XCTAssertNil(WatchLink.decode(Data("{}".utf8)))
+        let p = try JSONDecoder().decode(Provider.self, from: Data("""
+        {"id":"v","name":"Voyage","kind":"voyage","models":[],"created_at":"2026-12-13T00:00:00Z","agent_count":0,"embeds":true,"chats":false}
+        """.utf8))
+        XCTAssertFalse(p.canChat)
+    }
 }

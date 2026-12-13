@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUp, ArrowUpRight, Bot, Hash, LogOut, Pencil, UserPlus, Users, X } from 'lucide-react'
+import { DictationStatus, MicButton, joinText, useDictation } from '../components/Dictation'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, del, patch, post, type Agent, type Member, type SessionListItem } from '../api'
@@ -567,6 +568,7 @@ function RoomComposer({ room, onSent }: { room: RoomDetail; onSent: () => void }
   const qc = useQueryClient()
   const { org } = useOrg()
   const [text, setText] = useState('')
+  const dictation = useDictation(org.id, (said) => setText((cur) => joinText(cur, said)))
   const ta = useRef<HTMLTextAreaElement>(null)
   const send = useMutation({
     mutationFn: (body: string) => post<RoomMessage>(`/api/rooms/${room.id}/messages`, { body }),
@@ -599,13 +601,17 @@ function RoomComposer({ room, onSent }: { room: RoomDetail; onSent: () => void }
           placeholder={placeholder}
           className="w-full resize-none bg-transparent text-[14px] outline-none placeholder:text-fg-3"
         />
+        <DictationStatus d={dictation} />
         <div className="mt-2 flex items-center justify-between">
-          <span className="font-mono text-[11px] text-fg-3">{room.agents.length ? t('rooms.mentionHint', { name: room.agents[0].name }) : t('rooms.enterHint')}</span>
+          <span className="flex items-center gap-2.5 font-mono text-[11px] text-fg-3">
+            <MicButton d={dictation} />
+            {room.agents.length ? t('rooms.mentionHint', { name: room.agents[0].name }) : t('rooms.enterHint')}
+          </span>
           <button disabled={!text.trim() || send.isPending} onClick={submit} className="flex size-[30px] cursor-pointer items-center justify-center rounded-ui bg-ink text-on-ink disabled:opacity-40">
             <ArrowUp size={15} />
           </button>
         </div>
-        <ErrorText error={send.error} />
+        <ErrorText error={send.error ?? dictation.error} />
       </div>
     </div>
   )

@@ -230,9 +230,11 @@ private struct RoomComposer: View {
     @State private var text = ""
     @State private var sending = false
     @State private var error: String?
+    @State private var dictation = Dictation()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            DictationStatus(dictation: dictation)
             HStack(alignment: .bottom, spacing: 8) {
                 TextField(room.isTeam ? t("rooms.messageTeam", ["name": room.title]) : t("chat.message", ["name": room.title]), text: $text, axis: .vertical)
                     .font(.gx(15))
@@ -245,6 +247,7 @@ private struct RoomComposer: View {
                     #if os(macOS)
                     .onSubmit { if canSend { send() } }
                     #endif
+                MicButton(dictation: dictation) { text = LiveDictation.join(text, $0) }
                 Button(action: send) {
                     Group {
                         if sending { ProgressView().controlSize(.small).tint(GX.onInk) } else { Image(systemName: "arrow.up").font(.system(size: 15, weight: .semibold)) }
@@ -261,7 +264,7 @@ private struct RoomComposer: View {
             .padding(.vertical, 3)
             .background(RoundedRectangle(cornerRadius: 20).fill(GX.surface))
             .overlay(RoundedRectangle(cornerRadius: 20).stroke(GX.border, lineWidth: 1))
-            if let error { ErrorText(error).padding(.horizontal, 8) }
+            if let error = error ?? dictation.error { ErrorText(error).padding(.horizontal, 8) }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

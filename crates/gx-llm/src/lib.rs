@@ -15,11 +15,15 @@ mod google_auth;
 mod models;
 mod openai;
 mod responses;
+mod speech;
 mod types;
 mod vertex;
 
 pub use embed::{echo_embedding, EmbedTask, ECHO_DIMS};
 pub use models::ModelInfo;
+pub use speech::{
+    Audio, LiveEvent, LiveInput, LiveOptions, LiveTranscriber, Transcript, LIVE_SAMPLE_RATES, MAX_AUDIO_BYTES,
+};
 pub use types::*;
 
 use futures::stream::BoxStream;
@@ -47,6 +51,10 @@ pub enum ProviderKind {
     Crowllm,
     Experiential,
     OpenaiCompat,
+    /// Voyage AI: embeddings only.
+    Voyage,
+    /// ElevenLabs: speech to text (Scribe) only.
+    Elevenlabs,
     /// Offline provider for development and tests: echoes text and turns `run: <cmd>`
     /// into a `bash` tool call. Never talks to the network.
     Echo,
@@ -66,6 +74,8 @@ const KINDS: &[(ProviderKind, &str)] = &[
     (ProviderKind::Crowllm, "crowllm"),
     (ProviderKind::Experiential, "experiential"),
     (ProviderKind::OpenaiCompat, "openai_compat"),
+    (ProviderKind::Voyage, "voyage"),
+    (ProviderKind::Elevenlabs, "elevenlabs"),
     (ProviderKind::Echo, "echo"),
 ];
 
@@ -86,6 +96,11 @@ impl ProviderKind {
     /// Whether the provider has no default endpoint, so a base URL is required.
     pub fn needs_base_url(&self) -> bool {
         matches!(self, Self::OpenaiCompat)
+    }
+    /// Whether agents can chat with the provider's models. Voyage AI and ElevenLabs only
+    /// embed or transcribe.
+    pub fn chats(&self) -> bool {
+        !matches!(self, Self::Voyage | Self::Elevenlabs)
     }
     /// Whether the `region` setting means anything for this provider.
     pub fn uses_region(&self) -> bool {
@@ -198,6 +213,8 @@ pub fn default_base_url(kind: ProviderKind) -> Option<&'static str> {
         ProviderKind::Anthropic => Some("https://api.anthropic.com"),
         ProviderKind::Gemini => Some(gemini::AI_STUDIO_BASE),
         ProviderKind::ChatgptCodex => Some(codex::BASE),
+        ProviderKind::Voyage => Some(embed::VOYAGE_BASE),
+        ProviderKind::Elevenlabs => Some(speech::ELEVENLABS_BASE),
         _ => gateway(kind).map(|g| g.root).filter(|r| !r.is_empty()),
     }
 }
@@ -324,6 +341,10 @@ impl Provider {
             ProviderKind::Bedrock => bedrock::stream(&http, self, req).await,
             ProviderKind::ChatgptCodex => codex::stream(&http, self, req).await,
             ProviderKind::Echo => Ok(echo::stream(req)),
+            ProviderKind::Voyage | ProviderKind::Elevenlabs => Err(LlmError::Config(format!(
+                "{} cannot chat: use it for embeddings or speech to text",
+                self.kind.as_str()
+            ))),
             kind => {
                 let g = gateway(kind).expect("remaining kinds are gateways");
                 self.stream_gateway(&http, g, req).await
@@ -347,6 +368,8 @@ impl Provider {
             ProviderKind::Bedrock => bedrock::list_models(&http, self).await,
             ProviderKind::ChatgptCodex => codex::list_models(&http, self).await,
             ProviderKind::Echo => Ok(vec![ModelInfo::bare("echo")]),
+            ProviderKind::Voyage => embed::voyage_models(&http, self).await,
+            ProviderKind::Elevenlabs => speech::elevenlabs_models(&http, self).await,
             kind => {
                 let g = gateway(kind).expect("remaining kinds are gateways");
                 let ep = Endpoint::new(format!("{}{}", self.root(&g)?, g.models)).bearer(self.key());

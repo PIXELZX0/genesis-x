@@ -15,6 +15,8 @@ export type ProviderKind =
   | 'crowllm'
   | 'experiential'
   | 'openai_compat'
+  | 'voyage'
+  | 'elevenlabs'
   | 'echo'
 
 export interface KindInfo {
@@ -31,6 +33,8 @@ export interface KindInfo {
   /** Which models get the effort setting: all, only some families, or none. */
   effort: 'all' | 'some' | 'none'
   effortHint?: string
+  /** Set for providers agents cannot chat with: what they are for instead. */
+  only?: 'embeddings' | 'speech'
 }
 
 const gatewayModels = (extra: string) => ({
@@ -128,6 +132,18 @@ export const kinds = (): KindInfo[] => [
     secret: { label: t('prov.apiKey'), placeholder: '', optional: true },
     models: { placeholder: 'qwen3-coder, llama-3.3-70b', hint: t('prov.compat.models') },
     effort: 'none', effortHint: t('prov.compat.effort'),
+  },
+  {
+    id: 'voyage', label: 'Voyage AI', sub: t('prov.sub.voyage'), name: 'Voyage AI', base: 'https://api.voyageai.com',
+    secret: { label: t('prov.apiKey'), placeholder: 'pa-…', hint: t('prov.voyage.secretHint') },
+    models: { placeholder: '', hint: '' },
+    effort: 'none', only: 'embeddings',
+  },
+  {
+    id: 'elevenlabs', label: 'ElevenLabs', sub: t('prov.sub.elevenlabs'), name: 'ElevenLabs', base: 'https://api.elevenlabs.io',
+    secret: { label: t('prov.apiKey'), placeholder: 'sk_…', hint: t('prov.elevenlabs.secretHint') },
+    models: { placeholder: '', hint: '' },
+    effort: 'none', only: 'speech',
   },
   {
     id: 'echo', label: 'Echo', sub: t('prov.sub.echo'), name: 'Echo', base: null, secret: null,

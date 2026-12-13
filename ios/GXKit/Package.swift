@@ -6,7 +6,7 @@ import PackageDescription
 let package = Package(
     name: "GXKit",
     defaultLocalization: "en",
-    platforms: [.iOS(.v17), .macOS(.v14)],
+    platforms: [.iOS(.v17), .macOS(.v14), .watchOS(.v10)],
     products: [.library(name: "GXKit", targets: ["GXKit"])],
     targets: [
         .target(name: "GXKit", resources: [.copy("Resources/strings")]),

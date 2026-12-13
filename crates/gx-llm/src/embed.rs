@@ -1,6 +1,6 @@
 //! Text embeddings: Gemini (AI Studio and Vertex AI), Bedrock (Titan and Cohere),
-//! OpenAI-compatible `/embeddings` on gateways, and a deterministic offline model for
-//! the echo provider.
+//! Voyage AI, OpenAI-compatible `/embeddings` on gateways (OpenCode Zen and Go serve
+//! theirs under `/openai/v1`), and a deterministic offline model for the echo provider.
 use crate::*;
 use futures::StreamExt;
 use serde_json::{json, Value};
@@ -16,7 +16,7 @@ pub enum EmbedTask {
 impl ProviderKind {
     /// Whether the provider offers an embeddings API.
     pub fn embeds(&self) -> bool {
-        !matches!(self, Self::Anthropic | Self::ChatgptCodex)
+        !matches!(self, Self::Anthropic | Self::ChatgptCodex | Self::Elevenlabs)
     }
     /// A sensible embedding model for the provider, shown as the default.
     pub fn default_embedding_model(&self) -> Option<&'static str> {
@@ -25,10 +25,38 @@ impl ProviderKind {
             Self::Bedrock => "amazon.titan-embed-text-v2:0",
             Self::Openrouter => "openai/text-embedding-3-small",
             Self::OpenaiCompat => "text-embedding-3-small",
+            Self::Voyage => "voyage-4",
+            // Multilingual, and served by both.
+            Self::OpencodeZen | Self::OpencodeGo => "qwen3-embedding-8b",
             Self::Echo => "echo",
             _ => return None,
         })
     }
+}
+
+/// Voyage AI's API root.
+pub(crate) const VOYAGE_BASE: &str = "https://api.voyageai.com";
+
+/// Voyage AI's current text embedding models (it has no model list endpoint).
+const VOYAGE_MODELS: &[&str] = &[
+    "voyage-4-large",
+    "voyage-4",
+    "voyage-4-lite",
+    "voyage-code-4",
+    "voyage-3.5",
+    "voyage-3.5-lite",
+    "voyage-3-large",
+    "voyage-code-3",
+    "voyage-finance-2",
+    "voyage-law-2",
+    "voyage-multilingual-2",
+];
+
+/// Voyage AI's model menu. It has no list endpoint, so this embeds one word with the
+/// smallest model to check the key, then returns the known models.
+pub(crate) async fn voyage_models(http: &reqwest::Client, p: &Provider) -> Result<Vec<ModelInfo>, LlmError> {
+    p.embed_voyage(http, "voyage-4-lite", EmbedTask::Query, &["ping".into()]).await?;
+    Ok(VOYAGE_MODELS.iter().map(|m| ModelInfo::bare(*m)).collect())
 }
 
 /// Requests in flight at once for providers that take one text per request.
@@ -60,6 +88,7 @@ impl Provider {
             ProviderKind::Gemini => self.embed_gemini(&http, model, task, inputs).await?,
             ProviderKind::Vertex => self.embed_vertex(&http, model, task, inputs).await?,
             ProviderKind::Bedrock => self.embed_bedrock(&http, model, task, inputs).await?,
+            ProviderKind::Voyage => self.embed_voyage(&http, model, task, inputs).await?,
             kind => {
                 let g = gateway(kind).expect("remaining kinds are gateways");
                 let ep = Endpoint::new(format!("{}{}/embeddings", self.root(&g)?, g.chat)).bearer(self.key());
@@ -78,6 +107,53 @@ impl Provider {
         };
         if out.len() != inputs.len() {
             return Err(LlmError::Protocol(format!("asked for {} embeddings, got {}", inputs.len(), out.len())));
+        }
+        Ok(out)
+    }
+
+    /// The embedding models the provider offers, for the panel's suggestions: Voyage
+    /// AI's known models, and the `"type": "embedding"` entries of OpenCode Zen's and
+    /// Go's model lists. Empty where the provider does not say.
+    pub async fn embedding_models(&self) -> Result<Vec<String>, LlmError> {
+        let http = Self::http();
+        Ok(match self.kind {
+            ProviderKind::Echo => vec!["echo".into()],
+            ProviderKind::Voyage => VOYAGE_MODELS.iter().map(|m| m.to_string()).collect(),
+            ProviderKind::OpencodeZen | ProviderKind::OpencodeGo => {
+                let g = gateway(self.kind).expect("OpenCode kinds are gateways");
+                let ep = Endpoint::new(format!("{}{}", self.root(&g)?, g.models)).bearer(self.key());
+                let ep = self.gateway_headers(ep, None);
+                let v = post_json(ep.get(&http)).await?;
+                typed_ids(&v, "embedding")
+            }
+            kind => kind.default_embedding_model().map(|m| vec![m.to_string()]).unwrap_or_default(),
+        })
+    }
+
+    async fn embed_voyage(
+        &self,
+        http: &reqwest::Client,
+        model: &str,
+        task: EmbedTask,
+        inputs: &[String],
+    ) -> Result<Vec<Vec<f32>>, LlmError> {
+        let key = self.key().ok_or_else(|| LlmError::Config("Voyage AI API key missing".into()))?;
+        let root = self.base_url.as_deref().map(str::trim).filter(|b| !b.is_empty()).unwrap_or(VOYAGE_BASE);
+        let ep = Endpoint::new(format!("{}/v1/embeddings", root.trim_end_matches('/'))).bearer(Some(key));
+        let input_type = match task {
+            EmbedTask::Document => "document",
+            EmbedTask::Query => "query",
+        };
+        let mut out = Vec::with_capacity(inputs.len());
+        // Voyage takes up to 1,000 texts and 120K–1M tokens per request; memos are short.
+        for chunk in inputs.chunks(128) {
+            let body = json!({ "model": model, "input": chunk, "input_type": input_type, "truncation": true });
+            let v = post_json(ep.post(http).json(&body)).await?;
+            let mut data: Vec<&Value> = v["data"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+            data.sort_by_key(|d| d["index"].as_u64().unwrap_or(0));
+            for d in data {
+                out.push(floats(&d["embedding"])?);
+            }
         }
         Ok(out)
     }
@@ -190,6 +266,17 @@ where
     futures::stream::iter(calls).buffered(PARALLEL).collect::<Vec<_>>().await.into_iter().collect()
 }
 
+/// Ids of the entries of an OpenAI-style model list whose `type` is `kind`.
+pub(crate) fn typed_ids(v: &Value, kind: &str) -> Vec<String> {
+    v["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["type"].as_str() == Some(kind))
+        .filter_map(|m| m["id"].as_str().map(String::from))
+        .collect()
+}
+
 fn google_task(task: EmbedTask) -> &'static str {
     match task {
         EmbedTask::Document => "RETRIEVAL_DOCUMENT",
@@ -232,7 +319,7 @@ pub fn echo_embedding(text: &str) -> Vec<f32> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn cos(a: &[f32], b: &[f32]) -> f32 {
@@ -257,7 +344,66 @@ mod tests {
         let p = Provider { kind: ProviderKind::Echo, base_url: None, api_key: None, region: None };
         let v = p.embed("echo", EmbedTask::Document, &["a".into(), "b c".into()]).await.unwrap();
         assert_eq!(v, vec![echo_embedding("a"), echo_embedding("b c")]);
-        let anthropic = Provider { kind: ProviderKind::Anthropic, ..p };
+        let anthropic = Provider { kind: ProviderKind::Anthropic, ..p.clone() };
         assert!(anthropic.embed("x", EmbedTask::Query, &["a".into()]).await.is_err());
+        let eleven = Provider { kind: ProviderKind::Elevenlabs, ..p };
+        assert!(eleven.embed("x", EmbedTask::Query, &["a".into()]).await.is_err());
+    }
+
+    #[test]
+    fn defaults_and_typed_lists() {
+        assert_eq!(ProviderKind::Voyage.default_embedding_model(), Some("voyage-4"));
+        assert_eq!(ProviderKind::OpencodeGo.default_embedding_model(), Some("qwen3-embedding-8b"));
+        assert!(ProviderKind::Voyage.embeds() && !ProviderKind::Voyage.chats());
+        let v = json!({ "data": [
+            { "id": "glm-5.3", "type": "chat" },
+            { "id": "qwen3-embedding-8b", "type": "embedding" },
+            { "id": "gpt-transcribe", "type": "transcription" },
+        ] });
+        assert_eq!(typed_ids(&v, "embedding"), vec!["qwen3-embedding-8b"]);
+        assert_eq!(typed_ids(&v, "transcription"), vec!["gpt-transcribe"]);
+    }
+
+    /// A one-shot HTTP server: answers the first request with `body` and hands back
+    /// what it received.
+    pub(crate) async fn serve_once(body: &'static str) -> (String, tokio::task::JoinHandle<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let h = tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 8192];
+            loop {
+                let n = s.read(&mut chunk).await.unwrap();
+                buf.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&buf).to_string();
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let len = text[..end]
+                        .lines()
+                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+                        .unwrap_or(0);
+                    if buf.len() >= end + 4 + len || n == 0 {
+                        break;
+                    }
+                }
+            }
+            let resp = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            s.write_all(resp.as_bytes()).await.unwrap();
+            String::from_utf8_lossy(&buf).to_string()
+        });
+        (url, h)
+    }
+
+    #[tokio::test]
+    async fn voyage_request_and_order() {
+        let (url, req) = serve_once(r#"{"object":"list","data":[{"embedding":[0.0,1.0],"index":1},{"embedding":[1.0,0.0],"index":0}],"model":"voyage-4"}"#).await;
+        let p = Provider { kind: ProviderKind::Voyage, base_url: Some(url), api_key: Some("pa-test".into()), region: None };
+        let v = p.embed("voyage-4", EmbedTask::Query, &["a".into(), "b".into()]).await.unwrap();
+        assert_eq!(v, vec![vec![1.0, 0.0], vec![0.0, 1.0]]);
+        let req = req.await.unwrap();
+        assert!(req.starts_with("POST /v1/embeddings"), "{req}");
+        assert!(req.to_ascii_lowercase().contains("authorization: bearer pa-test"));
+        assert!(req.contains(r#""input_type":"query""#) && req.contains(r#""model":"voyage-4""#));
     }
 }

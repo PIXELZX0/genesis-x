@@ -2,6 +2,10 @@
 
 A native SwiftUI client for a Genesis X control plane. It covers everything the web panel does: chat with agents (live events, steering, approvals, pictures, files from the Files app or the camera, files the agent sends, opened in Quick Look, earlier conversations), chat with people (team chats, direct and group chats, unread counts), agents and every one of their settings (harness, memory, skills, plugins, MCP, hooks, channels, evals, schedules, webhooks), computers with a terminal, a remote desktop, files, activity and snapshots, and the admin pages (members and teams, API keys, providers, plugins, email, nodes, audit log, updates). It speaks to the same HTTP and WebSocket API as the panel, so a server needs no changes beyond being 0.3.0 or later. Chats with people need 0.4.0 or later and attaching files needs 0.4.4 or later; on older servers those parts stay empty or report the server's error.
 
+Message boxes have a microphone when the organization has a speech-to-text model (**Providers › Speech to text**, servers from 0.8.0): with ElevenLabs the words appear while you speak, streamed through the server; with other providers the recording is transcribed when you stop.
+
+The **Apple Watch app** (watchOS 10, installed with the iPhone app) lists the organization's agents, opens your latest chat with each, and sends a message by voice (recorded, then transcribed by the organization's model, shown for you to send or say again), by dictation or Scribble. Replies show as they come in, and approvals waiting for you can be approved or denied. It needs no sign-in: the iPhone app gives it the server, the organization and a sign-in of its own (`POST /api/auth/device-session`, so signing out on another device does not sign the watch out), and signing out on the iPhone signs the watch out too. If the watch's sign-in ends, it asks the iPhone for a new one when the phone is nearby. watchOS keeps WebSockets for audio-streaming apps, so the watch asks the server for new messages instead of following live events, and sends recordings instead of streaming them.
+
 On iPad it uses a sidebar and split views; on iPhone, tabs. It follows the device language (English or Korean), and the account screen changes it.
 
 The Mac app is the same code built natively for macOS 14 or later (not Mac Catalyst): one window with the iPad's sidebar and split views (design: `design/screens-ios/19-mac-chat.png`, `20-mac-computer.png`), a menu bar with an Account menu (switch server, sign out), Settings (⌘,) for the account and language, Return to send and Option-Return for a new line, and files dropped on the message box to attach them. It has no camera, and swiping to delete becomes a Delete item in the row's context menu.
@@ -10,10 +14,11 @@ The Mac app is the same code built natively for macOS 14 or later (not Mac Catal
 
 | Path | What |
 | --- | --- |
-| `project.yml` | XcodeGen spec: the iOS app (`GenesisX`), its AutoFill extension (`GenesisXAutoFill`), the Mac app (`GenesisXMac`), the UI tests and the packages |
+| `project.yml` | XcodeGen spec: the iOS app (`GenesisX`), its AutoFill extension (`GenesisXAutoFill`) and watch app (`GenesisXWatch`), the Mac app (`GenesisXMac`), the UI tests and the packages |
 | `App/` | The app, for both platforms: `Root/` (connect, sign-in, navigation), `Core/` (theme, state, shared views; `Platform.swift` holds what differs between iOS and macOS), `Screens/` |
 | `GXKit/` | Swift package with the client, models, formatting and translations. Foundation only, so it builds and tests on Linux too |
 | `AutoFill/` | The AutoFill credential provider: vault passwords and passkeys in Safari and other apps (iOS 17) |
+| `Watch/` | The Apple Watch app (`GenesisXWatch`, watchOS 10): agents, chats by voice, approvals |
 | `Shared/` | Code the app and the extension share: the account AutoFill uses, the identities iOS suggests, Face ID |
 | `UITests/` | UI tests that run on a simulator |
 | `strings/` | Strings only the app uses; the rest come from the web panel |
@@ -105,7 +110,7 @@ Set it up once:
    - **Post-actions:** TestFlight Internal Testing, with your testers' group.
 5. Save, then start a build (Product › Xcode Cloud › Start Build) or push.
 
-Xcode Cloud signs on its own, but it does not register a bundle identifier that is new (such as the AutoFill extension's, `<bundle id>.autofill`) or turn on a capability that is new on one, and the archive then fails at "Exporting for App Store Distribution". `ci_scripts/ci_post_clone.sh` therefore runs `scripts/register-ids.py`, which uses the API key to register the app's and the extension's identifiers and turn on what they sign with (AutoFill Credential Provider, and Associated Domains when `GX_PASSKEY_DOMAINS` is set). It changes nothing that is already there. Without the key it only says it skipped; register the identifiers under Certificates, Identifiers & Profiles yourself, or run the script once on your Mac with the same variables.
+Xcode Cloud signs on its own, but it does not register a bundle identifier that is new (such as the AutoFill extension's, `<bundle id>.autofill`, or the watch app's, `<bundle id>.watchkitapp`) or turn on a capability that is new on one, and the archive then fails at "Exporting for App Store Distribution". `ci_scripts/ci_post_clone.sh` therefore runs `scripts/register-ids.py`, which uses the API key to register the app's, the extension's and the watch app's identifiers and turn on what they sign with (AutoFill Credential Provider, and Associated Domains when `GX_PASSKEY_DOMAINS` is set). It changes nothing that is already there. Without the key it only says it skipped; register the identifiers under Certificates, Identifiers & Profiles yourself, or run the script once on your Mac with the same variables.
 
 Builds from a tag `vX.Y.Z` get that version (any `-beta.N` part is dropped, as the App Store needs plain numbers), and every build gets Xcode Cloud's build number, so uploads never collide. Xcode Cloud signs archives itself with your team's cloud-managed certificates. You do not need to export any certificate.
 

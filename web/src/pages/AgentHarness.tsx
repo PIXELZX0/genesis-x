@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, Bot, Lock, Plus, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { api, patch, type Agent, type Fallback, type Harness, type PolicyAction, type PolicyRule, type Provider } from '../api'
+import { api, patch, type Agent, type Fallback, type Harness, type PolicyAction, type PolicyRule, type Provider, chatProviders } from '../api'
 import { ModelSelect } from '../components/NewAgent'
 import { HooksPanel } from './AgentHooks'
 import { useOrg } from '../ctx'
@@ -241,7 +241,7 @@ function ApprovalsPanel({ h, set }: PanelProps) {
 
 function FallbacksPanel({ h, set }: PanelProps) {
   const { org } = useOrg()
-  const providers = useQuery({ queryKey: ['providers', org.id], queryFn: () => api<Provider[]>(`/api/orgs/${org.id}/providers`) })
+  const providers = useQuery({ queryKey: ['providers', org.id], queryFn: () => api<Provider[]>(`/api/orgs/${org.id}/providers`), select: chatProviders })
   const list = h.fallbacks ?? []
   const setList = (fallbacks: Fallback[]) => set({ fallbacks })
   const edit = (i: number, p: Partial<Fallback>) => setList(list.map((f, k) => (k === i ? { ...f, ...p } : f)))

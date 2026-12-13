@@ -206,7 +206,7 @@ Each session is reviewed once per new stretch of conversation. Review tokens cou
 
 An agent's **Channels** tab connects it to Telegram bots, Slack apps, and services that plugins add (such as Matrix), so people can talk to it where they already are. Each Telegram chat, Slack DM or Slack thread is its own session (kind `channel`, listed with the others in Chat); when a run ends, the agent's reply is posted back there, followed by any files it sent. If a call waits for approval, the chat gets a link to the Approvals page. `/new` starts a new session for the chat, `/stop` stops the run, and a message sent while a run is going is read at its next step.
 
-- **Telegram**: create a bot with @BotFather and paste its token. Genesis X long-polls Telegram (`getUpdates`), so it needs no public URL; it removes a webhook the bot may have. In groups it answers only when mentioned or replied to (or not at all, if you turn groups off).
+- **Telegram**: create a bot with @BotFather and paste its token. Genesis X long-polls Telegram (`getUpdates`), so it needs no public URL; it removes a webhook the bot may have. In groups it answers only when mentioned or replied to (or not at all, if you turn groups off). Voice notes and audio files from allowed people are transcribed with the organization's speech-to-text model (**Providers › Speech to text**) and reach the agent as `(voice message) …`; in groups, only when they reply to the bot.
 - **Slack**: create a Slack app with a bot user and the scopes `chat:write`, `app_mentions:read`, `im:history`, `users:read` and `files:write` (for files the agent sends). Paste its Bot User OAuth Token and signing secret. Genesis X then shows a request URL (`<public URL>/api/channels/<id>/slack`): turn on Event Subscriptions with it and subscribe to the bot events `app_mention` and `message.im`. Every event is checked against the signing secret and rejected after five minutes. In channels the agent answers mentions, in the thread of the message.
 
 - **From a plugin**: install a plugin that offers a channel, such as `matrix` from the official repository, and the service shows up under **Add channel** with the settings it needs (for Matrix: the homeserver and the bot account's access token). The plugin's bridge, an MCP server, does the talking: Genesis X runs it on the agent's default computer (or calls it over HTTP), long-polls it for messages and asks it to post replies. Turning the plugin off pauses the channel; removing it removes the channel. The Matrix bridge joins rooms it is invited to, answers every message in a direct chat and, in rooms, mentions, replies to it and threads it was mentioned in; it cannot read end-to-end encrypted rooms and says so.
@@ -441,7 +441,7 @@ Tests and lints:
 cargo test --workspace && cargo clippy --workspace --all-targets && (cd web && npm run build)
 ```
 
-An iPhone, iPad and Mac app lives in `ios/`: a native SwiftUI client for the same API. See [ios/README.md](ios/README.md) to build it and install it on your devices.
+An iPhone, iPad and Mac app lives in `ios/`: a native SwiftUI client for the same API, with an Apple Watch app inside the iPhone app. See [ios/README.md](ios/README.md) to build it and install it on your devices.
 
 The panel is available in English and Korean. It follows the browser language, and the account menu at the bottom of the sidebar switches it. Strings live in `web/src/i18n/`.
 
@@ -511,11 +511,24 @@ Pick one under **Providers › Add provider**; keys and credentials are stored e
 | CrowLLM | `crowllm` | API key | `claude-*` → Messages, everything else → Chat Completions |
 | Experiential | `experiential` | API key | `claude-*` → Messages, everything else → Chat Completions |
 | OpenAI-compatible | `openai_compat` | API key (optional) | Base URL required (vLLM, Ollama, …) |
+| Voyage AI | `voyage` | API key | Embeddings only; agents cannot chat with it |
+| ElevenLabs | `elevenlabs` | API key with Speech to Text access | Speech to text only (Scribe, live and recorded); agents cannot chat with it |
 | Echo | `echo` | none | Offline testing |
 
 Gateways and Anthropic can point at another address with **Custom endpoint** (for example a self-hosted OrcaRouter Lite).
 
-**Embeddings** (agent memory) use one provider and model per organization. Supported: Gemini and Vertex AI (default `gemini-embedding-001`), Bedrock (`amazon.titan-embed-text-v2:0`, or `cohere.*`), and the OpenAI-compatible `/embeddings` endpoint of gateways and `openai_compat` (OpenRouter default `openai/text-embedding-3-small`). Anthropic and ChatGPT (Codex) have no embeddings API. Changing the model re-embeds memories as agents next use them.
+**Embeddings** (agent memory) use one provider and model per organization. Supported: Voyage AI (default `voyage-4`; also `voyage-4-large`, `voyage-4-lite`, `voyage-code-4`, `voyage-3.5`, …, sent with `input_type` query or document), Gemini and Vertex AI (default `gemini-embedding-001`), Bedrock (`amazon.titan-embed-text-v2:0`, or `cohere.*`), OpenCode Zen and Go (default `qwen3-embedding-8b`; the panel lists the embedding models your plan offers, such as `text-embedding-3-small` and `gemini-embedding-2`), and the OpenAI-compatible `/embeddings` endpoint of other gateways and `openai_compat` (OpenRouter default `openai/text-embedding-3-small`). Anthropic, ChatGPT (Codex) and ElevenLabs have no embeddings API. Changing the model re-embeds memories as agents next use them.
+
+**Speech to text** also uses one provider and model per organization (**Providers › Speech to text**), with an optional language (an ISO-639 code such as `ko`; empty detects it). People dictate with the microphone button in the panel's chats, the iPhone, iPad and Mac app, and the Apple Watch app, and voice notes sent to agents on Telegram reach them as `(voice message) …` text.
+
+| Provider | Recordings | Live dictation |
+|---|---|---|
+| ElevenLabs | `scribe_v2` (default), `scribe_v3` | `scribe_v2_realtime` (default), `scribe_v3_live`: words appear while people speak |
+| OpenCode Zen | `gpt-transcribe` (default), or another model of type transcription | none: the text appears when they stop |
+| OpenAI-compatible | `whisper-1` (default), or what the server offers at `/audio/transcriptions` | none |
+| Echo | returns text bytes as they are, for tests | the same, live |
+
+Live dictation goes through the control plane, so the provider's key never reaches a browser or device: the client opens `GET /api/orgs/{org}/speech/live?sample_rate=16000` (WebSocket), sends 16-bit little-endian mono PCM as binary messages and `{"type":"commit"}` or `{"type":"stop"}`, and gets `ready`, `partial` and `final` messages. Recordings go to `POST /api/orgs/{org}/speech/transcribe` as the request body (up to 25 MB), and the answer is `{"text": …}`. One live dictation runs for at most 15 minutes.
 
 ## External API
 

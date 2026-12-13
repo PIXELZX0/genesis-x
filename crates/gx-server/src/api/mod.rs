@@ -17,6 +17,7 @@ pub mod providers;
 pub mod rooms;
 pub mod sessions;
 pub mod skills;
+pub mod speech;
 pub mod system;
 pub mod unlock;
 pub mod vault;
@@ -46,6 +47,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/auth/passkeys/register/finish", post(passkeys::register_finish))
         .route("/api/auth/passkeys/{id}", axum::routing::patch(passkeys::rename).delete(passkeys::delete))
         // The iOS app's sign-in page (/app-auth) and the code the app trades for a session
+        .route("/api/auth/device-session", post(auth::device_session))
         .route("/api/auth/app-code", post(unlock::app_code))
         .route("/api/auth/app-code/session", post(unlock::app_session))
         .route("/.well-known/apple-app-site-association", get(unlock::apple_app_site_association))
@@ -78,6 +80,13 @@ pub fn router() -> Router<AppState> {
         // Providers
         .route("/api/orgs/{org}/providers", get(providers::list).post(providers::create))
         .route("/api/orgs/{org}/embedding", get(providers::get_embedding).put(providers::set_embedding))
+        .route("/api/providers/{id}/suggested-models", get(speech::provider_models))
+        .route("/api/orgs/{org}/speech", get(speech::get_config).put(speech::set_config))
+        .route(
+            "/api/orgs/{org}/speech/transcribe",
+            post(speech::transcribe).layer(axum::extract::DefaultBodyLimit::max(gx_llm::MAX_AUDIO_BYTES + (1 << 20))),
+        )
+        .route("/api/orgs/{org}/speech/live", get(speech::live))
         .route("/api/orgs/{org}/providers/chatgpt/device", post(providers::chatgpt_device_start))
         .route("/api/orgs/{org}/providers/chatgpt/device/poll", post(providers::chatgpt_device_poll))
         .route("/api/providers/{id}", axum::routing::patch(providers::update).delete(providers::delete))

@@ -279,7 +279,14 @@ export interface Provider {
   created_at: string
   agent_count: number
   embeds: boolean
+  /** Whether agents can run on it; Voyage AI and ElevenLabs only embed or transcribe. */
+  chats: boolean
+  transcribes: boolean
+  transcribes_live: boolean
 }
+
+/** The providers agents can run on (react-query `select`). */
+export const chatProviders = (ps: Provider[]) => ps.filter((p) => p.chats !== false)
 
 export type SmtpSecurity = 'starttls' | 'tls' | 'none'
 
@@ -376,6 +383,19 @@ export interface EmbeddingConfig {
   provider: { id: string; name: string; kind: string } | null
   /** Default embedding model per provider kind (null: none suggested). */
   defaults: Record<string, string | null>
+}
+
+/** The organization's speech-to-text model (`/api/orgs/{org}/speech`). */
+export interface SpeechConfig {
+  enabled: boolean
+  /** Whether the provider transcribes while people speak. */
+  live: boolean
+  credential_id: string | null
+  model: string | null
+  live_model: string | null
+  language: string | null
+  provider: { id: string; name: string; kind: string } | null
+  defaults: Record<string, { model: string | null; live_model: string | null }>
 }
 
 export interface Team {
