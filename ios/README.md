@@ -99,11 +99,13 @@ Set it up once:
 2. On your Mac, generate the project with the same team and bundle identifier, as above, and open it in Xcode 26.
 3. Choose Product › Xcode Cloud › Create Workflow, select the GenesisX product and let Xcode Cloud access the GitHub repository (it installs an app on the repository).
 4. Edit the workflow:
-   - **Environment:** Xcode 26 and the latest macOS. Under Environment Variables add `GX_BUNDLE_ID` (and `GX_TEAM_ID` if you are not on the team in `project.yml`) with the values from step 2.
+   - **Environment:** Xcode 26 and the latest macOS. Under Environment Variables add `GX_BUNDLE_ID` (and `GX_TEAM_ID` if you are not on the team in `project.yml`) with the values from step 2, and an App Store Connect API key as three secrets: `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_PRIVATE_KEY` (the `.p8` file's contents). Make the key under Users and Access › Integrations › App Store Connect API, with the Admin or App Manager role.
    - **Start conditions:** Branch Changes on `main` for checks, and Tag Changes on `v*` for releases. You can use two workflows: one that builds and tests every change, one that archives tags.
    - **Actions:** Test (scheme GenesisX, an iPhone and an iPad simulator) and Archive (iOS, deployment preparation TestFlight and App Store).
    - **Post-actions:** TestFlight Internal Testing, with your testers' group.
 5. Save, then start a build (Product › Xcode Cloud › Start Build) or push.
+
+Xcode Cloud signs on its own, but it does not register a bundle identifier that is new (such as the AutoFill extension's, `<bundle id>.autofill`) or turn on a capability that is new on one, and the archive then fails at "Exporting for App Store Distribution". `ci_scripts/ci_post_clone.sh` therefore runs `scripts/register-ids.py`, which uses the API key to register the app's and the extension's identifiers and turn on what they sign with (AutoFill Credential Provider, and Associated Domains when `GX_PASSKEY_DOMAINS` is set). It changes nothing that is already there. Without the key it only says it skipped; register the identifiers under Certificates, Identifiers & Profiles yourself, or run the script once on your Mac with the same variables.
 
 Builds from a tag `vX.Y.Z` get that version (any `-beta.N` part is dropped, as the App Store needs plain numbers), and every build gets Xcode Cloud's build number, so uploads never collide. Xcode Cloud signs archives itself with your team's cloud-managed certificates. You do not need to export any certificate.
 
