@@ -79,7 +79,7 @@ pub async fn org_schedules(State(st): State<AppState>, actor: Actor, Path(org): 
     .await?;
     let recent: Vec<(Uuid, String, String, String, String, chrono::DateTime<chrono::Utc>, i64)> = sqlx::query_as(
         "SELECT s.id, a.name, s.kind, s.title, s.status, s.updated_at, s.input_tokens + s.output_tokens FROM sessions s JOIN agents a ON a.id = s.agent_id
-         WHERE s.org_id = $1 AND s.kind <> 'chat' AND ($2 OR a.team_id IS NULL OR a.team_id = ANY($3)) ORDER BY s.updated_at DESC LIMIT 30",
+         WHERE s.org_id = $1 AND s.kind NOT IN ('chat', 'room', 'agent') AND ($2 OR a.team_id IS NULL OR a.team_id = ANY($3)) ORDER BY s.updated_at DESC LIMIT 30",
     )
     .bind(org)
     .bind(acc.is_admin())

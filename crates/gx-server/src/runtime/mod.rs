@@ -5,6 +5,7 @@
 //! `FOR UPDATE SKIP LOCKED` and run the session until the model stops calling tools.
 pub mod approvals;
 pub mod compact;
+pub mod converse;
 pub mod delegate;
 pub mod email;
 pub mod evals;
@@ -19,9 +20,11 @@ pub mod plugins;
 pub mod policy;
 pub mod prompt;
 pub mod review;
+pub mod rooms;
 pub mod schedules;
 pub mod skills;
 pub mod steer;
+pub mod storage;
 pub mod tools;
 pub mod vault;
 
@@ -70,6 +73,9 @@ pub struct Runtime {
     cancels: Mutex<HashMap<Uuid, CancellationToken>>,
     /// Subagents running per parent session.
     delegates: Mutex<HashMap<Uuid, usize>>,
+    /// Agent conversations answering a `message_agent` call, and how deep in agents
+    /// writing to each other each is.
+    depth: Mutex<HashMap<Uuid, usize>>,
     /// Stops the current step (model response or tool calls) of a running session,
     /// for a message that interrupts it.
     steps: Mutex<HashMap<Uuid, CancellationToken>>,
@@ -365,6 +371,7 @@ async fn finish(st: &AppState, session: Uuid, outcome: &Result<Outcome, RunError
     st.runtime.emit(session, json!({ "type": "status", "status": sess_status }));
     st.runtime.emit(session, json!({ "type": "done" }));
     crate::channels::run_ended(st, session, sess_status, err.clone());
+    rooms::run_ended(st, session, sess_status, err.clone());
     hooks::run_end(st, session, sess_status, err);
     sess_status
 }
@@ -954,6 +961,8 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
                     });
                     Some(if sess.kind == "delegate" {
                         format!("This call needs a person's approval ({rule}), and a subagent cannot wait for one. Leave it out, and say in your result that it still needs doing.")
+                    } else if sess.kind == "agent" {
+                        format!("This call needs a person's approval ({rule}), and an agent's message cannot wait for one. Leave it out, and say in your answer that it still needs doing.")
                     } else if sess.kind == "eval" {
                         format!("This call needs a person's approval ({rule}), and this is an evaluation run, which refuses such calls.")
                     } else {
@@ -963,6 +972,7 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
             });
         }
         let auto_deny = sess.kind == "delegate"
+            || sess.kind == "agent"
             || sess.kind == "eval"
             || (harness::unattended_kind(&sess.kind) && harness.unattended == Some(harness::Unattended::Deny));
         if !asks.is_empty() && !auto_deny {

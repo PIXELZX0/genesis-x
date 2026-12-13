@@ -570,12 +570,15 @@ pub async fn sessions(
                FROM sessions s JOIN agents a ON a.id = s.agent_id LEFT JOIN users u ON u.id = s.created_by
                WHERE s.org_id = $1 AND ($2 OR a.team_id IS NULL OR a.team_id = ANY($3))
                  AND ($4::uuid IS NULL OR a.id = $4)
-                 AND (s.kind <> 'chat' OR s.created_by = $5 OR $2)
-                 AND s.parent_session_id IS NULL AND s.kind <> 'eval'
+                 AND (s.kind NOT IN ('chat', 'room', 'agent') OR s.created_by = $5 OR $2)
+                 AND s.parent_session_id IS NULL AND s.kind <> 'eval' {chats}
                  AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id)
                ORDER BY {order}
              ) x ORDER BY x.updated_at DESC LIMIT $6",
             distinct = if q.per_agent { "DISTINCT ON (a.id)" } else { "" },
+            // The chat list opens an agent's conversation, never its sessions for chat rooms
+            // or with other agents, which nobody writes in directly.
+            chats = if q.per_agent { "AND s.kind NOT IN ('room', 'agent')" } else { "" },
             order = if q.per_agent {
                 "a.id, (s.kind = 'chat' AND s.created_by = $5) DESC, s.updated_at DESC"
             } else {

@@ -144,6 +144,15 @@ pub fn subjects(tool: &str, input: &Value) -> Vec<String> {
         "mcp_servers" => vec![format!("{} {} {}{}", s("action"), s("name"), s("url"), s("command")).trim().to_string()],
         "schedules" => vec![format!("{} {}{}", s("action"), s("name"), s("id")).trim().to_string()],
         "destroy_computer" => vec![s("computer")],
+        // e.g. `delete backups/2024/db.tar.gz`, `list reports/`: the action, then
+        // the bucket's name and the key or prefix.
+        "s3" => {
+            let at = [s("key"), s("prefix")].concat();
+            let at = if s("bucket").is_empty() { at } else { format!("{}/{at}", s("bucket")) };
+            vec![format!("{} {at}", s("action")).trim().to_string()]
+        }
+        // e.g. `ops-bot`: the agent written to.
+        "message_agent" => vec![s("agent")],
         // e.g. `fill github`, `passkey`, `generate example.com`
         // The action, then the item (fill, passkey) or the site (generate).
         "credentials" => vec![[s("action"), s("item"), s("site")]

@@ -14,6 +14,7 @@ mod mailhost;
 mod plugins;
 mod rbac;
 mod runtime;
+mod s3;
 mod scheduler;
 mod state;
 mod vault;
@@ -174,7 +175,10 @@ mod tests {
     #[test]
     fn vm_image_follows_the_release() {
         assert_eq!(vm_image(None, "server", Some("0.7.2")), "ghcr.io/pixelzx0/genesis-x-vm:server-0.7.2");
-        assert_eq!(vm_image(None, "kali-desktop", Some("v0.8.0-beta.1")), "ghcr.io/pixelzx0/genesis-x-vm:kali-desktop-0.8.0-beta.1");
+        assert_eq!(
+            vm_image(None, "kali-desktop", Some("v0.8.0-beta.1")),
+            "ghcr.io/pixelzx0/genesis-x-vm:kali-desktop-0.8.0-beta.1"
+        );
         assert_eq!(vm_image(None, "desktop", None), "ghcr.io/pixelzx0/genesis-x-vm:desktop");
         assert_eq!(vm_image(Some(" my/img:1 ".into()), "server", Some("0.7.2")), "my/img:1");
         assert_eq!(vm_image(Some(String::new()), "server", None), "ghcr.io/pixelzx0/genesis-x-vm:server");

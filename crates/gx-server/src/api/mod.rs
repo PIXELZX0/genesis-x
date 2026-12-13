@@ -3,6 +3,7 @@ pub mod approvals;
 pub mod attachments;
 pub mod auth;
 pub mod automation;
+pub mod buckets;
 pub mod channels;
 pub mod evals;
 pub mod keys;
@@ -72,6 +73,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/rooms/{id}/read", post(rooms::read))
         .route("/api/rooms/{id}/members", post(rooms::add_members))
         .route("/api/rooms/{id}/members/me", delete(rooms::leave))
+        .route("/api/rooms/{id}/agents", post(rooms::add_agents))
+        .route("/api/rooms/{id}/agents/{agent}", delete(rooms::remove_agent))
         // Providers
         .route("/api/orgs/{org}/providers", get(providers::list).post(providers::create))
         .route("/api/orgs/{org}/embedding", get(providers::get_embedding).put(providers::set_embedding))
@@ -93,6 +96,13 @@ pub fn router() -> Router<AppState> {
         .route("/api/mail-hosts/{id}", axum::routing::patch(mail_hosts::update).delete(mail_hosts::delete))
         .route("/api/mail-hosts/{id}/domains", get(mail_hosts::domains))
         .route("/api/mail-hosts/{id}/mailboxes", post(mail_hosts::create_mailbox))
+        // S3 buckets: agents move files with them, and chat files may be kept in one
+        .route("/api/orgs/{org}/buckets", get(buckets::list).post(buckets::create))
+        .route("/api/orgs/{org}/files-storage", get(buckets::get_files_storage).put(buckets::put_files_storage))
+        .route("/api/buckets/{id}", axum::routing::patch(buckets::update).delete(buckets::delete))
+        .route("/api/buckets/{id}/test", post(buckets::test))
+        .route("/api/buckets/{id}/objects", get(buckets::objects))
+        .route("/api/agents/{id}/buckets", get(buckets::agent_buckets).put(buckets::put_agent_buckets))
         // The vault: logins, passkeys and API keys that agents use without reading them.
         // People open it with their password or a passkey first.
         .route("/api/vault/lock", get(unlock::status).post(unlock::lock))

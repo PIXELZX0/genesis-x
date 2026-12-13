@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, ArrowUpRight, Brain, Copy, Download, GitBranch, GitFork, Hourglass, Layers, Check, History, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, Bot, Brain, MessagesSquare, Copy, Download, GitBranch, GitFork, Hourglass, Layers, Check, History, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench } from 'lucide-react'
 import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type SteerItem, type SubagentRun, type ToolResultPart } from '../api'
@@ -38,7 +38,7 @@ export default function Chat() {
   const openAgent = open.data?.agent.id
   const ql = q.toLowerCase()
   const agents = (list.data ?? []).filter((s) => (s.agent + s.title).toLowerCase().includes(ql))
-  const matches = (r: Room) => (r.title + r.members.map((m) => m.name).join(' ')).toLowerCase().includes(ql)
+  const matches = (r: Room) => (r.title + r.members.map((m) => m.name).join(' ') + r.agents.map((a) => a.name).join(' ')).toLowerCase().includes(ql)
   const teams = (rooms.data ?? []).filter((r) => r.kind === 'team' && matches(r))
   const direct = (rooms.data ?? []).filter((r) => r.kind !== 'team' && (r.last || r.id === roomId) && matches(r))
   const nothing = list.data && rooms.data && agents.length + teams.length + direct.length === 0
@@ -174,6 +174,7 @@ function Conversation({ id }: { id: string }) {
   useEffect(() => setInbox(s.data?.inbox ?? []), [s.data])
   const approvals = useMemo(() => Object.fromEntries((s.data?.approvals ?? []).map((a) => [a.tool_call_id, a])), [s.data])
   const children = useMemo(() => Object.fromEntries((s.data?.children ?? []).map((c) => [c.tool_call_id ?? c.id, c])), [s.data])
+  const messaged = useMemo(() => Object.fromEntries((s.data?.agent_messages ?? []).map((m) => [m.tool_call_id, m])), [s.data])
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
 
@@ -232,6 +233,7 @@ function Conversation({ id }: { id: string }) {
             setInbox((q) => q.filter((x) => !ev.ids.includes(x.id)))
             break
           case 'delegate':
+          case 'agent_message':
           case 'approval':
           case 'approval_decided':
             qc.invalidateQueries({ queryKey: ['session', id] })
@@ -295,6 +297,8 @@ function Conversation({ id }: { id: string }) {
   const cancel = useMutation({ mutationFn: () => post(`/api/sessions/${id}/cancel`) })
   const d = s.data
   const a = agent.data
+  // Sessions nobody writes in from here: a subagent's, a channel's, a chat room's, or one with another agent.
+  const elsewhere = !!(d?.parent || d?.channel || d?.room || d?.peer)
   const vmCalls = Object.values(live).map((t) => t.vm).filter(Boolean) as string[]
   const usedVms = [...new Set(vmCalls)]
   const lastVm = vmCalls[vmCalls.length - 1]
@@ -318,7 +322,7 @@ function Conversation({ id }: { id: string }) {
           <div className="flex shrink-0 items-center gap-2">
             {d && !d.parent && <AgentHistory agentId={d.agent.id} current={id} />}
             {/* Chats you can write in stop from the message box; these have none. */}
-            {busy && (d?.parent || d?.channel) && (
+            {busy && elsewhere && (
               <Button icon={<Square size={14} />} onClick={() => cancel.mutate()} disabled={cancel.isPending}>
                 {t('vm.stop')}
               </Button>
@@ -341,6 +345,19 @@ function Conversation({ id }: { id: string }) {
                 {d.parent.limits && <span className="ml-auto font-mono text-[11px] text-fg-3">{d.parent.limits.tools.join(' · ')} · {d.parent.limits.max_turns < 0 ? t('chat.unlimitedTurns') : t('chat.maxTurns', { n: d.parent.limits.max_turns })}</span>}
               </Link>
             )}
+            {d?.room && (
+              <Link to={`/chat/room/${d.room.id}`} className="flex items-center gap-2 rounded-ui border border-line px-3 py-2 text-[12.5px] text-fg-2 hover:text-fg">
+                <MessagesSquare size={13} className="text-fg-3" />
+                {t('chat.roomSession', { agent: d.agent.name, room: d.room.name || t('rooms.empty') })}
+                <ArrowUpRight size={13} className="ml-auto text-fg-3" />
+              </Link>
+            )}
+            {d?.peer && (
+              <Link to={`/agents/${d.peer.id}`} className="flex items-center gap-2 rounded-ui border border-line px-3 py-2 text-[12.5px] text-fg-2 hover:text-fg">
+                <Bot size={13} className="text-fg-3" />
+                {t('chat.peerSession', { peer: d.peer.name, agent: d.agent.name })}
+              </Link>
+            )}
             {d?.forked_from && <ForkBanner from={d.forked_from} at={d.created_at} />}
             {messages.length === 0 && d && <p className="py-10 text-center text-[14px] text-fg-3">{t('chat.sendToStart', { name: d.agent.name })}</p>}
             <Transcript
@@ -351,8 +368,8 @@ function Conversation({ id }: { id: string }) {
               thinking={thinking}
               live={live}
               busy={busy}
-              actions={!d?.parent}
-              ctx={{ results, live, approvals, children, durations }}
+              actions={!elsewhere || !!d?.channel}
+              ctx={{ results, live, approvals, children, messaged, durations }}
               working={busy && !streaming && <p className="animate-pulse font-mono text-[12px] text-fg-3">{compacting ? t('chat.compacting') : status === 'queued' ? t('chat.queued') : t('chat.working')}</p>}
             />
             {inbox.map((q) => (
@@ -365,6 +382,10 @@ function Conversation({ id }: { id: string }) {
         </div>
         {d?.parent ? (
           <p className="border-t border-line px-6 py-4 text-center text-[12.5px] text-fg-3">{t('chat.subagentNoReply')}</p>
+        ) : d?.room ? (
+          <p className="border-t border-line px-6 py-4 text-center text-[12.5px] text-fg-3">{t('chat.roomNoReply', { agent: d.agent.name })}</p>
+        ) : d?.peer ? (
+          <p className="border-t border-line px-6 py-4 text-center text-[12.5px] text-fg-3">{t('chat.peerNoReply', { peer: d.peer.name })}</p>
         ) : d?.channel ? (
           <p className="border-t border-line px-6 py-4 text-center text-[12.5px] text-fg-3">{t('chat.channelNoReply', { kind: d.channel.service ?? (d.channel.kind === 'slack' ? 'Slack' : 'Telegram'), name: d.channel.name })}</p>
         ) : (
@@ -497,6 +518,7 @@ interface Ctx {
   live: Record<string, LiveTool>
   approvals: Record<string, Approval>
   children: Record<string, SubagentRun>
+  messaged: Record<string, { session: string; agent: string }>
   durations: Record<string, number>
 }
 /** One step of the agent's work: folded together with its neighbours, like Claude does. */
@@ -539,6 +561,8 @@ function Transcript({ sessionId, messages, compactions, streaming, thinking, liv
           if (b.text.trim()) nodes.push({ key, kind: 'text', text: b.text })
         } else if (b.type === 'tool_use' && b.name === 'delegate_task') {
           nodes.push({ key: b.id, kind: 'other', el: <DelegateCard input={b.input} result={ctx.results[b.id]} child={ctx.children[b.id]} /> })
+        } else if (b.type === 'tool_use' && b.name === 'message_agent') {
+          nodes.push({ key: b.id, kind: 'other', el: <MessageAgentCard input={b.input} result={ctx.results[b.id]} to={ctx.messaged[b.id]} /> })
         } else if (b.type === 'tool_use' && b.name === 'send_file' && !(ctx.results[b.id]?.is_error ?? ctx.live[b.id]?.result?.is_error)) {
           nodes.push({ key: b.id, kind: 'other', el: <SentFiles input={b.input} result={ctx.results[b.id]} live={ctx.live[b.id]} /> })
         } else if (b.type === 'tool_use') {
@@ -776,6 +800,45 @@ function DelegateCard({ input, result, child }: { input: Record<string, unknown>
           </Link>
         )}
       </div>
+    </div>
+  )
+}
+
+/** A message_agent call: what it wrote to the other agent, and the answer. */
+function MessageAgentCard({ input, result, to }: { input: Record<string, unknown>; result?: Extract<Block, { type: 'tool_result' }>; to?: { session: string; agent: string } }) {
+  const [open, setOpen] = useState(false)
+  const text = result?.content.filter((p) => p.type === 'text').map((p) => (p as { text: string }).text).join('\n') ?? ''
+  // The result starts "<name> answered:" before the answer itself.
+  const answer = result?.is_error ? text : text.replace(/^.*? answered:\n\n/s, '')
+  const status = result ? (result.is_error ? 'error' : 'done') : 'running'
+  const tone = status === 'running' ? 'text-run' : status === 'error' ? 'text-err' : 'text-ok'
+  return (
+    <div className="overflow-hidden rounded-ui border border-line-strong">
+      <div className="flex h-[38px] items-center gap-2.5 bg-surface/60 px-3">
+        <MessagesSquare size={14} className="text-fg-2" />
+        <span className="font-mono text-[13px]">message_agent</span>
+        <Tag className="h-[20px]">{String(input.agent ?? to?.agent ?? '')}</Tag>
+        {input.new_conversation === true && <span className="font-mono text-[11.5px] text-fg-3">{t('chat.newConversation')}</span>}
+        <span className={cx('ml-auto flex items-center gap-1.5 font-mono text-[11.5px]', tone)}>
+          <span className={cx('size-[6px] rounded-full bg-current', status === 'running' && 'animate-pulse')} />
+          {status === 'running' ? t('chat.agentAnswering') : status === 'error' ? t('chat.agentRefused') : t('chat.agentAnswered')}
+        </span>
+      </div>
+      <div className="flex flex-col gap-2 border-t border-line px-3 py-3 text-[13px] leading-relaxed">
+        <div className={cx('whitespace-pre-wrap text-fg', !open && 'line-clamp-3')}>{String(input.message ?? '')}</div>
+        {answer && (
+          <button type="button" onClick={() => setOpen(!open)} className={cx('cursor-pointer border-l-2 border-line-strong pl-3 text-left whitespace-pre-wrap', result?.is_error ? 'text-err' : 'text-fg-2', !open && 'line-clamp-4')}>
+            {answer}
+          </button>
+        )}
+      </div>
+      {to && (
+        <div className="flex items-center border-t border-line px-3 py-2">
+          <Link to={`/chat/${to.session}`} className="ml-auto flex items-center gap-1 text-[12.5px] text-fg-2 hover:text-fg">
+            {t('chat.openConversation')} <ArrowUpRight size={13} />
+          </Link>
+        </div>
+      )}
     </div>
   )
 }

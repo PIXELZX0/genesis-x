@@ -18,7 +18,8 @@ use tokio::sync::RwLock;
 use uuid::Uuid;
 
 /// Tool groups an agent can enable.
-pub const TOOL_GROUPS: &[&str] = &["shell", "files", "browser", "desktop", "mcp", "memory", "email", "vault"];
+pub const TOOL_GROUPS: &[&str] =
+    &["shell", "files", "browser", "desktop", "mcp", "memory", "email", "vault", "storage"];
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 pub struct AgentRow {
@@ -115,11 +116,16 @@ pub struct AgentCtx {
     skills: Vec<(String, String)>,
     /// Agents it may delegate to (itself first); empty when it may not delegate.
     delegates: Vec<(Uuid, String, Vec<String>)>,
-    /// A subagent's run, whose session nobody reads as a chat.
-    subagent: bool,
+    /// Someone reads the session as a chat with the agent (not a subagent's, a chat
+    /// room's or another agent's), so files it sends reach them.
+    chat: bool,
+    /// Agents it may write to (`message_agent`).
+    peers: Vec<(Uuid, String, String)>,
     /// The vault items it may use, with their secrets, which every tool result is
     /// masked against.
     vault: RwLock<super::vault::Vault>,
+    /// The S3 buckets it may use (`s3`).
+    buckets: Vec<super::storage::Grant>,
 }
 
 fn schema(props: Value, required: &[&str]) -> Value {
@@ -166,6 +172,7 @@ impl AgentCtx {
             };
             h.skill_writes = None;
             h.delegation = None;
+            h.messaging = None;
             agent.harness = serde_json::to_value(&h).map_err(re)?;
         }
         let mut vms = attached_vms(st, agent_id).await.map_err(re)?;
@@ -188,7 +195,18 @@ impl AgentCtx {
         let skills = super::skills::visible(st, &agent).await;
         let delegates = super::delegate::targets(st, &agent).await;
         let vault = if agent.has("vault") { super::vault::Vault::load(st, agent_id).await } else { Default::default() };
+        let buckets = if agent.has("storage") { super::storage::grants(st, agent_id).await } else { Vec::new() };
+        let peers = super::converse::targets(st, &agent).await;
+        let kind: String = sqlx::query_scalar("SELECT kind FROM sessions WHERE id = $1")
+            .bind(session)
+            .fetch_optional(&st.db)
+            .await
+            .map_err(re)?
+            .unwrap_or_default();
         Ok(Self {
+            buckets,
+            peers,
+            chat: limits.is_none() && !matches!(kind.as_str(), "room" | "agent"),
             st: st.clone(),
             perms,
             agent,
@@ -199,7 +217,6 @@ impl AgentCtx {
             plugins,
             skills,
             delegates,
-            subagent: limits.is_some(),
             vault: RwLock::new(vault),
         })
     }
@@ -299,6 +316,9 @@ impl AgentCtx {
         if self.agent.has("vault") {
             v.push(super::vault::spec(self.perms.vault_save));
         }
+        if !self.buckets.is_empty() {
+            v.push(super::storage::spec(&self.buckets));
+        }
         if self.agent.has("memory") {
             v.push(super::memory::long_term_spec());
             v.push(super::memory::spec());
@@ -312,6 +332,9 @@ impl AgentCtx {
         }
         if !self.delegates.is_empty() {
             v.push(super::delegate::spec(&self.delegates));
+        }
+        if !self.peers.is_empty() {
+            v.push(super::converse::spec(&self.peers));
         }
         // One `skill` tool for the skill library and the skills of installed plugins.
         let writes = super::skills::writes(&self.agent);
@@ -383,6 +406,9 @@ impl AgentCtx {
             s.push_str(
                 "You may create additional computers with create_computer when the task benefits from a separate machine.\n",
             );
+        }
+        if !self.buckets.is_empty() {
+            s.push_str(&super::storage::prompt(&self.buckets));
         }
         if let Some(m) = &self.mail {
             s.push_str(&super::email::prompt(m));
@@ -484,10 +510,12 @@ impl AgentCtx {
             "read_email",
             "skill",
             "delegate_task",
+            "message_agent",
         ]
         .contains(&name.as_str())
             && !plugin_skill
             || computer_tool(&name).is_some()
+            || (name == "s3" && !super::storage::uses_computer(&input))
         {
             None
         } else {
@@ -677,6 +705,9 @@ impl AgentCtx {
             "delegate_task" if !self.delegates.is_empty() => {
                 return super::delegate::run(&self.st, &self.agent, self.session, id, &args).await
             }
+            "message_agent" if !self.peers.is_empty() => {
+                return super::converse::run(&self.st, &self.agent, &self.peers, self.session, id, &args).await
+            }
             "mcp" if self.agent.has("mcp") || self.perms.mcp_add => {
                 // stdio servers always run on the default computer.
                 let vm = self.pick_vm(&json!({})).await?;
@@ -695,6 +726,10 @@ impl AgentCtx {
             }
             "schedules" if self.perms.schedules => {
                 return super::schedules::run(&self.st, &self.agent, self.session, &args).await;
+            }
+            "s3" if !self.buckets.is_empty() => {
+                let vm = if super::storage::uses_computer(&args) { Some(self.pick_vm(input).await?) } else { None };
+                return super::storage::run(&self.st, &self.agent, &self.buckets, vm, &args).await;
             }
             "credentials" if self.agent.has("vault") => {
                 let vm = if super::vault::needs_browser(&args) { Some(self.pick_vm(input).await?) } else { None };
@@ -716,7 +751,7 @@ impl AgentCtx {
     /// Whether the agent gets `send_file`: it works on a computer, and someone reads
     /// its session as a chat.
     fn sends_files(&self) -> bool {
-        (self.agent.has("files") || self.agent.has("shell")) && !self.subagent
+        (self.agent.has("files") || self.agent.has("shell")) && self.chat
     }
 
     /// `send_file`: reads the file off the computer and keeps it with the session. The

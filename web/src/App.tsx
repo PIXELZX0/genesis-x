@@ -24,6 +24,7 @@ import Providers from './pages/Providers'
 import VmDetail from './pages/VmDetail'
 import Vms from './pages/Vms'
 import Vault from './pages/Vault'
+import Storage from './pages/Storage'
 import { t } from './i18n'
 
 function Shell() {
@@ -75,6 +76,7 @@ export default function App() {
         <Route path="plugins" element={<Plugins />} />
         <Route path="email" element={<Email />} />
         <Route path="vault" element={<Vault />} />
+        <Route path="storage" element={<Storage />} />
         <Route path="keys" element={<ApiKeys />} />
         <Route path="nodes" element={<Nodes />} />
         <Route path="audit" element={<AuditLog />} />

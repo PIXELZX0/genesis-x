@@ -39,7 +39,7 @@ Browser (React panel) ──HTTP/WS──► gx-server ─ PostgreSQL
   - `mcp_add`: attaches MCP servers to itself (`mcp_servers` with `add`), usable through `mcp` in the same run, and removes only the ones it added. An http server must resolve to public addresses only (checked on every call, without following redirects), so an agent cannot point the control plane at its own network; a stdio server runs on the agent's default computer. Up to 20; they are marked *added by the agent* in the MCP servers tab.
   - `vault_save`: saves the logins it signs up with (`credentials` with `generate`) and the passkeys sites create to the vault, in its team, given to itself. See [Vault](#vault).
   - `schedules`: makes cron schedules that run itself (`schedules` with `create`), and changes or deletes only the ones it made; it can list the others. Schedules it makes run at most every 5 minutes, up to 20 of them; they are marked *made by the agent*.
-- Agents can also write skills, as drafts or directly, when the Skills tab allows it (**Skill writes**).- Tool groups: `shell` (bash), `files` (read/write/edit/glob/grep), `browser`, `desktop` (computer), `mcp`, `memory`, `email` (`send_email` through an organization mail server, and `read_email` when that server's mailbox may be read; see [Email (SMTP)](#email-smtp)), `vault` (`credentials`, and vault API keys in `bash`; see [Vault](#vault)).
+- Agents can also write skills, as drafts or directly, when the Skills tab allows it (**Skill writes**).- Tool groups: `shell` (bash), `files` (read/write/edit/glob/grep), `browser`, `desktop` (computer), `mcp`, `memory`, `email` (`send_email` through an organization mail server, and `read_email` when that server's mailbox may be read; see [Email (SMTP)](#email-smtp)), `vault` (`credentials`, and vault API keys in `bash`; see [Vault](#vault)), `storage` (`s3`, on the buckets given to the agent; see [Buckets (S3)](#buckets-s3)).
 - Memory (the `memory` tool group) gives an agent three things that last across sessions:
   - **Long-term memory**: one document of at most 10,000 characters, placed whole in the system prompt. The agent edits it with `long_term_memory` (`view`, `write`, `edit`, `append`); people edit it in the agent's **Memory** tab. The memory section of the system prompt is built when a session's first run starts and kept for the whole session, so changes apply from the next session.
   - **Memos**: named notes with no limit on how many (`memory`: `search`, `list`, `read`, `write`, `delete`). The system prompt names the 30 most recently updated. When the organization has an embedding model (**Providers › Embeddings**), memos are embedded into pgvector, `search` is semantic, and up to 3 memos related to each new user message are attached to it automatically. Without one, `search` matches keywords. People browse, search and delete memos in the **Memory** tab.
@@ -97,6 +97,8 @@ The context window is guessed from the model id (Claude 200k, GPT-5 400k, GPT-4.
 | `create_computer`, `destroy_computer` | the computer's name |
 | `mcp_servers` | the action, name and URL or command, e.g. `add github https://…` |
 | `schedules` | the action and the schedule's name or id, e.g. `create daily-report` |
+| `s3` | the action, bucket and key or folder, e.g. `upload reports/q3/summary.pdf`, `delete reports/*` |
+| `message_agent` | the name of the agent written to |
 
 On a whole-node computer, commands that would wipe the host (`rm -rf /`, `mkfs`, writing to a disk device, a fork bomb) are refused whatever the rules say.
 
@@ -152,9 +154,17 @@ A subagent gets only the tool groups the call asks for (never more than its agen
 
 In the chat a delegated task shows its progress and answer, with a link to the subagent's own session (read-only; subagent sessions are not listed under Conversations).
 
+### Agents writing to each other
+
+Turn on **Write to other agents** on the Harness tab and pick the agents it may write to; it gets a `message_agent` tool. A message goes to the other agent and its final reply comes back as the tool's result. Each pair of agents keeps one conversation, so the other agent remembers what they said before (`new_conversation` starts over). The other agent works with its own tools, computers, policy and budgets on behalf of the same person, and refuses calls that would wait for approval. Agents that write on to further agents stop 3 messages deep, and an agent that is still answering an earlier message is not written to again until it is done. The chat shows each call with the message, the answer and a link to the conversation, which people can read but not write in.
+
+### Agents in chats
+
+Group chats and team chats take agents too: pick them when starting a chat (**New message › People**), or **Add agents** in the chat's member list (a team's chat takes the team's agents and organization-wide ones; up to 10). An agent answers when someone mentions it (`@ops-bot`), and in a group chat with only one person and one agent it answers every message. It reads what was said since it last looked, works in its own session for the chat (linked from the member list), and posts its reply when its run ends. Agents mention each other the same way; after 12 agent messages in a row without a person writing, they stop until someone writes. An agent in a chat works for the person who added it, and calls its policy holds for approval wait in **Approvals** (the chat says so), or are refused when **Unattended runs** is set to **Deny**. Removing an agent stops what it is doing.
+
 ### Attaching files
 
-The paperclip in a chat's message box (or dragging files onto the page, or pasting them) attaches files to the next message, up to 10 of at most 500 MB each. System administrators change the size limit under **Admin › Settings › Files** (1 MB to 10 GB); it applies to `send_file` as well. Files are stored in PostgreSQL in 4 MiB pieces and streamed in and out, so a large file never sits in the server's memory, but it does take its size in the database. Pictures (PNG, JPEG, GIF, WebP up to 5 MB) go to the model as images. Every other file is copied onto the agent's default computer when the message is sent, under `~/uploads/` (a name that is already taken gets a short prefix), and the model reads a note with the file's name, type, size and path, so it can open it with its own tools. When the computer is stopped or unreachable, the message still goes and the note says why the file is missing.
+The paperclip in a chat's message box (or dragging files onto the page, or pasting them) attaches files to the next message, up to 10 of at most 500 MB each. System administrators change the size limit under **Admin › Settings › Files** (1 MB to 10 GB); it applies to `send_file` as well. Files are stored in PostgreSQL in 4 MiB pieces and streamed in and out, so a large file never sits in the server's memory, but it does take its size in the database; an organization admin can keep new chat files in a bucket instead (see [Buckets (S3)](#buckets-s3)). Pictures (PNG, JPEG, GIF, WebP up to 5 MB) go to the model as images. Every other file is copied onto the agent's default computer when the message is sent, under `~/uploads/` (a name that is already taken gets a short prefix), and the model reads a note with the file's name, type, size and path, so it can open it with its own tools. When the computer is stopped or unreachable, the message still goes and the note says why the file is missing.
 
 The chat shows attached files in the message; clicking one downloads it. The server keeps the file with the conversation, so it can be downloaded later even after the computer is gone, and deletes it with the conversation. Uploads that no message carried are removed after a day.
 
@@ -333,6 +343,13 @@ The iOS app has the vault too (**Vault** in the workspace list), behind the same
 The app signs in and opens the vault with the account's passkeys as well. An app built for the server's domain (see [ios/README.md](ios/README.md#passkeys)) uses the system's passkey sheet; to allow it, set `GX_IOS_APP_IDS` so the server lists the app in `/.well-known/apple-app-site-association`. Any other build opens the server's `/app-auth` page in a browser sheet, where the person signs in with a passkey or password. The page hands back a code that works once, for 2 minutes, and only for the app that started it (PKCE), and the browser itself stays signed out.
 
 Agent passkeys need nodes and computer images from this release (the node reports `browser_vault`); passkey requests from iframes are not answered yet.
+
+### Buckets (S3)
+
+**Storage** (sidebar) connects S3-compatible buckets: AWS S3, Cloudflare R2, MinIO, Backblaze B2, Wasabi and the like. Give the endpoint, region, bucket, an optional folder to keep Genesis X inside, path-style addressing (MinIO, R2 and most self-hosted services) and an access key. The secret key is sealed with `GX_MASTER_KEY` and never reaches a computer. **Test** lists the bucket and writes and deletes a small object; the folder icon browses it. A bucket belongs to the organization (admins) or to a team (the team's agents only).
+
+- **For agents**: give a bucket to an agent on its Settings tab, read only or read and write, and the agent's **Storage** tool group is turned on. Its `s3` tool lists folders, shows an object's details, downloads an object onto a computer (`~/downloads/` by default), uploads a file from one (up to 5 GB), deletes, and makes a time-limited share link (an hour by default, at most 7 days). Transfers go straight between the computer and the bucket over a pre-signed URL; when the computer cannot reach the bucket, the server relays the bytes. Uploads, deletes and share links are recorded in the audit log.
+- **For chat files**: under **Chat files**, an organization admin can keep new attachments and files agents send in an organization-wide bucket, under `chat-files/`, instead of PostgreSQL. Genesis X checks that it can write there first. Files already stored stay where they are, a bucket holding chat files cannot be disconnected, and deleting a conversation deletes its objects from the bucket.
 
 ### Email (SMTP)
 

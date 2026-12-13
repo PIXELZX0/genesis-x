@@ -11,10 +11,25 @@ export interface RoomMember {
   role: string
 }
 
+/** An agent in a group or team chat: it answers when someone mentions it. */
+export interface RoomAgent {
+  agent_id: string
+  name: string
+  description: string
+  /** Its session for the chat: idle, running, queued, waiting or error. */
+  status: string
+  session_id: string | null
+}
+
 export interface RoomMessage {
   id: number
   user_id: string | null
   user: string | null
+  /** Set on an agent's message. */
+  agent_id: string | null
+  agent: string | null
+  /** `notice`: a line from Genesis X itself, its body JSON with a `code` (see noticeText). */
+  kind: 'text' | 'notice'
   body: string
   created_at: string
 }
@@ -28,8 +43,9 @@ export interface Room {
   team_id: string | null
   created_at: string
   members: RoomMember[]
+  agents: RoomAgent[]
   unread: number
-  last: { body: string; user_id: string | null; user: string | null; created_at: string } | null
+  last: Pick<RoomMessage, 'body' | 'user_id' | 'user' | 'agent_id' | 'agent' | 'kind' | 'created_at'> | null
 }
 
 export interface RoomDetail extends Omit<Room, 'unread' | 'last' | 'created_at'> {
@@ -57,6 +73,11 @@ export function useRoomEvents() {
         const ev = JSON.parse(e.data)
         if (ev.type === 'message') {
           qc.setQueryData<RoomDetail>(['room', ev.room_id], (d) => (d && !d.messages.some((m) => m.id === ev.message.id) ? { ...d, messages: [...d.messages, ev.message] } : d))
+        } else if (ev.type === 'agent_status') {
+          const d = qc.setQueryData<RoomDetail>(['room', ev.room_id], (d) => (d ? { ...d, agents: d.agents.map((a) => (a.agent_id === ev.agent_id ? { ...a, status: ev.status } : a)) } : d))
+          // Its first message in the chat made its session.
+          if (d?.agents.some((a) => a.agent_id === ev.agent_id && !a.session_id)) qc.invalidateQueries({ queryKey: ['room', ev.room_id] })
+          return
         } else if (ev.type === 'room' || ev.type === 'resync') {
           qc.invalidateQueries({ queryKey: ['room'] })
         }

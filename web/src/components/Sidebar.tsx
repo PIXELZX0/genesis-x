@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { BookOpen, Bot, Lock, ChevronsUpDown, FileClock, HardDrive, KeyRound, LayoutGrid, LogOut, Mail, MessageCircle, Plus, Puzzle, Server, Settings, ShieldCheck, Timer, Users, Wrench, Check, Languages, KeyRound as PasskeyIcon } from 'lucide-react'
+import { BookOpen, Bot, Database, Lock, ChevronsUpDown, FileClock, HardDrive, KeyRound, LayoutGrid, LogOut, Mail, MessageCircle, Plus, Puzzle, Server, Settings, ShieldCheck, Timer, Users, Wrench, Check, Languages, KeyRound as PasskeyIcon } from 'lucide-react'
 import { useState } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import { post } from '../api'
@@ -68,6 +68,7 @@ export function Sidebar() {
         <Item to="/plugins" icon={<Puzzle size={I} />} label={t('nav.plugins')} />
         <Item to="/email" icon={<Mail size={I} />} label={t('nav.email')} />
         <Item to="/vault" icon={<Lock size={I} />} label={t('nav.vault')} />
+        <Item to="/storage" icon={<Database size={I} />} label={t('nav.storage')} />
         <Item to="/keys" icon={<KeyRound size={I} />} label={t('nav.keys')} />
         {(me.is_superadmin || org.role !== 'member') && <p className="label-caps mt-5 mb-1.5 px-3 !text-[10.5px]">{t('nav.admin')}</p>}
         {me.is_superadmin && <Item to="/nodes" icon={<HardDrive size={I} />} label={t('nav.nodes')} />}

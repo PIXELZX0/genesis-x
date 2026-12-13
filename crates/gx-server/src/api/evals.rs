@@ -331,7 +331,7 @@ pub async fn export(
     let sessions: Vec<Row> = sqlx::query_as(
         "SELECT id, kind, title, status, error, memory_snapshot, input_tokens, output_tokens, parent_session_id, created_at, updated_at
          FROM sessions s WHERE agent_id = $1
-           AND (kind <> 'chat' OR created_by = $2 OR $3)
+           AND (kind NOT IN ('chat', 'room', 'agent') OR created_by = $2 OR $3)
            AND ($4::bigint IS NULL OR updated_at > now() - make_interval(days => $4::int))
            AND (NOT $5 OR (error IS NULL AND status = 'idle'))
            AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id)

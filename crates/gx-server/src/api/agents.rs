@@ -190,9 +190,11 @@ async fn check_fallbacks(st: &AppState, org: Uuid, h: &Option<Harness>) -> ApiRe
     Ok(())
 }
 
-/// Agents to delegate to must be in the organization and visible to the person.
+/// Agents to delegate or write to must be in the organization and visible to the person.
 async fn check_delegates(st: &AppState, acc: &Access, org: Uuid, h: &Option<Harness>) -> ApiResult<()> {
-    for id in h.iter().filter_map(|h| h.delegation.as_ref()).flat_map(|d| &d.agents) {
+    let delegates = h.iter().filter_map(|h| h.delegation.as_ref()).flat_map(|d| &d.agents);
+    let peers = h.iter().filter_map(|h| h.messaging.as_ref()).flat_map(|m| &m.agents);
+    for id in delegates.chain(peers) {
         let team: Option<(Option<Uuid>,)> = sqlx::query_as("SELECT team_id FROM agents WHERE id = $1 AND org_id = $2")
             .bind(id)
             .bind(org)
@@ -200,7 +202,7 @@ async fn check_delegates(st: &AppState, acc: &Access, org: Uuid, h: &Option<Harn
             .await?;
         match team {
             Some((t,)) if acc.can_view(t) => {}
-            _ => return Err(bad("unknown agent to delegate to")),
+            _ => return Err(bad("unknown agent to delegate or write to")),
         }
     }
     Ok(())

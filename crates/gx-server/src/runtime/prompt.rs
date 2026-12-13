@@ -19,6 +19,22 @@ pub struct SessionInfo {
     pub user: Option<String>,
     /// For a channel session: the platform (telegram, slack) and the bot's name.
     pub channel: Option<(String, String)>,
+    /// For a chat room's session: who is there.
+    pub room: Option<RoomInfo>,
+    /// For a conversation with another agent: that agent's name.
+    pub peer: Option<String>,
+}
+
+/// A chat room an agent is in.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RoomInfo {
+    /// The room's or team's name; empty for an unnamed group chat.
+    pub name: String,
+    pub people: Vec<String>,
+    /// The other agents in it.
+    pub agents: Vec<String>,
+    /// The agent's own name, as others mention it.
+    pub me: String,
 }
 
 impl SessionInfo {
@@ -51,8 +67,43 @@ impl SessionInfo {
         } else {
             None
         };
-        Self { kind, org, user: user.filter(|u| !u.trim().is_empty()), channel }
+        let room = if kind == "room" { room_info(st, session).await } else { None };
+        let peer = if kind == "agent" {
+            sqlx::query_scalar(
+                "SELECT a.name FROM agent_conversations c JOIN agents a ON a.id = c.from_agent WHERE c.session_id = $1",
+            )
+            .bind(session)
+            .fetch_optional(&st.db)
+            .await
+            .ok()
+            .flatten()
+        } else {
+            None
+        };
+        Self { kind, org, user: user.filter(|u| !u.trim().is_empty()), channel, room, peer }
     }
+}
+
+async fn room_info(st: &AppState, session: Uuid) -> Option<RoomInfo> {
+    let (room, me): (Uuid, String) = sqlx::query_as(
+        "SELECT ra.room_id, a.name FROM room_agents ra JOIN agents a ON a.id = ra.agent_id WHERE ra.session_id = $1",
+    )
+    .bind(session)
+    .fetch_optional(&st.db)
+    .await
+    .ok()
+    .flatten()?;
+    let name = crate::api::rooms::title_for_agents(&st.db, room).await.ok()?;
+    let people = crate::api::rooms::people_names(&st.db, room).await.ok()?;
+    let agents: Vec<String> = sqlx::query_scalar(
+        "SELECT a.name FROM room_agents ra JOIN agents a ON a.id = ra.agent_id WHERE ra.room_id = $1 AND ra.session_id IS DISTINCT FROM $2 ORDER BY a.name",
+    )
+    .bind(room)
+    .bind(session)
+    .fetch_all(&st.db)
+    .await
+    .ok()?;
+    Some(RoomInfo { name, people, agents, me })
 }
 
 /// What the agent has, as far as the working guidance cares.
@@ -210,6 +261,30 @@ pub fn session(info: &SessionInfo) -> String {
             "This run was started through the Genesis X API{}. Your final reply is returned to the program that called it, so make it the complete result. {unattended}",
             by(" with a key of ")
         ),
+        "room" => {
+            let r = info.room.clone().unwrap_or_default();
+            let named = if r.name.is_empty() { String::new() } else { format!(" called \"{}\"", line(&r.name)) };
+            let mut there = format!("the people {}", list(&r.people));
+            if !r.agents.is_empty() {
+                there.push_str(&format!(" and the agents {}", list(&r.agents)));
+            }
+            let me = line(&r.me);
+            let ask = match r.agents.first() {
+                Some(other) => format!(" To ask another agent here, mention it, for example @{}; its answer comes to the chat as a new message, and you hear it when it mentions you.", line(other)),
+                None => String::new(),
+            };
+            format!(
+                "You are in a Genesis X chat{named} with {there}. Messages reach you in batches: those written since you last heard from the chat, each line starting with the writer's name in brackets. What you reply is posted to the chat as your message, for everyone in it; they do not see your tool calls. You hear from the chat when someone mentions you as @{me}.{ask} Keep replies short, in plain text with light formatting, and mention others only when you need something from them. {}",
+                "Nobody approves tool calls here as you work; calls that need approval wait for someone in Approvals."
+            )
+        }
+        "agent" => {
+            let peer = info.peer.as_deref().map(line).unwrap_or_else(|| "Another agent".into());
+            format!(
+                "{peer}, another agent on Genesis X, is writing to you{}. Each of its messages comes as a user message, and your final reply is returned to it as your answer: make it complete, because it does not see your tool calls. You remember what the two of you said before in this conversation. {unattended}",
+                by(" on behalf of ")
+            )
+        }
         "delegate" => "You are working as a subagent. Your final reply is all that the agent that delegated to you will see: make it a complete, self-contained answer with the paths, names and findings it needs. You cannot ask it questions.".into(),
         "channel" => {
             let place = match &info.channel {
@@ -226,6 +301,16 @@ pub fn session(info: &SessionInfo) -> String {
     format!("\n\n# This session\n{body}")
 }
 
+/// "a, b and c".
+fn list(names: &[String]) -> String {
+    let names: Vec<String> = names.iter().map(|n| line(n)).collect();
+    match names.as_slice() {
+        [] => "nobody else".into(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
 fn platform(kind: &str) -> &str {
     match kind {
         "telegram" => "Telegram",
@@ -239,7 +324,7 @@ mod tests {
     use super::*;
 
     fn info(kind: &str, user: Option<&str>) -> SessionInfo {
-        SessionInfo { kind: kind.into(), org: "Acme".into(), user: user.map(Into::into), channel: None }
+        SessionInfo { kind: kind.into(), org: "Acme".into(), user: user.map(Into::into), ..Default::default() }
     }
 
     #[test]
@@ -291,5 +376,20 @@ mod tests {
             SessionInfo { channel: Some(("telegram".into(), "@acme_bot".into())), ..info("channel", Some("Yuna")) };
         assert!(session(&ch).contains("on Telegram as @acme_bot, a channel set up by Yuna."));
         assert_eq!(session(&info("unknown", None)), "");
+        let room = SessionInfo {
+            room: Some(RoomInfo {
+                name: "Launch".into(),
+                people: vec!["Mina".into(), "Jun".into()],
+                agents: vec!["writer".into()],
+                me: "ops-bot".into(),
+            }),
+            ..info("room", Some("Mina"))
+        };
+        let r = session(&room);
+        assert!(r.contains("chat called \"Launch\" with the people Mina and Jun and the agents writer."), "{r}");
+        assert!(r.contains("@ops-bot") && r.contains("@writer"), "{r}");
+        let peer = SessionInfo { peer: Some("planner".into()), ..info("agent", Some("Mina")) };
+        let p = session(&peer);
+        assert!(p.starts_with("\n\n# This session\nplanner, another agent") && p.contains("on behalf of Mina"), "{p}");
     }
 }

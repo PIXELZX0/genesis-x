@@ -1,13 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, Hash, LogOut, Pencil, UserPlus, Users } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, Bot, Hash, LogOut, Pencil, UserPlus, Users, X } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, del, patch, post, type Agent, type Member, type SessionListItem } from '../api'
-import { Button, Checkbox, cx, ErrorText, Field, Input, Modal, SearchBox, Segmented, Tag } from '../components/ui'
+import { Button, Checkbox, cx, Dot, ErrorText, Field, Input, Modal, SearchBox, Segmented, Tag } from '../components/ui'
 import { useOrg } from '../ctx'
 import { clock } from '../format'
 import { locale, t } from '../i18n'
-import type { Room, RoomDetail, RoomMessage } from '../rooms'
+import type { Room, RoomAgent, RoomDetail, RoomMessage } from '../rooms'
 
 export function RoomAvatar({ room, size = 28 }: { room: Pick<Room, 'kind' | 'title'>; size?: number }) {
   const style = { width: size, height: size }
@@ -37,8 +37,62 @@ export function Initial({ name, size = 28 }: { name: string; size?: number }) {
 /** The last message of a room as one line: "name: text", "you: text". */
 export function roomPreview(r: Room, me: string) {
   if (!r.last) return r.kind === 'team' ? t('rooms.teamEmpty') : t('rooms.empty')
-  const who = r.last.user_id === me ? t('rooms.you') : r.kind === 'direct' ? null : r.last.user
+  if (r.last.kind === 'notice') return noticeText(r.last.body)
+  const who = r.last.user_id === me ? t('rooms.you') : r.last.agent ? r.last.agent : r.kind === 'direct' ? null : r.last.user
   return who ? `${who}: ${r.last.body}` : r.last.body
+}
+
+/** A notice from Genesis X in a chat, in words; its body is JSON with a `code`. */
+export function noticeText(body: string) {
+  let n: { code?: string; agent?: string; by?: string; limit?: number; error?: string }
+  try {
+    n = JSON.parse(body)
+  } catch {
+    return body
+  }
+  const vars = { agent: n.agent ?? '', by: n.by ?? '', n: n.limit ?? 0, error: n.error ?? '' }
+  switch (n.code) {
+    case 'agent_added':
+      return t('rooms.notice.added', vars)
+    case 'agent_removed':
+      return t('rooms.notice.removed', vars)
+    case 'agent_failed':
+      return n.error ? t('rooms.notice.failedWhy', vars) : t('rooms.notice.failed', vars)
+    case 'agent_waiting':
+      return t('rooms.notice.waiting', vars)
+    case 'agent_streak':
+      return t('rooms.notice.streak', vars)
+    default:
+      return body
+  }
+}
+
+export function AgentAvatar({ size = 28 }: { size?: number }) {
+  return (
+    <span style={{ width: size, height: size }} className="flex shrink-0 items-center justify-center rounded-ui border border-line-strong bg-surface text-fg-2">
+      <Bot size={Math.round(size * 0.5)} />
+    </span>
+  )
+}
+
+/** Agents to pick for a chat: those that have a computer to work on. */
+function AgentChoices({ agents, picked, toggle, have = [] }: { agents: Agent[]; picked: string[]; toggle: (id: string) => void; have?: string[] }) {
+  const choices = agents.filter((a) => !have.includes(a.id))
+  if (choices.length === 0) return <p className="px-2 text-[13px] text-fg-2">{t('rooms.noAgentsToAdd')}</p>
+  return (
+    <>
+      {choices.map((a) => (
+        <label key={a.id} className={cx('flex cursor-pointer items-center gap-3 rounded-ui px-2 py-1.5', a.vms.length === 0 && 'opacity-40', picked.includes(a.id) ? 'bg-raised' : 'hover:bg-raised/60')}>
+          <Checkbox checked={picked.includes(a.id)} onChange={() => a.vms.length > 0 && toggle(a.id)} />
+          <AgentAvatar size={26} />
+          <span className="min-w-0 flex-1">
+            <span className="block text-[13.5px]">{a.name}</span>
+            <span className="block truncate font-mono text-[11px] text-fg-3">{a.vms.length ? a.description || a.model : t('agents.noVm')}</span>
+          </span>
+        </label>
+      ))}
+    </>
+  )
 }
 
 /** Start a chat: with an agent (its conversation), or with one or more people. */
@@ -49,6 +103,7 @@ export function NewChat({ onClose, sessions }: { onClose: () => void; sessions: 
   const [mode, setMode] = useState<'agent' | 'people'>('agent')
   const [q, setQ] = useState('')
   const [picked, setPicked] = useState<string[]>([])
+  const [pickedAgents, setPickedAgents] = useState<string[]>([])
   const [name, setName] = useState('')
   const agents = useQuery({ queryKey: ['agents', org.id], queryFn: () => api<Agent[]>(`/api/orgs/${org.id}/agents`) })
   const members = useQuery({ queryKey: ['members', org.id], queryFn: () => api<Member[]>(`/api/orgs/${org.id}/members`), enabled: mode === 'people' })
@@ -64,7 +119,7 @@ export function NewChat({ onClose, sessions }: { onClose: () => void; sessions: 
     },
   })
   const startRoom = useMutation({
-    mutationFn: () => post<{ id: string }>(`/api/orgs/${org.id}/rooms`, { user_ids: picked, name }),
+    mutationFn: () => post<{ id: string }>(`/api/orgs/${org.id}/rooms`, { user_ids: picked, agent_ids: pickedAgents, name }),
     onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ['rooms', org.id] })
       onClose()
@@ -74,6 +129,9 @@ export function NewChat({ onClose, sessions }: { onClose: () => void; sessions: 
   const ql = q.toLowerCase()
   const people = (members.data ?? []).filter((m) => m.user_id !== me.id && (m.name + m.email).toLowerCase().includes(ql))
   const toggle = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]))
+  const toggleAgent = (id: string) => setPickedAgents((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]))
+  const group = picked.length > 1 || pickedAgents.length > 0
+  const agentMatches = (agents.data ?? []).filter((a) => a.name.toLowerCase().includes(ql))
 
   return (
     <Modal
@@ -85,8 +143,8 @@ export function NewChat({ onClose, sessions }: { onClose: () => void; sessions: 
         mode === 'people' ? (
           <>
             <Button onClick={onClose}>{t('common.cancel')}</Button>
-            <Button variant="primary" disabled={picked.length === 0 || startRoom.isPending} onClick={() => startRoom.mutate()}>
-              {picked.length > 1 ? t('rooms.startGroup') : t('rooms.startDirect')}
+            <Button variant="primary" disabled={picked.length + pickedAgents.length === 0 || startRoom.isPending} onClick={() => startRoom.mutate()}>
+              {group ? t('rooms.startGroup') : t('rooms.startDirect')}
             </Button>
           </>
         ) : undefined
@@ -123,7 +181,7 @@ export function NewChat({ onClose, sessions }: { onClose: () => void; sessions: 
           </div>
         ) : (
           <>
-            <div className="-mx-2 flex max-h-[280px] flex-col gap-0.5 overflow-y-auto">
+            <div className="-mx-2 flex max-h-[320px] flex-col gap-0.5 overflow-y-auto">
               {members.data && people.length === 0 && <p className="px-2 text-[13px] text-fg-2">{t('rooms.noPeople')}</p>}
               {people.map((m) => (
                 <label key={m.user_id} className={cx('flex cursor-pointer items-center gap-3 rounded-ui px-2 py-1.5', picked.includes(m.user_id) ? 'bg-raised' : 'hover:bg-raised/60')}>
@@ -135,13 +193,19 @@ export function NewChat({ onClose, sessions }: { onClose: () => void; sessions: 
                   </span>
                 </label>
               ))}
+              {agentMatches.length > 0 && (
+                <>
+                  <p className="label-caps mt-3 mb-1 px-2 !text-[10.5px]">{t('rooms.agentsInChat')}</p>
+                  <AgentChoices agents={agentMatches} picked={pickedAgents} toggle={toggleAgent} />
+                </>
+              )}
             </div>
-            {picked.length > 1 && (
+            {group && (
               <Field label={t('rooms.groupName')} hint={t('rooms.groupNameHint')}>
                 <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('rooms.groupNamePlaceholder')} maxLength={80} />
               </Field>
             )}
-            {picked.length <= 1 && <p className="text-[12.5px] text-fg-3">{t('rooms.pickHint')}</p>}
+            {!group && <p className="text-[12.5px] text-fg-3">{t('rooms.pickHint')}</p>}
             <ErrorText error={startRoom.error} />
           </>
         )}
@@ -198,6 +262,51 @@ function AddPeople({ room, onClose }: { room: RoomDetail; onClose: () => void })
   )
 }
 
+/** Add agents to a group or team chat. */
+function AddAgents({ room, onClose }: { room: RoomDetail; onClose: () => void }) {
+  const { org } = useOrg()
+  const qc = useQueryClient()
+  const [q, setQ] = useState('')
+  const [picked, setPicked] = useState<string[]>([])
+  const agents = useQuery({ queryKey: ['agents', org.id], queryFn: () => api<Agent[]>(`/api/orgs/${org.id}/agents`) })
+  // A team's chat takes the team's agents and org-wide ones.
+  const fits = (agents.data ?? []).filter((a) => (room.kind !== 'team' || !a.team_id || a.team_id === room.team_id) && a.name.toLowerCase().includes(q.toLowerCase()))
+  const add = useMutation({
+    mutationFn: () => post(`/api/rooms/${room.id}/agents`, { agent_ids: picked }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['room', room.id] })
+      qc.invalidateQueries({ queryKey: ['rooms', org.id] })
+      onClose()
+    },
+  })
+  return (
+    <Modal
+      title={t('rooms.addAgents')}
+      subtitle={t('rooms.addAgentsSub')}
+      onClose={onClose}
+      width={460}
+      footer={
+        <>
+          <Button onClick={onClose}>{t('common.cancel')}</Button>
+          <Button variant="primary" disabled={picked.length === 0 || add.isPending} onClick={() => add.mutate()}>
+            {t('common.add')}
+          </Button>
+        </>
+      }
+    >
+      <SearchBox value={q} onChange={setQ} placeholder={t('rooms.searchAgents')} className="mb-3" />
+      <div className="-mx-2 flex max-h-[300px] flex-col gap-0.5 overflow-y-auto">
+        {agents.data && <AgentChoices agents={fits} picked={picked} toggle={(id) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]))} have={room.agents.map((a) => a.agent_id)} />}
+      </div>
+      <ErrorText error={add.error} />
+    </Modal>
+  )
+}
+
+/** Who wrote a message, so consecutive ones by the same author group under one header. */
+const author = (m: RoomMessage) => (m.kind === 'notice' ? 'notice' : m.agent_id ? `a:${m.agent_id}` : `u:${m.user_id}`)
+const working = (a: RoomAgent) => a.status === 'running' || a.status === 'queued'
+
 const day = (iso: string) => new Date(iso).toDateString()
 const dayLabel = (iso: string) => {
   const d = new Date(iso)
@@ -219,17 +328,19 @@ export function RoomView({ id }: { id: string }) {
   const [older, setOlder] = useState<RoomMessage[]>([])
   const [moreOlder, setMoreOlder] = useState<boolean | null>(null)
   const [adding, setAdding] = useState(false)
+  const [addingAgents, setAddingAgents] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const read = useRef(0)
   const d = room.data
   const messages = useMemo(() => [...older, ...(d?.messages ?? [])], [older, d])
   const hasMore = moreOlder ?? d?.has_more ?? false
+  const busyAgents = d?.agents.filter(working) ?? []
 
   useEffect(() => {
     const el = scroller.current
     if (el && stick.current) el.scrollTop = el.scrollHeight
-  }, [messages])
+  }, [messages, busyAgents.length])
 
   // What is on screen counts as read.
   useEffect(() => {
@@ -267,6 +378,13 @@ export function RoomView({ id }: { id: string }) {
       qc.invalidateQueries({ queryKey: ['rooms', org.id] })
     },
   })
+  const removeAgent = useMutation({
+    mutationFn: (agent: string) => del(`/api/rooms/${id}/agents/${agent}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['room', id] })
+      qc.invalidateQueries({ queryKey: ['rooms', org.id] })
+    },
+  })
   const leave = useMutation({
     mutationFn: () => del(`/api/rooms/${id}/members/me`),
     onSuccess: () => {
@@ -276,7 +394,9 @@ export function RoomView({ id }: { id: string }) {
   })
 
   if (room.error) return <div className="flex-1 p-8"><ErrorText error={room.error} /></div>
-  const kindLabel = d ? (d.kind === 'team' ? t('rooms.kindTeam', { n: d.members.length }) : d.kind === 'group' ? t('rooms.kindGroup', { n: d.members.length }) : t('rooms.kindDirect')) : ''
+  const kindLabel = d
+    ? (d.kind === 'team' ? t('rooms.kindTeam', { n: d.members.length }) : d.kind === 'group' ? t('rooms.kindGroup', { n: d.members.length }) : t('rooms.kindDirect')) + (d.agents.length ? ` · ${t('rooms.agentCount', { n: d.agents.length })}` : '')
+    : ''
 
   return (
     <>
@@ -317,7 +437,22 @@ export function RoomView({ id }: { id: string }) {
             {messages.map((m, i) => {
               const prev = messages[i - 1]
               const newDay = !prev || day(prev.created_at) !== day(m.created_at)
-              const head = newDay || !prev || prev.user_id !== m.user_id || new Date(m.created_at).getTime() - new Date(prev.created_at).getTime() > 5 * 60_000
+              const head = newDay || !prev || author(prev) !== author(m) || new Date(m.created_at).getTime() - new Date(prev.created_at).getTime() > 5 * 60_000
+              if (m.kind === 'notice')
+                return (
+                  <Fragment key={m.id}>
+                    {newDay && (
+                      <div className="my-3 flex items-center gap-3 font-mono text-[11px] text-fg-3">
+                        <span className="h-px flex-1 bg-line" />
+                        {dayLabel(m.created_at)}
+                        <span className="h-px flex-1 bg-line" />
+                      </div>
+                    )}
+                    <p className="my-3 text-center text-[12.5px] text-fg-3">
+                      {noticeText(m.body)} <span className="font-mono text-[10.5px]">{time(m.created_at)}</span>
+                    </p>
+                  </Fragment>
+                )
               return (
                 <Fragment key={m.id}>
                   {newDay && (
@@ -328,12 +463,13 @@ export function RoomView({ id }: { id: string }) {
                     </div>
                   )}
                   <div className={cx('group flex gap-3', head ? 'mt-4 first:mt-0' : 'mt-1')}>
-                    {head ? <Initial name={m.user ?? '?'} size={30} /> : <span className="w-[30px] shrink-0 pt-0.5 text-right font-mono text-[10px] text-fg-3 opacity-0 group-hover:opacity-100">{time(m.created_at)}</span>}
+                    {head ? m.agent_id ? <AgentAvatar size={30} /> : <Initial name={m.user ?? '?'} size={30} /> : <span className="w-[30px] shrink-0 pt-0.5 text-right font-mono text-[10px] text-fg-3 opacity-0 group-hover:opacity-100">{time(m.created_at)}</span>}
                     <div className="min-w-0 flex-1">
                       {head && (
                         <div className="mb-0.5 flex items-baseline gap-2">
-                          <span className="text-[13.5px] font-semibold">{m.user ?? t('rooms.formerMember')}</span>
-                          {m.user_id === me.id && <span className="font-mono text-[11px] text-fg-3">{t('rooms.you')}</span>}
+                          <span className="text-[13.5px] font-semibold">{m.agent ?? m.user ?? t('rooms.formerMember')}</span>
+                          {m.agent_id && <Tag>{t('common.agentTag')}</Tag>}
+                          {m.user_id && m.user_id === me.id && <span className="font-mono text-[11px] text-fg-3">{t('rooms.you')}</span>}
                           <span className="font-mono text-[11px] text-fg-3">{time(m.created_at)}</span>
                         </div>
                       )}
@@ -343,6 +479,12 @@ export function RoomView({ id }: { id: string }) {
                 </Fragment>
               )
             })}
+            {busyAgents.length > 0 && (
+              <p className="mt-4 flex items-center gap-2 font-mono text-[12px] text-fg-3">
+                <span className="size-1.5 animate-pulse rounded-full bg-fg-3" />
+                {t('rooms.agentsWorking', { names: busyAgents.map((a) => a.name).join(', ') })}
+              </p>
+            )}
           </div>
         </div>
         {d && <RoomComposer room={d} onSent={() => (stick.current = true)} />}
@@ -361,12 +503,52 @@ export function RoomView({ id }: { id: string }) {
               {m.role === 'maintainer' && <Tag>{t('role.maintainer')}</Tag>}
             </div>
           ))}
+          {d && d.kind !== 'direct' && (
+            <>
+              <div className="mt-3 flex items-center justify-between px-4 pb-1">
+                <span className="label-caps">{t('rooms.agents')}</span>
+                <span className="font-mono text-[11px] text-fg-3">{d.agents.length || ''}</span>
+              </div>
+              {d.agents.map((a) => (
+                <div key={a.agent_id} className="group flex items-center gap-3 px-4 py-1.5">
+                  <AgentAvatar size={26} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px]">{a.name}</span>
+                    <span className="flex items-center gap-1.5 font-mono text-[11px] text-fg-3">
+                      <Dot status={working(a) ? 'running' : a.status === 'error' ? 'error' : a.status === 'waiting' ? 'waiting' : 'idle'} />
+                      {working(a) ? t('rooms.agentWorking') : a.status === 'waiting' ? t('rooms.agentWaiting') : a.status === 'error' ? t('rooms.agentFailed') : t('rooms.agentReady', { name: a.name })}
+                    </span>
+                  </span>
+                  {a.session_id && (
+                    <button title={t('rooms.agentSession')} className="cursor-pointer text-fg-3 opacity-0 group-hover:opacity-100 hover:text-fg" onClick={() => nav(`/chat/${a.session_id}`)}>
+                      <ArrowUpRight size={14} />
+                    </button>
+                  )}
+                  <button title={t('rooms.removeAgent')} className="cursor-pointer text-fg-3 opacity-0 group-hover:opacity-100 hover:text-err" disabled={removeAgent.isPending} onClick={() => confirm(t('rooms.removeAgentConfirm', { name: a.name })) && removeAgent.mutate(a.agent_id)}>
+                    <X size={14} />
+                  </button>
+                </div>
+              ))}
+              {d.agents.length === 0 && <p className="px-4 py-1 text-[12px] leading-relaxed text-fg-3">{t('rooms.noAgents')}</p>}
+              <ErrorText error={removeAgent.error} />
+            </>
+          )}
         </div>
-        {d?.kind === 'team' && <p className="border-t border-line p-4 text-[12.5px] leading-relaxed text-fg-3">{t('rooms.teamNote', { team: d.title })}</p>}
+        {d?.kind === 'team' && (
+          <div className="flex flex-col gap-1 border-t border-line p-3">
+            <p className="px-1 pb-2 text-[12.5px] leading-relaxed text-fg-3">{t('rooms.teamNote', { team: d.title })}</p>
+            <Button variant="ghost" icon={<Bot size={14} />} className="justify-start" onClick={() => setAddingAgents(true)}>
+              {t('rooms.addAgents')}
+            </Button>
+          </div>
+        )}
         {d?.kind === 'group' && (
           <div className="flex flex-col gap-1 border-t border-line p-3">
             <Button variant="ghost" icon={<UserPlus size={14} />} className="justify-start" onClick={() => setAdding(true)}>
               {t('rooms.addPeople')}
+            </Button>
+            <Button variant="ghost" icon={<Bot size={14} />} className="justify-start" onClick={() => setAddingAgents(true)}>
+              {t('rooms.addAgents')}
             </Button>
             <Button variant="ghost" icon={<LogOut size={14} />} className="justify-start !text-err" disabled={leave.isPending} onClick={() => confirm(t('rooms.leaveConfirm')) && leave.mutate()}>
               {t('rooms.leave')}
@@ -376,6 +558,7 @@ export function RoomView({ id }: { id: string }) {
         )}
       </aside>
       {adding && d && <AddPeople room={d} onClose={() => setAdding(false)} />}
+      {addingAgents && d && <AddAgents room={d} onClose={() => setAddingAgents(false)} />}
     </>
   )
 }
@@ -417,7 +600,7 @@ function RoomComposer({ room, onSent }: { room: RoomDetail; onSent: () => void }
           className="w-full resize-none bg-transparent text-[14px] outline-none placeholder:text-fg-3"
         />
         <div className="mt-2 flex items-center justify-between">
-          <span className="font-mono text-[11px] text-fg-3">{t('rooms.enterHint')}</span>
+          <span className="font-mono text-[11px] text-fg-3">{room.agents.length ? t('rooms.mentionHint', { name: room.agents[0].name }) : t('rooms.enterHint')}</span>
           <button disabled={!text.trim() || send.isPending} onClick={submit} className="flex size-[30px] cursor-pointer items-center justify-center rounded-ui bg-ink text-on-ink disabled:opacity-40">
             <ArrowUp size={15} />
           </button>

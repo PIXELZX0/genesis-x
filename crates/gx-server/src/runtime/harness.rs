@@ -71,6 +71,13 @@ pub struct Delegation {
     pub session_tokens: Option<u64>,
 }
 
+/// Whether the agent may write to other agents (`message_agent`), and to which.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Messaging {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<uuid::Uuid>,
+}
+
 /// Minutes a tool call waits for a person before it is denied.
 pub const DEFAULT_APPROVAL_TIMEOUT_MINS: u32 = 30;
 
@@ -85,7 +92,7 @@ pub enum Unattended {
 
 /// Session kinds nobody is watching as they run.
 pub fn unattended_kind(kind: &str) -> bool {
-    matches!(kind, "schedule" | "webhook" | "api" | "delegate" | "channel")
+    matches!(kind, "schedule" | "webhook" | "api" | "delegate" | "channel" | "room" | "agent")
 }
 
 /// Fraction of the context window at which the conversation is compacted.
@@ -129,6 +136,9 @@ pub struct Harness {
     /// Set when the agent may delegate tasks to subagents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegation: Option<Delegation>,
+    /// Set when the agent may write to other agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub messaging: Option<Messaging>,
     /// Review finished sessions for things to remember.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_review: Option<MemoryReview>,
@@ -187,6 +197,9 @@ impl Harness {
             if d.agents.len() > 50 {
                 return Err("at most 50 agents to delegate to".into());
             }
+        }
+        if self.messaging.as_ref().is_some_and(|m| m.agents.len() > 50) {
+            return Err("at most 50 agents to write to".into());
         }
         policy::validate(&self.policy)
     }

@@ -18,6 +18,16 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+/// Why people cannot write in a session of this kind, if they cannot.
+pub(crate) fn not_for_people(kind: &str) -> Option<&'static str> {
+    match kind {
+        "delegate" => Some("this is a subagent's session; reply in the session that started it"),
+        "room" => Some("this is an agent's session for a chat; write in the chat, and mention the agent"),
+        "agent" => Some("this is a conversation between two agents; it goes on when the agent that writes in it does"),
+        _ => None,
+    }
+}
+
 pub(crate) async fn load(
     st: &AppState,
     actor: &Actor,
@@ -30,9 +40,22 @@ pub(crate) async fn load(
             .await?
             .ok_or_else(|| AppError::NotFound("session".into()))?;
     let (agent, acc) = agents::load(st, actor, s.1).await?;
-    // Chats are private to the person who started them (and org admins).
-    if s.3 == "chat" && s.6 != Some(actor.user_id) && !acc.is_admin() {
-        return Err(crate::error::forbidden());
+    // Chats are private to the person who started them (and org admins); an agent's
+    // session for a chat room also to the people in that room.
+    if matches!(s.3.as_str(), "chat" | "room" | "agent") && s.6 != Some(actor.user_id) && !acc.is_admin() {
+        let in_room = s.3 == "room"
+            && sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM room_agents ra JOIN rooms r ON r.id = ra.room_id
+                   WHERE ra.session_id = $1 AND (EXISTS (SELECT 1 FROM room_members m WHERE m.room_id = r.id AND m.user_id = $2)
+                     OR (r.kind = 'team' AND EXISTS (SELECT 1 FROM team_members t WHERE t.team_id = r.team_id AND t.user_id = $2))))",
+            )
+            .bind(id)
+            .bind(actor.user_id)
+            .fetch_one(&st.db)
+            .await?;
+        if !in_room {
+            return Err(crate::error::forbidden());
+        }
     }
     Ok((runtime::SessionRow { id: s.0, agent_id: s.1, org_id: s.2, kind: s.3, title: s.4, status: s.5 }, agent, s.6))
 }
@@ -92,6 +115,35 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
     .bind(id)
     .fetch_optional(&st.db)
     .await?;
+    // Agents this session wrote to, by tool call, and who writes in it, for a
+    // conversation between agents.
+    let messaged: Vec<(String, Option<Uuid>, String)> = sqlx::query_as(
+        "SELECT tool_call_id, conversation_id, to_agent_name FROM agent_message_calls WHERE session_id = $1",
+    )
+    .bind(id)
+    .fetch_all(&st.db)
+    .await?;
+    let peer: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT a.id, a.name FROM agent_conversations c JOIN agents a ON a.id = c.from_agent WHERE c.session_id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&st.db)
+    .await?;
+    let room: Option<Uuid> = sqlx::query_scalar("SELECT room_id FROM room_agents WHERE session_id = $1")
+        .bind(id)
+        .fetch_optional(&st.db)
+        .await?;
+    let room = match room {
+        Some(r) => {
+            // An unnamed chat is called by who is in it.
+            let mut name = crate::api::rooms::title_for_agents(&st.db, r).await?;
+            if name.is_empty() {
+                name = crate::api::rooms::people_names(&st.db, r).await?.join(", ");
+            }
+            Some((r, name))
+        }
+        None => None,
+    };
     // The final answer, for API callers polling a task.
     let result = history
         .iter()
@@ -112,6 +164,9 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
             "id": cid, "tool_call_id": call, "agent": agent, "status": status, "error": error, "tokens": tokens, "turns": turns,
         })).collect::<Vec<_>>(),
         "channel": channel.map(|(kind, name, service)| json!({ "kind": kind, "name": name, "service": service })),
+        "agent_messages": messaged.into_iter().map(|(call, conv, agent)| json!({ "tool_call_id": call, "session": conv, "agent": agent })).collect::<Vec<_>>(),
+        "peer": peer.map(|(pid, name)| json!({ "id": pid, "name": name })),
+        "room": room.map(|(rid, name)| json!({ "id": rid, "name": name })),
         "forked_from": forked.map(|(fid, title, mid)| json!({ "id": fid, "title": title, "message_id": mid })),
         "parent": parent.map(|(pid, agent, title, limits)| json!({ "id": pid, "agent": agent, "title": title, "limits": limits })),
         "compactions": compactions.into_iter().map(|(cid, through, summary, before, after, fallback, at)| json!({
@@ -153,8 +208,8 @@ pub async fn send(
     if b.text.trim().is_empty() && b.images.is_empty() && b.attachments.is_empty() {
         return Err(bad("message is empty"));
     }
-    if s.kind == "delegate" {
-        return Err(bad("this is a subagent's session; reply in the session that started it"));
+    if let Some(why) = not_for_people(&s.kind) {
+        return Err(bad(why));
     }
     let files = super::attachments::blocks(&st, id, agent.id, &b.attachments).await?;
     let mut content: Vec<ContentBlock> = b

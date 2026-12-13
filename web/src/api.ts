@@ -189,6 +189,8 @@ export interface Harness {
   skills?: string[]
   skill_writes?: 'off' | 'draft' | 'publish'
   delegation?: Delegation
+  /** Set when the agent may write to other agents (message_agent). */
+  messaging?: { agents?: string[] }
   memory_review?: 'off' | 'suggest' | 'auto'
   cache_ttl?: '5m' | '1h'
 }
@@ -460,6 +462,12 @@ export interface SessionDetail {
   forked_from: { id: string | null; title: string | null; message_id: number } | null
   /** Set when people talk to the agent in this session from Telegram, Slack or a plugin's channel. */
   channel: { kind: 'telegram' | 'slack' | 'plugin'; name: string; service?: string } | null
+  /** message_agent calls in this session, and the conversations they went to. */
+  agent_messages?: { tool_call_id: string; session: string; agent: string }[]
+  /** Set on a conversation between two agents: the agent that writes in it. */
+  peer?: { id: string; name: string } | null
+  /** Set on an agent's session for a chat room. */
+  room?: { id: string; name: string } | null
 }
 
 export interface SteerItem {
@@ -712,4 +720,54 @@ export interface VaultItem {
   agents?: { id: string; name: string }[]
   /** Given to an agent, but someone else's personal item: only its name shows. */
   hidden?: boolean
+}
+
+/** An S3-compatible bucket connection. The secret key never comes back. */
+export interface Bucket {
+  id: string
+  name: string
+  team_id: string | null
+  endpoint: string
+  region: string
+  bucket: string
+  prefix: string
+  path_style: boolean
+  access_key_id: string
+  created_at: string
+  checked_at: string | null
+  last_error: string | null
+  can_manage: boolean
+  agent_count: number
+  /** Chat files stored in this bucket. */
+  chat_files: number
+  /** New chat files go here. */
+  holds_chat_files: boolean
+}
+
+export interface BucketTest {
+  ok: boolean
+  read: boolean
+  write: boolean
+  entries: number
+  latency_ms: number
+  error: string | null
+}
+
+export interface BucketListing {
+  prefix: string
+  folders: string[]
+  objects: { key: string; size: number; modified: string }[]
+  next: string | null
+}
+
+export interface AgentBuckets {
+  buckets: { id: string; name: string; bucket: string; access: 'read' | 'write'; team_id: string | null }[]
+  available: { id: string; name: string; bucket: string; prefix: string; team_id: string | null }[]
+  can_manage: boolean
+}
+
+export interface FilesStorage {
+  bucket: { id: string; name: string } | null
+  files_in_database: number
+  files_in_buckets: number
 }

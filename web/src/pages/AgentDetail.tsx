@@ -15,6 +15,7 @@ import { ChannelsTab } from './AgentChannels'
 import { EvalsTab, ExportModal } from './AgentEvals'
 import { MemoryReviewPanels } from './AgentMemoryReview'
 import { TOOL_META } from '../components/ToolIcons'
+import { AgentBuckets } from '../components/AgentBuckets'
 import { AgentVault } from './AgentVault'
 import { Button, Checkbox, Copyable, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Segmented, Select, Status, Tabs, Tag, Td, Textarea, Th, Toggle, cx } from '../components/ui'
 import { useOrg } from '../ctx'
@@ -289,6 +290,7 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
       </form>
       <div className="flex flex-col gap-6">
         <AgentVms agent={agent} />
+        <AgentBuckets agent={agent} />
         <Panel title={t('agent.perms')}>
           {(
             [

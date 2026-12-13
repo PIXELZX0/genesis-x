@@ -46,6 +46,7 @@ export function HarnessTab({ agent }: { agent: Agent }) {
             <PolicyPanel agent={agent} h={h} set={set} />
             <ApprovalsPanel agent={agent} h={h} set={set} />
             <SubagentsPanel agent={agent} h={h} set={set} />
+            <MessagingPanel agent={agent} h={h} set={set} />
           </div>
         </div>
       </fieldset>
@@ -379,6 +380,59 @@ function SubagentsPanel({ agent, h, set }: PanelProps) {
         </>
       )}
       <p className="px-4 py-3 text-[12.5px] leading-relaxed text-fg-3">{t('harness.subagentHelp')}</p>
+    </Panel>
+  )
+}
+
+function MessagingPanel({ agent, h, set }: PanelProps) {
+  const { org } = useOrg()
+  const agents = useQuery({ queryKey: ['agents', org.id], queryFn: () => api<Agent[]>(`/api/orgs/${org.id}/agents`) })
+  const m = h.messaging
+  const on = !!m
+  const chosen = m?.agents ?? []
+  const others = (agents.data ?? []).filter((a) => a.id !== agent.id && !chosen.includes(a.id))
+  const name = (id: string) => agents.data?.find((a) => a.id === id)?.name ?? id.slice(0, 8)
+  return (
+    <Panel title={t('harness.messaging')}>
+      <div className="flex items-center justify-between gap-4 border-b border-line px-4 py-3">
+        <div>
+          <p className="text-[14px]">{t('harness.messageAgents')}</p>
+          <p className="text-[12.5px] text-fg-3">{t('harness.messageAgentsSub')}</p>
+        </div>
+        <Toggle checked={on} onChange={(v) => set({ messaging: v ? {} : undefined })} />
+      </div>
+      {on && (
+        <div className="flex flex-col gap-2 border-b border-line px-4 py-3">
+          <p className="text-[12px] text-fg-2">{t('harness.messageTargets')}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            {chosen.map((id) => (
+              <span key={id} className="flex items-center gap-1.5 rounded-[4px] border border-line-strong px-2 py-[3px] text-[12px]">
+                <Bot size={12} className="text-fg-3" />
+                {name(id)}
+                <button type="button" onClick={() => set({ messaging: { agents: chosen.filter((x) => x !== id) } })} className="cursor-pointer text-fg-3 hover:text-err">
+                  <X size={12} />
+                </button>
+              </span>
+            ))}
+            {others.length > 0 && (
+              <select
+                value=""
+                onChange={(e) => e.target.value && set({ messaging: { agents: [...chosen, e.target.value] } })}
+                className="h-[24px] cursor-pointer rounded-[4px] bg-transparent px-1 text-[12px] text-fg-2 outline-none hover:text-fg"
+              >
+                <option value="">+ {t('common.add')}</option>
+                {others.map((a) => (
+                  <option key={a.id} value={a.id} className="bg-surface text-fg">
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            {chosen.length === 0 && <span className="text-[12px] text-fg-3">{others.length ? t('harness.messageNone') : t('harness.messageNoOthers')}</span>}
+          </div>
+        </div>
+      )}
+      <p className="px-4 py-3 text-[12.5px] leading-relaxed text-fg-3">{t('harness.messagingHelp')}</p>
     </Panel>
   )
 }

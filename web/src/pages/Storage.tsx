@@ -1,0 +1,385 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ChevronRight, Database, File, Folder, FolderOpen, Info, Pencil, Plus, Trash2, Zap } from 'lucide-react'
+import { useState } from 'react'
+import { api, del, fileSize, patch, post, put, type Bucket, type BucketListing, type BucketTest, type FilesStorage } from '../api'
+import { TeamSelect } from '../components/NewVm'
+import { Page } from '../components/Page'
+import { Button, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Segmented, Select, Tag, Td, Th, Toggle } from '../components/ui'
+import { useOrg } from '../ctx'
+import { ago } from '../format'
+import { t } from '../i18n'
+
+export const bucketsKey = (org: string) => ['buckets', org]
+
+export function useBuckets() {
+  const { org } = useOrg()
+  return useQuery({ queryKey: bucketsKey(org.id), queryFn: () => api<Bucket[]>(`/api/orgs/${org.id}/buckets`) })
+}
+
+const testText = (r: BucketTest) =>
+  r.ok ? t('storage.testOk', { ms: r.latency_ms }) : r.read && !r.write ? t('storage.testReadOnly', { error: r.error ?? '' }) : r.error ?? t('storage.testFailed')
+
+/** S3-compatible buckets: agents move files in and out of them, and chat files can live in one. */
+export default function Storage() {
+  const { org, isAdmin } = useOrg()
+  const qc = useQueryClient()
+  const list = useBuckets()
+  const [editing, setEditing] = useState<Bucket | 'new' | null>(null)
+  const [browsing, setBrowsing] = useState<Bucket | null>(null)
+  const [result, setResult] = useState<{ name: string; r: BucketTest | null } | null>(null)
+  const remove = useMutation({ mutationFn: (id: string) => del(`/api/buckets/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: bucketsKey(org.id) }) })
+  const test = useMutation({
+    mutationFn: (b: Bucket) => post<BucketTest>(`/api/buckets/${b.id}/test`),
+    onMutate: (b) => setResult({ name: b.name, r: null }),
+    onSuccess: (r, b) => {
+      setResult({ name: b.name, r })
+      qc.invalidateQueries({ queryKey: bucketsKey(org.id) })
+    },
+    onError: (e, b) => setResult({ name: b.name, r: { ok: false, read: false, write: false, entries: 0, latency_ms: 0, error: (e as Error).message } }),
+  })
+  const canAdd = isAdmin || org.teams.length > 0
+
+  return (
+    <Page>
+      <PageHeader
+        title={t('nav.storage')}
+        subtitle={t('storage.subtitle', { org: org.name })}
+        actions={
+          canAdd && (
+            <Button variant="primary" icon={<Plus size={16} />} onClick={() => setEditing('new')}>
+              {t('storage.add')}
+            </Button>
+          )
+        }
+      />
+      <ErrorText error={remove.error} />
+      <ChatFilesPanel buckets={list.data ?? []} />
+      <Panel className="mt-6" title={t('storage.buckets')} action={list.data && list.data.length > 0 && <span className="font-mono text-[11px] text-fg-3">{t('storage.count', { n: list.data.length })}</span>}>
+        {list.data?.length === 0 ? (
+          <Empty icon={<Database size={26} />} title={t('storage.none')}>
+            {t('storage.noneBody')}
+          </Empty>
+        ) : (
+          <table className="w-full table-fixed">
+            <thead>
+              <tr>
+                <Th>{t('col.name')}</Th>
+                <Th className="w-[240px]">{t('storage.location')}</Th>
+                <Th className="w-[150px]">{t('storage.checked')}</Th>
+                <Th className="w-[70px]">{t('col.agents')}</Th>
+                <Th className="w-[200px]" />
+              </tr>
+            </thead>
+            <tbody>
+              {list.data?.map((b) => (
+                <tr key={b.id}>
+                  <Td className="h-[60px]">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="flex size-[30px] shrink-0 items-center justify-center rounded-ui border border-line bg-surface text-fg-2">
+                        <Database size={14} />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate font-medium">{b.name}</span>
+                          {b.team_id && <Tag>{org.teams.find((tm) => tm.id === b.team_id)?.name ?? t('common.team')}</Tag>}
+                          {b.holds_chat_files && <Tag tone="ok">{t('storage.chatFilesTag')}</Tag>}
+                        </div>
+                        <div className="truncate font-mono text-[11.5px] text-fg-3">{b.endpoint.replace(/^https?:\/\//, '')}</div>
+                      </div>
+                    </div>
+                  </Td>
+                  <Td>
+                    <div className="truncate font-mono text-[12.5px]">
+                      {b.bucket}
+                      {b.prefix && <span className="text-fg-3">/{b.prefix}</span>}
+                    </div>
+                    <div className="truncate font-mono text-[11.5px] text-fg-3">
+                      {b.region}
+                      {b.path_style && ` · ${t('storage.pathStyleShort')}`}
+                      {b.chat_files > 0 && ` · ${t('storage.chatFileCount', { n: b.chat_files })}`}
+                    </div>
+                  </Td>
+                  <Td>
+                    {b.checked_at ? (
+                      <span className="flex items-center gap-2 text-[12.5px]" title={b.last_error ?? undefined}>
+                        <Dot status={b.last_error ? 'error' : 'online'} />
+                        <span className={b.last_error ? 'truncate text-err' : 'text-fg-2'}>{b.last_error ? t('storage.failing') : t('time.ago', { t: ago(b.checked_at) })}</span>
+                      </span>
+                    ) : (
+                      <span className="font-mono text-[12px] text-fg-3">{t('time.never')}</span>
+                    )}
+                  </Td>
+                  <Td className="font-mono text-[12.5px]">{b.agent_count}</Td>
+                  <Td>
+                    <span className="flex items-center justify-end gap-3">
+                      <button title={t('storage.browse')} className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => setBrowsing(b)}>
+                        <FolderOpen size={15} />
+                      </button>
+                      {b.can_manage && (
+                        <>
+                          <Button size="sm" icon={<Zap size={12} />} disabled={test.isPending} onClick={() => test.mutate(b)}>
+                            {t('storage.test')}
+                          </Button>
+                          <button title={t('common.edit')} className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => setEditing(b)}>
+                            <Pencil size={14} />
+                          </button>
+                          <button title={t('common.delete')} className="cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('storage.deleteConfirm', { name: b.name, n: b.agent_count })) && remove.mutate(b.id)}>
+                            <Trash2 size={15} />
+                          </button>
+                        </>
+                      )}
+                    </span>
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {result && (
+          <div className="flex items-center gap-2 border-t border-line px-4 py-3 text-[12.5px] text-fg-2">
+            {!result.r ? (
+              <span className="text-fg-3">{t('storage.testing', { name: result.name })}</span>
+            ) : (
+              <>
+                <Dot status={result.r.ok ? 'online' : 'error'} />
+                <span className={result.r.ok ? '' : 'text-err'}>
+                  {result.name}: {testText(result.r)}
+                </span>
+              </>
+            )}
+          </div>
+        )}
+      </Panel>
+      <p className="mt-4 flex items-center gap-2 text-[12.5px] text-fg-3">
+        <Info size={14} /> {t('storage.note')}
+      </p>
+      {editing && <BucketModal bucket={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+      {browsing && <BrowseModal bucket={browsing} onClose={() => setBrowsing(null)} />}
+    </Page>
+  )
+}
+
+/** Where new chat attachments are kept: PostgreSQL, or an organization-wide bucket. */
+function ChatFilesPanel({ buckets }: { buckets: Bucket[] }) {
+  const { org, isAdmin } = useOrg()
+  const qc = useQueryClient()
+  const key = ['files-storage', org.id]
+  const cur = useQuery({ queryKey: key, queryFn: () => api<FilesStorage>(`/api/orgs/${org.id}/files-storage`) })
+  const set = useMutation({
+    mutationFn: (bucket_id: string | null) => put<FilesStorage>(`/api/orgs/${org.id}/files-storage`, { bucket_id }),
+    onSuccess: (d) => {
+      qc.setQueryData(key, d)
+      qc.invalidateQueries({ queryKey: bucketsKey(org.id) })
+    },
+  })
+  const orgWide = buckets.filter((b) => !b.team_id)
+  const d = cur.data
+  return (
+    <Panel className="mt-6" title={t('storage.chatFiles')}>
+      <div className="flex items-center gap-4 px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <p className="text-[14px]">{d?.bucket ? t('storage.chatFilesIn', { name: d.bucket.name }) : t('storage.chatFilesDb')}</p>
+          <p className="text-[12.5px] text-fg-3">{t('storage.chatFilesSub', { db: d?.files_in_database ?? 0, bucket: d?.files_in_buckets ?? 0 })}</p>
+        </div>
+        {isAdmin && (
+          <Select className="!w-[240px]" value={d?.bucket?.id ?? ''} disabled={!d || set.isPending} onChange={(e) => set.mutate(e.target.value || null)}>
+            <option value="">{t('storage.database')}</option>
+            {orgWide.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name} ({b.bucket})
+              </option>
+            ))}
+          </Select>
+        )}
+      </div>
+      {set.isPending && <p className="border-t border-line px-4 py-2 text-[12.5px] text-fg-3">{t('storage.checkingWrite')}</p>}
+      {set.error && (
+        <div className="border-t border-line px-4 py-2">
+          <ErrorText error={set.error} />
+        </div>
+      )}
+      <p className="border-t border-line px-4 py-3 text-[12.5px] leading-relaxed text-fg-3">{isAdmin ? t('storage.chatFilesHelp') : t('storage.chatFilesAdmins')}</p>
+    </Panel>
+  )
+}
+
+type Preset = 'aws' | 'r2' | 'minio' | 'other'
+const PRESETS: Record<Preset, { endpoint: string; region: string; path_style: boolean }> = {
+  aws: { endpoint: 'https://s3.us-east-1.amazonaws.com', region: 'us-east-1', path_style: false },
+  r2: { endpoint: 'https://<account-id>.r2.cloudflarestorage.com', region: 'auto', path_style: true },
+  minio: { endpoint: 'http://minio.internal:9000', region: 'us-east-1', path_style: true },
+  other: { endpoint: 'https://', region: 'us-east-1', path_style: false },
+}
+const presetOf = (b: Bucket | null): Preset => (!b ? 'aws' : b.endpoint.includes('amazonaws.com') ? 'aws' : b.endpoint.includes('r2.cloudflarestorage.com') ? 'r2' : 'other')
+
+function BucketModal({ bucket, onClose }: { bucket: Bucket | null; onClose: () => void }) {
+  const { org, isAdmin } = useOrg()
+  const qc = useQueryClient()
+  const [preset, setPreset] = useState<Preset>(presetOf(bucket))
+  const [f, setF] = useState({
+    name: bucket?.name ?? '',
+    team_id: bucket?.team_id ?? (isAdmin ? '' : org.teams[0]?.id ?? ''),
+    endpoint: bucket?.endpoint ?? PRESETS.aws.endpoint,
+    region: bucket?.region ?? PRESETS.aws.region,
+    bucket: bucket?.bucket ?? '',
+    prefix: bucket?.prefix ?? '',
+    path_style: bucket?.path_style ?? false,
+    access_key_id: bucket?.access_key_id ?? '',
+    secret_access_key: '',
+  })
+  const choose = (p: Preset) => {
+    setPreset(p)
+    // AWS endpoints carry the region; keep them in step.
+    setF({ ...f, ...PRESETS[p], endpoint: p === 'aws' ? `https://s3.${f.region && f.region !== 'auto' ? f.region : 'us-east-1'}.amazonaws.com` : PRESETS[p].endpoint, region: p === 'aws' && f.region && f.region !== 'auto' ? f.region : PRESETS[p].region })
+  }
+  const setRegion = (region: string) => setF({ ...f, region, endpoint: preset === 'aws' && /^https:\/\/s3\.[a-z0-9-]*\.amazonaws\.com$/.test(f.endpoint) ? `https://s3.${region}.amazonaws.com` : f.endpoint })
+  const save = useMutation({
+    mutationFn: () => {
+      const body = { ...f, name: f.name.trim(), team_id: f.team_id || null, secret_access_key: f.secret_access_key.trim() || undefined }
+      return bucket ? patch(`/api/buckets/${bucket.id}`, { ...body, team_id: undefined }) : post<{ id: string }>(`/api/orgs/${org.id}/buckets`, body)
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: bucketsKey(org.id) })
+      onClose()
+    },
+  })
+  const ready = f.name.trim() && f.endpoint.trim() && f.bucket.trim() && f.access_key_id.trim() && (bucket || f.secret_access_key.trim())
+  return (
+    <Modal
+      title={bucket ? t('storage.edit', { name: bucket.name }) : t('storage.add')}
+      subtitle={t('storage.addSub')}
+      width={580}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>{t('common.cancel')}</Button>
+          <Button variant="primary" disabled={!ready || save.isPending} onClick={() => save.mutate()}>
+            {bucket ? t('common.save') : t('storage.connect')}
+          </Button>
+        </>
+      }
+    >
+      <Segmented
+        className="self-start"
+        value={preset}
+        onChange={choose}
+        options={[
+          { id: 'aws', label: 'AWS S3' },
+          { id: 'r2', label: 'Cloudflare R2' },
+          { id: 'minio', label: 'MinIO' },
+          { id: 'other', label: t('storage.otherService') },
+        ]}
+      />
+      <div className="grid grid-cols-2 gap-4">
+        <Field label={t('common.name')} hint={t('storage.nameHint')}>
+          <Input mono value={f.name} onChange={(e) => setF({ ...f, name: e.target.value.replace(/[^A-Za-z0-9._-]/g, '') })} placeholder="reports" autoFocus maxLength={64} />
+        </Field>
+        {!bucket ? (
+          <Field label={t('common.team')} hint={t('storage.teamHint')}>
+            <TeamSelect value={f.team_id} onChange={(team_id) => setF({ ...f, team_id })} allowNone={isAdmin} />
+          </Field>
+        ) : (
+          <div />
+        )}
+      </div>
+      <div className="grid grid-cols-[1fr_150px] gap-4">
+        <Field label={t('storage.endpoint')}>
+          <Input mono value={f.endpoint} onChange={(e) => setF({ ...f, endpoint: e.target.value })} />
+        </Field>
+        <Field label={t('storage.region')}>
+          <Input mono value={f.region} onChange={(e) => setRegion(e.target.value.trim())} />
+        </Field>
+      </div>
+      <div className="grid grid-cols-2 gap-4">
+        <Field label={t('storage.bucket')}>
+          <Input mono value={f.bucket} onChange={(e) => setF({ ...f, bucket: e.target.value.trim() })} placeholder="my-company-files" />
+        </Field>
+        <Field label={t('storage.prefix')} hint={t('storage.prefixHint')}>
+          <Input mono value={f.prefix} onChange={(e) => setF({ ...f, prefix: e.target.value.trim() })} placeholder="genesis-x/" />
+        </Field>
+      </div>
+      <label className="flex cursor-pointer items-center gap-3">
+        <span className="min-w-0 flex-1">
+          <span className="block text-[13px] font-medium">{t('storage.pathStyle')}</span>
+          <span className="block text-[12px] leading-snug text-fg-3">{t('storage.pathStyleSub')}</span>
+        </span>
+        <Toggle checked={f.path_style} onChange={(path_style) => setF({ ...f, path_style })} />
+      </label>
+      <div className="grid grid-cols-2 gap-4 border-t border-line pt-4">
+        <Field label={t('storage.accessKey')}>
+          <Input mono value={f.access_key_id} onChange={(e) => setF({ ...f, access_key_id: e.target.value.trim() })} autoComplete="off" />
+        </Field>
+        <Field label={t('storage.secretKey')} hint={bucket ? t('storage.secretKeep') : t('storage.secretHint')}>
+          <Input mono type="password" value={f.secret_access_key} onChange={(e) => setF({ ...f, secret_access_key: e.target.value })} placeholder={bucket ? '••••••••' : ''} autoComplete="new-password" />
+        </Field>
+      </div>
+      <ErrorText error={save.error} />
+    </Modal>
+  )
+}
+
+/** Look inside a bucket, a folder at a time. */
+function BrowseModal({ bucket, onClose }: { bucket: Bucket; onClose: () => void }) {
+  const [prefix, setPrefix] = useState('')
+  const [pages, setPages] = useState<string[]>([''])
+  const token = pages[pages.length - 1]
+  const list = useQuery({
+    queryKey: ['bucket-objects', bucket.id, prefix, token],
+    queryFn: () => api<BucketListing>(`/api/buckets/${bucket.id}/objects?prefix=${encodeURIComponent(prefix)}${token ? `&token=${encodeURIComponent(token)}` : ''}`),
+    retry: false,
+  })
+  const open = (p: string) => (setPrefix(p), setPages(['']))
+  const parts = prefix.split('/').filter(Boolean)
+  const d = list.data
+  return (
+    <Modal title={bucket.name} subtitle={`${bucket.bucket}${bucket.prefix ? `/${bucket.prefix}` : ''}`} width={640} onClose={onClose}>
+      <div className="flex flex-wrap items-center gap-1 font-mono text-[12.5px]">
+        <button className="cursor-pointer text-fg-2 hover:text-fg" onClick={() => open('')}>
+          {bucket.bucket}
+        </button>
+        {parts.map((p, i) => (
+          <span key={i} className="flex items-center gap-1">
+            <ChevronRight size={12} className="text-fg-3" />
+            <button className="cursor-pointer text-fg-2 hover:text-fg" onClick={() => open(parts.slice(0, i + 1).join('/') + '/')}>
+              {p}
+            </button>
+          </span>
+        ))}
+      </div>
+      <div className="max-h-[400px] overflow-y-auto rounded-ui border border-line">
+        {list.isLoading && <p className="px-3 py-3 text-[13px] text-fg-3">{t('app.loading')}</p>}
+        {d && d.folders.length + d.objects.length === 0 && <p className="px-3 py-3 text-[13px] text-fg-3">{t('storage.emptyFolder')}</p>}
+        {d?.folders.map((f) => (
+          <button key={f} onClick={() => open(f)} className="flex w-full cursor-pointer items-center gap-3 border-b border-line px-3 py-2 text-left last:border-b-0 hover:bg-raised/40">
+            <Folder size={14} className="text-fg-2" />
+            <span className="truncate font-mono text-[12.5px]">{f.slice(prefix.length)}</span>
+          </button>
+        ))}
+        {d?.objects.map((o) => (
+          <div key={o.key} className="flex items-center gap-3 border-b border-line px-3 py-2 last:border-b-0">
+            <File size={14} className="text-fg-3" />
+            <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]">{o.key.slice(prefix.length)}</span>
+            <span className="shrink-0 font-mono text-[11.5px] text-fg-3">{fileSize(o.size)}</span>
+            <span className="w-[90px] shrink-0 text-right font-mono text-[11.5px] text-fg-3">{o.modified ? t('time.ago', { t: ago(o.modified) }) : ''}</span>
+          </div>
+        ))}
+      </div>
+      <div className="flex items-center justify-between">
+        <span className="text-[12px] text-fg-3">{t('storage.browseNote')}</span>
+        <span className="flex gap-2">
+          {pages.length > 1 && (
+            <Button size="sm" onClick={() => setPages(pages.slice(0, -1))}>
+              {t('storage.prev')}
+            </Button>
+          )}
+          {d?.next && (
+            <Button size="sm" onClick={() => setPages([...pages, d.next!])}>
+              {t('storage.next')}
+            </Button>
+          )}
+        </span>
+      </div>
+      <ErrorText error={list.error} />
+    </Modal>
+  )
+}
