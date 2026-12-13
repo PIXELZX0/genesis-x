@@ -1217,7 +1217,7 @@ dependencies = [
 
 [[package]]
 name = "gx-llm"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -1238,7 +1238,7 @@ dependencies = [
 
 [[package]]
 name = "gx-node"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1259,7 +1259,7 @@ dependencies = [
 
 [[package]]
 name = "gx-proto"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1268,7 +1268,7 @@ dependencies = [
 
 [[package]]
 name = "gx-server"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1316,7 +1316,7 @@ dependencies = [
 
 [[package]]
 name = "gx-vm"
-version = "0.6.2"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "axum",
