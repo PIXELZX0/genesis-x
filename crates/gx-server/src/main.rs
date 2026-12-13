@@ -45,18 +45,19 @@ struct Args {
     /// Allow anyone to create an account (the first account always can, and becomes admin).
     #[arg(long, env = "GX_ALLOW_SIGNUP", default_value_t = true, action = clap::ArgAction::Set)]
     allow_signup: bool,
-    /// Image for new VMs when none is given (the headless "server" variant).
-    #[arg(long, env = "GX_DEFAULT_IMAGE", default_value = "ghcr.io/pixelzx0/genesis-x-vm:server")]
-    default_image: String,
+    /// Image for new VMs when none is given (the headless "server" variant). Default:
+    /// the release's own tag (see `vm_image`).
+    #[arg(long, env = "GX_DEFAULT_IMAGE")]
+    default_image: Option<String>,
     /// Image for VMs with a graphical desktop.
-    #[arg(long, env = "GX_DESKTOP_IMAGE", default_value = "ghcr.io/pixelzx0/genesis-x-vm:desktop")]
-    desktop_image: String,
+    #[arg(long, env = "GX_DESKTOP_IMAGE")]
+    desktop_image: Option<String>,
     /// Kali Linux image for new VMs, offered next to the default.
-    #[arg(long, env = "GX_KALI_IMAGE", default_value = "ghcr.io/pixelzx0/genesis-x-vm:kali")]
-    kali_image: String,
+    #[arg(long, env = "GX_KALI_IMAGE")]
+    kali_image: Option<String>,
     /// Kali Linux image for VMs with a graphical desktop.
-    #[arg(long, env = "GX_KALI_DESKTOP_IMAGE", default_value = "ghcr.io/pixelzx0/genesis-x-vm:kali-desktop")]
-    kali_desktop_image: String,
+    #[arg(long, env = "GX_KALI_DESKTOP_IMAGE")]
+    kali_desktop_image: Option<String>,
     /// Image that contains gx-node, shown in the "Add node" command.
     #[arg(long, env = "GX_NODE_IMAGE", default_value = "ghcr.io/pixelzx0/genesis-x:latest")]
     node_image: String,
@@ -105,6 +106,7 @@ async fn main() -> anyhow::Result<()> {
         api::nodes::register_local(&db, tok, args.local_node_name.trim()).await?;
     }
 
+    let release = args.release.clone().filter(|v| !v.is_empty() && v != "latest");
     let st = AppState(Arc::new(Inner {
         rooms: Default::default(),
         db,
@@ -115,12 +117,12 @@ async fn main() -> anyhow::Result<()> {
             secure_cookies: args.public_url.starts_with("https://"),
             public_url: args.public_url.clone(),
             allow_signup: args.allow_signup,
-            default_image: args.default_image,
-            desktop_image: args.desktop_image,
-            kali_image: args.kali_image,
-            kali_desktop_image: args.kali_desktop_image,
+            default_image: vm_image(args.default_image, "server", release.as_deref()),
+            desktop_image: vm_image(args.desktop_image, "desktop", release.as_deref()),
+            kali_image: vm_image(args.kali_image, "kali", release.as_deref()),
+            kali_desktop_image: vm_image(args.kali_desktop_image, "kali-desktop", release.as_deref()),
             node_image: args.node_image,
-            release: args.release.filter(|v| !v.is_empty() && v != "latest"),
+            release,
             update_dir: args.update_dir,
             plugin_repo: Some(args.plugin_repo.trim().to_string()).filter(|r| !r.is_empty()),
             ios_app_ids: args
@@ -150,4 +152,31 @@ async fn main() -> anyhow::Result<()> {
         })
         .await?;
     Ok(())
+}
+
+/// The VM image a computer variant uses when no image is configured: the tag of this
+/// release (`server-0.7.2`), so a node pulls each release's image once instead of
+/// keeping whatever `:server` it pulled first. Without a release, the moving tag.
+fn vm_image(given: Option<String>, variant: &str, release: Option<&str>) -> String {
+    if let Some(image) = given.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        return image;
+    }
+    match release {
+        Some(v) => format!("ghcr.io/pixelzx0/genesis-x-vm:{variant}-{}", v.trim_start_matches('v')),
+        None => format!("ghcr.io/pixelzx0/genesis-x-vm:{variant}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::vm_image;
+
+    #[test]
+    fn vm_image_follows_the_release() {
+        assert_eq!(vm_image(None, "server", Some("0.7.2")), "ghcr.io/pixelzx0/genesis-x-vm:server-0.7.2");
+        assert_eq!(vm_image(None, "kali-desktop", Some("v0.8.0-beta.1")), "ghcr.io/pixelzx0/genesis-x-vm:kali-desktop-0.8.0-beta.1");
+        assert_eq!(vm_image(None, "desktop", None), "ghcr.io/pixelzx0/genesis-x-vm:desktop");
+        assert_eq!(vm_image(Some(" my/img:1 ".into()), "server", Some("0.7.2")), "my/img:1");
+        assert_eq!(vm_image(Some(String::new()), "server", None), "ghcr.io/pixelzx0/genesis-x-vm:server");
+    }
 }

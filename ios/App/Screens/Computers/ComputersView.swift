@@ -50,7 +50,7 @@ private struct ComputerRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            IconTile(systemName: vm.isHost ? "cpu" : vm.image == app.me?.desktop_image && vm.image != nil ? "display" : "terminal", size: 40)
+            IconTile(systemName: vm.isHost ? "cpu" : vm.image.map { $0 == app.me?.desktop_image || $0.contains("desktop") } == true ? "display" : "terminal", size: 40)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     Text(vm.name).font(.mono(15, .medium)).foregroundStyle(GX.text1).lineLimit(1)

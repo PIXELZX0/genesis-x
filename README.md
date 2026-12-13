@@ -241,7 +241,7 @@ ok = hmac.compare_digest(expected, request.headers["X-GX-Signature"]) and abs(ti
 
 Everything is built for `linux/amd64` and `linux/arm64`. A push to `main` makes `.github/workflows/images.yml` publish commit tags only (`sha-<commit>`, `server-sha-<commit>`, `desktop-sha-<commit>`, `kali-sha-<commit>`, …). `latest`, `server`, `desktop`, `kali`, `kali-desktop` and the version tags (`1.2.3`, `server-1.2.3`, `kali-1.2.3`, …) move only when a release is tagged `v*`. The VM images and their QEMU disks are rebuilt only when their inputs change (`images/vm`, the `gx-vm` and `gx-proto` crates, the Cargo manifests apart from the version, the workflow): each build is also tagged `<image>-src-<hash>`, and a run whose hash is published already points its new tags at those images. Run the workflow by hand with `rebuild_vm` to build them anyway, e.g. for a fresh Kali.
 Choose Kali under **OS** when creating a computer (agents pass `os: "kali"` to `create_computer`).
-Nodes pull the image automatically the first time they create a computer.
+Nodes pull the image automatically the first time they create a computer. A control plane with `GX_VERSION` set (the installer sets it) makes new computers from that release's tags (`server-1.2.3`, `desktop-1.2.3`, …), so after an update new computers get the new image. A computer keeps the image it was made from; delete and recreate it to move it to a newer one.
 
 ## Install
 
@@ -438,10 +438,10 @@ The panel is available in English and Korean. It follows the browser language, a
 | `GX_MASTER_KEY` | none | 32-byte base64 key that encrypts stored secrets (API keys, MCP env). Without it, `GX_DATA_DIR/master.key` is created and used |
 | `GX_DATA_DIR` | `./data` | Where the key file lives |
 | `GX_ALLOW_SIGNUP` | `true` | With `false`, sign-up is closed after the first account |
-| `GX_DEFAULT_IMAGE` | `ghcr.io/pixelzx0/genesis-x-vm:server` | Default computer image (headless) |
-| `GX_DESKTOP_IMAGE` | `ghcr.io/pixelzx0/genesis-x-vm:desktop` | Desktop computer image |
-| `GX_KALI_IMAGE` | `ghcr.io/pixelzx0/genesis-x-vm:kali` | Kali Linux computer image (OS choice "Kali Linux") |
-| `GX_KALI_DESKTOP_IMAGE` | `ghcr.io/pixelzx0/genesis-x-vm:kali-desktop` | Kali Linux desktop computer image |
+| `GX_DEFAULT_IMAGE` | `ghcr.io/pixelzx0/genesis-x-vm:server-<GX_VERSION>` (`:server` without `GX_VERSION`) | Default computer image (headless) |
+| `GX_DESKTOP_IMAGE` | `ghcr.io/pixelzx0/genesis-x-vm:desktop-<GX_VERSION>` (`:desktop` without `GX_VERSION`) | Desktop computer image |
+| `GX_KALI_IMAGE` | `ghcr.io/pixelzx0/genesis-x-vm:kali-<GX_VERSION>` (`:kali` without `GX_VERSION`) | Kali Linux computer image (OS choice "Kali Linux") |
+| `GX_KALI_DESKTOP_IMAGE` | `ghcr.io/pixelzx0/genesis-x-vm:kali-desktop-<GX_VERSION>` (`:kali-desktop` without `GX_VERSION`) | Kali Linux desktop computer image |
 | `GX_NODE_IMAGE` | `ghcr.io/pixelzx0/genesis-x:latest` | Image used in the Add node screen's `docker run` command |
 | `GX_WORKERS` | `32` | Number of agents that run at the same time |
 | `GX_PLUGIN_REPO` | `PIXELZX0/genesis-x-plugins` | The official plugin repository, added to every organization (empty for none) |

@@ -175,6 +175,9 @@ pub async fn create(st: &AppState, mut n: NewVm) -> ApiResult<Vm> {
         (n.image, n.cpus, n.memory_mb) = (None, cpus, mem);
         id
     } else {
+        // Recorded, so the computer keeps naming the image it was made from after the
+        // default moves to a newer release.
+        n.image = n.image.or_else(|| Some(st.cfg.default_image.clone()));
         match n.node_id {
             Some(id) if st.hub.is_online(id) => {
                 let (hosts,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM vms WHERE node_id = $1 AND kind = 'host'")
