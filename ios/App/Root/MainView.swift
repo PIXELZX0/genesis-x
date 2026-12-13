@@ -103,6 +103,7 @@ struct SectionView: View {
         case .providers: ProvidersView()
         case .plugins: PluginsView()
         case .email: EmailView()
+        case .vault: VaultView()
         case .keys: ApiKeysView()
         case .nodes: NodesView()
         case .audit: AuditLogView()
@@ -309,10 +310,11 @@ struct AccountView: View {
                 KeyValueRow(key: t("ios.account.signedInWith"), value: app.usesAPIKey ? t("ios.signIn.apiKey") : t("login.password"), mono: false)
                 Button(t("ios.account.switch")) { app.switchServer() }.foregroundStyle(GX.text1)
                 Button(t("ios.account.signOut"), role: .destructive) { confirmSignOut = true }
-            } footer: {
-                Text(t("ios.account.passkeys")).font(.gx(12.5)).foregroundStyle(GX.text3)
             }
             .listRowBackground(GX.surface)
+
+            // Passkeys belong to a person's sign-ins, not to API keys.
+            if !app.usesAPIKey { AccountPasskeysSection() }
 
             Section {
                 KeyValueRow(key: t("ios.account.app"), value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")

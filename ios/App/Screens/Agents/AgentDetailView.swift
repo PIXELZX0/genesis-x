@@ -95,6 +95,7 @@ struct AgentDetailView: View {
                 link("gearshape", t("agent.tab.settings"), "\(a.tools.count) \(t("agent.tools").lowercased())") { AgentSettingsView(store: store) }
                 link("server.rack", t("col.vms"), "\(a.vms.count)") { AgentComputersView(store: store) }
                 link("brain", t("agent.tab.memory"), "") { AgentMemoryView(agent: a) }
+                link("lock", t("agent.tab.vault"), "") { AgentVaultView(agent: a) }
                 link("clock.arrow.circlepath", t("agent.tab.runs"), "") { AgentRunsView(agent: a) }
                 link("gauge.medium", t("agent.tab.harness"), "") { AgentHarnessView(store: store) }
             } header: { SectionLabel(t("ios.agent.agent")) }
@@ -274,6 +275,7 @@ struct AgentSettingsView: View {
         ("mcp", "tools.mcp", "tools.mcp.sub", "powerplug"),
         ("memory", "tools.memory", "tools.memory.sub", "brain"),
         ("email", "tools.email", "send_email · read_email", "envelope"),
+        ("vault", "tools.vault", "tools.vault.sub", "lock"),
     ]
     static let efforts = ["low", "medium", "high", "xhigh", "max"]
 
@@ -363,6 +365,7 @@ struct AgentSettingsView: View {
             Toggle(isOn: binding.perms.vm_destroy) { titled("perm.vm_destroy") }
             Toggle(isOn: binding.perms.mcp_add) { titled("perm.mcp_add") }
             Toggle(isOn: binding.perms.schedules) { titled("perm.schedules") }
+            Toggle(isOn: binding.perms.vault_save) { titled("perm.vault_save") }
         } header: { Text(t("agent.perms")) } footer: {
             if binding.wrappedValue.perms != a.permissions { Text(t("agent.permsAfterSave")).foregroundStyle(GX.warn) }
         }

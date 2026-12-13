@@ -84,13 +84,16 @@ public struct Perms: Codable, Hashable, Sendable {
     public var mcp_add: Bool
     /// Make schedules that run itself (and change those it made).
     public var schedules: Bool
+    /// Save logins it signs up with (and passkeys sites make) to the vault.
+    public var vault_save: Bool
 
-    public init(vm_select: Bool = false, vm_create: Bool = false, vm_destroy: Bool = false, mcp_add: Bool = false, schedules: Bool = false) {
+    public init(vm_select: Bool = false, vm_create: Bool = false, vm_destroy: Bool = false, mcp_add: Bool = false, schedules: Bool = false, vault_save: Bool = false) {
         self.vm_select = vm_select
         self.vm_create = vm_create
         self.vm_destroy = vm_destroy
         self.mcp_add = mcp_add
         self.schedules = schedules
+        self.vault_save = vault_save
     }
 
     public init(from decoder: Decoder) throws {
@@ -100,6 +103,7 @@ public struct Perms: Codable, Hashable, Sendable {
         vm_destroy = try c.decodeIfPresent(Bool.self, forKey: .vm_destroy) ?? false
         mcp_add = try c.decodeIfPresent(Bool.self, forKey: .mcp_add) ?? false
         schedules = try c.decodeIfPresent(Bool.self, forKey: .schedules) ?? false
+        vault_save = try c.decodeIfPresent(Bool.self, forKey: .vault_save) ?? false
     }
 }
 
@@ -310,6 +314,15 @@ public struct FileRef: Codable, Hashable, Sendable, Identifiable {
         self.computer = computer
         self.error = error
     }
+}
+
+/// `GET /api/system/files`: how large chat files may be.
+public struct FileLimits: Codable, Sendable, Hashable {
+    public let max_attachment_mb: Int
+    public let max_attachment_bytes: Int64
+    public let default_mb: Int
+    public let limit_mb: Int
+    public let max_per_message: Int
 }
 
 /// What `POST /api/sessions/{id}/attachments` returns.

@@ -69,6 +69,8 @@ pub struct Caps {
     pub approvals: bool,
     /// It can send files to the person (`send_file`).
     pub send_file: bool,
+    /// It uses logins and keys from the vault (`credentials`).
+    pub vault: bool,
 }
 
 impl Caps {
@@ -86,6 +88,7 @@ impl Caps {
             delegate,
             approvals,
             send_file: false,
+            vault: false,
         }
     }
 }
@@ -158,6 +161,9 @@ pub fn guidance(c: Caps) -> String {
     }
     if c.email {
         s.push_str("\n- Send an email only when the task asks for it, to the people it names.");
+    }
+    if c.vault {
+        s.push_str("\n- To sign in or call an API, use the credentials tool: fill usernames, passwords and one-time codes into the page, answer passkey requests, and pass API keys to commands in bash's secrets. Never ask a person to paste a password or key into the chat, and never try to read, print or send a secret: «secret:name» in a result is a secret you are not shown.");
     }
     s.push_str(
         "\n\n# Communicating

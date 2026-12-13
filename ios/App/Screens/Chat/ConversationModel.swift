@@ -74,6 +74,11 @@ final class ConversationModel {
         try await app!.api.upload("/api/sessions/\(id)/attachments", query: ["name": name], data: data, contentType: type)
     }
 
+    /// Uploads a file from disk, so a large one never sits in memory.
+    func upload(name: String, file: URL, type: String) async throws -> Uploaded {
+        try await app!.api.upload("/api/sessions/\(id)/attachments", query: ["name": name], file: file, contentType: type)
+    }
+
     func cancel() async throws {
         let _: JSONValue = try await app!.api.post("/api/sessions/\(id)/cancel")
     }

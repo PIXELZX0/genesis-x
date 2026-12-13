@@ -2,8 +2,8 @@ import GXKit
 import SwiftUI
 
 /// Sign in, create an account, reset a password or join by invitation (design:
-/// 02-iphone-sign-in). Passkeys stay in the web panel: they are bound to the server's
-/// own domain, which an app installed from a store cannot claim for every server.
+/// 02-iphone-sign-in). Passkeys work with the system's sheet when the app was built for
+/// the server's domain, and through the server's sign-in page otherwise (AccountPasskeys).
 struct SignInView: View {
     enum Mode { case login, register, forgot, reset, invite, apiKey }
 
@@ -11,6 +11,8 @@ struct SignInView: View {
     let options: ServerOptions
 
     @Environment(AppModel.self) private var app
+    @Environment(\.authorizationController) private var authorization
+    @Environment(\.webAuthenticationSession) private var browser
     @State private var mode: Mode = .login
     @State private var email = ""
     @State private var name = ""
@@ -82,11 +84,19 @@ struct SignInView: View {
                         Text(t("login.or")).font(.gx(13)).foregroundStyle(GX.text3)
                         Rectangle().fill(GX.border).frame(height: 1)
                     }
+                    Button { Task { await signInWithPasskey() } } label: {
+                        Label(t("login.passkey"), systemImage: "person.badge.key")
+                    }
+                    .buttonStyle(SecondaryButtonStyle(full: true))
+                    .disabled(busy)
+                    .accessibilityIdentifier("passkey")
                     Button { setMode(.apiKey) } label: {
                         Label(t("ios.signIn.useKey"), systemImage: "key")
                     }
                     .buttonStyle(SecondaryButtonStyle(full: true))
-                    Text(t("ios.signIn.passkeys")).font(.gx(12.5)).foregroundStyle(GX.text3)
+                    if !AccountPasskeys.native(url) {
+                        Text(t(url.scheme == "https" ? "ios.signIn.passkeysBrowser" : "ios.signIn.passkeysHttps")).font(.gx(12.5)).foregroundStyle(GX.text3)
+                    }
                 }
 
                 footer
@@ -159,6 +169,28 @@ struct SignInView: View {
                         .onSubmit(submit)
                 }
             }
+        }
+    }
+
+    /// The system's passkey sheet for a server this build knows, the server's sign-in
+    /// page in a browser sheet for any other.
+    func signInWithPasskey() async {
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            let anon = GXClient(baseURL: url, auth: nil)
+            let token: String
+            if AccountPasskeys.native(url) {
+                let request = try await anon.passkeySignInRequest()
+                token = try await anon.signIn(passkey: try await AccountPasskeys.sign(request, with: authorization))
+            } else {
+                let (code, verifier) = try await AccountPasskeys.viaBrowser(url, purpose: "signin", session: browser)
+                token = try await anon.signIn(code: code, verifier: verifier)
+            }
+            try await app.signIn(url, token: token)
+        } catch {
+            if !AccountPasskeys.cancelled(error) { self.error = error.localizedDescription }
         }
     }
 

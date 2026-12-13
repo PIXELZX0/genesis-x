@@ -10,9 +10,11 @@ The Mac app is the same code built natively for macOS 14 or later (not Mac Catal
 
 | Path | What |
 | --- | --- |
-| `project.yml` | XcodeGen spec: the iOS app (`GenesisX`), the Mac app (`GenesisXMac`), the UI tests and the packages |
+| `project.yml` | XcodeGen spec: the iOS app (`GenesisX`), its AutoFill extension (`GenesisXAutoFill`), the Mac app (`GenesisXMac`), the UI tests and the packages |
 | `App/` | The app, for both platforms: `Root/` (connect, sign-in, navigation), `Core/` (theme, state, shared views; `Platform.swift` holds what differs between iOS and macOS), `Screens/` |
 | `GXKit/` | Swift package with the client, models, formatting and translations. Foundation only, so it builds and tests on Linux too |
+| `AutoFill/` | The AutoFill credential provider: vault passwords and passkeys in Safari and other apps (iOS 17) |
+| `Shared/` | Code the app and the extension share: the account AutoFill uses, the identities iOS suggests, Face ID |
 | `UITests/` | UI tests that run on a simulator |
 | `strings/` | Strings only the app uses; the rest come from the web panel |
 | `scripts/gen-strings.mjs` | Builds GXKit's translation tables from `web/src/i18n` and `strings/` |
@@ -41,6 +43,28 @@ Your team ID is under Membership details at developer.apple.com, or in Xcode ›
 On first launch, enter your server's address (for example `https://gx.example.com` or `192.168.0.10:8080`) and sign in with your email and password, or with an API key from the panel's API keys page. The app keeps the session in the Keychain and remembers several servers.
 
 Self-hosted servers often run on a LAN address or plain HTTP, so the app allows both. It warns you when a connection is not encrypted.
+
+### Vault and AutoFill
+
+**Vault** (in the workspace list) holds the organization's logins, passkeys and API keys that agents use without seeing them. It opens with your password or a passkey and locks again after 15 minutes unused (the server keeps the lock, per sign-in). Add or change items there; a password or the current one-time code shows after Face ID, and each time goes to the server's audit log.
+
+To fill vault passwords and use vault passkeys on the iPhone, turn on **Genesis X** in Settings › General › AutoFill & Passwords. The extension uses the server and organization the app is signed in to (shared through the keychain group `io.genesisx.shared`) and asks for Face ID every time. Passkeys never reach the phone: the server signs each sign-in, so a passkey you create on the iPhone is also there for the agents you give its login to. The app and the extension need the **AutoFill Credential Provider** capability and the keychain group on your App ID; automatic signing adds them, and `GX_BUNDLE_ID` gives the extension `<your id>.autofill`.
+
+### Passkeys
+
+The app signs in and opens the vault with the account's passkeys (add them in the app under **Account**, or in the panel). A passkey belongs to the server's domain, and iOS lets an app use one only for domains the app was built with. Give them to the build:
+
+```bash
+GX_PASSKEY_DOMAINS="gx.example.com" GX_BUNDLE_ID=com.example.genesisx GX_TEAM_ID=ABCDE12345 ios/scripts/generate.sh
+```
+
+and tell the server about the app, so it serves the association file Apple checks (Apple fetches it through its CDN, so the server must be reachable from the internet at that HTTPS domain):
+
+```bash
+GX_IOS_APP_IDS=ABCDE12345.com.example.genesisx
+```
+
+With both, **Sign in with a passkey** and **Unlock with a passkey** use the system's sheet, and **Account › Passkeys** adds one on this device (synced through iCloud Keychain). For any other server, the same buttons open the server's sign-in page in a browser sheet, where Safari offers the passkey (or the password); the page sends back a one-time code only this app can use, and Safari stays signed out. The associated-domains entitlement needs an App ID with that capability; automatic signing adds it.
 
 ## Tests
 
@@ -99,7 +123,7 @@ CI fails when the tables are out of date (`--check`).
 
 ## Limitations
 
-- **Passkeys** work only on the server's own website, because a passkey belongs to the website's domain and the app would need that domain's associated-domains file. Sign in to the app with a password or an API key; you can still add passkeys in the panel.
+- **Passkeys** need the server at an HTTPS domain name. The system's passkey sheet works only for the domains in `GX_PASSKEY_DOMAINS`; other servers go through the browser sheet. AutoFill can only open a locked vault with the password, because an extension cannot show the passkey sheet for the server.
 - An API key signs in with its scopes. Use a full-access (`*`) key: a `read` or `run` key can look around but cannot start chats, decide approvals or change settings.
 - The app is not on the App Store. Build and sign it yourself, or distribute it to your own testers with Xcode Cloud and TestFlight. The Mac app shares the iOS app's bundle identifier, so App Store Connect can offer both as one app; give Xcode Cloud a second workflow that archives the GenesisXMac scheme for macOS.
 

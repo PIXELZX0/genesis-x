@@ -12,6 +12,7 @@ import { toolSummary as summary } from '../toolSummary'
 import { DecideButtons, decisionLabel } from './Approvals'
 import { Initial, ListRow, NewChat, RoomAvatar, RoomView, roomPreview } from './ChatRooms'
 import { useRooms, type Room } from '../rooms'
+import { useFileLimits } from './SystemFiles'
 import { t, tr } from '../i18n'
 
 // The renderer and KaTeX load in their own chunk; replies show as plain text until it arrives.
@@ -884,7 +885,6 @@ function Queued({ item, sessionId }: { item: SteerItem; sessionId: string }) {
 /** A file being uploaded for the next message, or uploaded and waiting to be sent. */
 type Pending = { key: number; name: string; type: string; size: number; progress: number; id?: string; error?: string; abort?: () => void }
 
-const MAX_FILE = 25 << 20
 const MAX_FILES = 10
 // Pictures go to the model as images; every other file is placed on the agent's computer.
 const VISION = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
@@ -899,6 +899,8 @@ function Composer({ sessionId, agentName, busy, queued, onStop, stopping }: { se
   const [dragging, setDragging] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const uploading = files.some((f) => !f.id && !f.error)
+  // The server's limit (Admin › Settings › Files); it checks again on upload.
+  const maxFile = useFileLimits().data?.max_attachment_bytes ?? 500 << 20
   const send = useMutation({
     mutationFn: (interrupt: boolean) =>
       post(`/api/sessions/${sessionId}/messages`, {
@@ -938,8 +940,8 @@ function Composer({ sessionId, agentName, busy, queued, onStop, stopping }: { se
         setProblem(t('chat.tooManyFiles', { n: MAX_FILES }))
         break
       }
-      if (f.size > MAX_FILE) {
-        setProblem(t('chat.fileTooLarge', { name: f.name, max: fileSize(MAX_FILE) }))
+      if (f.size > maxFile) {
+        setProblem(t('chat.fileTooLarge', { name: f.name, max: fileSize(maxFile) }))
         continue
       }
       count++

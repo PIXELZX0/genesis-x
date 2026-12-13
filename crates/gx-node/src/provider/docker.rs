@@ -150,7 +150,11 @@ impl VmProvider for Docker {
     }
 
     fn features(&self) -> Vec<String> {
-        vec![gx_proto::node::FEATURE_HOST_COMPUTER.into(), gx_proto::node::FEATURE_SNAPSHOTS.into()]
+        vec![
+            gx_proto::node::FEATURE_HOST_COMPUTER.into(),
+            gx_proto::node::FEATURE_SNAPSHOTS.into(),
+            gx_proto::node::FEATURE_BROWSER_VAULT.into(),
+        ]
     }
 
     async fn snapshot(&self, vm_id: Uuid, snapshot_id: Uuid) -> anyhow::Result<u64> {

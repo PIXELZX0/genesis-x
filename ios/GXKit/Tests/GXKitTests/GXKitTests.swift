@@ -267,4 +267,40 @@ final class GXKitTests: XCTestCase {
         let domains = try JSONDecoder().decode([MailDomain].self, from: Data(#"[{"domain":"acme.dev","active":true}]"#.utf8))
         XCTAssertEqual(domains.first?.id, "acme.dev")
     }
+
+    func testVaultHelpers() throws {
+        XCTAssertEqual(Vault.envGuess("OpenAI prod"), "OPENAI_PROD")
+        XCTAssertEqual(Vault.envGuess("  9 lives!! "), "_9_LIVES")
+        XCTAssertEqual(Vault.envGuess("ключ"), "SECRET")
+        let p = Vault.generatePassword(length: 8)
+        XCTAssertEqual(p.count, 12)
+        XCTAssertTrue(p.contains { $0.isLowercase } && p.contains { $0.isUppercase } && p.contains { $0.isNumber } && p.contains { "-_.!@#%+=".contains($0) })
+        XCTAssertEqual(Vault.generatePassword(length: 100).count, 64)
+        XCTAssertNotEqual(Vault.generatePassword(), Vault.generatePassword())
+
+        XCTAssertEqual(Vault.host(of: "https://GitHub.com/login"), "github.com")
+        XCTAssertEqual(Vault.host(of: "accounts.google.com"), "accounts.google.com")
+        XCTAssertTrue(Vault.siteMatches(host: "gist.github.com", site: "github.com"))
+        XCTAssertFalse(Vault.siteMatches(host: "evilgithub.com", site: "github.com"))
+
+        let d = Data([0xfb, 0xff, 0x01])
+        XCTAssertEqual(B64URL.encode(d), "-_8B")
+        XCTAssertEqual(B64URL.decode("-_8B"), d)
+
+        let json = """
+        [{"id":"1","kind":"login","name":"GitHub","username":"me","sites":["github.com"],"has_secret":true,"has_totp":false,
+          "scope":"org","can_manage":true,"agents":[{"id":"a","name":"bot"}],"created_by_agent":{"id":"a","name":"bot"},
+          "passkeys":[{"id":"p","rp_id":"github.com","credential_id":"AQI","user_handle":"Aw","user_name":"me","display_name":"Me","created_at":"2026-01-01T00:00:00Z","last_used_at":null}]},
+         {"id":"2","kind":"login","name":"Google","sites":["google.com"],"scope":"personal","can_manage":true},
+         {"id":"3","kind":"api_key","name":"OpenAI","env_name":"OPENAI","scope":"team","team_id":"t","team_name":"Ops","can_manage":false},
+         {"id":"4","kind":"login","name":"Hidden","scope":"personal","hidden":true,"can_manage":false}]
+        """
+        let items: [VaultItem] = try JSONDecoder().decode([VaultItem].self, from: Data(json.utf8))
+        XCTAssertEqual(Vault.logins(items, for: ["https://gist.github.com/x"]).map(\.id), ["1"])
+        XCTAssertEqual(Vault.logins(items, for: ["github.com"]).map(\.id), ["1"])
+        XCTAssertEqual(Vault.logins(items, for: []).map(\.id), ["1", "2"])
+        XCTAssertEqual(Vault.passkeys(items, rpId: "GitHub.com").map(\.1.id), ["p"])
+        XCTAssertEqual(Vault.passkeys(items, rpId: "github.com", allowed: [Data([1, 2])]).count, 1)
+        XCTAssertEqual(Vault.passkeys(items, rpId: "github.com", allowed: [Data([9])]).count, 0)
+    }
 }

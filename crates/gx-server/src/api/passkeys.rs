@@ -8,7 +8,7 @@ use crate::{
     webauthn::{self, b64url, from_b64url, ClientData, Expect},
 };
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::HeaderMap,
     response::IntoResponse,
     Json,
@@ -21,12 +21,33 @@ use uuid::Uuid;
 /// How long the browser has to finish a ceremony; also the browser-side timeout.
 const CHALLENGE_MINUTES: i32 = 10;
 
+/// Who runs the ceremony: the panel in a browser (the default), or the iOS app with
+/// the platform's passkeys (`?client=ios`), which writes `https://<rp id>` as the origin
+/// in what it signs whatever port the server listens on.
+#[derive(Deserialize, Default)]
+pub struct Client {
+    #[serde(default)]
+    client: Option<String>,
+}
+
+impl Client {
+    fn native(&self) -> bool {
+        self.client.as_deref() == Some("ios")
+    }
+}
+
 /// The panel origin the request came from, and the relying party ID passkeys made
-/// there are scoped to: its host name, without the port.
-fn relying_party(st: &AppState, headers: &HeaderMap) -> ApiResult<(String, String)> {
-    let origin = own_origin(st, headers)?.ok_or_else(|| bad("passkeys work only from the panel in a browser"))?;
+/// there are scoped to: its host name, without the port. The app sends its server's
+/// origin the same way.
+pub(crate) fn relying_party(st: &AppState, headers: &HeaderMap, client: &Client) -> ApiResult<(String, String)> {
+    let origin =
+        own_origin(st, headers)?.ok_or_else(|| bad("passkeys work only from the panel in a browser or the app"))?;
     let host = origin.split_once("://").map_or(origin, |(_, h)| h);
-    Ok((origin.to_string(), without_port(host).to_ascii_lowercase()))
+    let rp_id = without_port(host).to_ascii_lowercase();
+    if client.native() {
+        return Ok((format!("https://{rp_id}"), rp_id));
+    }
+    Ok((origin.to_string(), rp_id))
 }
 
 fn without_port(host: &str) -> &str {
@@ -36,7 +57,7 @@ fn without_port(host: &str) -> &str {
     }
 }
 
-async fn new_challenge(
+pub(crate) async fn new_challenge(
     st: &AppState,
     purpose: &str,
     user: Option<Uuid>,
@@ -62,7 +83,11 @@ async fn new_challenge(
 }
 
 /// Uses up the challenge the browser signed; returns who asked for it and where.
-async fn take_challenge(st: &AppState, purpose: &str, challenge: &[u8]) -> ApiResult<(Option<Uuid>, String, String)> {
+pub(crate) async fn take_challenge(
+    st: &AppState,
+    purpose: &str,
+    challenge: &[u8],
+) -> ApiResult<(Option<Uuid>, String, String)> {
     sqlx::query_as(
         "DELETE FROM webauthn_challenges WHERE challenge = $1 AND purpose = $2 AND expires_at > now()
          RETURNING user_id, origin, rp_id",
@@ -108,9 +133,14 @@ pub async fn list(State(st): State<AppState>, actor: Actor) -> ApiResult<Json<Va
 }
 
 /// Options for `navigator.credentials.create()`, base64url where WebAuthn wants bytes.
-pub async fn register_begin(State(st): State<AppState>, actor: Actor, headers: HeaderMap) -> ApiResult<Json<Value>> {
+pub async fn register_begin(
+    State(st): State<AppState>,
+    actor: Actor,
+    headers: HeaderMap,
+    Query(client): Query<Client>,
+) -> ApiResult<Json<Value>> {
     panel_only(&actor)?;
-    let (origin, rp_id) = relying_party(&st, &headers)?;
+    let (origin, rp_id) = relying_party(&st, &headers, &client)?;
     let existing: Vec<(Vec<u8>, Vec<String>)> =
         sqlx::query_as("SELECT credential_id, transports FROM passkeys WHERE user_id = $1 AND rp_id = $2")
             .bind(actor.user_id)
@@ -246,15 +276,48 @@ pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uui
 
 /// Options for `navigator.credentials.get()`. No account is named: the browser offers the
 /// passkeys it holds for this site, and the one picked says whose it is.
-pub async fn login_begin(State(st): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
-    let (origin, rp_id) = relying_party(&st, &headers)?;
-    let challenge = new_challenge(&st, "login", None, &origin, &rp_id).await?;
+pub async fn login_begin(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Query(client): Query<Client>,
+) -> ApiResult<Json<Value>> {
+    assertion_options(&st, &headers, &client, "login", None).await
+}
+
+/// Options for `navigator.credentials.get()` for `purpose`. With a user, only that
+/// person's passkeys for this site are offered.
+pub(crate) async fn assertion_options(
+    st: &AppState,
+    headers: &HeaderMap,
+    client: &Client,
+    purpose: &str,
+    user: Option<Uuid>,
+) -> ApiResult<Json<Value>> {
+    let (origin, rp_id) = relying_party(st, headers, client)?;
+    let allow: Vec<(Vec<u8>, Vec<String>)> = match user {
+        Some(u) => {
+            let keys: Vec<(Vec<u8>, Vec<String>)> =
+                sqlx::query_as("SELECT credential_id, transports FROM passkeys WHERE user_id = $1 AND rp_id = $2")
+                    .bind(u)
+                    .bind(&rp_id)
+                    .fetch_all(&st.db)
+                    .await?;
+            if keys.is_empty() {
+                return Err(bad(format!(
+                    "you have no passkey for {rp_id}; use your password, or add a passkey in your account"
+                )));
+            }
+            keys
+        }
+        None => vec![],
+    };
+    let challenge = new_challenge(st, purpose, user, &origin, &rp_id).await?;
     Ok(Json(json!({ "publicKey": {
         "challenge": b64url(&challenge),
         "rpId": rp_id,
         "timeout": CHALLENGE_MINUTES * 60_000,
         "userVerification": "required",
-        "allowCredentials": [],
+        "allowCredentials": allow.iter().map(|(id, tr)| json!({ "type": "public-key", "id": b64url(id), "transports": tr })).collect::<Vec<_>>(),
     }})))
 }
 
@@ -282,11 +345,18 @@ pub struct AssertionResponse {
 }
 
 pub async fn login_finish(State(st): State<AppState>, Json(r): Json<LoginFinish>) -> ApiResult<impl IntoResponse> {
-    let resp = &r.credential.response;
+    let user_id = check_assertion(&st, "login", &r.credential).await?;
+    Ok((new_session(&st, user_id).await?, Json(json!({ "id": user_id }))))
+}
+
+/// Checks a passkey signature over a challenge made for `purpose`, and returns whose
+/// passkey it is. A challenge made for one person accepts only that person's passkeys.
+pub(crate) async fn check_assertion(st: &AppState, purpose: &str, credential: &Assertion) -> ApiResult<Uuid> {
+    let resp = &credential.response;
     let cd_json = decode("clientDataJSON", &resp.client_data_json)?;
     let cd = ClientData::parse(&cd_json).map_err(not_verified)?;
-    let (_, origin, rp_id) = take_challenge(&st, "login", &cd.challenge).await?;
-    let raw_id = decode("rawId", &r.credential.raw_id)?;
+    let (for_user, origin, rp_id) = take_challenge(st, purpose, &cd.challenge).await?;
+    let raw_id = decode("rawId", &credential.raw_id)?;
     let row: Option<(Uuid, Uuid, Vec<u8>, i64, String)> =
         sqlx::query_as("SELECT id, user_id, public_key, sign_count, rp_id FROM passkeys WHERE credential_id = $1")
             .bind(&raw_id)
@@ -321,7 +391,10 @@ pub async fn login_finish(State(st): State<AppState>, Json(r): Json<LoginFinish>
         .bind(id)
         .execute(&st.db)
         .await?;
-    Ok((new_session(&st, user_id).await?, Json(json!({ "id": user_id }))))
+    if for_user.is_some_and(|u| u != user_id) {
+        return Err(AppError::Forbidden("this passkey belongs to another account".into()));
+    }
+    Ok(user_id)
 }
 
 #[cfg(test)]

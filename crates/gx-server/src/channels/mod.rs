@@ -239,7 +239,14 @@ pub async fn inbound(st: &AppState, ch: &Channel, m: Inbound) -> anyhow::Result<
 /// Sends a file the agent sent in a channel's session to the channel. When that fails,
 /// the conversation hears which file did not arrive.
 async fn deliver_file(st: &AppState, ch: &Channel, target: &Value, f: &SentFile) {
-    let res = match crate::api::attachments::bytes(st, f.id).await {
+    // What each service takes: Telegram bots 50 MB, plugins their own limit, and Slack
+    // more than is sensible to hold in memory to send.
+    let max = match ch.kind.as_str() {
+        "telegram" => 50 << 20,
+        "plugin" => plugin::MAX_FILE as u64,
+        _ => 100 << 20,
+    };
+    let res = match crate::api::attachments::bytes(st, f.id, max).await {
         Ok(data) => match ch.kind.as_str() {
             "telegram" => telegram::send_file(&ch.secrets.bot_token, target, &f.name, &f.media_type, data).await,
             "plugin" => plugin::send_file(st, ch, target, &f.name, &f.media_type, data).await,

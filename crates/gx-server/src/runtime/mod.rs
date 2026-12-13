@@ -23,6 +23,7 @@ pub mod schedules;
 pub mod skills;
 pub mod steer;
 pub mod tools;
+pub mod vault;
 
 use crate::{error::ApiResult, state::AppState};
 use futures::StreamExt;

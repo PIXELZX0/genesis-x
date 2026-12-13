@@ -37,8 +37,9 @@ Browser (React panel) ──HTTP/WS──► gx-server ─ PostgreSQL
   - `vm_create`: creates new container computers within the team quota (`create_computer`) and attaches them to itself.
   - `vm_destroy`: deletes only computers it created (`destroy_computer`).
   - `mcp_add`: attaches MCP servers to itself (`mcp_servers` with `add`), usable through `mcp` in the same run, and removes only the ones it added. An http server must resolve to public addresses only (checked on every call, without following redirects), so an agent cannot point the control plane at its own network; a stdio server runs on the agent's default computer. Up to 20; they are marked *added by the agent* in the MCP servers tab.
+  - `vault_save`: saves the logins it signs up with (`credentials` with `generate`) and the passkeys sites create to the vault, in its team, given to itself. See [Vault](#vault).
   - `schedules`: makes cron schedules that run itself (`schedules` with `create`), and changes or deletes only the ones it made; it can list the others. Schedules it makes run at most every 5 minutes, up to 20 of them; they are marked *made by the agent*.
-- Agents can also write skills, as drafts or directly, when the Skills tab allows it (**Skill writes**).- Tool groups: `shell` (bash), `files` (read/write/edit/glob/grep), `browser`, `desktop` (computer), `mcp`, `memory`, `email` (`send_email` through an organization mail server, and `read_email` when that server's mailbox may be read; see [Email (SMTP)](#email-smtp)).
+- Agents can also write skills, as drafts or directly, when the Skills tab allows it (**Skill writes**).- Tool groups: `shell` (bash), `files` (read/write/edit/glob/grep), `browser`, `desktop` (computer), `mcp`, `memory`, `email` (`send_email` through an organization mail server, and `read_email` when that server's mailbox may be read; see [Email (SMTP)](#email-smtp)), `vault` (`credentials`, and vault API keys in `bash`; see [Vault](#vault)).
 - Memory (the `memory` tool group) gives an agent three things that last across sessions:
   - **Long-term memory**: one document of at most 10,000 characters, placed whole in the system prompt. The agent edits it with `long_term_memory` (`view`, `write`, `edit`, `append`); people edit it in the agent's **Memory** tab. The memory section of the system prompt is built when a session's first run starts and kept for the whole session, so changes apply from the next session.
   - **Memos**: named notes with no limit on how many (`memory`: `search`, `list`, `read`, `write`, `delete`). The system prompt names the 30 most recently updated. When the organization has an embedding model (**Providers › Embeddings**), memos are embedded into pgvector, `search` is semantic, and up to 3 memos related to each new user message are attached to it automatically. Without one, `search` matches keywords. People browse, search and delete memos in the **Memory** tab.
@@ -92,6 +93,7 @@ The context window is guessed from the model id (Claude 200k, GPT-5 400k, GPT-4.
 | `read_email` | the action, with the folder and uid for `read` and `mark` (`read INBOX 42`) |
 | `mcp` | the command line, e.g. `call github create_issue` |
 | `browser` | the URL for `navigate`, otherwise the action |
+| `credentials` | the action and the item, or the site for `generate`, e.g. `fill GitHub`, `passkey`, `generate https://shop.example` |
 | `create_computer`, `destroy_computer` | the computer's name |
 | `mcp_servers` | the action, name and URL or command, e.g. `add github https://…` |
 | `schedules` | the action and the schedule's name or id, e.g. `create daily-report` |
@@ -152,7 +154,7 @@ In the chat a delegated task shows its progress and answer, with a link to the s
 
 ### Attaching files
 
-The paperclip in a chat's message box (or dragging files onto the page, or pasting them) attaches files to the next message, up to 10 of at most 25 MB each. Pictures (PNG, JPEG, GIF, WebP up to 5 MB) go to the model as images. Every other file is copied onto the agent's default computer when the message is sent, under `~/uploads/` (a name that is already taken gets a short prefix), and the model reads a note with the file's name, type, size and path, so it can open it with its own tools. When the computer is stopped or unreachable, the message still goes and the note says why the file is missing.
+The paperclip in a chat's message box (or dragging files onto the page, or pasting them) attaches files to the next message, up to 10 of at most 500 MB each. System administrators change the size limit under **Admin › Settings › Files** (1 MB to 10 GB); it applies to `send_file` as well. Files are stored in PostgreSQL in 4 MiB pieces and streamed in and out, so a large file never sits in the server's memory, but it does take its size in the database. Pictures (PNG, JPEG, GIF, WebP up to 5 MB) go to the model as images. Every other file is copied onto the agent's default computer when the message is sent, under `~/uploads/` (a name that is already taken gets a short prefix), and the model reads a note with the file's name, type, size and path, so it can open it with its own tools. When the computer is stopped or unreachable, the message still goes and the note says why the file is missing.
 
 The chat shows attached files in the message; clicking one downloads it. The server keeps the file with the conversation, so it can be downloaded later even after the computer is gone, and deletes it with the conversation. Uploads that no message carried are removed after a day.
 
@@ -160,7 +162,7 @@ API callers upload first and then send: `POST /api/sessions/{id}/attachments?nam
 
 ### Files from the agent
 
-Agents with the `shell` or `files` tools also get `send_file`. It reads a file from one of the agent's computers (`path`, relative to the home directory unless absolute; `name` to rename it; `computer` to pick the computer) and sends it to the person, at most 25 MB. A folder has to be packed into one archive first. The chat shows the file under the call with a **Download** button, and pictures with a preview. In a channel conversation (Telegram, Slack, or a plugin channel whose bridge can send files), the file follows the agent's reply as a document or an upload; if that fails, the conversation is told which file did not arrive. The server keeps the file with the conversation, like attachments, and `GET /api/attachments/{id}` downloads it. The tool result's `file` part (`{ "type": "file", id, name, media_type, size }`) carries its id; the model reads only the result's text. Subagents do not get the tool, because nobody reads their sessions as a chat.
+Agents with the `shell` or `files` tools also get `send_file`. It reads a file from one of the agent's computers (`path`, relative to the home directory unless absolute; `name` to rename it; `computer` to pick the computer) and sends it to the person, up to the same size limit. Slack and Telegram take smaller files (100 MB and 50 MB here), and a file over that is reported in the conversation instead. A folder has to be packed into one archive first. The chat shows the file under the call with a **Download** button, and pictures with a preview. In a channel conversation (Telegram, Slack, or a plugin channel whose bridge can send files), the file follows the agent's reply as a document or an upload; if that fails, the conversation is told which file did not arrive. The server keeps the file with the conversation, like attachments, and `GET /api/attachments/{id}` downloads it. The tool result's `file` part (`{ "type": "file", id, name, media_type, size }`) carries its id; the model reads only the result's text. Subagents do not get the tool, because nobody reads their sessions as a chat.
 
 ### Steering a run
 
@@ -313,6 +315,25 @@ The compose file runs PostgreSQL 19 with pgvector (`pgvector/pgvector:pg19`).
 
 After signing in with a password, add a passkey under the account menu › **Passkeys**. From then on, **Sign in with a passkey** on the login page (or the email field's autofill) signs in with a fingerprint, face or device PIN. Browsers allow passkeys only on HTTPS or `localhost`, and only at a domain name, not an IP address, so open the panel at its HTTPS domain to use them. A passkey works only at the host name it was added on.
 
+### Vault
+
+**Vault** (sidebar) keeps logins (username, password, one-time code, passkeys) and API keys, sealed with `GX_MASTER_KEY`. Agents use them without ever seeing them:
+
+- **The vault is locked** for people. Before it shows anything, it asks for the account password or one of the account's passkeys, and it then stays open for that sign-in (that browser, app or API key) until it goes 15 minutes unused or **Lock** is pressed. A locked vault answers `423 Locked` with `"vault_locked": true`; unlock with `POST /api/vault/unlock` (`{"password"}`) or the passkey endpoints under `/api/vault/unlock/passkey/`. Unlocks and failed attempts go to the audit log. Agents are not affected: they use what they were given whether or not anyone has the vault open.
+
+- Give an item to an agent (the item's **Agents**, or the agent's **Vault** tab) and turn on its **Vault** tool group. The agent gets a `credentials` tool: `list` shows names and sites, never secrets; `fill` types the username, password or current one-time code into a field of the page its browser has open, and only when the page is on one of the item's sites (or their subdomains); `passkey` answers a site's passkey request (sign in, or create one when the site offers it) after checking the page may use that relying party.
+- The vault is the passkey authenticator. P-256 keys stay on the control plane, which signs for the agent's browser and for the iOS app, so a passkey made on an iPhone also works for the agents given its login, and the other way round.
+- An API key reaches commands only as an environment variable: `bash` takes `secrets: ["OpenAI prod"]` and the command gets `$OPENAI_PROD` (each item's **Environment variable**).
+- Every tool result is searched for the secrets of the agent's items before the model, the chat or the logs see it, and they show as `«secret:name»`. This catches secrets printed as they are, not ones a command transforms (reversed, base64). Treat an agent with `shell` and an API key like a person you lent the key to.
+- With `vault_save`, an agent that signs up somewhere saves the login it made (`credentials` with `generate` makes a password and saves it first) and passkeys sites create.
+- **Who sees it**: **Only me** (not even admins), **Team** or **Organization**. Everyone with access sees the names; only people who manage an item (its owner, and for shared items admins and team maintainers) see its secrets, change it or give it to agents. Showing a secret, a code, every agent use and every change go to the audit log.
+
+The iOS app has the vault too (**Vault** in the workspace list), behind the same lock: add logins and API keys, show a password or the current code after Face ID, and remove passkeys. Its **AutoFill** extension (iOS 17, Settings › General › AutoFill & Passwords › Genesis X) fills vault passwords and signs in and up with vault passkeys in Safari and other apps, on the server and organization the app is signed in to; when the vault is locked it asks for the account password. Passkeys need the site's domain over HTTPS, as on any device.
+
+The app signs in and opens the vault with the account's passkeys as well. An app built for the server's domain (see [ios/README.md](ios/README.md#passkeys)) uses the system's passkey sheet; to allow it, set `GX_IOS_APP_IDS` so the server lists the app in `/.well-known/apple-app-site-association`. Any other build opens the server's `/app-auth` page in a browser sheet, where the person signs in with a passkey or password. The page hands back a code that works once, for 2 minutes, and only for the app that started it (PKCE), and the browser itself stays signed out.
+
+Agent passkeys need nodes and computer images from this release (the node reports `browser_vault`); passkey requests from iframes are not answered yet.
+
 ### Email (SMTP)
 
 Genesis X sends email through SMTP servers you set up in the panel. Passwords are encrypted at rest with `GX_MASTER_KEY`. Each server has a host, a port, a security mode and a sender:
@@ -424,6 +445,7 @@ The panel is available in English and Korean. It follows the browser language, a
 | `GX_NODE_IMAGE` | `ghcr.io/pixelzx0/genesis-x:latest` | Image used in the Add node screen's `docker run` command |
 | `GX_WORKERS` | `32` | Number of agents that run at the same time |
 | `GX_PLUGIN_REPO` | `PIXELZX0/genesis-x-plugins` | The official plugin repository, added to every organization (empty for none) |
+| `GX_IOS_APP_IDS` | none | iOS apps allowed to use this server's passkeys with the system's sheet: `TEAMID.bundle.id`, comma-separated. Served in `/.well-known/apple-app-site-association` |
 
 ## Plugins
 

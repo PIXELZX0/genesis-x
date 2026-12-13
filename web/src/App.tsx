@@ -11,16 +11,19 @@ import AuditLog from './pages/AuditLog'
 import Automation from './pages/Automation'
 import Chat from './pages/Chat'
 import Login from './pages/Login'
+import AppAuth from './pages/AppAuth'
 import Members from './pages/Members'
 import Nodes from './pages/Nodes'
 import Email from './pages/Email'
 import SystemEmail from './pages/SystemEmail'
 import Updates from './pages/Updates'
+import SystemFiles from './pages/SystemFiles'
 import Overview from './pages/Overview'
 import Plugins from './pages/Plugins'
 import Providers from './pages/Providers'
 import VmDetail from './pages/VmDetail'
 import Vms from './pages/Vms'
+import Vault from './pages/Vault'
 import { t } from './i18n'
 
 function Shell() {
@@ -51,6 +54,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/app-auth" element={<AppAuth />} />
       <Route element={<Shell />}>
         <Route index element={<Overview />} />
         <Route path="agents" element={<Agents />} />
@@ -70,11 +74,13 @@ export default function App() {
         <Route path="providers" element={<Providers />} />
         <Route path="plugins" element={<Plugins />} />
         <Route path="email" element={<Email />} />
+        <Route path="vault" element={<Vault />} />
         <Route path="keys" element={<ApiKeys />} />
         <Route path="nodes" element={<Nodes />} />
         <Route path="audit" element={<AuditLog />} />
         <Route path="settings" element={<Navigate to="/settings/email" replace />} />
         <Route path="settings/email" element={<SystemEmail />} />
+        <Route path="settings/files" element={<SystemFiles />} />
         <Route path="settings/updates" element={<Updates />} />
         <Route path="updates" element={<Navigate to="/settings/updates" replace />} />
         <Route path="system-email" element={<Navigate to="/settings/email" replace />} />

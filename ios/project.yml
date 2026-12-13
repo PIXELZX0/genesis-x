@@ -34,6 +34,8 @@ targets:
         excludes:
           - "**/.DS_Store"
           - Resources/VNC
+      # Code shared with the AutoFill extension.
+      - path: Shared
       # The bundled noVNC viewer (MPL-2.0), copied as files rather than compiled.
       - path: App/Resources/VNC
         type: folder
@@ -41,6 +43,7 @@ targets:
     dependencies:
       - package: GXKit
       - package: SwiftTerm
+      - target: GenesisXAutoFill
     info:
       path: App/Info.plist
       properties:
@@ -78,6 +81,21 @@ targets:
         NSLocalNetworkUsageDescription: Genesis X connects to control planes on your local network.
         NSPhotoLibraryUsageDescription: Attach pictures to messages you send to agents.
         NSCameraUsageDescription: Take a picture to send to an agent.
+        NSFaceIDUsageDescription: Face ID unlocks passwords, codes and passkeys in the vault.
+        # The keychain group the app shares with AutoFill (AutoFillAccount.swift).
+        GXKeychainGroup: $(AppIdentifierPrefix)io.genesisx.shared
+        # Servers the app uses passkeys for with the system's sheet (GX_PASSKEY_DOMAINS).
+        GXPasskeyDomains: ""
+    entitlements:
+      path: Generated/GenesisX.entitlements
+      properties:
+        # GX_PASSKEY_DOMAINS (scripts/generate.sh) adds webcredentials domains here.
+        # AutoFill from the vault, and the list of logins iOS suggests above the keyboard.
+        com.apple.developer.authentication-services.autofill-credential-provider: true
+        keychain-access-groups:
+          # The app's own group first, where its sign-ins have always been kept.
+          - $(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)
+          - $(AppIdentifierPrefix)io.genesisx.shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.genesisx.app
@@ -98,6 +116,7 @@ targets:
           - Info.plist
           - "**/.DS_Store"
           - Resources/VNC
+      - path: Shared
       - path: App/Resources/VNC
         type: folder
         buildPhase: resources
@@ -121,9 +140,11 @@ targets:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
         NSLocalNetworkUsageDescription: Genesis X connects to control planes on your local network.
+        GXPasskeyDomains: ""
     entitlements:
       path: Mac/GenesisX.entitlements
       properties:
+        # GX_PASSKEY_DOMAINS (scripts/generate.sh) adds webcredentials domains here.
         com.apple.security.app-sandbox: true
         # The control plane, its WebSockets (terminal, desktop, live events).
         com.apple.security.network.client: true
@@ -139,6 +160,48 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         ENABLE_HARDENED_RUNTIME: YES
         COMBINE_HIDPI_IMAGES: YES
+        CODE_SIGN_STYLE: Automatic
+  # AutoFill (iOS 17): fills vault passwords and signs in or up with vault passkeys in
+  # Safari and other apps. Turn it on in Settings › General › AutoFill & Passwords.
+  GenesisXAutoFill:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: AutoFill
+      - path: Shared
+    dependencies:
+      - package: GXKit
+    info:
+      path: Generated/AutoFill-Info.plist
+      properties:
+        CFBundleDisplayName: Genesis X
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleLocalizations: [en, ko]
+        GXKeychainGroup: $(AppIdentifierPrefix)io.genesisx.shared
+        NSFaceIDUsageDescription: Face ID unlocks passwords, codes and passkeys in the vault.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).CredentialProviderViewController
+          NSExtensionAttributes:
+            ASCredentialProviderExtensionShowsConfigurationUI: true
+            ASCredentialProviderExtensionCapabilities:
+              ProvidesPasswords: true
+              ProvidesPasskeys: true
+              ShowsConfigurationUI: true
+    entitlements:
+      path: Generated/AutoFill.entitlements
+      properties:
+        com.apple.developer.authentication-services.autofill-credential-provider: true
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)io.genesisx.shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.genesisx.app.autofill
+        TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
   GenesisXUITests:
     type: bundle.ui-testing

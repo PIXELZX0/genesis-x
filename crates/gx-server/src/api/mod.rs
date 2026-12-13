@@ -17,6 +17,8 @@ pub mod rooms;
 pub mod sessions;
 pub mod skills;
 pub mod system;
+pub mod unlock;
+pub mod vault;
 pub mod vms;
 
 use crate::state::AppState;
@@ -42,6 +44,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/auth/passkeys/register/begin", post(passkeys::register_begin))
         .route("/api/auth/passkeys/register/finish", post(passkeys::register_finish))
         .route("/api/auth/passkeys/{id}", axum::routing::patch(passkeys::rename).delete(passkeys::delete))
+        // The iOS app's sign-in page (/app-auth) and the code the app trades for a session
+        .route("/api/auth/app-code", post(unlock::app_code))
+        .route("/api/auth/app-code/session", post(unlock::app_session))
+        .route("/.well-known/apple-app-site-association", get(unlock::apple_app_site_association))
         // Organizations, members, teams
         .route("/api/orgs", get(orgs::list).post(orgs::create))
         .route("/api/orgs/{org}", axum::routing::patch(orgs::rename))
@@ -87,6 +93,21 @@ pub fn router() -> Router<AppState> {
         .route("/api/mail-hosts/{id}", axum::routing::patch(mail_hosts::update).delete(mail_hosts::delete))
         .route("/api/mail-hosts/{id}/domains", get(mail_hosts::domains))
         .route("/api/mail-hosts/{id}/mailboxes", post(mail_hosts::create_mailbox))
+        // The vault: logins, passkeys and API keys that agents use without reading them.
+        // People open it with their password or a passkey first.
+        .route("/api/vault/lock", get(unlock::status).post(unlock::lock))
+        .route("/api/vault/unlock", post(unlock::with_password))
+        .route("/api/vault/unlock/passkey/begin", post(unlock::passkey_begin))
+        .route("/api/vault/unlock/passkey/finish", post(unlock::passkey_finish))
+        .route("/api/vault/unlock/code", post(unlock::with_code))
+        .route("/api/orgs/{org}/vault", get(vault::list).post(vault::create))
+        .route("/api/orgs/{org}/vault/passkeys", post(vault::register_passkey))
+        .route("/api/vault/{id}", get(vault::get).patch(vault::update).delete(vault::delete))
+        .route("/api/vault/{id}/reveal", post(vault::reveal))
+        .route("/api/vault/{id}/agents", put(vault::put_agents))
+        .route("/api/vault/{id}/passkeys/{pid}", delete(vault::delete_passkey))
+        .route("/api/vault-passkeys/{pid}/assert", post(vault::assert_passkey))
+        .route("/api/agents/{id}/vault", get(vault::agent_items).put(vault::put_agent_items))
         // API keys
         .route("/api/orgs/{org}/keys", get(keys::list).post(keys::create))
         .route("/api/keys/{id}", delete(keys::delete))
@@ -134,7 +155,12 @@ pub fn router() -> Router<AppState> {
         // Sessions
         .route("/api/sessions/{id}", get(sessions::get).delete(sessions::delete))
         .route("/api/sessions/{id}/messages", post(sessions::send))
-        .route("/api/sessions/{id}/attachments", post(attachments::upload))
+        // Uploads stream into storage and keep to their own limit (attachments::max_size).
+        .route(
+            "/api/sessions/{id}/attachments",
+            post(attachments::upload).layer(axum::extract::DefaultBodyLimit::disable()),
+        )
+        .route("/api/system/files", get(attachments::get_limits).put(attachments::put_limits))
         .route("/api/attachments/{id}", get(attachments::download))
         .route("/api/sessions/{id}/cancel", post(sessions::cancel))
         .route("/api/sessions/{id}/interrupt", post(sessions::interrupt))

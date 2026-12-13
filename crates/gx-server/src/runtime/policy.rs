@@ -144,6 +144,14 @@ pub fn subjects(tool: &str, input: &Value) -> Vec<String> {
         "mcp_servers" => vec![format!("{} {} {}{}", s("action"), s("name"), s("url"), s("command")).trim().to_string()],
         "schedules" => vec![format!("{} {}{}", s("action"), s("name"), s("id")).trim().to_string()],
         "destroy_computer" => vec![s("computer")],
+        // e.g. `fill github`, `passkey`, `generate example.com`
+        // The action, then the item (fill, passkey) or the site (generate).
+        "credentials" => vec![[s("action"), s("item"), s("site")]
+            .iter()
+            .filter(|p| !p.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" ")],
         _ => vec![input.to_string()],
     }
 }
@@ -202,6 +210,18 @@ mod tests {
 
     fn r(tool: &str, pattern: &str, action: Action) -> Rule {
         Rule { tool: tool.into(), pattern: pattern.into(), action }
+    }
+
+    #[test]
+    fn credentials_subjects() {
+        let r = vec![Rule { tool: "credentials".into(), pattern: "fill bank*".into(), action: Action::Ask }];
+        let call = serde_json::json!({ "action": "fill", "item": "bank-of-x", "selector": "#pw" });
+        assert!(matches!(check(&r, Action::Allow, "credentials", &call), Verdict::Ask(_)));
+        let other = serde_json::json!({ "action": "fill", "item": "github" });
+        assert_eq!(check(&r, Action::Allow, "credentials", &other), Verdict::Allow);
+        let gen = serde_json::json!({ "action": "generate", "site": "https://shop.example", "username": "bob" });
+        assert_eq!(subjects("credentials", &gen), vec!["generate https://shop.example"]);
+        assert_eq!(subjects("credentials", &serde_json::json!({ "action": "passkey" })), vec!["passkey"]);
     }
 
     #[test]

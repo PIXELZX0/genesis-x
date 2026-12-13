@@ -32,7 +32,7 @@ use uuid::Uuid;
 /// Longest wait of one `poll` call.
 const POLL_SECS: u64 = 25;
 /// Largest file handed to a bridge.
-const MAX_FILE: usize = 25 << 20;
+pub const MAX_FILE: usize = 25 << 20;
 
 /// A channel's bridge, ready to call.
 pub struct Bridge {

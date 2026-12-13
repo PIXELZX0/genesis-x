@@ -11,3 +11,5 @@ DerivedData/
 TestFlight/
 # Written by XcodeGen from project.yml
 Mac/
+# Written by XcodeGen from project.yml (Info.plist and entitlements)
+Generated/

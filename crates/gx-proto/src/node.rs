@@ -18,6 +18,10 @@ pub const FEATURE_HOST_COMPUTER: &str = "host_computer";
 /// computers).
 pub const FEATURE_SNAPSHOTS: &str = "snapshots";
 
+/// A node feature: it relays the browser actions the vault uses (filling a secret into
+/// a page, answering passkey requests). Older nodes drop requests they cannot parse.
+pub const FEATURE_BROWSER_VAULT: &str = "browser_vault";
+
 /// What the control plane asks a node to build. The protocol keeps the name VM; the
 /// panel calls these computers.
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -27,6 +27,8 @@ rand.workspace = true
 sha2.workspace = true
 hex.workspace = true
 hmac.workspace = true
+# One-time codes (TOTP) for vault logins: nearly every site uses HMAC-SHA1.
+sha1 = "0.10"
 regex = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "migrate", "macros"] }
 argon2 = "0.5"

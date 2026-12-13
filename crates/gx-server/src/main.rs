@@ -16,6 +16,7 @@ mod rbac;
 mod runtime;
 mod scheduler;
 mod state;
+mod vault;
 mod vmops;
 mod web;
 mod webauthn;
@@ -77,6 +78,10 @@ struct Args {
     /// empty for none).
     #[arg(long, env = "GX_PLUGIN_REPO", default_value = "PIXELZX0/genesis-x-plugins")]
     plugin_repo: String,
+    /// iOS apps (`TEAMID.bundle.id`, comma-separated) that may use passkeys for this
+    /// server's domain, served in /.well-known/apple-app-site-association.
+    #[arg(long, env = "GX_IOS_APP_IDS", default_value = "")]
+    ios_app_ids: String,
     /// Agent runs executed concurrently by this server.
     #[arg(long, env = "GX_WORKERS", default_value_t = 32)]
     workers: usize,
@@ -118,6 +123,13 @@ async fn main() -> anyhow::Result<()> {
             release: args.release.filter(|v| !v.is_empty() && v != "latest"),
             update_dir: args.update_dir,
             plugin_repo: Some(args.plugin_repo.trim().to_string()).filter(|r| !r.is_empty()),
+            ios_app_ids: args
+                .ios_app_ids
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect(),
         },
     }));
     runtime::spawn_workers(st.clone(), args.workers.max(1));

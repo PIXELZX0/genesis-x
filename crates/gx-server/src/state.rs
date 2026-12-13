@@ -15,6 +15,8 @@ pub struct Config {
     pub secure_cookies: bool,
     /// The official plugin repository (`owner/repo`), added to every organization.
     pub plugin_repo: Option<String>,
+    /// iOS apps that may use passkeys for this domain (`GX_IOS_APP_IDS`).
+    pub ios_app_ids: Vec<String>,
 }
 
 pub struct Inner {

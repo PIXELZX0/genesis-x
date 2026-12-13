@@ -3,7 +3,7 @@
 //! DevTools Protocol. Either is launched on demand inside the VM; when an X display
 //! exists it runs headful so the user can watch it through the desktop (VNC) view.
 use futures::{SinkExt, StreamExt};
-use gx_proto::vm::{BrowserAction, Image, VmOutput};
+use gx_proto::vm::{site_matches, url_host, BrowserAction, Image, VmOutput};
 use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::net::TcpStream;
@@ -15,6 +15,14 @@ use tokio_tungstenite::{
 
 const DEBUG_PORT: u16 = 9222;
 const MAX_TEXT: usize = 20_000;
+
+/// The passkey authenticator every top-level page gets (see passkeys.js), without its
+/// leading comment so it reads as one function expression.
+fn passkey_shim() -> &'static str {
+    let src = include_str!("passkeys.js");
+    let start = src.find("() =>").unwrap_or(0);
+    src[start..].trim_end()
+}
 
 /// Profile prefs that keep a fresh Firefox from opening welcome, privacy-notice or
 /// what's-new tabs and from asking to be the default browser.
@@ -359,6 +367,9 @@ impl Session {
         let mut s =
             Self { _child: child, ws, next_id: 1, kind: Kind::Firefox, context: String::new(), mouse: start_mouse() };
         s.call("session.new", json!({ "capabilities": {} })).await?;
+        if let Err(e) = s.call("script.addPreloadScript", json!({ "functionDeclaration": passkey_shim() })).await {
+            tracing::warn!("cannot install the passkey script: {e:#}");
+        }
         s.context = s.open_tab().await?;
         Ok(s)
     }
@@ -431,7 +442,18 @@ impl Session {
             }
         };
         let (ws, _) = tokio_tungstenite::connect_async(ws_url.as_str()).await?;
-        Ok(Self { _child: child, ws, next_id: 1, kind: Kind::Chromium, context: String::new(), mouse: start_mouse() })
+        let mut s =
+            Self { _child: child, ws, next_id: 1, kind: Kind::Chromium, context: String::new(), mouse: start_mouse() };
+        // Chromium runs scripts on new documents only for sessions with Page enabled.
+        let source = format!("({})();", passkey_shim());
+        let installed = match s.call("Page.enable", json!({})).await {
+            Ok(_) => s.call("Page.addScriptToEvaluateOnNewDocument", json!({ "source": source })).await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = installed {
+            tracing::warn!("cannot install the passkey script: {e:#}");
+        }
+        Ok(s)
     }
 
     /// One command, CDP or BiDi: both send {id, method, params} and answer with the id.
@@ -664,6 +686,54 @@ impl Session {
         Ok(r["data"].as_str().ok_or_else(|| anyhow::anyhow!("no screenshot data"))?.to_string())
     }
 
+    /// The top-level page's URL as the browser reports it, which page scripts cannot
+    /// change.
+    async fn top_url(&mut self) -> anyhow::Result<String> {
+        if self.kind == Kind::Firefox {
+            let tree = self.call("browsingContext.getTree", json!({ "root": self.context, "maxDepth": 0 })).await?;
+            let url = tree["contexts"].get(0).and_then(|c| c["url"].as_str());
+            return Ok(url.unwrap_or("").to_string());
+        }
+        let h = self.call("Page.getNavigationHistory", json!({})).await?;
+        let i = h["currentIndex"].as_u64().unwrap_or(0) as usize;
+        Ok(h["entries"].get(i).and_then(|e| e["url"].as_str()).unwrap_or("").to_string())
+    }
+
+    /// The WebAuthn request the page waits on, if any; `None` also when the page has
+    /// no passkey script (it was loaded before the browser got one).
+    async fn passkey_pending(&mut self) -> anyhow::Result<Option<Value>> {
+        let v = self.eval("window.__gxPasskeys ? window.__gxPasskeys.pending() : null").await?;
+        Ok(v.as_str().and_then(|s| serde_json::from_str(s).ok()))
+    }
+
+    /// Clicks into a field as a person would, unless it already has focus, and leaves
+    /// the caret at the end of what is there. Refuses fields in frames.
+    async fn focus_field(&mut self, selector: &str) -> anyhow::Result<()> {
+        let sel = serde_json::to_string(selector)?;
+        let target = self.locate(&sel).await?.ok_or_else(|| anyhow::anyhow!("no element matches {selector:?}"))?;
+        let focused = self.eval(&format!("document.querySelector({sel}).contains(document.activeElement)")).await?;
+        if focused != true {
+            if let Some((x, y)) = self.click_point(&sel, &target).await? {
+                self.human_click(x, y).await?;
+                tokio::time::sleep(Duration::from_millis(rnd(150.0, 400.0) as u64)).await;
+            }
+        }
+        let js = format!(
+            "(() => {{ const el = document.querySelector({sel}); if (!el) return 'not found'; \
+             if (!el.contains(document.activeElement)) el.focus(); const a = document.activeElement; \
+             if (!a || a.tagName === 'IFRAME' || a.tagName === 'FRAME') return 'frame'; \
+             if (typeof a.value === 'string') {{ try {{ a.setSelectionRange(a.value.length, a.value.length); }} catch (e) {{}} }} \
+             return 'ok'; }})()"
+        );
+        match self.eval(&js).await?.as_str() {
+            Some("ok") => Ok(()),
+            Some("frame") => {
+                anyhow::bail!("{selector:?} is in a frame; only fields of the page itself can be typed into")
+            }
+            _ => anyhow::bail!("no element matches {selector:?}"),
+        }
+    }
+
     async fn back(&mut self) -> anyhow::Result<()> {
         if self.kind == Kind::Firefox {
             let params = json!({ "context": self.context, "delta": -1 });
@@ -736,7 +806,8 @@ impl Browser {
             BrowserAction::Navigate { url } => {
                 s.navigate(&url).await?;
                 s.wait_ready().await;
-                Ok(VmOutput::text(s.summary().await?))
+                let out = VmOutput::text(s.summary().await?);
+                Ok(with_passkey_request(s, out).await)
             }
             BrowserAction::Click { selector } => {
                 let sel = sel_js(&selector);
@@ -750,37 +821,18 @@ impl Browser {
                 }
                 tokio::time::sleep(Duration::from_millis(300)).await;
                 s.wait_ready().await;
-                Ok(VmOutput::text(format!("clicked {selector}\n{}", s.summary().await?)))
+                let out = VmOutput::text(format!("clicked {selector}\n{}", s.summary().await?));
+                Ok(with_passkey_request(s, out).await)
             }
             BrowserAction::Type { selector, text } => {
-                let sel = sel_js(&selector);
-                let target = s.locate(&sel).await?.ok_or_else(|| anyhow::anyhow!("no element matches {selector:?}"))?;
-                // Click into the field first, as a person would, unless it already has focus.
-                let focused =
-                    s.eval(&format!("document.querySelector({sel}).contains(document.activeElement)")).await?;
-                if focused != true {
-                    if let Some((x, y)) = s.click_point(&sel, &target).await? {
-                        s.human_click(x, y).await?;
-                        tokio::time::sleep(Duration::from_millis(rnd(150.0, 400.0) as u64)).await;
-                    }
-                }
-                // Make sure it has focus, with the caret at the end of what is there.
-                let js = format!(
-                    "(() => {{ const el = document.querySelector({sel}); if (!el) return 'not found'; \
-                     if (!el.contains(document.activeElement)) el.focus(); const a = document.activeElement; \
-                     if (a && typeof a.value === 'string') {{ try {{ a.setSelectionRange(a.value.length, a.value.length); }} catch (e) {{}} }} \
-                     return 'ok'; }})()"
-                );
-                if s.eval(&js).await? != "ok" {
-                    anyhow::bail!("no element matches {selector:?}");
-                }
+                s.focus_field(&selector).await?;
                 s.insert_text(&text).await?;
                 Ok(VmOutput::text(format!("typed {} characters into {selector}", text.chars().count())))
             }
             BrowserAction::Press { key } => {
                 s.press(&key).await?;
                 tokio::time::sleep(Duration::from_millis(300)).await;
-                Ok(VmOutput::text(format!("pressed {key}")))
+                Ok(with_passkey_request(s, VmOutput::text(format!("pressed {key}"))).await)
             }
             BrowserAction::Screenshot => {
                 let data = s.screenshot().await?;
@@ -807,10 +859,77 @@ impl Browser {
                 s.back().await?;
                 tokio::time::sleep(Duration::from_millis(300)).await;
                 s.wait_ready().await;
+                let out = VmOutput::text(s.summary().await?);
+                Ok(with_passkey_request(s, out).await)
+            }
+            BrowserAction::Fill { selector, text, sites } => {
+                let url = s.top_url().await?;
+                check_site(&url, &sites)?;
+                s.focus_field(&selector).await?;
+                s.insert_text(&text).await?;
+                // A page that navigated away while the text was typed got part of it.
+                let after = s.top_url().await?;
+                if url_host(&after) != url_host(&url) {
+                    anyhow::bail!("the page left {} while the secret was typed", url_host(&url).unwrap_or_default());
+                }
+                Ok(VmOutput::text(format!("filled {selector}")))
+            }
+            BrowserAction::PasskeyRequest { wait_ms } => {
+                let deadline = tokio::time::Instant::now() + Duration::from_millis(wait_ms.unwrap_or(0).min(30_000));
+                let request = loop {
+                    let r = s.passkey_pending().await?;
+                    if r.is_some() || tokio::time::Instant::now() >= deadline {
+                        break r;
+                    }
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                };
+                let script = s.eval("!!window.__gxPasskeys").await? == true;
+                let url = s.top_url().await?;
+                Ok(VmOutput {
+                    text: String::new(),
+                    data: Some(json!({ "url": url, "request": request, "script": script })),
+                    ..Default::default()
+                })
+            }
+            BrowserAction::PasskeyRespond { response, error } => {
+                let js = match (response, error) {
+                    (Some(r), _) => format!("window.__gxPasskeys ? window.__gxPasskeys.respond({r}) : 'none'"),
+                    (None, e) => format!(
+                        "window.__gxPasskeys ? window.__gxPasskeys.fail({}) : 'none'",
+                        serde_json::to_string(e.as_deref().unwrap_or("NotAllowedError"))?
+                    ),
+                };
+                if s.eval(&js).await? != "ok" {
+                    anyhow::bail!("the page is no longer waiting for a passkey");
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                s.wait_ready().await;
                 Ok(VmOutput::text(s.summary().await?))
             }
         }
     }
+}
+
+/// Refuses a page that is not on one of the sites (none means any page).
+fn check_site(url: &str, sites: &[String]) -> anyhow::Result<()> {
+    if sites.is_empty() {
+        return Ok(());
+    }
+    let host = url_host(url).ok_or_else(|| anyhow::anyhow!("the browser is not on a website ({url})"))?;
+    if sites.iter().any(|site| site_matches(&host, site)) {
+        Ok(())
+    } else {
+        anyhow::bail!("the page is on {host}, which is not a site of this credential ({})", sites.join(", "))
+    }
+}
+
+/// Notes in the output's data when the page now waits on a passkey request, so the
+/// control plane can tell the agent.
+async fn with_passkey_request(s: &mut Session, mut out: VmOutput) -> VmOutput {
+    if let Ok(Some(req)) = s.passkey_pending().await {
+        out.data = Some(json!({ "passkey_request": req }));
+    }
+    out
 }
 
 #[cfg(test)]

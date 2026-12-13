@@ -74,6 +74,9 @@ final class AppModel {
     private(set) var lang: L.Lang = L.current
     /// Set when a session expired, to explain why sign-in shows again.
     var notice: String?
+    /// Whether the vault is open for this sign-in (nil until asked). It opens with the
+    /// person's password or a passkey and closes on the server after a while unused.
+    var vaultOpen: Bool?
 
     private let defaults = UserDefaults.standard
     private let storageKey = "gx.servers"
@@ -170,6 +173,22 @@ final class AppModel {
         try await finishSignIn(url, auth: .session(session))
     }
 
+    /// Signs in with a session token from a passkey or the server's app sign-in page.
+    func signIn(_ url: URL, token: String) async throws {
+        try await finishSignIn(url, auth: .session(token))
+    }
+
+    /// Asks the server whether the vault is open for this sign-in.
+    func checkVault() async {
+        guard let c = client else { return }
+        do {
+            vaultOpen = try await c.vaultLock().unlocked
+        } catch {
+            check(error)
+            if vaultOpen == nil { vaultOpen = false }
+        }
+    }
+
     func signIn(_ url: URL, apiKey: String) async throws {
         try await finishSignIn(url, auth: .apiKey(apiKey.trimmingCharacters(in: .whitespacesAndNewlines)))
     }
@@ -218,9 +237,20 @@ final class AppModel {
         orgId = org?.id
         notice = nil
         pendingApprovals = 0
+        vaultOpen = nil
         rooms = []
         roomVersions = [:]
         phase = .ready
+        shareWithAutoFill()
+    }
+
+    /// AutoFill (passwords and passkeys from the vault) uses the server and organization
+    /// the app is on.
+    private func shareWithAutoFill() {
+        #if os(iOS)
+        guard let s = current, let auth = client?.auth, let org = orgId else { return }
+        AutoFillAccount(url: s.url, auth: auth, orgId: org, label: s.label).save()
+        #endif
     }
 
     func reloadMe() async {
@@ -236,12 +266,16 @@ final class AppModel {
             current = s
             upsert(s)
         }
+        shareWithAutoFill()
     }
 
     func signOut() async {
         if let c = client, case .session = c.auth { await c.logout() }
         if let s = current { Keychain.delete(for: s.id) }
         let url = current?.url
+        #if os(iOS)
+        if AutoFillAccount.load()?.url == url { AutoFillAccount.clear() }
+        #endif
         client = nil
         me = nil
         current = nil
@@ -270,6 +304,7 @@ final class AppModel {
 
     /// Call with any error from the API: an expired session goes back to sign-in.
     func check(_ error: Error) {
+        if let e = error as? GXError, e.isVaultLocked { vaultOpen = false }
         guard let e = error as? GXError, e.isUnauthorized, let s = current else { return }
         Keychain.delete(for: s.id)
         notice = t("ios.signIn.expired")

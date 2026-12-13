@@ -81,31 +81,53 @@ export async function addPasskey(name: string): Promise<Passkey> {
 }
 
 /**
- * Signs in with a passkey the browser holds for this site. `conditional` offers them in
+ * Asks the browser to sign the challenge from `beginPath` with a passkey for this site,
+ * and returns the signature as the server reads it. `conditional` offers the passkeys in
  * the email field's autofill instead of opening a dialog, and waits until one is picked.
  */
-export async function signInWithPasskey(opts: { conditional?: boolean; signal?: AbortSignal } = {}) {
-  const { publicKey: o } = await post<{ publicKey: Json }>('/api/auth/passkey/login/begin')
+export async function passkeyAssertion(beginPath: string, opts: { conditional?: boolean; signal?: AbortSignal } = {}) {
+  const { publicKey: o } = await post<{ publicKey: Json }>(beginPath)
   const cred = (await navigator.credentials.get({
     mediation: opts.conditional ? 'conditional' : 'optional',
     signal: opts.signal,
-    publicKey: { ...o, challenge: bytes(o.challenge), allowCredentials: [] } as PublicKeyCredentialRequestOptions,
+    publicKey: {
+      ...o,
+      challenge: bytes(o.challenge),
+      allowCredentials: ((o.allowCredentials ?? []) as Descriptor[]).map((c) => ({ ...c, id: bytes(c.id) })),
+    } as PublicKeyCredentialRequestOptions,
   })) as PublicKeyCredential | null
   if (!cred) throw new DOMException('cancelled', 'NotAllowedError')
   const r = cred.response as AuthenticatorAssertionResponse
-  await post('/api/auth/passkey/login/finish', {
-    credential: {
-      id: cred.id,
-      rawId: b64url(cred.rawId),
-      type: cred.type,
-      response: {
-        clientDataJSON: b64url(r.clientDataJSON),
-        authenticatorData: b64url(r.authenticatorData),
-        signature: b64url(r.signature),
-        userHandle: b64url(r.userHandle),
-      },
+  return {
+    id: cred.id,
+    rawId: b64url(cred.rawId),
+    type: cred.type,
+    response: {
+      clientDataJSON: b64url(r.clientDataJSON),
+      authenticatorData: b64url(r.authenticatorData),
+      signature: b64url(r.signature),
+      userHandle: b64url(r.userHandle),
     },
-  })
+  }
+}
+
+/** Signs in with a passkey the browser holds for this site. */
+export async function signInWithPasskey(opts: { conditional?: boolean; signal?: AbortSignal } = {}) {
+  const credential = await passkeyAssertion('/api/auth/passkey/login/begin', opts)
+  await post('/api/auth/passkey/login/finish', { credential })
+}
+
+/** Opens the vault with one of the signed-in person's passkeys. */
+export async function unlockVaultWithPasskey() {
+  const credential = await passkeyAssertion('/api/vault/unlock/passkey/begin')
+  return post<VaultLockState>('/api/vault/unlock/passkey/finish', { credential })
+}
+
+export interface VaultLockState {
+  unlocked: boolean
+  expires_at: string | null
+  minutes: number
+  passkeys?: boolean
 }
 
 /** Whether the browser can offer passkeys in autofill (conditional mediation). */

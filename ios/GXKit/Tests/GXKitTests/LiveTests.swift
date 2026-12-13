@@ -188,6 +188,21 @@ final class LiveTests: XCTestCase {
         let got = try await c.download("/api/attachments/\(up.id)")
         XCTAssertEqual(got, bytes)
 
+        // Large files go from disk to disk, in the server's pieces (4 MiB) and across them.
+        let limits = try await c.fileLimits()
+        XCTAssertEqual(limits.default_mb, 500)
+        XCTAssertEqual(limits.max_attachment_bytes, Int64(limits.max_attachment_mb) << 20)
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("gx-live-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let nineMB = Data((0..<9_000_000).map { UInt8(($0 * 7) % 253) })
+        let source = scratch.appendingPathComponent("big.bin"), copy = scratch.appendingPathComponent("copy.bin")
+        try nineMB.write(to: source)
+        let upBig: Uploaded = try await c.upload("/api/sessions/\(session.id)/attachments", query: ["name": "big.bin"], file: source, contentType: "application/octet-stream")
+        XCTAssertEqual(upBig.size, nineMB.count)
+        try await c.download("/api/attachments/\(upBig.id)", to: copy)
+        XCTAssertEqual(try Data(contentsOf: copy), nineMB)
+
         // A message that runs to the end, and the results of the tool calls it made.
         func ask(_ text: String) async throws -> [(content: [ToolResultPart], isError: Bool)] {
             let before: SessionDetail = try await c.get("/api/sessions/\(session.id)")
@@ -338,5 +353,101 @@ enum AppVersion {
             if x != y { return x < y }
         }
         return false
+    }
+}
+
+extension LiveTests {
+    /// The vault as the app and its AutoFill extension use it: items, secrets and codes,
+    /// and a passkey the server makes and signs with.
+    func testVaultAndPasskeys() async throws {
+        let (c, me, org) = try await signUp()
+        // The vault opens only after the password (or a passkey) again.
+        do {
+            _ = try await c.vault(org: org.id)
+            XCTFail("the vault answered while locked")
+        } catch let e as GXError { XCTAssertTrue(e.isVaultLocked, "\(e.status) \(e.message)") }
+        let closed = try await c.vaultLock()
+        XCTAssertFalse(closed.unlocked)
+        XCTAssertEqual(closed.passkeys, false)
+        do {
+            _ = try await c.unlockVault(password: "wrong-password")
+            XCTFail("opened with a wrong password")
+        } catch let e as GXError { XCTAssertEqual(e.status, 403) }
+        let open = try await c.unlockVault(password: "correct-horse-battery")
+        XCTAssertTrue(open.unlocked)
+        XCTAssertNotNil(open.expires_at)
+
+        // Passkey options parse, and a person without passkeys is told to use the password.
+        let signIn = try await GXClient(baseURL: base, auth: nil).passkeySignInRequest()
+        XCTAssertEqual(signIn.challenge.count, 32)
+        XCTAssertEqual(signIn.rpId, base.host)
+        do {
+            _ = try await c.vaultUnlockRequest()
+            XCTFail("offered passkeys the person does not have")
+        } catch let e as GXError { XCTAssertEqual(e.status, 400) }
+        let creation = try await c.accountPasskeyCreation()
+        XCTAssertEqual(creation.userName, me.email)
+        XCTAssertEqual(creation.userId.count, 16)
+        let accountKeys = try await c.accountPasskeys()
+        XCTAssertTrue(accountKeys.isEmpty)
+
+        // The server's app sign-in page hands out codes the app trades with its verifier
+        // (RFC 7636's example pair).
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk", challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        struct Code: Decodable { let code: String }
+        let anon = GXClient(baseURL: base, auth: nil)
+        let signInCode: Code = try await anon.post("/api/auth/app-code", ["purpose": "signin", "challenge": .string(challenge), "email": .string(me.email), "password": "correct-horse-battery"] as JSONValue)
+        let token = try await anon.signIn(code: signInCode.code, verifier: verifier)
+        let phone = GXClient(baseURL: base, auth: .session(token))
+        let who: Me = try await phone.get("/api/me")
+        XCTAssertEqual(who.id, me.id)
+        let phoneLock = try await phone.vaultLock()
+        XCTAssertFalse(phoneLock.unlocked)
+        let unlockCode: Code = try await anon.post("/api/auth/app-code", ["purpose": "unlock", "challenge": .string(challenge), "email": .string(me.email), "password": "correct-horse-battery"] as JSONValue)
+        let opened = try await phone.unlockVault(code: unlockCode.code, verifier: verifier)
+        XCTAssertTrue(opened.unlocked)
+        try await phone.lockVault()
+        let relocked = try await phone.vaultLock()
+        XCTAssertFalse(relocked.unlocked)
+
+        let login = try await c.createVaultItem(org: org.id, VaultItemInput(kind: .login, name: "GitHub", scope: .org, username: "me@example.com",
+                                                                          secret: "pw-123456", totp: "JBSWY3DPEHPK3PXP", sites: ["github.com"]))
+        XCTAssertEqual(login.has_secret, true)
+        XCTAssertEqual(login.has_totp, true)
+        XCTAssertTrue(login.can_manage)
+        let key = try await c.createVaultItem(org: org.id, VaultItemInput(kind: .api_key, name: "OpenAI prod", secret: "sk-live-1"))
+        XCTAssertEqual(key.env_name, "OPENAI_PROD")
+        XCTAssertEqual(key.scope, .personal)
+
+        let pw = try await c.revealSecret(login.id)
+        XCTAssertEqual(pw, "pw-123456")
+        let code = try await c.totpCode(login.id)
+        XCTAssertEqual(code.code.count, 6)
+        XCTAssertEqual(code.period, 30)
+        let items = try await c.vault(org: org.id)
+        XCTAssertEqual(Vault.logins(items, for: ["https://github.com/login"]).map(\.id), [login.id])
+
+        let hash = Data(repeating: 7, count: 32)
+        let reg = try await c.registerPasskey(org: org.id, rpId: "github.com", userName: "me@example.com", userHandle: Data([1, 2, 3]),
+                                              clientDataHash: hash, item: login.id)
+        XCTAssertEqual(reg.item_id, login.id)
+        XCTAssertNotNil(B64URL.decode(reg.attestation_object))
+        let s = try await c.assertPasskey(reg.passkey_id, clientDataHash: hash, rpId: "github.com")
+        XCTAssertEqual(s.credential_id, reg.credential_id)
+        XCTAssertEqual(B64URL.decode(s.user_handle), Data([1, 2, 3]))
+        XCTAssertGreaterThan(B64URL.decode(s.signature)?.count ?? 0, 60)
+        do {
+            _ = try await c.assertPasskey(reg.passkey_id, clientDataHash: hash, rpId: "evil.example")
+            XCTFail("signed for another site")
+        } catch let e as GXError { XCTAssertEqual(e.status, 400) }
+
+        let after = try await c.updateVaultItem(login.id, VaultItemInput(totp: ""))
+        XCTAssertEqual(after.has_totp, false)
+        XCTAssertEqual(after.passkeys?.count, 1)
+        try await c.deletePasskey(item: login.id, passkey: reg.passkey_id)
+        try await c.deleteVaultItem(login.id)
+        try await c.deleteVaultItem(key.id)
+        let left = try await c.vault(org: org.id)
+        XCTAssertTrue(left.isEmpty)
     }
 }

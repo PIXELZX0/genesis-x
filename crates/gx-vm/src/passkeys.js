@@ -1,0 +1,178 @@
+// Runs in every top-level page before its own scripts (a preload script). It stands in
+// for the browser's passkey authenticator: navigator.credentials.create() and .get()
+// with publicKey options wait here until the control plane answers through
+// window.__gxPasskeys. The vault keeps the private keys; this page never sees them.
+// The origin the vault signs for comes from the browser, not from this script, so a
+// page that tampers with it only gets signatures for its own site.
+() => {
+  if (window.top !== window || window.__gxPasskeys) return;
+  const creds = navigator.credentials;
+  if (!creds || typeof PublicKeyCredential === 'undefined') return;
+
+  const enc = (v) => {
+    if (v == null) return null;
+    const u =
+      v instanceof ArrayBuffer
+        ? new Uint8Array(v)
+        : ArrayBuffer.isView(v)
+          ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength)
+          : null;
+    if (!u) return null;
+    let s = '';
+    for (let i = 0; i < u.length; i++) s += String.fromCharCode(u[i]);
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  };
+  const dec = (s) => {
+    s = String(s).replace(/-/g, '+').replace(/_/g, '/');
+    while (s.length % 4) s += '=';
+    const b = atob(s);
+    const u = new Uint8Array(b.length);
+    for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+    return u.buffer;
+  };
+  const def = (o, k, v) => Object.defineProperty(o, k, { value: v, enumerable: true, configurable: true });
+  const proto = (name) => (window[name] && window[name].prototype) || Object.prototype;
+  const transports = ['hybrid', 'internal'];
+
+  function credential(kind, r) {
+    const resp = Object.create(proto(kind === 'get' ? 'AuthenticatorAssertionResponse' : 'AuthenticatorAttestationResponse'));
+    def(resp, 'clientDataJSON', dec(r.clientDataJSON));
+    if (kind === 'get') {
+      def(resp, 'authenticatorData', dec(r.authenticatorData));
+      def(resp, 'signature', dec(r.signature));
+      def(resp, 'userHandle', r.userHandle ? dec(r.userHandle) : null);
+    } else {
+      def(resp, 'attestationObject', dec(r.attestationObject));
+      def(resp, 'getTransports', () => transports.slice());
+      def(resp, 'getAuthenticatorData', () => dec(r.authenticatorData));
+      def(resp, 'getPublicKey', () => dec(r.publicKey));
+      def(resp, 'getPublicKeyAlgorithm', () => -7);
+    }
+    const ext = kind === 'create' ? { credProps: { rk: true } } : {};
+    const c = Object.create(proto('PublicKeyCredential'));
+    def(c, 'id', r.id);
+    def(c, 'rawId', dec(r.id));
+    def(c, 'type', 'public-key');
+    def(c, 'authenticatorAttachment', 'platform');
+    def(c, 'response', resp);
+    def(c, 'getClientExtensionResults', () => ext);
+    def(c, 'toJSON', () => {
+      const response = { clientDataJSON: r.clientDataJSON };
+      if (kind === 'get') {
+        Object.assign(response, { authenticatorData: r.authenticatorData, signature: r.signature, userHandle: r.userHandle || null });
+      } else {
+        Object.assign(response, {
+          attestationObject: r.attestationObject,
+          authenticatorData: r.authenticatorData,
+          publicKey: r.publicKey,
+          publicKeyAlgorithm: -7,
+          transports: transports.slice(),
+        });
+      }
+      return { id: r.id, rawId: r.id, type: 'public-key', authenticatorAttachment: 'platform', clientExtensionResults: ext, response };
+    });
+    return c;
+  }
+
+  // What the page asks for, as JSON the control plane reads.
+  function describe(kind, o) {
+    const pk = o.publicKey;
+    const sel = pk.authenticatorSelection || {};
+    const req = {
+      kind,
+      mediation: o.mediation || null,
+      challenge: enc(pk.challenge),
+      userVerification: (kind === 'get' ? pk.userVerification : sel.userVerification) || 'preferred',
+      timeout: pk.timeout || null,
+    };
+    if (!req.challenge) throw new TypeError('publicKey.challenge is required');
+    if (kind === 'get') {
+      return Object.assign(req, { rpId: pk.rpId || location.hostname, allow: (pk.allowCredentials || []).map((c) => enc(c.id)) });
+    }
+    const user = pk.user || {};
+    return Object.assign(req, {
+      rpId: (pk.rp && pk.rp.id) || location.hostname,
+      rpName: (pk.rp && pk.rp.name) || '',
+      user: { id: enc(user.id), name: user.name || '', displayName: user.displayName || '' },
+      algs: (pk.pubKeyCredParams || []).map((p) => p.alg),
+      exclude: (pk.excludeCredentials || []).map((c) => enc(c.id)),
+      residentKey: sel.residentKey || null,
+    });
+  }
+
+  let pending = null;
+  function ask(kind, o) {
+    return new Promise((resolve, reject) => {
+      const signal = o.signal;
+      const aborted = () => (signal && signal.reason) || new DOMException('The operation was aborted.', 'AbortError');
+      if (signal && signal.aborted) return reject(aborted());
+      let req;
+      try {
+        req = describe(kind, o);
+      } catch (e) {
+        return reject(e);
+      }
+      // A newer request replaces one still waiting, as a browser's dialog would.
+      if (pending) pending.fail('AbortError', 'A newer request replaced this one.');
+      const p = { req, timer: 0 };
+      const done = () => {
+        if (pending === p) pending = null;
+        clearTimeout(p.timer);
+        if (signal) signal.removeEventListener('abort', onAbort);
+      };
+      const onAbort = () => {
+        done();
+        reject(aborted());
+      };
+      p.finish = (r) => {
+        done();
+        resolve(credential(kind, r));
+      };
+      p.fail = (name, msg) => {
+        done();
+        reject(new DOMException(msg || 'The operation either timed out or was not allowed.', name || 'NotAllowedError'));
+      };
+      if (signal) signal.addEventListener('abort', onAbort);
+      if (o.mediation !== 'conditional') {
+        const ms = Math.min(Math.max(Number(o.publicKey.timeout) || 300000, 60000), 600000);
+        p.timer = setTimeout(() => p.fail('NotAllowedError'), ms);
+      }
+      pending = p;
+    });
+  }
+
+  const origGet = creds.get;
+  const origCreate = creds.create;
+  const method = (name, fn) => Object.defineProperty(creds, name, { configurable: true, writable: true, value: fn });
+  method('get', function get(o) {
+    return o && o.publicKey ? ask('get', o) : origGet.call(creds, o);
+  });
+  method('create', function create(o) {
+    return o && o.publicKey ? ask('create', o) : origCreate.call(creds, o);
+  });
+  const statics = {
+    isUserVerifyingPlatformAuthenticatorAvailable: () => Promise.resolve(true),
+    isConditionalMediationAvailable: () => Promise.resolve(true),
+    getClientCapabilities: () =>
+      Promise.resolve({
+        conditionalGet: true,
+        conditionalCreate: false,
+        hybridTransport: false,
+        passkeyPlatformAuthenticator: true,
+        userVerifyingPlatformAuthenticator: true,
+        relatedOrigins: false,
+      }),
+  };
+  for (const [k, v] of Object.entries(statics)) {
+    try {
+      Object.defineProperty(PublicKeyCredential, k, { configurable: true, writable: true, value: v });
+    } catch (e) {}
+  }
+  Object.defineProperty(window, '__gxPasskeys', {
+    value: Object.freeze({
+      pending: () => (pending ? JSON.stringify(pending.req) : null),
+      respond: (r) => (pending ? (pending.finish(r), 'ok') : 'none'),
+      fail: (name, msg) => (pending ? (pending.fail(name, msg), 'ok') : 'none'),
+    }),
+  });
+}

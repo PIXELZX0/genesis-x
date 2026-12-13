@@ -421,7 +421,7 @@ enum Route: Hashable {
 /// The app's areas, as the panel's sidebar.
 enum AppSection: String, Hashable, CaseIterable, Identifiable {
     case overview, agents, chat, computers, automation, approvals, skills
-    case members, providers, plugins, email, keys
+    case members, providers, plugins, email, vault, keys
     case nodes, audit, updates, systemEmail
     case account
 
@@ -440,6 +440,7 @@ enum AppSection: String, Hashable, CaseIterable, Identifiable {
         case .providers: return t("nav.providers")
         case .plugins: return t("nav.plugins")
         case .email: return t("nav.email")
+        case .vault: return t("nav.vault")
         case .keys: return t("nav.keys")
         case .nodes: return t("nav.nodes")
         case .audit: return t("nav.audit")
@@ -462,6 +463,7 @@ enum AppSection: String, Hashable, CaseIterable, Identifiable {
         case .providers: return "key.horizontal"
         case .plugins: return "puzzlepiece.extension"
         case .email: return "envelope"
+        case .vault: return "lock"
         case .keys: return "key"
         case .nodes: return "externaldrive"
         case .audit: return "list.bullet.rectangle"
@@ -472,6 +474,6 @@ enum AppSection: String, Hashable, CaseIterable, Identifiable {
     }
 
     static let main: [AppSection] = [.overview, .agents, .chat, .computers, .automation, .approvals, .skills]
-    static let workspace: [AppSection] = [.members, .providers, .plugins, .email, .keys]
+    static let workspace: [AppSection] = [.members, .providers, .plugins, .email, .vault, .keys]
     static let admin: [AppSection] = [.nodes, .audit, .updates, .systemEmail]
 }

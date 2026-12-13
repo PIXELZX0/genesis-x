@@ -36,6 +36,8 @@ public struct GXError: Error, LocalizedError, Equatable, Sendable {
 
     public var errorDescription: String? { message }
     public var isUnauthorized: Bool { status == 401 }
+    /// The vault needs the person's password or a passkey again (HTTP 423).
+    public var isVaultLocked: Bool { status == 423 }
     /// The request never got an answer (no network, wrong address, TLS failure).
     public var isNetwork: Bool { status == 0 }
 }
@@ -110,7 +112,7 @@ public final class GXClient: @unchecked Sendable {
         return c.url!
     }
 
-    func makeRequest(_ method: String, _ path: String, query: [String: String?] = [:], body: Data?) -> URLRequest {
+    func makeRequest(_ method: String, _ path: String, query: [String: String?] = [:], body: Data?, headers: [String: String] = [:]) -> URLRequest {
         var r = URLRequest(url: url(path, query: query))
         r.httpMethod = method
         r.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -119,13 +121,15 @@ public final class GXClient: @unchecked Sendable {
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         for (k, v) in auth?.headers ?? [:] { r.setValue(v, forHTTPHeaderField: k) }
+        for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
         return r
     }
 
     /// Sends a request and returns the body of a 2xx answer; anything else throws `GXError`.
-    public func send(_ method: String, _ path: String, query: [String: String?] = [:], json body: (any Encodable)? = nil) async throws -> (Data, HTTPURLResponse) {
+    public func send(_ method: String, _ path: String, query: [String: String?] = [:], json body: (any Encodable)? = nil,
+                     headers: [String: String] = [:]) async throws -> (Data, HTTPURLResponse) {
         let data = try body.map { try JSONEncoder().encode(AnyEncodable($0)) }
-        let req = makeRequest(method, path, query: query, body: data ?? (method == "GET" || method == "DELETE" ? nil : Data("{}".utf8)))
+        let req = makeRequest(method, path, query: query, body: data ?? (method == "GET" || method == "DELETE" ? nil : Data("{}".utf8)), headers: headers)
         let (d, resp) = try await perform(req)
         guard (200..<300).contains(resp.statusCode) else { throw Self.error(resp.statusCode, d) }
         return (d, resp)
@@ -210,9 +214,67 @@ public final class GXClient: @unchecked Sendable {
         return try Self.decode(d)
     }
 
+    /// Uploads a file from disk without reading it into memory (attachments can be
+    /// hundreds of MB), and decodes the answer.
+    public func upload<T: Decodable>(_ path: String, query: [String: String?] = [:], file: URL, contentType: String) async throws -> T {
+        var req = makeRequest("POST", path, query: query, body: nil)
+        req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        // Long enough for a large file on a slow uplink; the timer restarts with every packet.
+        req.timeoutInterval = 600
+        let (d, resp): (Data, HTTPURLResponse) = try await withCheckedThrowingContinuation { cont in
+            let task = session.uploadTask(with: req, fromFile: file) { d, r, e in
+                if let e {
+                    cont.resume(throwing: GXError(status: 0, message: e.localizedDescription))
+                } else if let r = r as? HTTPURLResponse {
+                    cont.resume(returning: (d ?? Data(), r))
+                } else {
+                    cont.resume(throwing: GXError(status: 0, message: "no response"))
+                }
+            }
+            task.resume()
+        }
+        guard (200..<300).contains(resp.statusCode) else {
+            throw resp.statusCode == 413 ? GXError(status: 413, message: "The file is too large.") : Self.error(resp.statusCode, d)
+        }
+        return try Self.decode(d)
+    }
+
     /// Downloads a body as bytes (an attachment).
     public func download(_ path: String) async throws -> Data {
         try await send("GET", path).0
+    }
+
+    /// Downloads a body straight into a file at `to`, replacing it (large attachments).
+    public func download(_ path: String, to destination: URL) async throws {
+        let req = makeRequest("GET", path, body: nil)
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            let task = session.downloadTask(with: req) { tmp, r, e in
+                if let e {
+                    return cont.resume(throwing: GXError(status: 0, message: e.localizedDescription))
+                }
+                guard let r = r as? HTTPURLResponse, let tmp else {
+                    return cont.resume(throwing: GXError(status: 0, message: "no response"))
+                }
+                guard (200..<300).contains(r.statusCode) else {
+                    let body = (try? Data(contentsOf: tmp)) ?? Data()
+                    return cont.resume(throwing: Self.error(r.statusCode, body))
+                }
+                do {
+                    // The system removes `tmp` when this returns, so move it now.
+                    try? FileManager.default.removeItem(at: destination)
+                    try FileManager.default.moveItem(at: tmp, to: destination)
+                    cont.resume()
+                } catch {
+                    cont.resume(throwing: error)
+                }
+            }
+            task.resume()
+        }
+    }
+
+    /// How large chat files may be (Admin › Settings › Files in the panel).
+    public func fileLimits() async throws -> FileLimits {
+        try await get("/api/system/files")
     }
 
     /// Plain text or a file body (skill export, run export).

@@ -135,6 +135,39 @@ pub enum BrowserAction {
         script: String,
     },
     Back,
+    /// Types a secret from the vault into a field of the top-level page, at a person's
+    /// pace, after checking that the page is on one of `sites` (host names; a subdomain
+    /// matches its parent; empty allows any page). The result never repeats the text.
+    /// Only the control plane sends it, never the model.
+    Fill {
+        selector: String,
+        text: String,
+        #[serde(default)]
+        sites: Vec<String>,
+    },
+    /// The WebAuthn request (passkey sign-in or sign-up) the page is waiting on, if any,
+    /// with the page's URL as the browser reports it. Waits up to `wait_ms` for one.
+    PasskeyRequest {
+        #[serde(default)]
+        wait_ms: Option<u64>,
+    },
+    /// Answers the waiting WebAuthn request: with the credential the vault made
+    /// (`response`), or with an error (`error`, a DOMException name such as
+    /// NotAllowedError).
+    PasskeyRespond {
+        #[serde(default)]
+        response: Option<serde_json::Value>,
+        #[serde(default)]
+        error: Option<String>,
+    },
+}
+
+impl BrowserAction {
+    /// Whether the model may ask for this action through the browser tool; the others
+    /// carry vault secrets or credentials and only the control plane sends them.
+    pub fn for_model(&self) -> bool {
+        !matches!(self, Self::Fill { .. } | Self::PasskeyRequest { .. } | Self::PasskeyRespond { .. })
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -172,4 +205,61 @@ impl VmOutput {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum PtyControl {
     Resize { cols: u16, rows: u16 },
+}
+
+/// The host name of a URL, lower-cased, without user info, port or brackets. `None`
+/// for URLs without a host (about:blank, data:, file:).
+pub fn url_host(url: &str) -> Option<String> {
+    let (_, rest) = url.split_once("://")?;
+    let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let auth = auth.rsplit_once('@').map_or(auth, |(_, h)| h);
+    let host = if let Some(v6) = auth.strip_prefix('[') {
+        v6.split(']').next().unwrap_or("")
+    } else {
+        auth.split(':').next().unwrap_or("")
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    (!host.is_empty()).then_some(host)
+}
+
+/// A site as people write it ("https://github.com/login", "*.example.com",
+/// "Example.com:8443") as the host name it stands for.
+pub fn normalize_site(s: &str) -> Option<String> {
+    let s = s.trim();
+    let with_scheme = if s.contains("://") { s.to_string() } else { format!("https://{s}") };
+    let host = url_host(&with_scheme)?;
+    let host = host.strip_prefix("*.").unwrap_or(&host).to_string();
+    let ok =
+        host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '_')) && !host.starts_with('.');
+    ok.then_some(host)
+}
+
+/// Whether a page on `host` belongs to `site`: the same host, or a subdomain of it.
+pub fn site_matches(host: &str, site: &str) -> bool {
+    let (host, site) = (host.to_ascii_lowercase(), site.to_ascii_lowercase());
+    !site.is_empty() && (host == site || host.ends_with(&format!(".{site}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hosts_and_sites() {
+        assert_eq!(
+            url_host("https://user:pw@Accounts.Example.com:8443/login?x#y").as_deref(),
+            Some("accounts.example.com")
+        );
+        assert_eq!(url_host("http://[::1]:8080/").as_deref(), Some("::1"));
+        assert_eq!(url_host("about:blank"), None);
+        assert_eq!(normalize_site("https://GitHub.com/login").as_deref(), Some("github.com"));
+        assert_eq!(normalize_site("*.example.com").as_deref(), Some("example.com"));
+        assert_eq!(normalize_site("example.com:8443").as_deref(), Some("example.com"));
+        assert_eq!(normalize_site("exa mple.com"), None);
+        assert!(site_matches("accounts.example.com", "example.com"));
+        assert!(site_matches("example.com", "example.com"));
+        assert!(!site_matches("badexample.com", "example.com"));
+        assert!(!site_matches("example.com.evil.io", "example.com"));
+        assert!(!site_matches("example.com", ""));
+    }
 }

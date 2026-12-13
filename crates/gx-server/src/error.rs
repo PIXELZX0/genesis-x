@@ -18,6 +18,9 @@ pub enum AppError {
     Conflict(String),
     #[error("{0}")]
     Unavailable(String),
+    /// The vault needs the person's password or a passkey again (HTTP 423).
+    #[error("{0}")]
+    VaultLocked(String),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
 }
@@ -58,6 +61,13 @@ impl IntoResponse for AppError {
             AppError::NotFound(_) => StatusCode::NOT_FOUND,
             AppError::Conflict(_) => StatusCode::CONFLICT,
             AppError::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+            AppError::VaultLocked(_) => {
+                return (
+                    StatusCode::LOCKED,
+                    Json(serde_json::json!({ "error": self.to_string(), "vault_locked": true })),
+                )
+                    .into_response();
+            }
             AppError::Internal(e) => {
                 tracing::error!("internal error: {e:#}");
                 return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": "internal error" })))

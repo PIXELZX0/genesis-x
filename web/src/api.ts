@@ -16,7 +16,11 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
   })
   const text = await res.text()
   const data = text ? JSON.parse(text) : null
-  if (!res.ok) throw new ApiError(res.status, data?.error ?? res.statusText)
+  if (!res.ok) {
+    // The vault closed (or was never opened) for this sign-in: show its lock screen.
+    if (res.status === 423) window.dispatchEvent(new Event('gx:vault-locked'))
+    throw new ApiError(res.status, data?.error ?? res.statusText)
+  }
   return data as T
 }
 
@@ -55,6 +59,15 @@ export function uploadAttachment(sessionId: string, file: File, onProgress: (p: 
     xhr.send(file)
   })
   return { done, abort: () => xhr.abort() }
+}
+
+/** `GET /api/system/files`: how large chat files may be. */
+export interface FileLimits {
+  max_attachment_mb: number
+  max_attachment_bytes: number
+  default_mb: number
+  limit_mb: number
+  max_per_message: number
 }
 
 /** 1536 -> "1.5 KB". */
@@ -120,6 +133,8 @@ export interface Perms {
   mcp_add?: boolean
   /** Make schedules that run itself; change or delete only those it made. */
   schedules?: boolean
+  /** Save new logins in the vault (generated passwords, passkeys it creates). */
+  vault_save?: boolean
 }
 
 export interface Agent {
@@ -659,4 +674,42 @@ export interface InstalledPlugin {
   vars: (PluginVar & { set: boolean })[]
   update: { version: string | null } | null
   repo_removed: boolean
+}
+
+export interface VaultPasskey {
+  id: string
+  rp_id: string
+  credential_id: string
+  user_handle: string
+  user_name: string
+  display_name: string
+  created_at: string
+  last_used_at: string | null
+}
+
+/** A vault item, never with its secrets (see `POST /api/vault/{id}/reveal`). */
+export interface VaultItem {
+  id: string
+  kind: 'login' | 'api_key'
+  name: string
+  username?: string | null
+  sites?: string[]
+  /** The environment variable an API key reaches commands as. */
+  env_name?: string | null
+  has_secret?: boolean
+  has_totp?: boolean
+  notes?: string
+  scope: 'personal' | 'team' | 'org'
+  team_id?: string | null
+  team_name?: string | null
+  created_by?: string | null
+  created_by_agent?: { id: string; name: string | null } | null
+  created_at?: string
+  updated_at?: string
+  last_used_at?: string | null
+  can_manage: boolean
+  passkeys?: VaultPasskey[]
+  agents?: { id: string; name: string }[]
+  /** Given to an agent, but someone else's personal item: only its name shows. */
+  hidden?: boolean
 }

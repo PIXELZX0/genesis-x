@@ -18,7 +18,7 @@ use tokio::sync::RwLock;
 use uuid::Uuid;
 
 /// Tool groups an agent can enable.
-pub const TOOL_GROUPS: &[&str] = &["shell", "files", "browser", "desktop", "mcp", "memory", "email"];
+pub const TOOL_GROUPS: &[&str] = &["shell", "files", "browser", "desktop", "mcp", "memory", "email", "vault"];
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 pub struct AgentRow {
@@ -63,6 +63,10 @@ pub struct Perms {
     /// Make schedules that run itself, and change or delete the ones it made.
     #[serde(default)]
     pub schedules: bool,
+    /// Save new logins in the vault (with a generated password, or a passkey it creates
+    /// when it signs up), which it may then use.
+    #[serde(default)]
+    pub vault_save: bool,
 }
 
 impl AgentRow {
@@ -113,6 +117,9 @@ pub struct AgentCtx {
     delegates: Vec<(Uuid, String, Vec<String>)>,
     /// A subagent's run, whose session nobody reads as a chat.
     subagent: bool,
+    /// The vault items it may use, with their secrets, which every tool result is
+    /// masked against.
+    vault: RwLock<super::vault::Vault>,
 }
 
 fn schema(props: Value, required: &[&str]) -> Value {
@@ -150,6 +157,7 @@ impl AgentCtx {
             perms.vm_destroy = false;
             perms.mcp_add = false;
             perms.schedules = false;
+            perms.vault_save = false;
             let mut h = agent.harness();
             h.max_turns = Some(l.max_turns);
             h.session_tokens = match (h.session_tokens, l.session_tokens) {
@@ -179,6 +187,7 @@ impl AgentCtx {
         };
         let skills = super::skills::visible(st, &agent).await;
         let delegates = super::delegate::targets(st, &agent).await;
+        let vault = if agent.has("vault") { super::vault::Vault::load(st, agent_id).await } else { Default::default() };
         Ok(Self {
             st: st.clone(),
             perms,
@@ -191,6 +200,7 @@ impl AgentCtx {
             skills,
             delegates,
             subagent: limits.is_some(),
+            vault: RwLock::new(vault),
         })
     }
 
@@ -207,13 +217,20 @@ impl AgentCtx {
         };
         let mut v = Vec::new();
         if self.agent.has("shell") {
+            let mut props = json!({
+                "command": { "type": "string" },
+                "timeout_ms": { "type": "integer", "description": "Default 120000, max 600000." }
+            });
+            if self.vault.read().await.has_api_keys() {
+                props["secrets"] = json!({
+                    "type": "array", "items": { "type": "string" },
+                    "description": "Names of vault API keys to give the command, each as its environment variable (see credentials list). Their values never show in the output."
+                });
+            }
             v.push(spec(
                 "bash",
                 "Run a bash command on the computer and return stdout, stderr and the exit code. Each call is a fresh shell starting in the home directory; use absolute paths or `cd dir && ...`. Output over 30 KB is truncated.",
-                schema(json!({
-                    "command": { "type": "string" },
-                    "timeout_ms": { "type": "integer", "description": "Default 120000, max 600000." }
-                }), &["command"]),
+                schema(props, &["command"]),
             ));
         }
         if self.agent.has("files") {
@@ -234,7 +251,7 @@ impl AgentCtx {
         if self.sends_files() {
             v.push(spec(
                 "send_file",
-                "Send a file from the computer to the person you are working for. It appears in the chat (or the Slack or Telegram conversation), where they can download it. Use it for files they should have: a report, a spreadsheet, an image, an archive. At most 25 MB; pack a folder into one archive first. Paths are relative to the home directory unless absolute.",
+                "Send a file from the computer to the person you are working for. It appears in the chat (or the Slack or Telegram conversation), where they can download it. Use it for files they should have: a report, a spreadsheet, an image, an archive. Files up to the server's limit (500 MB unless an administrator changed it) are taken; pack a folder into one archive first. Paths are relative to the home directory unless absolute.",
                 schema(json!({
                     "path": { "type": "string" },
                     "name": { "type": "string", "description": "File name the person sees. Default: the file's own name." }
@@ -278,6 +295,9 @@ impl AgentCtx {
                     &[COMPUTER_ARG],
                 ),
             });
+        }
+        if self.agent.has("vault") {
+            v.push(super::vault::spec(self.perms.vault_save));
         }
         if self.agent.has("memory") {
             v.push(super::memory::long_term_spec());
@@ -333,6 +353,7 @@ impl AgentCtx {
         let mut s = super::prompt::identity(&self.agent.name, &self.agent.description, &info.org);
         let mut caps = super::prompt::Caps::of(&self.agent, !self.delegates.is_empty());
         caps.send_file = self.sends_files();
+        caps.vault = self.agent.has("vault");
         s.push_str(&super::prompt::guidance(caps));
         s.push_str(&super::prompt::instructions(&self.agent.name, &self.agent.system_prompt));
         s.push_str(
@@ -382,6 +403,12 @@ impl AgentCtx {
         }
         if self.perms.schedules {
             s.push_str("You may make cron schedules that run you, with the schedules tool, when someone asks for recurring work.\n");
+        }
+        if self.agent.has("vault") {
+            s.push_str(&self.vault.read().await.prompt());
+            if self.perms.vault_save {
+                s.push_str("You may save new logins in the vault (credentials generate, or a passkey when a site offers one) when you sign up for a site.\n");
+            }
         }
         s.push_str(&format!(
             "Files persist on each computer between tool calls. Today is {}.",
@@ -499,6 +526,17 @@ impl AgentCtx {
                 Err(e) => (vec![ToolResultPart::Text { text: e }], true),
             }
         };
+        // Secrets the agent may use never reach the model, the chat or the log.
+        let parts: Vec<ToolResultPart> = {
+            let vault = self.vault.read().await;
+            parts
+                .into_iter()
+                .map(|p| match p {
+                    ToolResultPart::Text { text } => ToolResultPart::Text { text: vault.redact(&text) },
+                    p => p,
+                })
+                .collect()
+        };
         let ms = started.elapsed().as_millis() as i32;
         let text: String = parts
             .iter()
@@ -555,12 +593,51 @@ impl AgentCtx {
         let (req, timeout) = match name {
             "bash" if self.agent.has("shell") => {
                 let t = args["timeout_ms"].as_u64().unwrap_or(120_000).min(600_000);
-                (vm_req("exec", &args)?, Duration::from_millis(t + 30_000))
+                let names: Vec<String> = args
+                    .as_object_mut()
+                    .and_then(|o| o.remove("secrets"))
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .unwrap_or_default();
+                let mut req = vm_req("exec", &args)?;
+                if !names.is_empty() {
+                    if !self.agent.has("vault") {
+                        return Err("secrets come from the vault, which you cannot use".into());
+                    }
+                    let env = self.vault.read().await.env(&names)?;
+                    if let VmRequest::Exec { env: e, .. } = &mut req {
+                        for (k, v, _) in &env {
+                            e.insert(k.clone(), v.clone());
+                        }
+                    }
+                    let used: Vec<&str> = env.iter().map(|(_, _, n)| n.as_str()).collect();
+                    audit::record(
+                        &self.st.db,
+                        Some(self.agent.org_id),
+                        audit::By::Agent { id: self.agent.id, name: &self.agent.name },
+                        "vault.use",
+                        &format!("{} · bash", used.join(", ")),
+                    )
+                    .await;
+                }
+                (req, Duration::from_millis(t + 30_000))
             }
             "read_file" | "write_file" | "edit_file" | "glob" | "grep" if self.agent.has("files") => {
                 (vm_req(name, &args)?, Duration::from_secs(120))
             }
-            "browser" if self.agent.has("browser") => (vm_req("browser", &args)?, Duration::from_secs(150)),
+            "browser" if self.agent.has("browser") => {
+                let req = vm_req("browser", &args)?;
+                if matches!(&req, VmRequest::Browser { action } if !action.for_model()) {
+                    return Err(format!("unknown browser action {:?}", args["action"]));
+                }
+                let vm = self.pick_vm(input).await?;
+                let mut out = vmops::call(&self.st, &vm, req, Duration::from_secs(150)).await?;
+                if let Some(note) =
+                    out.data.as_ref().and_then(|d| super::vault::passkey_note(d, self.agent.has("vault")))
+                {
+                    out.text.push_str(&format!("\n{note}"));
+                }
+                return Ok(out);
+            }
             "computer" if self.agent.has("desktop") => {
                 (VmRequest::Desktop { action: desktop_action(&args)? }, Duration::from_secs(60))
             }
@@ -618,6 +695,17 @@ impl AgentCtx {
             }
             "schedules" if self.perms.schedules => {
                 return super::schedules::run(&self.st, &self.agent, self.session, &args).await;
+            }
+            "credentials" if self.agent.has("vault") => {
+                let vm = if super::vault::needs_browser(&args) { Some(self.pick_vm(input).await?) } else { None };
+                let ctx = super::vault::Ctx {
+                    st: &self.st,
+                    agent: &self.agent,
+                    vault: &self.vault,
+                    vm,
+                    save: self.perms.vault_save,
+                };
+                return super::vault::run(ctx, &args).await;
             }
             _ => return Err(format!("unknown or disabled tool: {name}")),
         };

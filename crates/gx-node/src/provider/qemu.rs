@@ -443,7 +443,8 @@ impl VmProvider for Qemu {
     }
 
     fn features(&self) -> Vec<String> {
-        let mut f = vec![gx_proto::node::FEATURE_SNAPSHOTS.to_string()];
+        let mut f =
+            vec![gx_proto::node::FEATURE_SNAPSHOTS.to_string(), gx_proto::node::FEATURE_BROWSER_VAULT.to_string()];
         if self.host.is_some() {
             f.push(gx_proto::node::FEATURE_HOST_COMPUTER.into());
         }

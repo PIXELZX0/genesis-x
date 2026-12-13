@@ -19,6 +19,9 @@ pub struct Actor {
     pub email: String,
     pub is_superadmin: bool,
     pub key: Option<ApiKeyCtx>,
+    /// Which sign-in this is: `s:` and the session's token hash, or `k:` and the API
+    /// key's id. The vault stays open per sign-in (see `vault::require_unlocked`).
+    pub credential: String,
 }
 
 impl Actor {
@@ -106,18 +109,26 @@ impl FromRequestParts<AppState> for Actor {
             .bind(sha256_hex(tok))
             .fetch_optional(&st.db)
             .await?;
-            let (_kid, org_id, scopes, user_id, name, email, su) = row.ok_or(AppError::Unauthorized)?;
+            let (kid, org_id, scopes, user_id, name, email, su) = row.ok_or(AppError::Unauthorized)?;
             if !scope_allows(&scopes, &parts.method, parts.uri.path()) {
                 return Err(AppError::Forbidden("this API key's scopes do not allow this request".into()));
             }
-            Actor { user_id, name, email, is_superadmin: su, key: Some(ApiKeyCtx { org_id }) }
+            Actor {
+                user_id,
+                name,
+                email,
+                is_superadmin: su,
+                key: Some(ApiKeyCtx { org_id }),
+                credential: format!("k:{kid}"),
+            }
         } else {
             let tok = cookie_value(parts, SESSION_COOKIE).ok_or(AppError::Unauthorized)?;
+            let token_hash = sha256_hex(tok);
             let u: UserRow = sqlx::query_as(
                 "SELECT u.id, u.name, u.email, u.is_superadmin FROM user_sessions s JOIN users u ON u.id = s.user_id
                  WHERE s.token_hash = $1 AND s.expires_at > now()",
             )
-            .bind(sha256_hex(tok))
+            .bind(&token_hash)
             .fetch_optional(&st.db)
             .await?
             .ok_or(AppError::Unauthorized)?;
@@ -131,7 +142,14 @@ impl FromRequestParts<AppState> for Actor {
             if parts.method != axum::http::Method::GET || is_ws {
                 own_origin(st, &parts.headers)?;
             }
-            Actor { user_id: u.id, name: u.name, email: u.email, is_superadmin: u.is_superadmin, key: None }
+            Actor {
+                user_id: u.id,
+                name: u.name,
+                email: u.email,
+                is_superadmin: u.is_superadmin,
+                key: None,
+                credential: format!("s:{token_hash}"),
+            }
         };
         parts.extensions.insert(actor.clone());
         Ok(actor)

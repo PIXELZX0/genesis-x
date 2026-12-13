@@ -15,12 +15,13 @@ import { ChannelsTab } from './AgentChannels'
 import { EvalsTab, ExportModal } from './AgentEvals'
 import { MemoryReviewPanels } from './AgentMemoryReview'
 import { TOOL_META } from '../components/ToolIcons'
+import { AgentVault } from './AgentVault'
 import { Button, Checkbox, Copyable, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Segmented, Select, Status, Tabs, Tag, Td, Textarea, Th, Toggle, cx } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago, clock, compact, dateTime, mem, until } from '../format'
 import { t, tr } from '../i18n'
 
-type Tab = 'settings' | 'runs' | 'mcp' | 'plugins' | 'memory' | 'skills' | 'harness' | 'schedules' | 'webhooks' | 'channels' | 'evals'
+type Tab = 'settings' | 'runs' | 'mcp' | 'plugins' | 'memory' | 'skills' | 'harness' | 'schedules' | 'webhooks' | 'channels' | 'evals' | 'vault'
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 
 export default function AgentDetail() {
@@ -78,6 +79,7 @@ export default function AgentDetail() {
             { id: 'webhooks', label: t('agent.tab.webhooks') },
             { id: 'channels', label: t('agent.tab.channels') },
             { id: 'evals', label: t('agent.tab.evals') },
+            { id: 'vault', label: t('agent.tab.vault') },
           ]}
         />
       </div>
@@ -93,6 +95,7 @@ export default function AgentDetail() {
         {tab === 'webhooks' && <Webhooks agent={a} />}
         {tab === 'channels' && <ChannelsTab agent={a} />}
         {tab === 'evals' && <EvalsTab agent={a} />}
+        {tab === 'vault' && <AgentVault agent={a} />}
       </div>
       {taskOpen && <RunTaskModal agent={a} onClose={() => setTaskOpen(false)} />}
     </Page>
@@ -293,6 +296,7 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
               ['vm_destroy', t('perm.vm_destroy'), t('perm.vm_destroy.sub')],
               ['mcp_add', t('perm.mcp_add'), t('perm.mcp_add.sub')],
               ['schedules', t('perm.schedules'), t('perm.schedules.sub')],
+              ['vault_save', t('perm.vault_save'), t('perm.vault_save.sub')],
             ] as const
           ).map(([k, title, s]) => (
             <div key={k} className="flex items-center justify-between gap-4 border-b border-line px-4 py-3 last:border-b-0">

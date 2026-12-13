@@ -622,6 +622,7 @@ private struct PendingFile: Identifiable {
 private struct Composer: View {
     let model: ConversationModel
     let agentName: String
+    @Environment(AppModel.self) private var app
     @State private var text = ""
     @State private var images: [ImageData] = []
     @State private var files: [PendingFile] = []
@@ -634,9 +635,10 @@ private struct Composer: View {
     @State private var error: String?
     @FocusState private var focused: Bool
 
-    /// The largest file the server takes, and how many one message carries.
-    static let maxFile = 25 << 20
+    /// How many files one message carries. How large each may be is the server's
+    /// setting (`maxFile`, loaded with the composer; the server checks again).
     static let maxFiles = 10
+    @State private var maxFile = 500 << 20
     /// Pictures the model reads as images; other files go onto the agent's computer.
     static let vision: Set<String> = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/heic"]
 
@@ -742,6 +744,9 @@ private struct Composer: View {
         .background(GX.bg)
         .overlay(alignment: .top) { Rectangle().fill(GX.border).frame(height: 1) }
         .photosPicker(isPresented: $showPhotos, selection: $picks, maxSelectionCount: 4, matching: .images)
+        .task {
+            if let l = try? await app.api.fileLimits() { maxFile = Int(clamping: l.max_attachment_bytes) }
+        }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls): addFiles(urls)
@@ -827,15 +832,11 @@ private struct Composer: View {
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
             let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            if size > Self.maxFile {
-                error = t("chat.fileTooLarge", ["name": url.lastPathComponent, "max": Fmt.bytes(Self.maxFile)])
+            if size > maxFile {
+                error = t("chat.fileTooLarge", ["name": url.lastPathComponent, "max": Fmt.bytes(maxFile)])
                 continue
             }
-            guard let data = try? Data(contentsOf: url) else {
-                error = t("ios.chat.cannotRead", ["name": url.lastPathComponent])
-                continue
-            }
-            if Self.vision.contains(type), data.count <= 5 << 20, let img = ImageData.jpeg(from: data) {
+            if Self.vision.contains(type), size <= 5 << 20, let data = try? Data(contentsOf: url), let img = ImageData.jpeg(from: data) {
                 images.append(img)
                 continue
             }
@@ -843,11 +844,22 @@ private struct Composer: View {
                 error = t("chat.tooManyFiles", ["n": Self.maxFiles])
                 break
             }
-            let pending = PendingFile(name: url.lastPathComponent, size: data.count, type: type)
+            // A copy of our own outlives the security scope and is uploaded from disk.
+            let copy = FileManager.default.temporaryDirectory.appendingPathComponent("uploads/\(UUID().uuidString)", isDirectory: true)
+            let local = copy.appendingPathComponent(url.lastPathComponent)
+            do {
+                try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: url, to: local)
+            } catch {
+                self.error = t("ios.chat.cannotRead", ["name": url.lastPathComponent])
+                continue
+            }
+            let pending = PendingFile(name: url.lastPathComponent, size: size, type: type)
             files.append(pending)
             Task {
+                defer { try? FileManager.default.removeItem(at: copy) }
                 do {
-                    let up = try await model.upload(name: pending.name, data: data, type: type)
+                    let up = try await model.upload(name: pending.name, file: local, type: type)
                     if let i = files.firstIndex(where: { $0.id == pending.id }) { files[i].uploaded = up }
                 } catch {
                     if let i = files.firstIndex(where: { $0.id == pending.id }) { files[i].error = error.localizedDescription }
@@ -944,9 +956,8 @@ func localCopy(of file: FileRef, app: AppModel) async throws -> URL {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("attachments/\(file.id)", isDirectory: true)
     let url = dir.appendingPathComponent(file.name)
     if !FileManager.default.fileExists(atPath: url.path) {
-        let data = try await app.api.download("/api/attachments/\(file.id)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try data.write(to: url)
+        try await app.api.download("/api/attachments/\(file.id)", to: url)
     }
     return url
 }

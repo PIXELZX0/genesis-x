@@ -236,6 +236,14 @@ pub async fn reset(State(st): State<AppState>, Json(b): Json<Reset>) -> ApiResul
 }
 
 pub async fn login(State(st): State<AppState>, Json(r): Json<Login>) -> ApiResult<impl IntoResponse> {
+    let id = password_user(&st, &r.email, &r.password).await?;
+    Ok((new_session(&st, id).await?, Json(json!({ "id": id }))))
+}
+
+/// Whose account an email and password open; a wrong pair is refused the same way
+/// whether or not the account exists.
+pub(crate) async fn password_user(st: &AppState, email: &str, password: &str) -> ApiResult<Uuid> {
+    let r = Login { email: email.to_string(), password: password.to_string() };
     let row: Option<(Uuid, String)> = sqlx::query_as("SELECT id, password_hash FROM users WHERE email = $1")
         .bind(r.email.trim().to_lowercase())
         .fetch_optional(&st.db)
@@ -253,8 +261,7 @@ pub async fn login(State(st): State<AppState>, Json(r): Json<Login>) -> ApiResul
     if !ok {
         return Err(AppError::Forbidden("wrong email or password".into()));
     }
-    let id = row.expect("checked").0;
-    Ok((new_session(&st, id).await?, Json(json!({ "id": id }))))
+    Ok(row.expect("checked").0)
 }
 
 pub async fn logout(State(st): State<AppState>, headers: HeaderMap) -> ApiResult<impl IntoResponse> {
