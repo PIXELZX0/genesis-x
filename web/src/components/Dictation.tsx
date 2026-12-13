@@ -52,7 +52,7 @@ export function useSpeechConfig(orgId: string) {
     queryKey: ['speech', orgId],
     queryFn: async () => {
       const res = await fetch(`/api/orgs/${orgId}/speech`, { credentials: 'same-origin' })
-      // Servers before 0.8.0 have no speech to text.
+      // Servers before 0.7.5 have no speech to text.
       if (!res.ok) return { enabled: false, live: false } as SpeechConfig
       return (await res.json()) as SpeechConfig
     },

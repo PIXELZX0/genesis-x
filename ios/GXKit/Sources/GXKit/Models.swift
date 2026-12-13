@@ -645,7 +645,7 @@ public struct Provider: Codable, Hashable, Sendable, Identifiable {
     public let created_at: String
     public let agent_count: Int
     public let embeds: Bool?
-    /// Missing before 0.8.0, where every provider could chat.
+    /// Missing before 0.7.5, where every provider could chat.
     public let chats: Bool?
     public let transcribes: Bool?
     public let transcribes_live: Bool?

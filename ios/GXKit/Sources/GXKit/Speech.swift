@@ -4,7 +4,7 @@ import FoundationNetworking
 #endif
 
 /// `GET /api/orgs/{org}/speech`: the organization's speech-to-text model (servers from
-/// 0.8.0). Every member reads `enabled` and `live`; the rest is for admins.
+/// 0.7.5). Every member reads `enabled` and `live`; the rest is for admins.
 public struct SpeechConfig: Codable, Hashable, Sendable {
     public struct ProviderRef: Codable, Hashable, Sendable {
         public let id: ID
@@ -133,7 +133,7 @@ public extension GXClient {
         (try await get("/api/orgs/\(org)/providers") as [Provider]).filter(\.canChat)
     }
 
-    /// The organization's speech-to-text setting; `.off` on servers before 0.8.0.
+    /// The organization's speech-to-text setting; `.off` on servers before 0.7.5.
     func speechConfig(org: ID) async throws -> SpeechConfig {
         do {
             return try await get("/api/orgs/\(org)/speech")
