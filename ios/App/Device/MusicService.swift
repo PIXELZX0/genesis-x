@@ -73,7 +73,12 @@ final class MusicService: @unchecked Sendable {
         case "add_to_playlist":
             let playlist = try await libraryPlaylist(a.require("playlist_id"))
             let id = try a.require("id")
-            let song = (a.bool("library") ?? false) ? try await librarySong(id) : try await catalogSong(id)
+            let song: Song
+            if a.bool("library") ?? false {
+                song = try await librarySong(id)
+            } else {
+                song = try await catalogSong(id)
+            }
             let p = try await MusicLibrary.shared.add(song, to: playlist)
             return ["playlist": json(p), "added": .string(song.title)]
         default:

@@ -472,14 +472,17 @@ extension LiveTests {
         let phone = c.deviceSocket(org: org.id)
         let seen = Task { () -> [DeviceCall] in
             var calls: [DeviceCall] = []
-            for try await m in phone.messages() {
-                guard case .text(let s) = m, let v = try? JSONDecoder().decode(JSONValue.self, from: Data(s.utf8)), let call = DeviceCall(v) else { continue }
-                calls.append(call)
-                let reply = call.action == "list_events"
-                    ? DeviceMessage.result(call.id, ["events": [["title": "Dentist", "start": .string(call.args.string("start") ?? "")]]])
-                    : DeviceMessage.error(call.id, "no \(call.action) here")
-                try await phone.send(text: reply)
-            }
+            // Closing it ends the stream, with an error on some platforms.
+            do {
+                for try await m in phone.messages() {
+                    guard case .text(let s) = m, let v = try? JSONDecoder().decode(JSONValue.self, from: Data(s.utf8)), let call = DeviceCall(v) else { continue }
+                    calls.append(call)
+                    let reply = call.action == "list_events"
+                        ? DeviceMessage.result(call.id, ["events": [["title": "Dentist", "start": .string(call.args.string("start") ?? "")]]])
+                        : DeviceMessage.error(call.id, "no \(call.action) here")
+                    try await phone.send(text: reply)
+                }
+            } catch {}
             return calls
         }
         try await phone.send(text: DeviceMessage.hello(name: "Test iPhone", model: "iPhone", services: [.calendar]))

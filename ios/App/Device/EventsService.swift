@@ -14,7 +14,12 @@ final class EventsService: @unchecked Sendable {
 
     func authorize(_ type: EKEntityType) async throws {
         if allowed(type) { return }
-        let granted = type == .event ? try await store.requestFullAccessToEvents() : try await store.requestFullAccessToReminders()
+        let granted: Bool
+        if type == .event {
+            granted = try await store.requestFullAccessToEvents()
+        } else {
+            granted = try await store.requestFullAccessToReminders()
+        }
         guard granted else { throw notAllowed(type == .event ? "Calendars" : "Reminders") }
     }
 

@@ -24,7 +24,7 @@ final class ContactsService: @unchecked Sendable {
         CNContactPhoneNumbersKey, CNContactEmailAddressesKey,
     ].map { $0 as CNKeyDescriptor } + [CNContactFormatter.descriptorForRequiredKeys(for: .fullName)]
 
-    private static let full: [CNKeyDescriptor] = brief + [
+    private static let full: [CNKeyDescriptor] = ContactsService.brief + [
         CNContactNicknameKey, CNContactJobTitleKey, CNContactDepartmentNameKey, CNContactPostalAddressesKey,
         CNContactBirthdayKey, CNContactUrlAddressesKey, CNContactMiddleNameKey,
     ].map { $0 as CNKeyDescriptor }
