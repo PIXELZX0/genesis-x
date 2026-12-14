@@ -11,6 +11,33 @@ import { ApiError, wsUrl, type SpeechConfig } from '../api'
 import { t } from '../i18n'
 import { cx } from './ui'
 
+function errorName(e: unknown): string {
+  return e instanceof Error || e instanceof DOMException ? e.name : ''
+}
+
+/**
+ * Why the microphone did not start. Browsers answer NotAllowedError both when the
+ * person refused and when the system refused the browser (macOS or Windows privacy
+ * settings), so a site permission that is already granted points at the system.
+ */
+async function micError(e: unknown): Promise<string> {
+  const name = errorName(e)
+  const message = e instanceof Error || e instanceof DOMException ? e.message : String(e)
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return t('chat.micNotFound')
+  if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') return t('chat.micBusy')
+  if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') {
+    let site: PermissionState | undefined
+    try {
+      site = (await navigator.permissions.query({ name: 'microphone' as PermissionName })).state
+    } catch {
+      // Firefox before 131 cannot be asked about the microphone.
+    }
+    if (site === 'granted' || /system/i.test(message)) return t('chat.micSystem')
+    return t('chat.micDenied')
+  }
+  return t('chat.micFailed', { error: message || name })
+}
+
 export type DictationState = 'idle' | 'starting' | 'listening' | 'transcribing'
 
 const RATE = 16000
@@ -79,8 +106,16 @@ export function useDictation(orgId: string, onText: (text: string) => void) {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error(t('chat.micUnavailable'))
     try {
       return await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } })
-    } catch {
-      throw new Error(t('chat.micDenied'))
+    } catch (e) {
+      // A device that cannot meet the settings still records without them.
+      if (errorName(e) === 'OverconstrainedError') {
+        try {
+          return await navigator.mediaDevices.getUserMedia({ audio: true })
+        } catch (e2) {
+          throw new Error(await micError(e2))
+        }
+      }
+      throw new Error(await micError(e))
     }
   }
 
