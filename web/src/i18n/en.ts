@@ -1409,6 +1409,8 @@ export const en = {
   'appAuth.open': 'Open the app',
   "nav.storage": "Storage",
   "tools.storage": "Storage",
+  "tools.device": "iPhone",
+  "tools.device.sub": "calendar · health · …",
   "trigger.room": "chat room",
   "trigger.agent": "agent",
   "harness.messaging": "Other agents",

@@ -6,6 +6,8 @@ Message boxes have a microphone when the organization has a speech-to-text model
 
 The **Apple Watch app** (watchOS 10, installed with the iPhone app) lists the organization's agents, opens your latest chat with each, and sends a message by voice (recorded, then transcribed by the organization's model, shown for you to send or say again), by dictation or Scribble. Replies show as they come in, and approvals waiting for you can be approved or denied. It needs no sign-in: the iPhone app gives it the server, the organization and a sign-in of its own (`POST /api/auth/device-session`, so signing out on another device does not sign the watch out), and signing out on the iPhone signs the watch out too. If the watch's sign-in ends, it asks the iPhone for a new one when the phone is nearby. watchOS keeps WebSockets for audio-streaming apps, so the watch asks the server for new messages instead of following live events, and sends recordings instead of streaming them.
 
+**Agent access** (Account › Agent access, servers from 0.8.0) lets agents you chat with use your iPhone's calendar, reminders, location, contacts, Apple Music and Health data. See [Agent access](#agent-access).
+
 On iPad it uses a sidebar and split views; on iPhone, tabs. It follows the device language (English or Korean), and the account screen changes it.
 
 The Mac app is the same code built natively for macOS 14 or later (not Mac Catalyst): one window with the iPad's sidebar and split views (design: `design/screens-ios/19-mac-chat.png`, `20-mac-computer.png`), a menu bar with an Account menu (switch server, sign out), Settings (⌘,) for the account and language, Return to send and Option-Return for a new line, and files dropped on the message box to attach them. It has no camera, and swiping to delete becomes a Delete item in the row's context menu.
@@ -70,6 +72,31 @@ GX_IOS_APP_IDS=ABCDE12345.com.example.genesisx
 ```
 
 With both, **Sign in with a passkey** and **Unlock with a passkey** use the system's sheet, and **Account › Passkeys** adds one on this device (synced through iCloud Keychain). For any other server, the same buttons open the server's sign-in page in a browser sheet, where Safari offers the passkey (or the password); the page sends back a one-time code only this app can use, and Safari stays signed out. The associated-domains entitlement needs an App ID with that capability; automatic signing adds it.
+
+## Agent access
+
+Agents can use what a person shares from their iPhone or iPad (`App/Device/`, iOS only):
+
+| Tool | What the agent can do | Framework |
+| --- | --- | --- |
+| `calendar` | list calendars; list, add, change and delete events (one occurrence or this and later ones) | EventKit |
+| `reminders` | list lists; list, add, change, tick off and delete reminders | EventKit |
+| `location` | where the phone is now, with its address; addresses to coordinates and back | Core Location |
+| `contacts` | search, read, add, change and delete contacts | Contacts |
+| `apple_music` | search the catalog, the library and recently played; play, pause, skip in the Music app; add to the library; make and add to playlists | MusicKit |
+| `health` | one day's summary; any of about thirty types per hour, day, week or month, or as samples; sleep by night and stage; workouts; log weight, water, food, caffeine, blood glucose or mindful minutes | HealthKit |
+
+How it works:
+
+- Each service is off until the person turns it on under **Account › Agent access**, which asks iOS for its permission then. The choices are kept per server.
+- While one is on and the app is open (and for the short while iOS lets it run after you leave it), the app holds a WebSocket to `/api/orgs/{org}/devices/connect` for the organization it is in, says which services are on, and answers the agents' calls (`GET /api/orgs/{org}/devices` lists them). When the phone is not connected, the agent is told to ask the person to open the app. Screen Time is not offered: iOS lets no app read its usage figures.
+- An agent needs its **iPhone** tool group (`device`) turned on. Its calls reach the phone of the person who started the session, and only in sessions that person started: chats, tasks, API calls and their own schedules, and subagents of those. Chat rooms, Slack and other channels, webhooks and messages between agents never reach anyone's phone, since other people write to those.
+- Each call is in the audit log (`device.use`), and the tool policy applies: for example `calendar` · `delete_*` → **ask** has a person approve deletions, and `contacts` · `*` → **deny** keeps contacts out of one agent's reach. Recent calls also show on the Agent access screen.
+
+Building it needs two things on the app's identifier, besides the usage descriptions `project.yml` already has:
+
+- **HealthKit**: `project.yml` gives the app the entitlement; automatic signing turns the capability on, and on Xcode Cloud `scripts/register-ids.py` does.
+- **MusicKit** for the Apple Music catalog: turn it on at developer.apple.com › Certificates, Identifiers & Profiles › Identifiers › the app's identifier › **App Services** › MusicKit. The App Store Connect API cannot do this, so do it once by hand. Without it, Music library and player calls still work, but catalog search and playing from the catalog fail. Playing from the catalog also needs an Apple Music subscription.
 
 ## Tests
 

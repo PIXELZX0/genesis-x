@@ -1,4 +1,4 @@
-use crate::{crypto::Crypto, hub::NodeHub, runtime::Runtime};
+use crate::{crypto::Crypto, devices::DeviceHub, hub::NodeHub, runtime::Runtime};
 use std::{ops::Deref, sync::Arc};
 
 #[derive(Clone, Debug)]
@@ -25,6 +25,8 @@ pub struct Inner {
     pub rooms: RoomHub,
     pub crypto: Crypto,
     pub hub: NodeHub,
+    /// People's iPhones and iPads connected through the app (see `devices`).
+    pub devices: DeviceHub,
     pub runtime: Runtime,
     pub cfg: Config,
 }

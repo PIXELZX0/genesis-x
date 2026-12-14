@@ -247,6 +247,9 @@ final class AppModel {
         phase = .ready
         shareWithAutoFill()
         WatchBridge.shared.update(self)
+        #if os(iOS)
+        DeviceBridge.shared.update(self)
+        #endif
     }
 
     /// AutoFill (passwords and passkeys from the vault) uses the server and organization
@@ -280,12 +283,18 @@ final class AppModel {
         }
         shareWithAutoFill()
         WatchBridge.shared.update(self)
+        #if os(iOS)
+        DeviceBridge.shared.update(self)
+        #endif
     }
 
     func signOut() async {
         if let c = client, case .session = c.auth { await c.logout() }
         if let s = current { Keychain.delete(for: s.id) }
         WatchBridge.shared.signedOut()
+        #if os(iOS)
+        DeviceBridge.shared.stop()
+        #endif
         let url = current?.url
         #if os(iOS)
         if AutoFillAccount.load()?.url == url { AutoFillAccount.clear() }
@@ -303,6 +312,9 @@ final class AppModel {
 
     /// Leaves the server without signing out, to pick another.
     func switchServer() {
+        #if os(iOS)
+        DeviceBridge.shared.stop()
+        #endif
         client = nil
         me = nil
         current = nil
@@ -322,6 +334,9 @@ final class AppModel {
         guard let e = error as? GXError, e.isUnauthorized, let s = current else { return }
         Keychain.delete(for: s.id)
         notice = t("ios.signIn.expired")
+        #if os(iOS)
+        DeviceBridge.shared.stop()
+        #endif
         let url = s.url
         client = nil
         me = nil

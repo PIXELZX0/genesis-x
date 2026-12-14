@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 /// Tool groups an agent can enable.
 pub const TOOL_GROUPS: &[&str] =
-    &["shell", "files", "browser", "desktop", "mcp", "memory", "email", "vault", "storage"];
+    &["shell", "files", "browser", "desktop", "mcp", "memory", "email", "vault", "storage", "device"];
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 pub struct AgentRow {
@@ -126,6 +126,9 @@ pub struct AgentCtx {
     vault: RwLock<super::vault::Vault>,
     /// The S3 buckets it may use (`s3`).
     buckets: Vec<super::storage::Grant>,
+    /// With the `device` group, whose iPhone its device tools reach: the person who
+    /// started the session, when they did (see `device::owner`).
+    device_owner: Option<(Uuid, String)>,
 }
 
 fn schema(props: Value, required: &[&str]) -> Value {
@@ -197,6 +200,7 @@ impl AgentCtx {
         let vault = if agent.has("vault") { super::vault::Vault::load(st, agent_id).await } else { Default::default() };
         let buckets = if agent.has("storage") { super::storage::grants(st, agent_id).await } else { Vec::new() };
         let peers = super::converse::targets(st, &agent).await;
+        let device_owner = if agent.has("device") { super::device::owner(st, session).await? } else { None };
         let kind: String = sqlx::query_scalar("SELECT kind FROM sessions WHERE id = $1")
             .bind(session)
             .fetch_optional(&st.db)
@@ -205,6 +209,7 @@ impl AgentCtx {
             .unwrap_or_default();
         Ok(Self {
             buckets,
+            device_owner,
             peers,
             chat: limits.is_none() && !matches!(kind.as_str(), "room" | "agent"),
             st: st.clone(),
@@ -319,6 +324,9 @@ impl AgentCtx {
         if !self.buckets.is_empty() {
             v.push(super::storage::spec(&self.buckets));
         }
+        if self.device_owner.is_some() {
+            v.extend(super::device::specs());
+        }
         if self.agent.has("memory") {
             v.push(super::memory::long_term_spec());
             v.push(super::memory::spec());
@@ -379,9 +387,11 @@ impl AgentCtx {
         caps.vault = self.agent.has("vault");
         s.push_str(&super::prompt::guidance(caps));
         s.push_str(&super::prompt::instructions(&self.agent.name, &self.agent.system_prompt));
-        s.push_str(
-            "\n\n# Environment\nYour tools run on Linux computers, not on the user's own device. Attached computers:\n",
-        );
+        s.push_str(if self.device_owner.is_some() {
+            "\n\n# Environment\nYour tools run on Linux computers, not on the user's own device, except the iPhone tools described below. Attached computers:\n"
+        } else {
+            "\n\n# Environment\nYour tools run on Linux computers, not on the user's own device. Attached computers:\n"
+        });
         for a in vms.iter() {
             s.push_str(&format!(
                 "- {}{} · {} vCPU · {} MB · {}\n",
@@ -409,6 +419,9 @@ impl AgentCtx {
         }
         if !self.buckets.is_empty() {
             s.push_str(&super::storage::prompt(&self.buckets));
+        }
+        if let Some((_, who)) = &self.device_owner {
+            s.push_str(&super::device::prompt(who));
         }
         if let Some(m) = &self.mail {
             s.push_str(&super::email::prompt(m));
@@ -516,6 +529,7 @@ impl AgentCtx {
             && !plugin_skill
             || computer_tool(&name).is_some()
             || (name == "s3" && !super::storage::uses_computer(&input))
+            || super::device::service(&name).is_some()
         {
             None
         } else {
@@ -730,6 +744,9 @@ impl AgentCtx {
             "s3" if !self.buckets.is_empty() => {
                 let vm = if super::storage::uses_computer(&args) { Some(self.pick_vm(input).await?) } else { None };
                 return super::storage::run(&self.st, &self.agent, &self.buckets, vm, &args).await;
+            }
+            _ if super::device::service(name).is_some() && self.agent.has("device") => {
+                return super::device::run(&self.st, &self.agent, self.device_owner.as_ref(), name, &args).await;
             }
             "credentials" if self.agent.has("vault") => {
                 let vm = if super::vault::needs_browser(&args) { Some(self.pick_vm(input).await?) } else { None };

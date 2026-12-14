@@ -7,6 +7,7 @@ pub mod approvals;
 pub mod compact;
 pub mod converse;
 pub mod delegate;
+pub mod device;
 pub mod email;
 pub mod evals;
 pub mod harness;

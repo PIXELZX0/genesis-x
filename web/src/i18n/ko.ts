@@ -1411,6 +1411,8 @@ export const ko: Record<Key, string> = {
   'appAuth.open': '앱 열기',
   "nav.storage": "스토리지",
   "tools.storage": "스토리지",
+  "tools.device": "iPhone",
+  "tools.device.sub": "캘린더 · 건강 · …",
   "trigger.room": "채팅방",
   "trigger.agent": "에이전트",
   "harness.messaging": "다른 에이전트",

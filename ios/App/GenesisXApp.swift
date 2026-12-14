@@ -80,6 +80,7 @@ struct SettingsView: View {
 
 struct RootView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -96,6 +97,10 @@ struct RootView: View {
             }
         }
         .task { if app.phase == .launching { await app.launch() } }
+        #if os(iOS)
+        // Agent access answers while the app is open, and briefly after.
+        .onChange(of: scenePhase) { _, phase in DeviceBridge.shared.setActive(phase == .active) }
+        #endif
     }
 }
 

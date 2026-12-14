@@ -112,6 +112,8 @@ pub fn subjects(tool: &str, input: &Value) -> Vec<String> {
         "glob" | "grep" => vec![s("path")],
         "browser" => vec![if s("action") == "navigate" { s("url") } else { s("action") }],
         "computer" | "memory" | "long_term_memory" | "session_history" => vec![s("action")],
+        // The phone's data: the action, e.g. `delete_event`, `current`, `log`.
+        "calendar" | "reminders" | "location" | "contacts" | "apple_music" | "health" => vec![s("action")],
         "mcp" => vec![s("command")],
         "send_email" => {
             let mut v: Vec<String> = ["to", "cc", "bcc"]

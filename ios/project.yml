@@ -87,6 +87,14 @@ targets:
         NSCameraUsageDescription: Take a picture to send to an agent.
         NSMicrophoneUsageDescription: Dictate messages to agents and people with the microphone.
         NSFaceIDUsageDescription: Face ID unlocks passwords, codes and passkeys in the vault.
+        # Agent access (App/Device): asked only when the person turns each one on.
+        NSCalendarsFullAccessUsageDescription: Agents you chat with read and change your calendar when you turn on Calendar under Account › Agent access.
+        NSRemindersFullAccessUsageDescription: Agents you chat with read and change your reminders when you turn on Reminders under Account › Agent access.
+        NSLocationWhenInUseUsageDescription: Agents you chat with can see where you are when you turn on Location under Account › Agent access.
+        NSContactsUsageDescription: Agents you chat with look up and change your contacts when you turn on Contacts under Account › Agent access.
+        NSAppleMusicUsageDescription: Agents you chat with search Apple Music, play music and change your library when you turn on Apple Music under Account › Agent access.
+        NSHealthShareUsageDescription: Agents you chat with read your Health data when you turn on Health under Account › Agent access.
+        NSHealthUpdateUsageDescription: Agents you chat with log values you ask them to, such as your weight or water, in Health.
         # The keychain group the app shares with AutoFill (AutoFillAccount.swift).
         GXKeychainGroup: $(AppIdentifierPrefix)io.genesisx.shared
         # Servers the app uses passkeys for with the system's sheet (GX_PASSKEY_DOMAINS).
@@ -97,6 +105,9 @@ targets:
         # GX_PASSKEY_DOMAINS (scripts/generate.sh) adds webcredentials domains here.
         # AutoFill from the vault, and the list of logins iOS suggests above the keyboard.
         com.apple.developer.authentication-services.autofill-credential-provider: true
+        # Health data for agents, when the person turns it on (Account › Agent access).
+        com.apple.developer.healthkit: true
+        com.apple.developer.healthkit.access: []
         keychain-access-groups:
           # The app's own group first, where its sign-ins have always been kept.
           - $(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)

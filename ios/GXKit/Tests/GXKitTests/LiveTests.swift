@@ -453,6 +453,69 @@ extension LiveTests {
 
     /// Speech to text with the echo provider: a recording, live dictation over the
     /// socket, the watch's own sign-in, and providers agents cannot run on.
+    /// The iPhone app's agent access: a device connects and shares the calendar, an
+    /// agent in the person's chat calls the calendar tool, the device answers it.
+    /// Services the device does not share, and other people, are refused.
+    func testAgentUsesTheDevice() async throws {
+        let (c, _, org) = try await signUp()
+        let none = try await c.devices(org: org.id)
+        XCTAssertEqual(none, [])
+        let _: JSONValue = try await c.post("/api/orgs/\(org.id)/providers", ["kind": "echo", "name": "Echo", "models": ["echo"]] as JSONValue)
+        let providers: [Provider] = try await c.get("/api/orgs/\(org.id)/providers")
+        let echo = try XCTUnwrap(providers.first { $0.kind == "echo" })
+        let agent: Agent = try await c.post("/api/orgs/\(org.id)/agents", [
+            "name": "ios-device", "team_id": .null, "credential_id": .string(echo.id), "model": "echo", "system_prompt": "",
+            "tools": ["device"], "new_vm": ["name": "ios-device-pc", "cpus": 1, "memory_mb": 512],
+        ] as JSONValue)
+
+        // The phone: shares the calendar, and answers list_events with one event.
+        let phone = c.deviceSocket(org: org.id)
+        let seen = Task { () -> [DeviceCall] in
+            var calls: [DeviceCall] = []
+            for try await m in phone.messages() {
+                guard case .text(let s) = m, let v = try? JSONDecoder().decode(JSONValue.self, from: Data(s.utf8)), let call = DeviceCall(v) else { continue }
+                calls.append(call)
+                let reply = call.action == "list_events"
+                    ? DeviceMessage.result(call.id, ["events": [["title": "Dentist", "start": .string(call.args.string("start") ?? "")]]])
+                    : DeviceMessage.error(call.id, "no \(call.action) here")
+                try await phone.send(text: reply)
+            }
+            return calls
+        }
+        try await phone.send(text: DeviceMessage.hello(name: "Test iPhone", model: "iPhone", services: [.calendar]))
+        let listed = try await waitFor("the device to connect", timeout: 20, every: 0.3) { () -> [DeviceInfo]? in
+            let d = try await c.devices(org: org.id)
+            return d.first?.services == ["calendar"] ? d : nil
+        }
+        XCTAssertEqual(listed.first?.name, "Test iPhone")
+
+        func run(_ text: String) async throws -> String {
+            let session: Created = try await c.post("/api/agents/\(agent.id)/sessions")
+            struct Msg: Encodable { let text: String; let images: [ImageData]; let interrupt: Bool }
+            let _: JSONValue = try await c.post("/api/sessions/\(session.id)/messages", Msg(text: text, images: [], interrupt: false))
+            return try await waitFor("the run to end") { () -> String? in
+                let detail: SessionDetail = try await c.get("/api/sessions/\(session.id)")
+                var state = ConversationState()
+                state.load(detail)
+                guard state.status == "idle" || state.status == "error" else { return nil }
+                let out = state.results.values.flatMap { $0.content.compactMap(\.text) }.joined(separator: "\n")
+                return out.isEmpty ? nil : out
+            }
+        }
+        let events = try await run(#"tool: calendar {"action":"list_events","start":"2026-03-01"}"#)
+        XCTAssertTrue(events.contains("Dentist") && events.contains("2026-03-01"), events)
+        let off = try await run(#"tool: health {"action":"summary"}"#)
+        XCTAssertTrue(off.contains("has not turned on Health"), off)
+
+        phone.close()
+        let calls = try await seen.value
+        XCTAssertEqual(calls.map(\.action), ["list_events"])
+        XCTAssertEqual(calls.first?.service, .calendar)
+        _ = try await waitFor("the device to go", timeout: 20, every: 0.3) { () -> Bool? in try await c.devices(org: org.id).isEmpty ? true : nil }
+        let gone = try await run(#"tool: calendar {"action":"list_events"}"#)
+        XCTAssertTrue(gone.contains("is not connected"), gone)
+    }
+
     func testSpeechAndWatchSignIn() async throws {
         let (c, _, org) = try await signUp()
         let before = try await c.speechConfig(org: org.id)

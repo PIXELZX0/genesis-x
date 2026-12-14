@@ -276,6 +276,7 @@ struct AgentSettingsView: View {
         ("memory", "tools.memory", "tools.memory.sub", "brain"),
         ("email", "tools.email", "send_email · read_email", "envelope"),
         ("vault", "tools.vault", "tools.vault.sub", "lock"),
+        ("device", "tools.device", "tools.device.sub", "iphone"),
     ]
     static let efforts = ["low", "medium", "high", "xhigh", "max"]
 

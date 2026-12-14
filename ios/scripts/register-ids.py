@@ -150,7 +150,9 @@ def main():
         )
         return
     app = os.environ.get("GX_BUNDLE_ID") or "io.genesisx.app"
-    app_caps = ["AUTOFILL_CREDENTIAL_PROVIDER"]
+    # HealthKit: agent access to Health (App/Device/HealthService.swift). MusicKit is an
+    # App Service the API cannot turn on: see ios/README.md.
+    app_caps = ["AUTOFILL_CREDENTIAL_PROVIDER", "HEALTHKIT"]
     if os.environ.get("GX_PASSKEY_DOMAINS", "").strip():
         app_caps.append("ASSOCIATED_DOMAINS")
     api = Api()

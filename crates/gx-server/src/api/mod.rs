@@ -5,6 +5,7 @@ pub mod auth;
 pub mod automation;
 pub mod buckets;
 pub mod channels;
+pub mod devices;
 pub mod evals;
 pub mod keys;
 pub mod mail;
@@ -70,6 +71,9 @@ pub fn router() -> Router<AppState> {
         // Chat between people
         .route("/api/orgs/{org}/rooms", get(rooms::list).post(rooms::create))
         .route("/api/orgs/{org}/rooms/events", get(rooms::events))
+        // The app on people's iPhones and iPads: what agents may use on them
+        .route("/api/orgs/{org}/devices", get(devices::list))
+        .route("/api/orgs/{org}/devices/connect", get(devices::connect))
         .route("/api/rooms/{id}", get(rooms::get).patch(rooms::update))
         .route("/api/rooms/{id}/messages", post(rooms::send))
         .route("/api/rooms/{id}/read", post(rooms::read))

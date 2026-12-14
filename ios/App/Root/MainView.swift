@@ -305,6 +305,24 @@ struct AccountView: View {
             }
             .listRowBackground(GX.surface)
 
+            #if os(iOS)
+            Section {
+                NavigationLink {
+                    AgentAccessView()
+                } label: {
+                    HStack {
+                        Text(t("ios.device.title")).font(.gx(15)).foregroundStyle(GX.text1)
+                        Spacer()
+                        let n = DeviceBridge.shared.services.count
+                        Text(n == 0 ? t("ios.device.none") : t("ios.device.count", ["n": n])).font(.gx(14)).foregroundStyle(GX.text2)
+                    }
+                }
+            } footer: {
+                Text(t("ios.device.link")).font(.gx(12.5)).foregroundStyle(GX.text3)
+            }
+            .listRowBackground(GX.surface)
+            #endif
+
             Section {
                 KeyValueRow(key: t("ios.account.server"), value: app.current?.host ?? "")
                 KeyValueRow(key: t("ios.account.signedInWith"), value: app.usesAPIKey ? t("ios.signIn.apiKey") : t("login.password"), mono: false)

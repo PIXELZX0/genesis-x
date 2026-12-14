@@ -6,6 +6,7 @@ mod audit;
 mod auth;
 mod channels;
 mod crypto;
+mod devices;
 mod error;
 mod hub;
 mod imap;
@@ -113,6 +114,7 @@ async fn main() -> anyhow::Result<()> {
         db,
         crypto,
         hub: Default::default(),
+        devices: Default::default(),
         runtime: Default::default(),
         cfg: Config {
             secure_cookies: args.public_url.starts_with("https://"),
