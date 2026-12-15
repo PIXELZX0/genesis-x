@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, post, type Approval } from '../api'
+import { isHumanRequest, requestOutcome } from '../components/HumanRequest'
 import { Page } from '../components/Page'
 import { Button, Empty, ErrorText, PageHeader, Panel, Tabs, Tag, Td, Th } from '../components/ui'
 import { useOrg } from '../ctx'
@@ -86,19 +87,30 @@ export default function Approvals() {
                       {[a.session.title || t('chat.new'), tr('trigger', a.session.kind), a.session.started_by].filter(Boolean).join(' · ')}
                     </Link>
                   </Td>
-                  <Td className="font-mono text-[12.5px]">{a.tool}</Td>
+                  <Td className="font-mono text-[12.5px]">{isHumanRequest(a) ? tr('human.kind', a.kind ?? '') : a.tool}</Td>
                   <Td>
                     <span className="block truncate font-mono text-[12.5px] text-fg-2" title={JSON.stringify(a.input, null, 1)}>
                       {toolSummary(a.tool, a.input) || JSON.stringify(a.input)}
                     </span>
-                    <span className="block truncate font-mono text-[11px] text-fg-3">{a.rule}</span>
+                    <span className="block truncate font-mono text-[11px] text-fg-3">{isHumanRequest(a) ? (a.kind === 'takeover' ? a.vm?.name : a.input.reason as string) : a.rule}</span>
                   </Td>
                   <Td className={tab === 'pending' ? 'font-mono text-[12.5px] text-warn' : 'font-mono text-[12px] text-fg-3'}>{ago(tab === 'pending' ? a.created_at : a.decided_at)}</Td>
                   <Td>
                     {tab === 'pending' ? (
-                      a.can_decide ? <DecideButtons a={a} /> : <span className="text-[12px] text-fg-3">{t('approval.waitManager')}</span>
+                      !a.can_decide ? (
+                        <span className="text-[12px] text-fg-3">{t('approval.waitManager')}</span>
+                      ) : isHumanRequest(a) ? (
+                        // Secrets and the screen are given in the chat, where the card has the form or the screen.
+                        <span className="flex justify-end">
+                          <Link to={`/chat/${a.session.id}`} className="inline-flex h-7 items-center rounded-ui bg-ink px-2.5 text-[13px] font-medium text-on-ink hover:bg-white/85">
+                            {tr('human.answer', a.kind ?? '')}
+                          </Link>
+                        </span>
+                      ) : (
+                        <DecideButtons a={a} />
+                      )
                     ) : (
-                      <Tag tone={a.status === 'approved' ? 'ok' : a.status === 'denied' ? 'err' : 'warn'}>{decisionLabel(a)}</Tag>
+                      <Tag tone={a.status === 'approved' ? 'ok' : a.status === 'denied' ? 'err' : 'warn'}>{isHumanRequest(a) ? requestOutcome(a) : decisionLabel(a)}</Tag>
                     )}
                   </Td>
                 </tr>

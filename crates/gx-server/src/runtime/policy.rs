@@ -163,6 +163,10 @@ pub fn subjects(tool: &str, input: &Value) -> Vec<String> {
             .cloned()
             .collect::<Vec<_>>()
             .join(" ")],
+        // e.g. `api_key OpenAI`, `login GitHub`
+        "request_secret" => vec![format!("{} {}", s("kind"), s("name")).trim().to_string()],
+        // The computer whose screen is handed over.
+        "request_takeover" => vec![s("computer")],
         _ => vec![input.to_string()],
     }
 }
@@ -233,6 +237,12 @@ mod tests {
         let gen = serde_json::json!({ "action": "generate", "site": "https://shop.example", "username": "bob" });
         assert_eq!(subjects("credentials", &gen), vec!["generate https://shop.example"]);
         assert_eq!(subjects("credentials", &serde_json::json!({ "action": "passkey" })), vec!["passkey"]);
+        let secret = serde_json::json!({ "kind": "api_key", "name": "OpenAI", "reason": "x" });
+        assert_eq!(subjects("request_secret", &secret), vec!["api_key OpenAI"]);
+        assert_eq!(
+            subjects("request_takeover", &serde_json::json!({ "computer": "web-01", "reason": "x" })),
+            vec!["web-01"]
+        );
     }
 
     #[test]

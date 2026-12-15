@@ -18,6 +18,8 @@ export function toolSummary(name: string, input: Record<string, unknown>): strin
   if (name === 'create_computer' || name === 'destroy_computer') return s('name') || s('computer')
   if (name === 'glob' || name === 'grep') return s('pattern')
   if (name === 's3') return [s('action'), [s('bucket'), s('key') || s('prefix')].filter(Boolean).join('/'), s('path') && `· ${s('path')}`].filter(Boolean).join(' ')
+  if (name === 'request_secret') return [s('kind') === 'api_key' ? 'API key' : 'login', s('name'), Array.isArray(input.sites) ? (input.sites as string[]).join(', ') : ''].filter(Boolean).join(' · ')
+  if (name === 'request_takeover') return s('reason')
   if (name === 'message_agent') return [s('agent'), s('message')].filter(Boolean).join(' · ')
   if (name === 'browser' || name === 'computer') return [s('action'), s('url') || s('selector') || s('text') || s('keys') || (input.x != null ? `${input.x},${input.y}` : '')].filter(Boolean).join(' ')
   return ''

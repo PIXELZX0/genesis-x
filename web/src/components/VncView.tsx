@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from 'react'
 import { wsUrl } from '../api'
 import { t } from '../i18n'
 
-/** Live desktop of a VM (x11vnc inside the VM) via noVNC. */
-export function VncView({ vmId, viewOnly = false, label }: { vmId: string; viewOnly?: boolean; label?: string }) {
+/** Live desktop of a VM (x11vnc inside the VM) via noVNC. `path` overrides the socket,
+ * e.g. a takeover's `/api/approvals/{id}/vnc`. */
+export function VncView({ vmId, viewOnly = false, label, path }: { vmId: string; viewOnly?: boolean; label?: string; path?: string }) {
   const el = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<'connecting' | 'open' | 'failed'>('connecting')
   const [reason, setReason] = useState('')
@@ -13,7 +14,7 @@ export function VncView({ vmId, viewOnly = false, label }: { vmId: string; viewO
   useEffect(() => {
     if (!el.current) return
     setState('connecting')
-    const rfb = new RFB(el.current, wsUrl(`/api/vms/${vmId}/vnc`), { shared: true, wsProtocols: ['binary'] })
+    const rfb = new RFB(el.current, wsUrl(path ?? `/api/vms/${vmId}/vnc`), { shared: true, wsProtocols: ['binary'] })
     rfb.scaleViewport = true
     rfb.viewOnly = viewOnly
     rfb.background = '#050505'
@@ -29,7 +30,7 @@ export function VncView({ vmId, viewOnly = false, label }: { vmId: string; viewO
         /* already closed */
       }
     }
-  }, [vmId, viewOnly])
+  }, [vmId, viewOnly, path])
 
   return (
     <div className="relative h-full w-full bg-[#050505]">

@@ -347,7 +347,9 @@ struct ApprovalsView: View {
                         Text(a.tool).font(.caption.monospaced()).foregroundStyle(W.text2)
                         if let what = summary(a) { Text(what).font(.caption2.monospaced()).foregroundStyle(W.text3).lineLimit(4) }
                         HStack {
-                            Button { decide(a, true) } label: { Image(systemName: "checkmark") }.tint(W.ok).accessibilityLabel(t("approval.approve"))
+                            if !a.asksPerson {
+                                Button { decide(a, true) } label: { Image(systemName: "checkmark") }.tint(W.ok).accessibilityLabel(t("approval.approve"))
+                            }
                             Button { decide(a, false) } label: { Image(systemName: "xmark") }.tint(W.err).accessibilityLabel(t("approval.deny"))
                         }
                     }

@@ -133,21 +133,21 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
 
 #[derive(Deserialize, Default)]
 pub struct ItemBody {
-    kind: Option<String>,
-    name: Option<String>,
+    pub kind: Option<String>,
+    pub name: Option<String>,
     /// personal (the default), team or org.
-    scope: Option<String>,
-    team_id: Option<Uuid>,
-    username: Option<String>,
+    pub scope: Option<String>,
+    pub team_id: Option<Uuid>,
+    pub username: Option<String>,
     /// The password or API key; empty clears it, left out keeps it.
-    secret: Option<String>,
+    pub secret: Option<String>,
     /// An otpauth:// URI or a setup key; empty clears it, left out keeps it.
-    totp: Option<String>,
-    sites: Option<Vec<String>>,
-    env_name: Option<String>,
-    notes: Option<String>,
+    pub totp: Option<String>,
+    pub sites: Option<Vec<String>>,
+    pub env_name: Option<String>,
+    pub notes: Option<String>,
     /// Agents to give the new item to.
-    agents: Option<Vec<Uuid>>,
+    pub agents: Option<Vec<Uuid>>,
 }
 
 /// Where an item lives: (team_id, owner_id), checked against what the caller may create.
@@ -208,18 +208,28 @@ pub async fn create(
 ) -> ApiResult<Json<Value>> {
     let acc = org_access(&st.db, &actor, org).await?;
     vault::require_unlocked(&st, &actor).await?;
+    let id = insert(&st, &actor, &acc, org, &b).await?;
+    if let Some(agents) = &b.agents {
+        let it = vault::fetch(&st.db, id).await?.ok_or_else(not_found)?;
+        set_grants(&st, &actor, &acc, &it, agents).await?;
+    }
+    get(State(st), actor, Path(id)).await
+}
+
+/// Saves a new item where the caller may put it, and records it in the audit log.
+pub(crate) async fn insert(st: &AppState, actor: &Actor, acc: &Access, org: Uuid, b: &ItemBody) -> ApiResult<Uuid> {
     let kind = b.kind.as_deref().unwrap_or("login");
     if !vault::KINDS.contains(&kind) {
         return Err(bad("kind must be login or api_key"));
     }
     let name = clean_name(b.name.as_deref().unwrap_or(""))?;
-    let (team, owner) = placement(&acc, b.scope.as_deref().unwrap_or("personal"), b.team_id)?;
+    let (team, owner) = placement(acc, b.scope.as_deref().unwrap_or("personal"), b.team_id)?;
     let secret = clean_secret(b.secret.as_deref().unwrap_or(""))?;
     if kind == "api_key" && secret.is_none() {
         return Err(bad("enter the API key"));
     }
     let sites = vault::normalize_sites(b.sites.as_deref().unwrap_or_default()).map_err(bad)?;
-    let totp = if kind == "login" { sealed_totp(&st, b.totp.as_deref().unwrap_or(""))? } else { None };
+    let totp = if kind == "login" { sealed_totp(st, b.totp.as_deref().unwrap_or(""))? } else { None };
     let env = clean_env(kind, b.env_name.as_deref())?;
     let id = Uuid::new_v4();
     sqlx::query(
@@ -242,12 +252,8 @@ pub async fn create(
     .execute(&st.db)
     .await
     .map_err(conflict)?;
-    audit::record(&st.db, Some(org), By::User(&actor), "vault.create", &name).await;
-    if let Some(agents) = &b.agents {
-        let it = vault::fetch(&st.db, id).await?.ok_or_else(not_found)?;
-        set_grants(&st, &actor, &acc, &it, agents).await?;
-    }
-    get(State(st), actor, Path(id)).await
+    audit::record(&st.db, Some(org), By::User(actor), "vault.create", &name).await;
+    Ok(id)
 }
 
 /// `PATCH /api/vault/{id}`: what the body leaves out stays as it is.

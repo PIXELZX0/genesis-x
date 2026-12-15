@@ -295,6 +295,10 @@ impl AgentCtx {
                     "text": {"type":"string"}, "keys": {"type":"string"}, "direction": {"type":"string","enum":["up","down","left","right"]}, "amount": {"type":"integer"}
                 }), &["action"])));
         }
+        if self.agent.has("browser") || self.agent.has("desktop") {
+            let (name, desc, s) = super::human::takeover_spec();
+            v.push(spec(name, desc, s));
+        }
         v.push(ToolSpec {
             name: "list_computers".into(),
             description: "List the computers attached to you, their status and which is the default.".into(),
@@ -320,6 +324,7 @@ impl AgentCtx {
         }
         if self.agent.has("vault") {
             v.push(super::vault::spec(self.perms.vault_save));
+            v.push(super::human::secret_spec());
         }
         if !self.buckets.is_empty() {
             v.push(super::storage::spec(&self.buckets));
@@ -484,6 +489,24 @@ impl AgentCtx {
             .ok_or_else(|| "no computer attached".into())
     }
 
+    fn takes_over(&self) -> bool {
+        self.agent.has("browser") || self.agent.has("desktop")
+    }
+
+    /// The request this call makes of a person, if it is one (`request_secret`,
+    /// `request_takeover`), or why it cannot be made.
+    pub async fn human_request(&self, name: &str, input: &Value) -> Option<Result<super::approvals::Kind, String>> {
+        use super::{approvals::Kind, human};
+        match name {
+            human::SECRET if self.agent.has("vault") => Some(human::check_secret(input).map(|_| Kind::Secret)),
+            human::TAKEOVER if self.takes_over() => Some(match self.pick_vm(input).await {
+                Ok(vm) => human::check_takeover(&self.st, &vm, input).await.map(|_| Kind::Takeover(vm.id)),
+                Err(e) => Err(e),
+            }),
+            _ => None,
+        }
+    }
+
     /// What the tool policy says about a call. On a whole-node computer a few commands
     /// that would destroy the host are refused whatever the rules say.
     /// Whether a `skill` call loads a plugin's skill: a `plugin:skill` name, or a bare
@@ -524,6 +547,7 @@ impl AgentCtx {
             "skill",
             "delegate_task",
             "message_agent",
+            super::human::SECRET,
         ]
         .contains(&name.as_str())
             && !plugin_skill
@@ -747,6 +771,13 @@ impl AgentCtx {
             }
             _ if super::device::service(name).is_some() && self.agent.has("device") => {
                 return super::device::run(&self.st, &self.agent, self.device_owner.as_ref(), name, &args).await;
+            }
+            super::human::SECRET if self.agent.has("vault") => {
+                return super::human::answer(&self.st, self.session, id, None).await;
+            }
+            super::human::TAKEOVER if self.takes_over() => {
+                let vm = self.pick_vm(input).await.ok();
+                return super::human::answer(&self.st, self.session, id, vm).await;
             }
             "credentials" if self.agent.has("vault") => {
                 let vm = if super::vault::needs_browser(&args) { Some(self.pick_vm(input).await?) } else { None };

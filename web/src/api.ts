@@ -242,8 +242,16 @@ export interface PolicyRule {
 
 export interface Approval {
   id: string
-  agent: { id: string; name: string }
+  agent: { id: string; name: string; team_id?: string | null }
   session: { id: string; kind: string; title: string; started_by: string | null }
+  /** `tool`: approve or deny a call. `secret`: the agent asks for a login or API key
+   * (request_secret). `takeover`: the agent hands a computer's screen to a person
+   * (request_takeover). Older servers leave it out. */
+  kind?: 'tool' | 'secret' | 'takeover'
+  /** takeover: the computer whose screen is handed over. */
+  vm?: { id: string; name: string | null } | null
+  /** secret: the vault item given; never the secret itself. */
+  result?: { name?: string; kind?: string; existing?: boolean } | null
   tool_call_id: string
   tool: string
   input: Record<string, unknown>

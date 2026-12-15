@@ -466,7 +466,9 @@ struct ToolCard: View {
                     if waiting {
                         Text(t("approval.rule", ["rule": a.rule, "when": Fmt.until(a.expires_at)])).font(.mono(11.5)).foregroundStyle(GX.text3).lineLimit(2)
                         Spacer(minLength: 4)
-                        if a.can_decide, let model {
+                        if a.asksPerson {
+                            Text(t("ios.human.inPanel")).font(.gx(12)).foregroundStyle(GX.text3)
+                        } else if a.can_decide, let model {
                             DecideButtons { approve in try await model.decide(a, approve: approve) }
                         } else {
                             Text(t("approval.waitManager")).font(.gx(12)).foregroundStyle(GX.text3)

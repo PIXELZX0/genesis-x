@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, ArrowUpRight, Bot, Brain, MessagesSquare, Copy, Download, GitBranch, GitFork, Hourglass, Layers, Check, History, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, Bot, Brain, MessagesSquare, Copy, Download, GitBranch, GitFork, Hand, Hourglass, KeyRound, Layers, Check, History, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench } from 'lucide-react'
 import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type SteerItem, type SubagentRun, type ToolResultPart } from '../api'
 import { DictationStatus, MicButton, joinText, useDictation } from '../components/Dictation'
+import { HumanRequest, isHumanRequest, requestOutcome } from '../components/HumanRequest'
 import { TerminalView } from '../components/TerminalView'
 import { Button, Dot, Empty, ErrorText, SearchBox, Segmented, Tag, cx } from '../components/ui'
 import { VncView } from '../components/VncView'
@@ -376,7 +377,7 @@ function Conversation({ id }: { id: string }) {
             {inbox.map((q) => (
               <Queued key={q.id} item={q} sessionId={id} />
             ))}
-            {status === 'waiting' && <p className="font-mono text-[12px] text-warn">{t('chat.waiting')}</p>}
+            {status === 'waiting' && <p className="font-mono text-[12px] text-warn">{(d?.approvals ?? []).some((a) => a.status === 'pending' && isHumanRequest(a)) ? t('chat.waitingPerson') : t('chat.waiting')}</p>}
             {fallback && busy && <p className="font-mono text-[12px] text-warn">{t('chat.fallback', { model: fallback })}</p>}
             {error && !busy && <ErrorText error={error} />}
           </div>
@@ -633,7 +634,8 @@ const EDITS = ['write_file', 'edit_file']
 function Steps({ items, active, ctx }: { items: (Step | { key: string; kind: 'text'; text: string })[]; active: boolean; ctx: Ctx }) {
   const tools = items.filter((s) => s.kind === 'tool') as Extract<Step, { kind: 'tool' }>[]
   const failed = tools.filter((s) => ctx.results[s.tool.id]?.is_error ?? ctx.live[s.tool.id]?.result?.is_error).length
-  const waiting = tools.some((s) => ctx.approvals[s.tool.id]?.status === 'pending' && !ctx.results[s.tool.id] && !ctx.live[s.tool.id]?.result)
+  const waitingOn = tools.map((s) => ctx.approvals[s.tool.id]).find((a, i) => a?.status === 'pending' && !ctx.results[tools[i].tool.id] && !ctx.live[tools[i].tool.id]?.result)
+  const waiting = !!waitingOn
   const [open, setOpen] = useState<boolean | null>(null)
   const expanded = open ?? (active || waiting)
   const count = (pick: (n: string) => boolean) => tools.filter((s) => pick(s.tool.name)).length
@@ -652,7 +654,7 @@ function Steps({ items, active, ctx }: { items: (Step | { key: string; kind: 'te
       <button type="button" onClick={() => setOpen(!expanded)} className="flex w-fit max-w-full cursor-pointer items-center gap-2 text-left text-fg-2 hover:text-fg">
         {expanded ? <ChevronDown size={14} className="shrink-0 text-fg-3" /> : <ChevronRight size={14} className="shrink-0 text-fg-3" />}
         <span className="truncate text-[13px]">{line.charAt(0).toUpperCase() + line.slice(1)}</span>
-        {waiting && <Tag tone="warn" className="h-[20px]">{t('approval.needs')}</Tag>}
+        {waitingOn && <Tag tone="warn" className="h-[20px]">{isHumanRequest(waitingOn) ? tr('human.needs', waitingOn.kind ?? '') : t('approval.needs')}</Tag>}
         {failed > 0 && <span className="shrink-0 font-mono text-[11px] text-err">{t('chat.steps.failed', { n: failed })}</span>}
         <span className={cx('shrink-0 font-mono text-[11px] text-fg-3', active && 'animate-pulse')}>{active ? t('chat.working') : ms >= 1000 ? duration(ms) : ''}</span>
       </button>
@@ -845,7 +847,7 @@ function MessageAgentCard({ input, result, to }: { input: Record<string, unknown
 }
 
 const toolIcon = (name: string) =>
-  name === 'bash' ? <SquareTerminal size={15} /> : ['read_file', 'write_file', 'edit_file', 'glob', 'grep'].includes(name) ? <FileText size={15} /> : name === 'browser' ? <Globe size={15} /> : name === 'computer' ? <Monitor size={15} /> : name === 'mcp' || name.startsWith('mcp__') ? <Plug size={15} /> : name === 'memory' || name === 'long_term_memory' ? <Brain size={15} /> : name === 'session_history' ? <History size={15} /> : name.includes('vm') ? <Server size={15} /> : <Wrench size={15} />
+  name === 'request_secret' ? <KeyRound size={15} /> : name === 'request_takeover' ? <Hand size={15} /> : name === 'bash' ? <SquareTerminal size={15} /> : ['read_file', 'write_file', 'edit_file', 'glob', 'grep'].includes(name) ? <FileText size={15} /> : name === 'browser' ? <Globe size={15} /> : name === 'computer' ? <Monitor size={15} /> : name === 'mcp' || name.startsWith('mcp__') ? <Plug size={15} /> : name === 'memory' || name === 'long_term_memory' ? <Brain size={15} /> : name === 'session_history' ? <History size={15} /> : name.includes('vm') ? <Server size={15} /> : <Wrench size={15} />
 
 function ToolCard({ name, input, result, live, approval, folded }: { name: string; input: Record<string, unknown>; result?: Extract<Block, { type: 'tool_result' }>; live?: LiveTool; approval?: Approval; folded?: boolean }) {
   const parts: ToolResultPart[] | undefined = result?.content ?? (live?.result ? [{ type: 'text', text: live.result.text }, ...live.result.images.map((i) => ({ type: 'image' as const, ...i }))] : undefined)
@@ -854,6 +856,8 @@ function ToolCard({ name, input, result, live, approval, folded }: { name: strin
   const hasImage = parts?.some((p) => p.type === 'image')
   const [open, setOpen] = useState<boolean | null>(null)
   const waiting = approval?.status === 'pending' && !done
+  // A secret or the screen: the person answers in the card, not with Approve.
+  const human = isHumanRequest(approval)
   // Inside a folded group the group is what opens; a card there opens itself only when it needs a look.
   const expanded = open ?? (hasImage || (name === 'bash' && !folded) || !!isError || waiting)
   const text = parts?.filter((p) => p.type === 'text').map((p) => (p as { text: string }).text).join('\n') ?? ''
@@ -865,7 +869,7 @@ function ToolCard({ name, input, result, live, approval, folded }: { name: strin
         <span className="text-fg-2">{toolIcon(name)}</span>
         <span className="font-mono text-[13px]">{name.replace(/^mcp__/, '')}</span>
         {live?.vm && <Tag className="h-[20px]">{live.vm}</Tag>}
-        {waiting && <Tag tone="warn" className="h-[20px]">{t('approval.needs')}</Tag>}
+        {waiting && <Tag tone="warn" className="h-[20px]">{human ? tr('human.needs', approval!.kind ?? '') : t('approval.needs')}</Tag>}
         {!expanded && head && <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-fg-3">{head}</span>}
         <span className="ml-auto flex items-center gap-2 font-mono text-[12px] text-fg-3">
           {live?.result && duration(live.result.duration_ms)}
@@ -873,7 +877,7 @@ function ToolCard({ name, input, result, live, approval, folded }: { name: strin
           {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
         </span>
       </button>
-      {expanded && (
+      {expanded && !(human && waiting) && (
         <div className="flex flex-col gap-2 border-t border-line px-3 py-3 font-mono text-[12.5px] leading-relaxed">
           {name === 'bash' ? (
             <div className="whitespace-pre-wrap text-fg">$ {String(input.command ?? '')}</div>
@@ -889,7 +893,19 @@ function ToolCard({ name, input, result, live, approval, folded }: { name: strin
             })}
         </div>
       )}
-      {approval && (
+      {approval && human && (waiting ? (
+        <div className="border-t border-warn/40">
+          <HumanRequest a={approval} />
+        </div>
+      ) : (
+        <div className="flex items-center gap-3 border-t border-line px-3 py-2">
+          <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-fg-3">
+            {approval.status === 'pending' ? tr('human.needs', approval.kind ?? '') : requestOutcome(approval)}
+            {approval.note ? ` · ${approval.note}` : ''}
+          </span>
+        </div>
+      ))}
+      {approval && !human && (
         <div className="flex items-center gap-3 border-t border-line px-3 py-2">
           {waiting ? (
             <>

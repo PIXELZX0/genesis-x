@@ -267,7 +267,7 @@ pub struct TermQuery {
 }
 
 /// Bridge a browser WebSocket to a byte stream on the computer (terminal or VNC).
-async fn bridge(st: AppState, mut ws: WebSocket, vm: Vm, target: StreamTarget) {
+pub(crate) async fn bridge(st: AppState, mut ws: WebSocket, vm: Vm, target: StreamTarget) {
     let Some(node) = vm.node_id else { return };
     let (sid, mut rx) = match st.hub.open_stream(node, vm.id, target) {
         Ok(x) => x,

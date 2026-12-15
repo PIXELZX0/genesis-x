@@ -208,7 +208,7 @@ pub fn spec(save: bool) -> ToolSpec {
              - list: what you may use.\n\
              - fill: type a login's username, password or current one-time code (field username, password or totp) into a field of the page open in the browser (selector, a CSS selector). It types only when the page is on one of the login's sites.\n\
              - passkey: answer the passkey request the page in the browser waits for (signing in, or creating a passkey when you sign up). Click the site's passkey button first. Omit item to pick the passkey by site; cancel=true declines.{generate}\n\
-             To give an API key to a command, pass its name in bash's secrets; the command gets it as an environment variable. Never ask a person to paste a secret into the chat."
+             To give an API key to a command, pass its name in bash's secrets; the command gets it as an environment variable. Never ask a person to paste a secret into the chat: ask for one you lack with request_secret."
         ),
         input_schema: json!({
             "type": "object",
@@ -250,7 +250,7 @@ pub async fn run(c: Ctx<'_>, args: &Value) -> Result<VmOutput, String> {
             let v = c.vault.read().await;
             if v.is_empty() {
                 return Ok(VmOutput::text(
-                    "No vault items are given to you. Ask a person to add the login or key in the panel's Vault and give it to you.",
+                    "No vault items are given to you. Ask for the login or key you need with request_secret.",
                 ));
             }
             let lines: Vec<String> = v.items.iter().map(|g| format!("- {}", describe(g))).collect();

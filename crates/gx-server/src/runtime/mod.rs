@@ -13,6 +13,7 @@ pub mod evals;
 pub mod harness;
 pub mod history;
 pub mod hooks;
+pub mod human;
 pub mod inbox;
 pub mod limits;
 pub mod mcp;
@@ -947,30 +948,39 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
         }
         // Check every call against the tool policy. A call that needs a person stops
         // the whole turn before anything runs; the run resumes once all are decided.
+        // A request of a person (a secret, the screen) always waits for one, whatever
+        // the policy says unless it denies the call.
         let mut refusals = Vec::with_capacity(calls.len());
         let mut asks = Vec::new();
         for (id, name, input) in &calls {
-            refusals.push(match ctx.verdict(name, input).await {
-                Verdict::Allow => None,
-                Verdict::Deny(why) => Some(why),
-                Verdict::Ask(rule) => {
-                    asks.push(approvals::Ask {
-                        tool_call_id: id.clone(),
-                        tool: name.clone(),
-                        input: input.clone(),
-                        rule: rule.clone(),
-                    });
-                    Some(if sess.kind == "delegate" {
-                        format!("This call needs a person's approval ({rule}), and a subagent cannot wait for one. Leave it out, and say in your result that it still needs doing.")
-                    } else if sess.kind == "agent" {
-                        format!("This call needs a person's approval ({rule}), and an agent's message cannot wait for one. Leave it out, and say in your answer that it still needs doing.")
-                    } else if sess.kind == "eval" {
-                        format!("This call needs a person's approval ({rule}), and this is an evaluation run, which refuses such calls.")
-                    } else {
-                        format!("This call needs a person's approval ({rule}), and this agent refuses such calls in runs nobody watches.")
-                    })
+            let verdict = ctx.verdict(name, input).await;
+            let (kind, rule) = match verdict {
+                Verdict::Allow => (None, String::new()),
+                Verdict::Deny(why) => {
+                    refusals.push(Some(why));
+                    continue;
                 }
-            });
+                Verdict::Ask(rule) => (Some(approvals::Kind::Tool), rule),
+            };
+            let kind = match ctx.human_request(name, input).await {
+                Some(Err(why)) => {
+                    refusals.push(Some(why));
+                    continue;
+                }
+                Some(Ok(k)) => Some(k),
+                None => kind,
+            };
+            refusals.push(kind.map(|kind| {
+                let refusal = human::unattended(kind, &sess.kind, &rule);
+                asks.push(approvals::Ask {
+                    tool_call_id: id.clone(),
+                    tool: name.clone(),
+                    input: input.clone(),
+                    rule,
+                    kind,
+                });
+                refusal
+            }));
         }
         let auto_deny = sess.kind == "delegate"
             || sess.kind == "agent"

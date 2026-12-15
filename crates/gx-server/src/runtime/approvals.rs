@@ -2,6 +2,11 @@
 //! stops before running any of its calls: the session becomes `waiting` and frees its
 //! worker. Deciding every pending call (or letting it expire) queues the session again,
 //! and the run executes the approved calls and answers the others with an error.
+//!
+//! Two kinds of call wait for a person to act rather than decide: `request_secret`
+//! (kind `secret`), answered by saving a secret to the vault for the agent, and
+//! `request_takeover` (kind `takeover`), answered once the person has used the
+//! computer's screen. Answering one approves it, with what the person did as `result`.
 use crate::{audit, state::AppState};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -11,7 +16,36 @@ pub struct Ask {
     pub tool_call_id: String,
     pub tool: String,
     pub input: Value,
+    /// The policy rule that asked; empty for a secret or takeover the policy allowed.
     pub rule: String,
+    pub kind: Kind,
+}
+
+/// What a waiting call needs from a person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Approve or deny a tool call.
+    Tool,
+    /// Give the agent a secret through the vault.
+    Secret,
+    /// Use this computer's screen for the agent.
+    Takeover(Uuid),
+}
+
+impl Kind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Kind::Tool => "tool",
+            Kind::Secret => "secret",
+            Kind::Takeover(_) => "takeover",
+        }
+    }
+    fn vm(&self) -> Option<Uuid> {
+        match self {
+            Kind::Takeover(vm) => Some(*vm),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -19,6 +53,8 @@ pub struct Decision {
     pub status: String,
     pub note: Option<String>,
     pub by: Option<String>,
+    pub kind: String,
+    pub result: Option<Value>,
 }
 
 pub async fn create(
@@ -32,10 +68,11 @@ pub async fn create(
     for a in asks {
         let id = Uuid::new_v4();
         let expires: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
-            "INSERT INTO approvals (id, org_id, agent_id, session_id, tool_call_id, tool, input, rule, expires_at)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now() + make_interval(mins => $9))
+            "INSERT INTO approvals (id, org_id, agent_id, session_id, tool_call_id, tool, input, rule, expires_at, kind, vm_id)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now() + make_interval(mins => $9), $10, $11)
              ON CONFLICT (session_id, tool_call_id) DO UPDATE SET status = 'pending', decided_by = NULL,
-                 decided_at = NULL, note = NULL, rule = EXCLUDED.rule, expires_at = EXCLUDED.expires_at
+                 decided_at = NULL, note = NULL, result = NULL, rule = EXCLUDED.rule, expires_at = EXCLUDED.expires_at,
+                 kind = EXCLUDED.kind, vm_id = EXCLUDED.vm_id
              RETURNING expires_at",
         )
         .bind(id)
@@ -47,13 +84,15 @@ pub async fn create(
         .bind(&a.input)
         .bind(&a.rule)
         .bind(timeout_mins as i32)
+        .bind(a.kind.as_str())
+        .bind(a.kind.vm())
         .fetch_one(&st.db)
         .await?;
         st.runtime.emit(
             session,
             json!({ "type": "approval", "approval": {
                 "id": id, "tool_call_id": a.tool_call_id, "tool": a.tool, "rule": a.rule,
-                "status": "pending", "expires_at": expires,
+                "kind": a.kind.as_str(), "status": "pending", "expires_at": expires,
             }}),
         );
     }
@@ -62,24 +101,39 @@ pub async fn create(
 
 /// Decisions recorded for these tool calls of a session.
 pub async fn for_calls(st: &AppState, session: Uuid, ids: &[String]) -> anyhow::Result<HashMap<String, Decision>> {
-    let rows: Vec<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT a.tool_call_id, a.status, a.note, u.name FROM approvals a LEFT JOIN users u ON u.id = a.decided_by
+    type Row = (String, String, Option<String>, Option<String>, String, Option<Value>);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT a.tool_call_id, a.status, a.note, u.name, a.kind, a.result FROM approvals a
+         LEFT JOIN users u ON u.id = a.decided_by
          WHERE a.session_id = $1 AND a.tool_call_id = ANY($2)",
     )
     .bind(session)
     .bind(ids)
     .fetch_all(&st.db)
     .await?;
-    Ok(rows.into_iter().map(|(id, status, note, by)| (id, Decision { status, note, by })).collect())
+    Ok(rows
+        .into_iter()
+        .map(|(id, status, note, by, kind, result)| (id, Decision { status, note, by, kind, result }))
+        .collect())
+}
+
+/// The decision on one call of a session.
+pub async fn for_call(st: &AppState, session: Uuid, id: &str) -> anyhow::Result<Option<Decision>> {
+    Ok(for_calls(st, session, &[id.to_string()]).await?.remove(id))
 }
 
 /// The tool result text for a call that will not run.
 pub fn refusal(d: &Decision, timeout_mins: u32) -> String {
     let note = d.note.as_deref().map(|n| format!(": {n}")).unwrap_or_default();
-    match d.status.as_str() {
-        "denied" => format!("{} denied this call{note}", d.by.as_deref().unwrap_or("A person")),
-        "expired" if timeout_mins == 1 => "Nobody approved this call within a minute, so it did not run.".into(),
-        "expired" => format!("Nobody approved this call within {timeout_mins} minutes, so it did not run."),
+    let by = d.by.as_deref().unwrap_or("A person");
+    let within = if timeout_mins == 1 { "a minute".to_string() } else { format!("{timeout_mins} minutes") };
+    match (d.kind.as_str(), d.status.as_str()) {
+        ("secret", "denied") => format!("{by} did not give you the secret{note}"),
+        ("secret", "expired") => format!("Nobody answered your request for a secret within {within}."),
+        ("takeover", "denied") => format!("{by} did not take over the screen{note}"),
+        ("takeover", "expired") => format!("Nobody took over the screen within {within}."),
+        (_, "denied") => format!("{by} denied this call{note}"),
+        (_, "expired") => format!("Nobody approved this call within {within}, so it did not run."),
         _ => "This call was not approved.".into(),
     }
 }
@@ -128,6 +182,35 @@ pub async fn decide(
         st.runtime.emit(
             *session,
             json!({ "type": "approval_decided", "id": id, "tool_call_id": call, "status": if approve { "approved" } else { "denied" } }),
+        );
+        resume_if_ready(st, *session).await?;
+    }
+    Ok(row)
+}
+
+/// Answer a secret or takeover request: approved, with what the person did. Returns
+/// its session and tool call, or None when it was no longer pending.
+pub async fn fulfil(
+    st: &AppState,
+    id: Uuid,
+    by: Uuid,
+    result: &Value,
+    note: Option<&str>,
+) -> anyhow::Result<Option<(Uuid, String)>> {
+    let row: Option<(Uuid, String)> = sqlx::query_as(
+        "UPDATE approvals SET status = 'approved', decided_by = $2, decided_at = now(), note = $3, result = $4
+         WHERE id = $1 AND status = 'pending' AND kind <> 'tool' RETURNING session_id, tool_call_id",
+    )
+    .bind(id)
+    .bind(by)
+    .bind(note.map(str::trim).filter(|n| !n.is_empty()))
+    .bind(result)
+    .fetch_optional(&st.db)
+    .await?;
+    if let Some((session, call)) = &row {
+        st.runtime.emit(
+            *session,
+            json!({ "type": "approval_decided", "id": id, "tool_call_id": call, "status": "approved" }),
         );
         resume_if_ready(st, *session).await?;
     }

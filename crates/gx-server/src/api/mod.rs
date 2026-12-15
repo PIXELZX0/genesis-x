@@ -195,6 +195,8 @@ pub fn router() -> Router<AppState> {
         // Approvals
         .route("/api/orgs/{org}/approvals", get(approvals::list))
         .route("/api/approvals/{id}", post(approvals::decide))
+        .route("/api/approvals/{id}/secret", post(approvals::answer_secret))
+        .route("/api/approvals/{id}/vnc", get(approvals::takeover_vnc))
         .route("/api/orgs/{org}/skills", get(skills::list).post(skills::create))
         .route("/api/skills/{id}", get(skills::get).patch(skills::update).delete(skills::delete))
         .route("/api/skills/{id}/publish", post(skills::publish))

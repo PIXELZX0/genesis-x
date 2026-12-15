@@ -253,6 +253,12 @@ public struct Approval: Codable, Hashable, Sendable, Identifiable {
     public let created_at: String
     public let expires_at: String
     public let can_decide: Bool
+    /// `tool`, or a request for a person to act: `secret` (request_secret) or
+    /// `takeover` (request_takeover). Older servers leave it out.
+    public let kind: String?
+
+    /// A secret or the screen, answered in the web panel rather than approved.
+    public var asksPerson: Bool { kind == "secret" || kind == "takeover" }
 }
 
 public struct Compaction: Codable, Hashable, Sendable, Identifiable {

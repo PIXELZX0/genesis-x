@@ -85,7 +85,9 @@ private struct ApprovalCard: View {
                 }
                 Spacer()
                 if !decided {
-                    if a.can_decide {
+                    if a.asksPerson {
+                        Text(t("ios.human.inPanel")).font(.gx(12)).foregroundStyle(GX.text3)
+                    } else if a.can_decide {
                         DecideButtons { approve in
                             try await Approvals.decide(app.api, a, approve: approve)
                             await changed()

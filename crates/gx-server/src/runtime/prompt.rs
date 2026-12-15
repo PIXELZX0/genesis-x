@@ -201,6 +201,9 @@ pub fn guidance(c: Caps) -> String {
     if c.desktop {
         s.push_str("\n- On the desktop, take a screenshot before you click, and check the screenshot each action returns before the next one.");
     }
+    if c.browser || c.desktop {
+        s.push_str("\n- When a site needs something only a person can do (signing in when you have no login, a CAPTCHA, a code sent to their phone or email, an approval on their device), open the page and hand the screen over with request_takeover instead of trying to get around it.");
+    }
     if c.delegate {
         s.push_str("\n- Hand self-contained parts of a large task to subagents with delegate_task, several in one turn when they are independent, and give each everything it needs to know.");
     }
@@ -214,7 +217,7 @@ pub fn guidance(c: Caps) -> String {
         s.push_str("\n- Send an email only when the task asks for it, to the people it names.");
     }
     if c.vault {
-        s.push_str("\n- To sign in or call an API, use the credentials tool: fill usernames, passwords and one-time codes into the page, answer passkey requests, and pass API keys to commands in bash's secrets. Never ask a person to paste a password or key into the chat, and never try to read, print or send a secret: «secret:name» in a result is a secret you are not shown.");
+        s.push_str("\n- To sign in or call an API, use the credentials tool: fill usernames, passwords and one-time codes into the page, answer passkey requests, and pass API keys to commands in bash's secrets. Never ask a person to paste a password or key into the chat: when you need one you were not given, ask for it with request_secret. Never try to read, print or send a secret: «secret:name» in a result is a secret you are not shown.");
     }
     s.push_str(
         "\n\n# Communicating
