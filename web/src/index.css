@@ -23,6 +23,12 @@
   --radius-ui: 6px;
 }
 
+/* The sidebar is an icon rail that opens over the page while hovered, keyboard-focused, or its menu is open. */
+@custom-variant expanded {
+  &:where(.rail:hover, .rail:has(:focus-visible), .rail[data-open]) { @slot; }
+  :where(.rail:hover, .rail:has(:focus-visible), .rail[data-open]) & { @slot; }
+}
+
 @layer base {
 html, body, #root { height: 100%; }
 body {

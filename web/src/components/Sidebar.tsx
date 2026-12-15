@@ -13,11 +13,24 @@ import { useRoomEvents, useRooms } from '../rooms'
 
 function Item({ to, icon, label, end, badge, tone = 'warn' }: { to: string; icon: React.ReactNode; label: string; end?: boolean; badge?: number; tone?: 'warn' | 'ink' }) {
   return (
-    <NavLink to={to} end={end} className={({ isActive }) => cx('flex h-[34px] items-center gap-3 rounded-ui px-3 text-[14px]', isActive ? 'bg-surface font-medium text-fg' : 'text-fg-2 hover:text-fg')}>
-      <span className="text-fg-2">{icon}</span>
+    <NavLink to={to} end={end} className={({ isActive }) => cx('flex h-[34px] items-center gap-3 overflow-hidden rounded-ui px-3 text-[14px] whitespace-nowrap', isActive ? 'bg-surface font-medium text-fg' : 'text-fg-2 hover:text-fg')}>
+      <span className="relative shrink-0 text-fg-2">
+        {icon}
+        {!!badge && <span className={cx('absolute -top-0.5 -right-1 size-[7px] rounded-full transition-opacity expanded:opacity-0', tone === 'ink' ? 'bg-ink' : 'bg-warn')} />}
+      </span>
       {label}
       {!!badge && <span className={cx('ml-auto rounded-full px-1.5 font-mono text-[11px] leading-[18px]', tone === 'ink' ? 'bg-ink text-on-ink' : 'bg-warn/15 text-warn')}>{badge}</span>}
     </NavLink>
+  )
+}
+
+/** A group heading; a thin rule while the rail is collapsed. */
+function Section({ label }: { label: string }) {
+  return (
+    <div className="relative mt-5 mb-1.5 h-4">
+      <span className="absolute inset-x-2 top-1/2 h-px bg-line transition-opacity expanded:opacity-0" />
+      <p className="label-caps px-3 !text-[10.5px] leading-4 whitespace-nowrap opacity-0 transition-opacity expanded:opacity-100 expanded:delay-100">{label}</p>
+    </div>
   )
 }
 
@@ -49,9 +62,11 @@ export function Sidebar() {
   }
 
   return (
-    <aside className="flex w-[240px] shrink-0 flex-col border-r border-line px-4 pt-7 pb-4">
-      <div className="mb-7 flex items-center gap-3 px-2">
-        <LogoMark className="text-ink" />
+    <aside className="relative w-[64px] shrink-0">
+     {/* Collapsed to icons; opens over the page (see the `expanded` variant in index.css). */}
+     <div data-open={open || undefined} className="rail absolute inset-y-0 left-0 z-30 flex w-[64px] flex-col overflow-hidden border-r border-line bg-bg px-3 pt-7 pb-4 transition-[width,box-shadow] duration-200 ease-out hover:delay-100 expanded:w-[240px] expanded:shadow-[12px_0_32px_-8px_rgba(0,0,0,0.6)]">
+      <div className="mb-7 flex shrink-0 items-center gap-3 overflow-hidden px-2 whitespace-nowrap">
+        <LogoMark className="shrink-0 text-ink" />
         <span className="text-[16px] font-semibold tracking-tight">Genesis X</span>
       </div>
       <nav className="flex flex-col gap-1">
@@ -62,7 +77,7 @@ export function Sidebar() {
         <Item to="/computers" icon={<Server size={I} />} label={t('nav.vms')} />
         <Item to="/automation" icon={<Timer size={I} />} label={t('nav.automation')} />
         <Item to="/approvals" icon={<ShieldCheck size={I} />} label={t('nav.approvals')} badge={approvals.data?.filter((a) => a.can_decide).length} />
-        <p className="label-caps mt-5 mb-1.5 px-3 !text-[10.5px]">{t('nav.workspace')}</p>
+        <Section label={t('nav.workspace')} />
         <Item to="/members" icon={<Users size={I} />} label={t('nav.members')} />
         <Item to="/providers" icon={<Wrench size={I} />} label={t('nav.providers')} />
         <Item to="/plugins" icon={<Puzzle size={I} />} label={t('nav.plugins')} />
@@ -70,7 +85,7 @@ export function Sidebar() {
         <Item to="/vault" icon={<Lock size={I} />} label={t('nav.vault')} />
         <Item to="/storage" icon={<Database size={I} />} label={t('nav.storage')} />
         <Item to="/keys" icon={<KeyRound size={I} />} label={t('nav.keys')} />
-        {(me.is_superadmin || org.role !== 'member') && <p className="label-caps mt-5 mb-1.5 px-3 !text-[10.5px]">{t('nav.admin')}</p>}
+        {(me.is_superadmin || org.role !== 'member') && <Section label={t('nav.admin')} />}
         {me.is_superadmin && <Item to="/nodes" icon={<HardDrive size={I} />} label={t('nav.nodes')} />}
         {org.role !== 'member' && <Item to="/audit" icon={<FileClock size={I} />} label={t('nav.audit')} />}
         {me.is_superadmin && <Item to="/settings" icon={<Settings size={I} />} label={t('nav.settings')} />}
@@ -104,17 +119,18 @@ export function Sidebar() {
             </button>
           </div>
         )}
-        <button onClick={() => setOpen(!open)} className="flex w-full cursor-pointer items-center gap-3 rounded-ui border border-line px-3 py-2.5 text-left hover:bg-surface">
-          <span className="flex size-7 items-center justify-center rounded-full bg-raised text-[12px] font-medium">{me.name.slice(0, 1).toUpperCase()}</span>
+        <button onClick={() => setOpen(!open)} className="flex w-full cursor-pointer items-center gap-3 overflow-hidden rounded-ui border border-transparent py-2.5 pr-3 pl-1.5 text-left whitespace-nowrap transition-colors hover:bg-surface expanded:border-line">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-raised text-[12px] font-medium">{me.name.slice(0, 1).toUpperCase()}</span>
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[13px] font-medium">{me.name}</span>
             <span className="block truncate font-mono text-[11px] text-fg-3 capitalize">
               {org.name} · {tr('role', org.role)}
             </span>
           </span>
-          <ChevronsUpDown size={14} className="text-fg-3" />
+          <ChevronsUpDown size={14} className="shrink-0 text-fg-3" />
         </button>
       </div>
+     </div>
       {passkeys && <Passkeys onClose={() => setPasskeys(false)} />}
     </aside>
   )
