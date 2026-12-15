@@ -124,7 +124,7 @@ def ensure(api, identifier, name, platform, capabilities):
         print(f"register-ids: registered {identifier}")
     have = {
         c["attributes"]["capabilityType"]
-        for c in api.call("GET", f"/v1/bundleIds/{bundle}/bundleIdCapabilities?limit=200")["data"]
+        for c in api.call("GET", f"/v1/bundleIds/{bundle}/bundleIdCapabilities")["data"]
     }
     for cap in capabilities:
         if cap in have:
