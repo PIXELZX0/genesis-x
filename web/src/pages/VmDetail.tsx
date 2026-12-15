@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, Camera, File, Folder, Play, RotateCw, Square, SquareTerminal, Trash2, ArrowUp } from 'lucide-react'
+import { Bot, Camera, File, Folder, Play, RotateCw, Square, SquareTerminal, Trash2, ArrowUp, UserPlus } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, del, post, type Vm } from '../api'
@@ -7,6 +7,7 @@ import { shortImage } from '../components/Choice'
 import { Page } from '../components/Page'
 import { TerminalView } from '../components/TerminalView'
 import { Button, Empty, ErrorText, IconButton, PageHeader, Panel, Status, Tabs, Tag, Td, Th } from '../components/ui'
+import { VmAgentsModal } from '../components/VmAgents'
 import { VncView } from '../components/VncView'
 import { useOrg } from '../ctx'
 import { ago, clock, duration, mem } from '../format'
@@ -24,6 +25,7 @@ export default function VmDetail() {
   const qc = useQueryClient()
   const [size, setSize] = useState('')
   const [snapping, setSnapping] = useState(false)
+  const [assigning, setAssigning] = useState(false)
   const onSize = useCallback((s: string) => setSize(s), [])
   const vm = useQuery({ queryKey: ['vm', id], queryFn: () => api<Vm>(`/api/vms/${id}`), refetchInterval: 5000 })
   const power = useMutation({
@@ -79,6 +81,7 @@ export default function VmDetail() {
           )
         }
       />
+      {assigning && <VmAgentsModal vm={v} onClose={() => setAssigning(false)} />}
       {snapping && <TakeSnapshot vm={v} onClose={() => setSnapping(false)} onTaken={() => (setSnapping(false), setParams({ tab: 'snapshots' }, { replace: true }))} />}
       {(power.error || remove.error || v.error) && (
         <div className="mt-4">
@@ -133,7 +136,14 @@ export default function VmDetail() {
               </div>
             ))}
           </Panel>
-          <Panel title={t('vm.attached')}>
+          <Panel
+            title={t('vm.attached')}
+            action={
+              <button type="button" onClick={() => setAssigning(true)} className="flex cursor-pointer items-center gap-1.5 text-[12.5px] text-fg-2 hover:text-fg">
+                <UserPlus size={13} /> {t('vmAgents.assign')}
+              </button>
+            }
+          >
             {v.agents.length === 0 && <p className="px-4 py-3 text-[13px] text-fg-3">{t('vm.noAgents')}</p>}
             {v.agents.map((a) => (
               <button key={a.id} onClick={() => nav(`/agents/${a.id}`)} className="flex w-full cursor-pointer items-center gap-2 border-b border-line px-4 py-3 text-left text-[14px] last:border-b-0 hover:bg-surface/50">

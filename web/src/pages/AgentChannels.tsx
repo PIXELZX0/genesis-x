@@ -1,12 +1,12 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { Ellipsis, Hash, MessagesSquare, Plus, Send, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, del, patch, post, type Agent } from '../api'
 import { Button, Copyable, ErrorText, Field, Input, Modal, Panel, Segmented, Toggle, cx } from '../components/ui'
 import { ago } from '../format'
 import { t, tr } from '../i18n'
 
-type Kind = 'telegram' | 'slack' | 'plugin'
+export type Kind = 'telegram' | 'slack' | 'plugin'
 
 interface Setting {
   name: string
@@ -14,14 +14,18 @@ interface Setting {
   value: string | null
 }
 
-interface Channel {
+export interface Channel {
   id: string
   kind: Kind
   name: string
   /** Telegram, Slack, or the plugin channel's title. */
   service: string
+  /** The agent that answers on it. */
+  agent: { id: string; name: string }
   /** For a channel a plugin brings. */
   plugin: { id: string; name: string; channel: string; missing: boolean } | null
+  /** A plugin channel that answers anyone when nobody is listed. */
+  open: boolean
   settings: Setting[] | null
   allowed: string[]
   groups: boolean
@@ -31,6 +35,9 @@ interface Channel {
   last_event_at: string | null
   conversations: number
   request_url: string | null
+  /** In the organization's list: whether the person manages its agent, and the agents it can be given to. */
+  can_manage?: boolean
+  movable_to?: string[]
 }
 
 /** A setting a plugin channel asks for. */
@@ -44,7 +51,7 @@ interface PluginField {
 }
 
 /** A channel one of the agent's plugins offers. */
-interface Available {
+export interface Available {
   plugin_id: string
   plugin: string
   channel: string
@@ -56,7 +63,7 @@ interface Available {
   fields: PluginField[]
 }
 
-interface Refused {
+export interface Refused {
   channel_id: string
   user_key: string
   display: string
@@ -73,47 +80,25 @@ const KindIcon = ({ kind }: { kind: Kind }) => (
 
 const availableId = (a: { plugin_id: string; channel: string }) => `plugin:${a.plugin_id}:${a.channel}`
 
+/** Refresh every list of channels: the agent's and the organization's. */
+const refresh = (qc: QueryClient) => qc.invalidateQueries({ queryKey: ['channels'] })
+
 /** The Channels tab: Telegram and Slack bots, and channels from plugins, that talk to the agent. */
 export function ChannelsTab({ agent }: { agent: Agent }) {
-  const qc = useQueryClient()
-  const key = ['channels', agent.id]
-  const q = useQuery({ queryKey: key, queryFn: () => api<{ channels: Channel[]; available: Available[]; refused: Refused[] }>(`/api/agents/${agent.id}/channels`), refetchInterval: 10000 })
+  const q = useQuery({ queryKey: ['channels', agent.id], queryFn: () => api<{ channels: Channel[]; available: Available[]; refused: Refused[] }>(`/api/agents/${agent.id}/channels`), refetchInterval: 10000 })
   const [editing, setEditing] = useState<Channel | 'new' | null>(null)
   const [created, setCreated] = useState<{ name: string; request_url: string | null } | null>(null)
-  const done = () => qc.invalidateQueries({ queryKey: key })
-  const toggle = useMutation({ mutationFn: (c: Channel) => patch(`/api/agents/${agent.id}/channels/${c.id}`, { enabled: !c.enabled }), onSettled: done })
-  const allow = useMutation({ mutationFn: (r: Refused) => post(`/api/agents/${agent.id}/channels/${r.channel_id}/allow`, { user_key: r.user_key }), onSettled: done })
-  const dismiss = useMutation({ mutationFn: (r: Refused) => post(`/api/agents/${agent.id}/channels/${r.channel_id}/dismiss`, { user_key: r.user_key }), onSettled: done })
   const channels = q.data?.channels ?? []
   const refused = q.data?.refused ?? []
   const available = q.data?.available ?? []
-  const byId = Object.fromEntries(channels.map((c) => [c.id, c]))
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_380px] items-start gap-6">
       <div className="flex flex-col gap-6">
         <Panel title={t('channels.title')}>
           {channels.map((c) => (
-            <div key={c.id} className="flex items-center gap-3 border-b border-line px-4 py-3">
-              <KindIcon kind={c.kind} />
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-[13.5px] font-medium">{c.name}</p>
-                <p className="truncate text-[12px] text-fg-3">{describe(c, available)}</p>
-              </div>
-              <span className="flex w-[130px] shrink-0 items-center gap-1.5 font-mono text-[11px] text-fg-2" title={c.last_error ?? undefined}>
-                <span className={cx('size-[7px] rounded-full', !c.enabled ? 'bg-fg-3' : c.status === 'connected' ? 'bg-ok' : c.status === 'error' ? 'bg-err' : 'bg-warn')} />
-                {!c.enabled ? t('channels.off') : `${tr('channels.status', c.status ?? 'starting')}${c.last_event_at ? ` · ${ago(c.last_event_at)}` : ''}`}
-              </span>
-              <Toggle checked={c.enabled} onChange={() => toggle.mutate(c)} />
-              <ChannelMenu agent={agent} channel={c} onEdit={() => setEditing(c)} />
-            </div>
+            <ChannelRow key={c.id} channel={c} canManage onEdit={() => setEditing(c)} />
           ))}
-          {channels.some((c) => c.enabled && c.status === 'error' && c.last_error) && (
-            <div className="border-b border-line px-4 py-2.5">
-              {channels.filter((c) => c.enabled && c.status === 'error' && c.last_error).map((c) => (
-                <p key={c.id} className="font-mono text-[12px] text-err">{c.name}: {c.last_error}</p>
-              ))}
-            </div>
-          )}
+          <ChannelErrors channels={channels} />
           <div className="flex items-center justify-between px-4 py-2.5">
             <button type="button" onClick={() => setEditing('new')} className="flex cursor-pointer items-center gap-2 text-[13px] hover:text-fg">
               <Plus size={14} /> {t('channels.add')}
@@ -123,24 +108,7 @@ export function ChannelsTab({ agent }: { agent: Agent }) {
             </span>
           </div>
         </Panel>
-        {refused.length > 0 && (
-          <Panel title={t('channels.refused')}>
-            {refused.map((r) => (
-              <div key={r.channel_id + r.user_key} className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[13px]">{r.display}</p>
-                  <p className="truncate text-[12px] text-fg-3">{t('channels.refusedSub', { kind: byId[r.channel_id]?.service ?? '', id: r.user_key, bot: byId[r.channel_id]?.name ?? '', when: ago(r.at) })}</p>
-                </div>
-                <Button size="sm" disabled={allow.isPending} onClick={() => allow.mutate(r)}>
-                  {t('channels.allow')}
-                </Button>
-                <button type="button" title={t('channels.dismiss')} className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => dismiss.mutate(r)}>
-                  <X size={15} />
-                </button>
-              </div>
-            ))}
-          </Panel>
-        )}
+        <RefusedPanel refused={refused} channels={channels} />
       </div>
       <Panel title={t('channels.how')} bodyClass="flex flex-col gap-3 px-4 py-4 text-[12.5px] leading-relaxed text-fg-2">
         <p>{t('channels.how1')}</p>
@@ -160,20 +128,97 @@ export function ChannelsTab({ agent }: { agent: Agent }) {
           }}
         />
       )}
-      {created && (
-        <Modal title={t('channels.slackNext')} subtitle={t('channels.slackNextSub', { name: created.name })} onClose={() => setCreated(null)} footer={<Button variant="primary" onClick={() => setCreated(null)}>{t('common.done')}</Button>}>
-          <Field label={t('channels.requestUrl')}>
-            <Copyable value={created.request_url!} />
-          </Field>
-          <p className="text-[12.5px] leading-relaxed text-fg-3">{t('channels.slackSetup')}</p>
-        </Modal>
-      )}
+      {created && <SlackNext created={created} onClose={() => setCreated(null)} />}
     </div>
   )
 }
 
-function describe(c: Channel, available: Available[]) {
-  const offer = c.plugin ? available.find((a) => a.plugin_id === c.plugin!.id && a.channel === c.plugin!.channel) : undefined
+/** What to do next after adding a Slack channel: paste its request URL in the Slack app. */
+export function SlackNext({ created, onClose }: { created: { name: string; request_url: string | null }; onClose: () => void }) {
+  return (
+    <Modal title={t('channels.slackNext')} subtitle={t('channels.slackNextSub', { name: created.name })} onClose={onClose} footer={<Button variant="primary" onClick={onClose}>{t('common.done')}</Button>}>
+      <Field label={t('channels.requestUrl')}>
+        <Copyable value={created.request_url!} />
+      </Field>
+      <p className="text-[12.5px] leading-relaxed text-fg-3">{t('channels.slackSetup')}</p>
+    </Modal>
+  )
+}
+
+/** One channel: what it is, its status, on or off, and its menu. `assign` goes between the name and the status. */
+export function ChannelRow({ channel: c, canManage, onEdit, assign }: { channel: Channel; canManage: boolean; onEdit: () => void; assign?: ReactNode }) {
+  const qc = useQueryClient()
+  const toggle = useMutation({ mutationFn: () => patch(`/api/agents/${c.agent.id}/channels/${c.id}`, { enabled: !c.enabled }), onSettled: () => refresh(qc) })
+  return (
+    <div className="flex items-center gap-3 border-b border-line px-4 py-3">
+      <KindIcon kind={c.kind} />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[13.5px] font-medium">{c.name}</p>
+        <p className="truncate text-[12px] text-fg-3">{describe(c)}</p>
+      </div>
+      {assign}
+      <span className="flex w-[130px] shrink-0 items-center gap-1.5 font-mono text-[11px] text-fg-2" title={c.last_error ?? undefined}>
+        <span className={cx('size-[7px] rounded-full', !c.enabled ? 'bg-fg-3' : c.status === 'connected' ? 'bg-ok' : c.status === 'error' ? 'bg-err' : 'bg-warn')} />
+        {!c.enabled ? t('channels.off') : `${tr('channels.status', c.status ?? 'starting')}${c.last_event_at ? ` · ${ago(c.last_event_at)}` : ''}`}
+      </span>
+      <Toggle checked={c.enabled} disabled={!canManage} onChange={() => toggle.mutate()} />
+      {canManage ? <ChannelMenu channel={c} onEdit={onEdit} /> : <span className="w-4" />}
+    </div>
+  )
+}
+
+/** The errors of channels that are on and failing. */
+export function ChannelErrors({ channels }: { channels: Channel[] }) {
+  const failing = channels.filter((c) => c.enabled && c.status === 'error' && c.last_error)
+  if (failing.length === 0) return null
+  return (
+    <div className="border-b border-line px-4 py-2.5">
+      {failing.map((c) => (
+        <p key={c.id} className="font-mono text-[12px] text-err">
+          {c.name}: {c.last_error}
+        </p>
+      ))}
+    </div>
+  )
+}
+
+/** People who wrote to a channel but are not on its list, to allow or dismiss. */
+export function RefusedPanel({ refused, channels }: { refused: Refused[]; channels: Channel[] }) {
+  const qc = useQueryClient()
+  const byId = Object.fromEntries(channels.map((c) => [c.id, c]))
+  const url = (r: Refused, what: string) => `/api/agents/${byId[r.channel_id]?.agent.id}/channels/${r.channel_id}/${what}`
+  const allow = useMutation({ mutationFn: (r: Refused) => post(url(r, 'allow'), { user_key: r.user_key }), onSettled: () => refresh(qc) })
+  const dismiss = useMutation({ mutationFn: (r: Refused) => post(url(r, 'dismiss'), { user_key: r.user_key }), onSettled: () => refresh(qc) })
+  const shown = refused.filter((r) => byId[r.channel_id])
+  if (shown.length === 0) return null
+  return (
+    <Panel title={t('channels.refused')}>
+      {shown.map((r) => {
+        const c = byId[r.channel_id]
+        return (
+          <div key={r.channel_id + r.user_key} className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[13px]">{r.display}</p>
+              <p className="truncate text-[12px] text-fg-3">{t('channels.refusedSub', { kind: c.service, id: r.user_key, bot: c.name, when: ago(r.at) })}</p>
+            </div>
+            {c.can_manage !== false && (
+              <>
+                <Button size="sm" disabled={allow.isPending} onClick={() => allow.mutate(r)}>
+                  {t('channels.allow')}
+                </Button>
+                <button type="button" title={t('channels.dismiss')} className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => dismiss.mutate(r)}>
+                  <X size={15} />
+                </button>
+              </>
+            )}
+          </div>
+        )
+      })}
+    </Panel>
+  )
+}
+
+function describe(c: Channel) {
   if (c.plugin?.missing) return t('channels.pluginMissing', { plugin: c.plugin.name, channel: c.plugin.channel })
   const who =
     c.allowed.length > 0
@@ -182,7 +227,7 @@ function describe(c: Channel, available: Available[]) {
         : t('channels.people', { n: c.allowed.length })
       : c.kind === 'slack'
         ? t('channels.anyoneSlack')
-        : offer?.open
+        : c.open
           ? t('channels.anyone')
           : t('channels.nobody')
   const where =
@@ -200,7 +245,7 @@ function describe(c: Channel, available: Available[]) {
   return `${c.service}${c.plugin ? ` (${c.plugin.name})` : ''} · ${where} · ${who}`
 }
 
-function ChannelMenu({ agent, channel, onEdit }: { agent: Agent; channel: Channel; onEdit: () => void }) {
+function ChannelMenu({ channel, onEdit }: { channel: Channel; onEdit: () => void }) {
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -210,7 +255,7 @@ function ChannelMenu({ agent, channel, onEdit }: { agent: Agent; channel: Channe
     window.addEventListener('mousedown', h)
     return () => window.removeEventListener('mousedown', h)
   }, [open])
-  const remove = useMutation({ mutationFn: () => del(`/api/agents/${agent.id}/channels/${channel.id}`), onSettled: () => qc.invalidateQueries({ queryKey: ['channels', agent.id] }) })
+  const remove = useMutation({ mutationFn: () => del(`/api/agents/${channel.agent.id}/channels/${channel.id}`), onSettled: () => refresh(qc) })
   const item = 'block w-full cursor-pointer px-3 py-1.5 text-left text-[13px] hover:bg-line/50'
   return (
     <div ref={ref} className="relative">
@@ -236,18 +281,21 @@ function ChannelMenu({ agent, channel, onEdit }: { agent: Agent; channel: Channe
   )
 }
 
-function ChannelModal({
+/** Add or edit a channel of `agent`. `picker`, shown first, lets the person choose the agent. */
+export function ChannelModal({
   agent,
   channel,
   available,
   onClose,
   onCreated,
+  picker,
 }: {
-  agent: Agent
+  agent: Pick<Agent, 'id' | 'name'>
   channel: Channel | null
   available: Available[]
   onClose: () => void
   onCreated: (r: { name: string; request_url: string | null }) => void
+  picker?: ReactNode
 }) {
   const qc = useQueryClient()
   const [f, setF] = useState({
@@ -259,30 +307,32 @@ function ChannelModal({
     groups: channel?.groups ?? true,
     vars: Object.fromEntries((channel?.settings ?? []).map((s) => [s.name, s.value ?? ''])) as Record<string, string>,
   })
-  const offer = available.find((a) => availableId(a) === f.kind)
+  const services = [{ id: 'telegram', label: 'Telegram' }, { id: 'slack', label: 'Slack' }, ...available.map((a) => ({ id: availableId(a), label: a.title }))]
+  // Another agent may not have the plugin of the service picked before.
+  const kind = channel || services.some((x) => x.id === f.kind) ? f.kind : 'telegram'
+  const offer = available.find((a) => availableId(a) === kind)
   const before = Object.fromEntries((channel?.settings ?? []).map((s) => [s.name, s.value ?? '']))
   const save = useMutation({
     mutationFn: () => {
       const common = { allowed: split(f.allowed), groups: f.groups }
       const body = offer
         ? { ...common, kind: 'plugin', plugin_id: offer.plugin_id, channel: offer.channel, vars: Object.fromEntries(Object.entries(f.vars).map(([k, v]) => [k, v.trim()]).filter(([k, v]) => v && v !== before[k])) }
-        : { ...common, kind: f.kind, bot_token: f.token.trim() || undefined, signing_secret: f.secret.trim() || undefined }
+        : { ...common, kind, bot_token: f.token.trim() || undefined, signing_secret: f.secret.trim() || undefined }
       return channel ? patch(`/api/agents/${agent.id}/channels/${channel.id}`, body) : post<{ name: string; request_url: string | null }>(`/api/agents/${agent.id}/channels`, body)
     },
     onSuccess: (r) => {
-      qc.invalidateQueries({ queryKey: ['channels', agent.id] })
+      refresh(qc)
       if (channel) onClose()
       else onCreated(r as { name: string; request_url: string | null })
     },
   })
-  const tg = f.kind === 'telegram'
+  const tg = kind === 'telegram'
   const isSet = (name: string) => channel?.settings?.some((s) => s.name === name && s.set) ?? false
   const ready = channel
     ? true
     : offer
       ? offer.fields.every((x) => !x.required || f.vars[x.name]?.trim() || isSet(x.name))
       : f.token.trim() && (tg || f.secret.trim())
-  const services = [{ id: 'telegram', label: 'Telegram' }, { id: 'slack', label: 'Slack' }, ...available.map((a) => ({ id: availableId(a), label: a.title }))]
   return (
     <Modal
       title={channel ? t('channels.edit') : t('channels.add')}
@@ -299,9 +349,10 @@ function ChannelModal({
         </>
       }
     >
+      {picker}
       {!channel && (
         <Field label={t('channels.service')} hint={offer ? t('channels.fromPlugin', { plugin: offer.plugin, description: offer.description }) : undefined}>
-          <Segmented value={f.kind} onChange={(kind) => setF({ ...f, kind })} options={services} className="self-start" />
+          <Segmented value={kind} onChange={(kind) => setF({ ...f, kind })} options={services} className="self-start" />
         </Field>
       )}
       {offer ? (

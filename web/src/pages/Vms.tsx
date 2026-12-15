@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
-import { Plus, Server, SquareTerminal } from 'lucide-react'
+import { Plus, Server, SquareTerminal, UserPlus } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, type Vm } from '../api'
 import { shortImage } from '../components/Choice'
 import { NewVmModal } from '../components/NewVm'
+import { VmAgentsModal } from '../components/VmAgents'
 import { Page } from '../components/Page'
 import { Button, Empty, PageHeader, Panel, SearchBox, Segmented, Status, Tag, Td, Th } from '../components/ui'
 import { useOrg } from '../ctx'
@@ -17,6 +18,7 @@ export default function Vms() {
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState('all')
   const [modal, setModal] = useState(false)
+  const [assigning, setAssigning] = useState<Vm | null>(null)
   const vms = useQuery({ queryKey: ['vms', org.id], queryFn: () => api<Vm[]>(`/api/orgs/${org.id}/vms`), refetchInterval: 5000 })
   const rows = (vms.data ?? []).filter((v) => (filter === 'all' || v.status === filter) && v.name.toLowerCase().includes(q.toLowerCase()))
 
@@ -76,9 +78,17 @@ export default function Vms() {
                   <Td className="font-mono text-[12.5px] whitespace-nowrap text-fg-2">
                     {v.cpus} vCPU · {mem(v.memory_mb)}
                   </Td>
-                  <Td className="truncate text-fg-2">
-                    {v.agents[0]?.name ?? <span className="text-fg-3">—</span>}
-                    {v.agents.length > 1 && <span className="ml-1 font-mono text-[12px] text-fg-3">+{v.agents.length - 1}</span>}
+                  <Td className="text-fg-2">
+                    <button
+                      type="button"
+                      title={t('vmAgents.assign')}
+                      onClick={(e) => (e.stopPropagation(), setAssigning(v))}
+                      className="group flex max-w-full cursor-pointer items-center gap-1.5 rounded-[4px] py-1 pr-1.5 text-left hover:text-fg"
+                    >
+                      <span className="truncate">{v.agents[0]?.name ?? <span className="text-fg-3">—</span>}</span>
+                      {v.agents.length > 1 && <span className="shrink-0 font-mono text-[12px] text-fg-3">+{v.agents.length - 1}</span>}
+                      <UserPlus size={13} className="shrink-0 text-fg-3 opacity-0 transition-opacity group-hover:opacity-100" />
+                    </button>
                   </Td>
                   <Td className="truncate text-fg-2">{v.created_by_agent ? <Tag>{t('common.agentTag')}</Tag> : v.created_by_name}</Td>
                   <Td>
@@ -93,6 +103,7 @@ export default function Vms() {
         )}
       </Panel>
       {modal && <NewVmModal onClose={() => setModal(false)} />}
+      {assigning && <VmAgentsModal vm={assigning} onClose={() => setAssigning(null)} />}
     </Page>
   )
 }

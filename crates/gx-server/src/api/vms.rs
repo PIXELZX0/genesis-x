@@ -218,6 +218,99 @@ pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uui
 }
 
 #[derive(Deserialize)]
+pub struct SetAgents {
+    agent_ids: Vec<Uuid>,
+}
+
+/// Choose the agents that use this computer. Each agent added or removed must be one
+/// the person manages, and every agent keeps at least one computer.
+pub async fn set_agents(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+    Json(b): Json<SetAgents>,
+) -> ApiResult<Json<Value>> {
+    let (vm, acc) = load(&st, &actor, id).await?;
+    let mut want = b.agent_ids;
+    want.sort();
+    want.dedup();
+    let had: Vec<Uuid> =
+        sqlx::query_scalar("SELECT agent_id FROM agent_vms WHERE vm_id = $1").bind(vm.id).fetch_all(&st.db).await?;
+    let added: Vec<Uuid> = want.iter().filter(|a| !had.contains(a)).copied().collect();
+    let removed: Vec<Uuid> = had.iter().filter(|a| !want.contains(a)).copied().collect();
+    if added.is_empty() && removed.is_empty() {
+        return get(State(st), actor, Path(id)).await;
+    }
+    let changed: Vec<Uuid> = added.iter().chain(&removed).copied().collect();
+    let rows: Vec<(Uuid, String, Option<Uuid>, Option<Uuid>, i64)> = sqlx::query_as(
+        "SELECT a.id, a.name, a.team_id, a.created_by, (SELECT COUNT(*) FROM agent_vms o WHERE o.agent_id = a.id)
+         FROM agents a WHERE a.id = ANY($1) AND a.org_id = $2",
+    )
+    .bind(&changed)
+    .bind(vm.org_id)
+    .fetch_all(&st.db)
+    .await?;
+    if rows.len() != changed.len() {
+        return Err(bad("unknown agent"));
+    }
+    let mut alone = Vec::new();
+    for (aid, name, team, created_by, computers) in &rows {
+        acc.require_manage(*team, *created_by)?;
+        if added.contains(aid) && vm.team_id.is_some() && vm.team_id != *team {
+            return Err(bad(format!("{name} is not in this computer's team, so it cannot use it")));
+        }
+        if removed.contains(aid) && *computers <= 1 {
+            alone.push(name.clone());
+        }
+    }
+    if !alone.is_empty() {
+        return Err(AppError::Conflict(format!(
+            "this is the only computer of {}; give them another computer first",
+            alone.join(", ")
+        )));
+    }
+    let mut tx = st.db.begin().await?;
+    sqlx::query("DELETE FROM agent_vms WHERE vm_id = $1 AND agent_id = ANY($2)")
+        .bind(vm.id)
+        .bind(&removed)
+        .execute(&mut *tx)
+        .await?;
+    for aid in &added {
+        sqlx::query(
+            "INSERT INTO agent_vms (agent_id, vm_id, is_default)
+             VALUES ($1, $2, NOT EXISTS (SELECT 1 FROM agent_vms WHERE agent_id = $1 AND is_default))",
+        )
+        .bind(aid)
+        .bind(vm.id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    // An agent that lost its default computer gets another one.
+    sqlx::query(
+        "UPDATE agent_vms av SET is_default = true WHERE (av.agent_id, av.vm_id) IN (
+            SELECT DISTINCT ON (agent_id) agent_id, vm_id FROM agent_vms
+            WHERE agent_id = ANY($1) AND agent_id NOT IN (SELECT agent_id FROM agent_vms WHERE is_default)
+            ORDER BY agent_id, vm_id)",
+    )
+    .bind(&removed)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let names =
+        |ids: &[Uuid]| rows.iter().filter(|r| ids.contains(&r.0)).map(|r| r.1.as_str()).collect::<Vec<_>>().join(", ");
+    let mut what = Vec::new();
+    if !added.is_empty() {
+        what.push(format!("+ {}", names(&added)));
+    }
+    if !removed.is_empty() {
+        what.push(format!("- {}", names(&removed)));
+    }
+    audit::record(&st.db, Some(vm.org_id), By::User(&actor), "vm.agents", &format!("{} · {}", vm.name, what.join(" ")))
+        .await;
+    get(State(st), actor, Path(id)).await
+}
+
+#[derive(Deserialize)]
 pub struct PathQuery {
     path: Option<String>,
 }

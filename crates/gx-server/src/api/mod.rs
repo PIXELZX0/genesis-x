@@ -142,6 +142,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/vms/{id}/files/content", get(vms::read_file))
         .route("/api/vms/{id}/terminal", get(vms::terminal))
         .route("/api/vms/{id}/vnc", get(vms::vnc))
+        .route("/api/vms/{id}/agents", put(vms::set_agents))
         // Agents
         .route("/api/orgs/{org}/agents", get(agents::list).post(agents::create))
         .route("/api/agents/{id}", get(agents::get).patch(agents::update).delete(agents::delete))
@@ -161,6 +162,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/agents/{id}/channels/{cid}/allow", post(channels::allow))
         .route("/api/agents/{id}/channels/{cid}/dismiss", post(channels::dismiss))
         .route("/api/channels/{id}/slack", post(crate::channels::slack::events))
+        .route("/api/channels/{id}/assign", post(channels::assign))
+        .route("/api/orgs/{org}/channels", get(channels::org_list))
         .route("/api/agents/{id}/hooks/{hid}", axum::routing::patch(agents::update_hook).delete(agents::delete_hook))
         .route("/api/agents/{id}/hooks/{hid}/rotate", post(agents::rotate_hook))
         .route("/api/agents/{id}/hooks/{hid}/test", post(agents::test_hook))

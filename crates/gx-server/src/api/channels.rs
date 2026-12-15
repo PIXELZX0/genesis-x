@@ -5,6 +5,7 @@ use crate::{
     auth::Actor,
     channels::{self, plugin, slack, telegram, Secrets},
     error::{bad, ApiResult, AppError},
+    rbac::org_access,
     state::AppState,
 };
 use axum::{
@@ -27,6 +28,8 @@ fn clean(list: Vec<String>) -> ApiResult<Vec<String>> {
 #[derive(sqlx::FromRow)]
 struct Row {
     id: Uuid,
+    agent_id: Uuid,
+    agent_name: String,
     kind: String,
     name: String,
     allowed: Vec<String>,
@@ -45,25 +48,19 @@ struct Row {
     secrets_enc: Vec<u8>,
 }
 
-pub async fn list(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
-    agents::load(&st, &actor, id).await?;
+/// The channels of `agents` as the panel shows them, with the agent each belongs to.
+async fn channel_rows(st: &AppState, agents: &[Uuid]) -> ApiResult<Vec<Value>> {
     let rows: Vec<Row> = sqlx::query_as(&format!(
-        "SELECT c.id, c.kind, c.name, c.allowed, c.groups, c.enabled, c.status, c.last_error, c.last_event_at,
+        "SELECT c.id, c.agent_id, a.name AS agent_name, c.kind, c.name, c.allowed, c.groups, c.enabled, c.status,
+                c.last_error, c.last_event_at,
                 (SELECT COUNT(*) FROM channel_threads t WHERE t.channel_id = c.id) AS conversations, {} AS service,
                 c.plugin_id, c.plugin_channel, p.name AS plugin_name, p.channels -> c.plugin_channel AS config,
                 p.enabled AS plugin_enabled, c.secrets_enc
-         FROM agent_channels c LEFT JOIN agent_plugins p ON p.id = c.plugin_id
-         WHERE c.agent_id = $1 ORDER BY c.created_at",
+         FROM agent_channels c JOIN agents a ON a.id = c.agent_id LEFT JOIN agent_plugins p ON p.id = c.plugin_id
+         WHERE c.agent_id = ANY($1) ORDER BY c.created_at",
         channels::SERVICE_SQL
     ))
-    .bind(id)
-    .fetch_all(&st.db)
-    .await?;
-    let refused: Vec<(Uuid, String, String, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
-        "SELECT r.channel_id, r.user_key, r.display, r.at FROM channel_refused r JOIN agent_channels c ON c.id = r.channel_id
-         WHERE c.agent_id = $1 ORDER BY r.at DESC LIMIT 50",
-    )
-    .bind(id)
+    .bind(agents)
     .fetch_all(&st.db)
     .await?;
     let base = st.cfg.public_url.trim_end_matches('/').to_string();
@@ -71,6 +68,8 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>
     for r in rows {
         let Row {
             id: cid,
+            agent_id,
+            agent_name,
             kind,
             name,
             allowed,
@@ -109,6 +108,9 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>
         });
         out.push(json!({
             "id": cid, "kind": kind, "name": name, "service": service, "allowed": allowed, "groups": groups, "enabled": enabled,
+            "agent": { "id": agent_id, "name": agent_name },
+            // A plugin channel that answers anyone when nobody is listed.
+            "open": config.as_ref().and_then(|c| c["open"].as_bool()).unwrap_or(false),
             "status": if pid.is_some() && pon == Some(false) { Some("plugin_off".to_string()) } else { status },
             "last_error": error, "last_event_at": at, "conversations": threads,
             "request_url": (kind == "slack").then(|| format!("{base}/api/channels/{cid}/slack")),
@@ -116,12 +118,143 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>
             "settings": settings,
         }));
     }
+    Ok(out)
+}
+
+/// People who wrote to one of the channels of `agents` but may not talk to them.
+async fn refused_rows(st: &AppState, agents: &[Uuid]) -> ApiResult<Vec<Value>> {
+    let refused: Vec<(Uuid, String, String, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+        "SELECT r.channel_id, r.user_key, r.display, r.at FROM channel_refused r JOIN agent_channels c ON c.id = r.channel_id
+         WHERE c.agent_id = ANY($1) ORDER BY r.at DESC LIMIT 50",
+    )
+    .bind(agents)
+    .fetch_all(&st.db)
+    .await?;
+    Ok(refused
+        .into_iter()
+        .map(|(cid, key, display, at)| json!({ "channel_id": cid, "user_key": key, "display": display, "at": at }))
+        .collect())
+}
+
+pub async fn list(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    agents::load(&st, &actor, id).await?;
     let available = plugin::available(&st, id).await.map_err(AppError::Internal)?;
     Ok(Json(json!({
-        "channels": out,
+        "channels": channel_rows(&st, &[id]).await?,
         "available": available,
-        "refused": refused.into_iter().map(|(cid, key, display, at)| json!({ "channel_id": cid, "user_key": key, "display": display, "at": at })).collect::<Vec<_>>(),
+        "refused": refused_rows(&st, &[id]).await?,
     })))
+}
+
+/// Every channel of the organization's agents the person can see, with the agents
+/// each could be given to: any agent they manage, and for a plugin channel only those
+/// that have the same plugin with that channel installed.
+pub async fn org_list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid>) -> ApiResult<Json<Value>> {
+    let acc = org_access(&st.db, &actor, org).await?;
+    let teams: Vec<Uuid> = acc.teams.keys().copied().collect();
+    let agents: Vec<(Uuid, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id, team_id, created_by FROM agents WHERE org_id = $1 AND ($2 OR team_id IS NULL OR team_id = ANY($3))",
+    )
+    .bind(org)
+    .bind(acc.is_admin())
+    .bind(&teams)
+    .fetch_all(&st.db)
+    .await?;
+    let ids: Vec<Uuid> = agents.iter().map(|a| a.0).collect();
+    let managed: Vec<Uuid> = agents.iter().filter(|a| acc.can_manage(a.1, a.2)).map(|a| a.0).collect();
+    // (agent, plugin name, channel) for the plugin channels the managed agents could run.
+    let offers: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT p.agent_id, p.name, k FROM agent_plugins p, jsonb_object_keys(p.channels) k WHERE p.agent_id = ANY($1)",
+    )
+    .bind(&managed)
+    .fetch_all(&st.db)
+    .await?;
+    let mut out = channel_rows(&st, &ids).await?;
+    for c in &mut out {
+        let owner: Uuid = serde_json::from_value(c["agent"]["id"].clone()).unwrap_or_default();
+        c["can_manage"] = json!(managed.contains(&owner));
+        c["movable_to"] = match c["plugin"].as_object() {
+            Some(p) => {
+                let (name, channel) = (p["name"].as_str().unwrap_or(""), p["channel"].as_str().unwrap_or(""));
+                json!(offers.iter().filter(|o| o.1 == name && o.2 == channel).map(|o| o.0).collect::<Vec<_>>())
+            }
+            None => json!(managed),
+        };
+    }
+    Ok(Json(json!({ "channels": out, "refused": refused_rows(&st, &ids).await? })))
+}
+
+#[derive(Deserialize)]
+pub struct AssignBody {
+    agent_id: Uuid,
+}
+
+/// Give a channel to another agent. Its conversations start over with that agent; the
+/// earlier ones stay in the first agent's history. A plugin channel moves to the same
+/// plugin installed on the other agent.
+pub async fn assign(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(cid): Path<Uuid>,
+    Json(b): Json<AssignBody>,
+) -> ApiResult<Json<Value>> {
+    let row: Option<(Uuid, String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT c.agent_id, c.name, p.name, c.plugin_channel FROM agent_channels c
+         LEFT JOIN agent_plugins p ON p.id = c.plugin_id WHERE c.id = $1",
+    )
+    .bind(cid)
+    .fetch_optional(&st.db)
+    .await?;
+    let (from, name, plugin_name, plugin_channel) = row.ok_or_else(|| AppError::NotFound("channel".into()))?;
+    let (a, acc) = agents::load(&st, &actor, from).await?;
+    acc.require_manage(a.team_id, a.created_by)?;
+    if b.agent_id == from {
+        return Ok(Json(json!({ "ok": true })));
+    }
+    let (to, to_acc) = agents::load(&st, &actor, b.agent_id).await?;
+    if to.org_id != a.org_id {
+        return Err(AppError::NotFound("agent".into()));
+    }
+    to_acc.require_manage(to.team_id, to.created_by)?;
+    let plugin = match (&plugin_name, &plugin_channel) {
+        (Some(pname), Some(channel)) => {
+            let pid: Option<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM agent_plugins WHERE agent_id = $1 AND name = $2 AND channels ? $3 ORDER BY enabled DESC LIMIT 1",
+            )
+            .bind(to.id)
+            .bind(pname)
+            .bind(channel)
+            .fetch_optional(&st.db)
+            .await?;
+            Some(pid.ok_or_else(|| {
+                bad(format!(
+                    "{} has no {pname} plugin with the {channel} channel; install it on that agent first",
+                    to.name
+                ))
+            })?)
+        }
+        _ => None,
+    };
+    let mut tx = st.db.begin().await?;
+    sqlx::query(
+        "UPDATE agent_channels SET agent_id = $2, plugin_id = COALESCE($3, plugin_id), updated_at = now() WHERE id = $1",
+    )
+    .bind(cid)
+    .bind(to.id)
+    .bind(plugin)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM channel_threads WHERE channel_id = $1").bind(cid).execute(&mut *tx).await?;
+    tx.commit().await?;
+    audit::record(
+        &st.db,
+        Some(a.org_id),
+        By::User(&actor),
+        "agent.channel.assign",
+        &format!("{name} · {} → {}", a.name, to.name),
+    )
+    .await;
+    Ok(Json(json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]
