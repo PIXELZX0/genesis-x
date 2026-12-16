@@ -78,72 +78,237 @@ fn rnd(lo: f64, hi: f64) -> f64 {
     lo + rand::random::<f64>() * (hi - lo)
 }
 
+/// A standard normal sample (Box–Muller).
+fn gauss() -> f64 {
+    let u1 = rand::random::<f64>().max(1e-12);
+    let u2 = rand::random::<f64>();
+    (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
+}
+
+/// A duration in ms the way people's are spread: log-normal around the median,
+/// mostly close to it with a long tail of slow ones, clamped to [lo, hi]. A uniform
+/// range has flat edges and no tail, which timing classifiers pick out.
+fn human_ms(median: f64, sigma: f64, lo: f64, hi: f64) -> f64 {
+    (median * (sigma * gauss()).exp()).clamp(lo, hi)
+}
+
 fn start_mouse() -> (f64, f64) {
     (rnd(300.0, 900.0), rnd(200.0, 600.0))
 }
 
-/// How long each key is held and the pause after it, in ms, like a person typing:
-/// uneven gaps, longer after spaces and punctuation, now and then a short stop.
-/// Long texts are typed faster so the whole stays near 30 seconds at most.
-fn key_timings(text: &str) -> Vec<(char, u64, u64)> {
-    let chars: Vec<char> = text.chars().filter(|&c| c != '\r').collect();
-    let mut out: Vec<(char, f64, f64)> = chars
-        .iter()
-        .map(|&c| {
-            let mut gap = rnd(40.0, 150.0);
-            if c == ' ' {
-                gap += rnd(0.0, 80.0);
-            } else if ".,!?;:".contains(c) || c == '\n' {
-                gap += rnd(80.0, 250.0);
-            }
-            if rand::random::<f64>() < 0.03 {
-                gap += rnd(250.0, 600.0);
-            }
-            (c, rnd(20.0, 60.0), gap)
-        })
-        .collect();
-    let total: f64 = out.iter().map(|(_, h, g)| h + g).sum();
-    let scale = (30_000.0 / total.max(1.0)).min(1.0);
-    for (_, h, g) in &mut out {
-        *h *= scale;
-        *g *= scale;
-    }
-    out.into_iter().map(|(c, h, g)| (c, h.round() as u64, g.round() as u64)).collect()
+/// One step of typing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum KeyEvent {
+    Down(char),
+    Up(char),
+    ShiftDown,
+    ShiftUp,
 }
 
-/// A mouse path from one point to another, as (x, y, ms to get there) steps: a
-/// curve rather than a straight line, slow at both ends, with a little jitter.
-fn mouse_path(from: (f64, f64), to: (f64, f64)) -> Vec<(f64, f64, u64)> {
+/// Characters typed with Shift held on a US layout.
+fn needs_shift(c: char) -> bool {
+    c.is_ascii_uppercase() || "~!@#$%^&*()_+{}|:\"<>?".contains(c)
+}
+
+/// The key events that type the text, each with when it happens in ms from the
+/// start, like a person typing: uneven log-normal gaps that depend on the keys
+/// around them (longer at word starts, after punctuation, for digits and symbols;
+/// shorter for a repeated key), now and then a pause to think, keys that overlap
+/// (the next one goes down before the last comes up), and Shift held around
+/// capitals and symbols. The pace differs from call to call. Long texts are typed
+/// faster so the whole stays near 30 seconds at most.
+fn key_timeline(text: &str) -> Vec<(u64, KeyEvent)> {
+    let chars: Vec<char> = text.chars().filter(|&c| c != '\r').collect();
+    let pace = human_ms(1.0, 0.15, 0.7, 1.5);
+    let mut ev: Vec<(f64, KeyEvent)> = Vec::with_capacity(chars.len() * 2 + 4);
+    // When the last key went down, and when every key pressed so far is up again.
+    let (mut last_down, mut all_up) = (0.0f64, 0.0f64);
+    let mut shift = false;
+    let mut prev: Option<char> = None;
+    // When each key last came up: a key cannot go down again while still held.
+    let mut key_up: std::collections::HashMap<char, f64> = std::collections::HashMap::new();
+    for &c in &chars {
+        let shifted = needs_shift(c);
+        let mut down = match prev {
+            None => human_ms(60.0, 0.5, 15.0, 300.0),
+            Some(p) => {
+                let mut gap = human_ms(150.0 * pace, 0.35, 50.0, 900.0);
+                if p == c {
+                    gap *= 0.8;
+                }
+                if p == ' ' {
+                    gap *= 1.2;
+                }
+                if ".,!?;:\n".contains(p) {
+                    gap += human_ms(220.0, 0.5, 60.0, 1500.0);
+                }
+                if c.is_ascii_digit() || (!c.is_alphanumeric() && !c.is_whitespace()) {
+                    gap *= 1.25;
+                }
+                if rand::random::<f64>() < 0.03 {
+                    gap += human_ms(500.0, 0.5, 150.0, 2500.0);
+                }
+                last_down + gap
+            }
+        };
+        // No overlap on the same key, nor across a Shift change.
+        if prev == Some(c) || shifted != shift {
+            down = down.max(all_up + human_ms(25.0, 0.5, 5.0, 120.0));
+        }
+        if let Some(&up) = key_up.get(&c) {
+            down = down.max(up + human_ms(25.0, 0.5, 5.0, 120.0));
+        }
+        if shifted && !shift {
+            let at = (down - human_ms(70.0, 0.4, 25.0, 250.0)).max(all_up + 5.0);
+            ev.push((at, KeyEvent::ShiftDown));
+            down = down.max(at + human_ms(45.0, 0.4, 15.0, 150.0));
+            shift = true;
+        } else if !shifted && shift {
+            let at = all_up + human_ms(35.0, 0.5, 5.0, 150.0);
+            ev.push((at, KeyEvent::ShiftUp));
+            down = down.max(at + human_ms(30.0, 0.4, 10.0, 150.0));
+            shift = false;
+        }
+        let up = down + human_ms(85.0, 0.3, 35.0, 250.0);
+        ev.push((down, KeyEvent::Down(c)));
+        ev.push((up, KeyEvent::Up(c)));
+        last_down = down;
+        all_up = all_up.max(up);
+        key_up.insert(c, up);
+        prev = Some(c);
+    }
+    if shift {
+        ev.push((all_up + human_ms(35.0, 0.5, 5.0, 150.0), KeyEvent::ShiftUp));
+    }
+    let end = ev.iter().map(|e| e.0).fold(0.0, f64::max);
+    let scale = (30_000.0 / end.max(1.0)).min(1.0);
+    ev.sort_by(|a, b| a.0.total_cmp(&b.0));
+    ev.into_iter().map(|(t, e)| ((t * scale).round() as u64, e)).collect()
+}
+
+/// A mouse path from one point to another, as (x, y, ms since the previous point)
+/// steps at an uneven 8–20 ms, as a mouse reports. Its time follows Fitts's law
+/// (longer for far and small targets); it bends rather than runs straight,
+/// speeds up and slows down along a minimum-jerk profile that peaks a little
+/// early, trembles slightly mid-way, and on long moves often overshoots or falls
+/// short and then corrects. `size` is the target's smaller side; points stay
+/// inside the `bounds` viewport.
+fn mouse_path(from: (f64, f64), to: (f64, f64), size: f64, bounds: (f64, f64)) -> Vec<(f64, f64, u64)> {
     let (dx, dy) = (to.0 - from.0, to.1 - from.1);
     let dist = (dx * dx + dy * dy).sqrt();
     if dist < 2.0 {
-        return vec![(to.0, to.1, rnd(30.0, 80.0) as u64)];
+        return vec![(to.0, to.1, human_ms(50.0, 0.4, 15.0, 150.0) as u64)];
     }
-    // Control points pushed off the straight line, to either side.
+    let fitts = (dist / size.max(8.0) + 1.0).log2();
+    let total = (rnd(80.0, 140.0) + 130.0 * fitts * human_ms(1.0, 0.2, 0.6, 1.6)).clamp(120.0, 1600.0);
+    let mut out = Vec::new();
+    let mut last = (from.0.round(), from.1.round());
+    if dist > 200.0 && rand::random::<f64>() < 0.6 {
+        let (ux, uy) = (dx / dist, dy / dist);
+        let miss = dist * rnd(0.03, 0.08) * if rand::random::<f64>() < 0.75 { 1.0 } else { -1.0 };
+        let side = rnd(-0.02, 0.02) * dist;
+        let near = (
+            (to.0 + ux * miss - uy * side).clamp(1.0, (bounds.0 - 2.0).max(1.0)),
+            (to.1 + uy * miss + ux * side).clamp(1.0, (bounds.1 - 2.0).max(1.0)),
+        );
+        segment(&mut out, &mut last, from, near, total * rnd(0.8, 0.9), 0.3, bounds);
+        // The correction: a short look, then a small, nearly straight move.
+        if let Some(p) = out.last_mut() {
+            p.2 += human_ms(50.0, 0.5, 10.0, 200.0) as u64;
+        }
+        segment(&mut out, &mut last, near, to, human_ms(120.0, 0.3, 60.0, 300.0), 0.1, bounds);
+    } else {
+        segment(&mut out, &mut last, from, to, total, 0.3, bounds);
+    }
+    out
+}
+
+/// Adds the points of one movement to the path, skipping points that would not
+/// move the pointer a whole pixel (a mouse reports none) and adding their time to
+/// the next. `bend` is how far, as a share of the distance, the curve may swing;
+/// points stay inside the viewport, since WebDriver refuses a move outside it.
+fn segment(
+    out: &mut Vec<(f64, f64, u64)>,
+    last: &mut (f64, f64),
+    from: (f64, f64),
+    to: (f64, f64),
+    ms: f64,
+    bend: f64,
+    bounds: (f64, f64),
+) {
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let dist = (dx * dx + dy * dy).sqrt().max(1.0);
     let (nx, ny) = (-dy / dist, dx / dist);
-    let bend = |t: f64| {
-        let off = rnd(-0.3, 0.3) * dist;
+    let ctrl = |t: f64| {
+        let off = rnd(-bend, bend) * dist;
         (from.0 + dx * t + nx * off, from.1 + dy * t + ny * off)
     };
-    let (c1, c2) = (bend(rnd(0.2, 0.4)), bend(rnd(0.6, 0.8)));
-    let steps = (dist / 20.0).clamp(10.0, 40.0) as usize;
-    let total = (rnd(200.0, 350.0) + dist * rnd(0.5, 0.9)).min(1500.0);
-    let step_ms = (total / steps as f64).round().max(1.0) as u64;
-    (1..=steps)
-        .map(|i| {
-            let t = i as f64 / steps as f64;
-            let t = t * t * (3.0 - 2.0 * t);
-            let u = 1.0 - t;
-            let x = u * u * u * from.0 + 3.0 * u * u * t * c1.0 + 3.0 * u * t * t * c2.0 + t * t * t * to.0;
-            let y = u * u * u * from.1 + 3.0 * u * u * t * c1.1 + 3.0 * u * t * t * c2.1 + t * t * t * to.1;
-            if i == steps {
-                (to.0, to.1, step_ms)
-            } else {
-                (x + rnd(-1.0, 1.0), y + rnd(-1.0, 1.0), step_ms)
+    let (c1, c2) = (ctrl(rnd(0.2, 0.4)), ctrl(rnd(0.6, 0.8)));
+    let skew = rnd(0.8, 1.0);
+    let tremor = (dist / 200.0).clamp(0.3, 1.2);
+    let (mut t, mut since) = (0.0, 0.0);
+    loop {
+        let step = rnd(8.0, 20.0);
+        t += step;
+        since += step;
+        let done = t >= ms;
+        let (x, y) = if done {
+            since -= t - ms;
+            to
+        } else {
+            let tau = (t / ms).powf(skew);
+            let s = tau * tau * tau * (10.0 - 15.0 * tau + 6.0 * tau * tau);
+            let u = 1.0 - s;
+            let x = u * u * u * from.0 + 3.0 * u * u * s * c1.0 + 3.0 * u * s * s * c2.0 + s * s * s * to.0;
+            let y = u * u * u * from.1 + 3.0 * u * u * s * c1.1 + 3.0 * u * s * s * c2.1 + s * s * s * to.1;
+            let shake = tremor * (std::f64::consts::PI * tau).sin();
+            (
+                (x + rnd(-shake, shake)).clamp(1.0, (bounds.0 - 2.0).max(1.0)).round(),
+                (y + rnd(-shake, shake)).clamp(1.0, (bounds.1 - 2.0).max(1.0)).round(),
+            )
+        };
+        match out.last_mut() {
+            // Already there: the time goes to the point that got there.
+            Some(p) if (x, y) == *last => {
+                if done {
+                    p.2 += since.round() as u64;
+                }
             }
-        })
-        .collect()
+            _ => {
+                out.push((x, y, since.round().max(1.0) as u64));
+                *last = (x, y);
+                since = 0.0;
+            }
+        }
+        if done {
+            return;
+        }
+    }
 }
+
+/// How far the page must scroll down (negative: up) to show the element well, in
+/// CSS pixels, or 0 when it is in view: wholly with some room around it, or for an
+/// element taller than most of the viewport, over at least half of it.
+fn scroll_needed(t: &Target) -> f64 {
+    let bottom = t.top + t.height;
+    if t.height > t.vh * 0.7 {
+        let seen = bottom.min(t.vh) - t.top.max(0.0);
+        return if seen >= t.vh * 0.5 { 0.0 } else { t.top - t.vh * 0.15 };
+    }
+    let margin = (t.vh * 0.08).min(60.0);
+    if t.top >= margin && bottom <= t.vh - margin {
+        return 0.0;
+    }
+    t.top + t.height / 2.0 - t.vh / 2.0
+}
+
+fn x_in_view(t: &Target) -> bool {
+    let mid = t.left + t.width / 2.0;
+    mid >= 0.0 && mid <= t.vw
+}
+
+/// Pixels one wheel notch scrolls, as on Linux.
+const WHEEL_NOTCH: f64 = 53.0;
 
 /// The browser to drive: Firefox first, then Chromium.
 fn find_browser() -> Option<(Kind, String)> {
@@ -556,53 +721,158 @@ impl Session {
 
     /// Types text into the focused element one key at a time, at a person's pace.
     async fn insert_text(&mut self, text: &str) -> anyhow::Result<()> {
-        let keys = key_timings(text);
+        let timeline = key_timeline(text);
         if self.kind == Kind::Firefox {
-            // In chunks, so no one command runs long.
-            for chunk in keys.chunks(40) {
-                let mut actions = Vec::new();
-                for &(c, hold, gap) in chunk {
-                    let k = webdriver_key(&c.to_string()).unwrap_or_default();
-                    actions.push(json!({ "type": "keyDown", "value": k }));
-                    actions.push(json!({ "type": "pause", "duration": hold }));
-                    actions.push(json!({ "type": "keyUp", "value": k }));
-                    actions.push(json!({ "type": "pause", "duration": gap }));
+            // In chunks, so no one command runs long; each ends with every key up.
+            let (mut actions, mut last, mut held) = (Vec::new(), 0u64, 0i32);
+            for (at, ev) in timeline {
+                if at > last {
+                    actions.push(json!({ "type": "pause", "duration": at - last }));
+                    last = at;
                 }
+                let (kind, value) = match ev {
+                    KeyEvent::Down(c) => ("keyDown", webdriver_key(&c.to_string()).unwrap_or_default()),
+                    KeyEvent::Up(c) => ("keyUp", webdriver_key(&c.to_string()).unwrap_or_default()),
+                    KeyEvent::ShiftDown => ("keyDown", "\u{E008}".to_string()),
+                    KeyEvent::ShiftUp => ("keyUp", "\u{E008}".to_string()),
+                };
+                held += if kind == "keyDown" { 1 } else { -1 };
+                actions.push(json!({ "type": kind, "value": value }));
+                if held == 0 && actions.len() >= 160 {
+                    self.perform_keys(std::mem::take(&mut actions)).await?;
+                }
+            }
+            if !actions.is_empty() {
                 self.perform_keys(actions).await?;
             }
             return Ok(());
         }
-        for (c, hold, gap) in keys {
-            let (down, up) = match c {
-                '\n' => key_params("Enter"),
-                '\t' => key_params("Tab"),
-                c => {
-                    let c = c.to_string();
-                    (
-                        json!({ "type": "keyDown", "key": c, "text": c, "unmodifiedText": c }),
-                        json!({ "type": "keyUp", "key": c }),
-                    )
+        // Each event at its time from the start, so the commands' own latency does
+        // not pile up into the gaps.
+        let start = tokio::time::Instant::now();
+        let mut shift = false;
+        for (at, ev) in timeline {
+            tokio::time::sleep_until(start + Duration::from_millis(at)).await;
+            let params = match ev {
+                KeyEvent::ShiftDown | KeyEvent::ShiftUp => {
+                    shift = ev == KeyEvent::ShiftDown;
+                    json!({
+                        "type": if shift { "rawKeyDown" } else { "keyUp" },
+                        "key": "Shift", "code": "ShiftLeft", "windowsVirtualKeyCode": 16,
+                        "modifiers": if shift { 8 } else { 0 },
+                    })
+                }
+                KeyEvent::Down(c) | KeyEvent::Up(c) => {
+                    let down = matches!(ev, KeyEvent::Down(_));
+                    let mut p = match c {
+                        '\n' | '\t' => {
+                            let (d, u) = key_params(if c == '\n' { "Enter" } else { "Tab" });
+                            if down {
+                                d
+                            } else {
+                                u
+                            }
+                        }
+                        c if down => {
+                            let (c, plain) = (c.to_string(), c.to_lowercase().to_string());
+                            json!({ "type": "keyDown", "key": c, "text": c, "unmodifiedText": plain })
+                        }
+                        c => json!({ "type": "keyUp", "key": c.to_string() }),
+                    };
+                    p["modifiers"] = json!(if shift { 8 } else { 0 });
+                    p
                 }
             };
-            self.call("Input.dispatchKeyEvent", down).await?;
-            tokio::time::sleep(Duration::from_millis(hold)).await;
-            self.call("Input.dispatchKeyEvent", up).await?;
-            tokio::time::sleep(Duration::from_millis(gap)).await;
+            self.call("Input.dispatchKeyEvent", params).await?;
         }
         Ok(())
     }
 
-    /// Scrolls the element into view and returns where it is, or None if nothing matches.
-    async fn locate(&mut self, sel_js: &str) -> anyhow::Result<Option<Target>> {
+    /// Where the element is, scrolling it into view the instant way when `jump`.
+    async fn measure(&mut self, sel_js: &str, jump: bool) -> anyhow::Result<Option<Target>> {
+        let scroll =
+            if jump { "el.scrollIntoView({block:'center', inline:'center', behavior:'instant'});" } else { "" };
         let js = format!(
-            "(() => {{ const el = document.querySelector({sel_js}); if (!el) return null; \
-             el.scrollIntoView({{block:'center', inline:'center', behavior:'instant'}}); \
+            "(() => {{ const el = document.querySelector({sel_js}); if (!el) return null; {scroll} \
              const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height, innerWidth, innerHeight]; }})()"
         );
         let v = self.eval(&js).await?;
         let Some(a) = v.as_array() else { return Ok(None) };
         let n = |i: usize| a.get(i).and_then(Value::as_f64).unwrap_or(0.0);
         Ok(Some(Target { left: n(0), top: n(1), width: n(2), height: n(3), vw: n(4), vh: n(5) }))
+    }
+
+    /// Brings the element into view and returns where it is, or None if nothing
+    /// matches. It scrolls with the mouse wheel, as a person would; an element the
+    /// wheel cannot bring (in a scroller away from the pointer, off to the side)
+    /// is jumped to.
+    async fn locate(&mut self, sel_js: &str) -> anyhow::Result<Option<Target>> {
+        let Some(mut t) = self.measure(sel_js, false).await? else { return Ok(None) };
+        if t.width >= 1.0 && t.height >= 1.0 && scroll_needed(&t) != 0.0 && x_in_view(&t) {
+            match self.wheel_into_view(sel_js, t).await? {
+                Some(w) => t = w,
+                None => return Ok(None),
+            }
+        }
+        if scroll_needed(&t) != 0.0 || !x_in_view(&t) {
+            return self.measure(sel_js, true).await;
+        }
+        Ok(Some(t))
+    }
+
+    /// Turns the wheel under the pointer in flicks of a few notches until the
+    /// element is in view, it stops moving, or 30 flicks are done; returns where
+    /// it last was.
+    async fn wheel_into_view(&mut self, sel_js: &str, mut t: Target) -> anyhow::Result<Option<Target>> {
+        for _ in 0..30 {
+            let need = scroll_needed(&t);
+            if need == 0.0 {
+                break;
+            }
+            let most = if need.abs() > 1500.0 { rnd(3.0, 9.0) } else { rnd(2.0, 6.0) };
+            let notches = ((need.abs() / WHEEL_NOTCH).round().max(1.0)).min(most.floor()) as usize;
+            let delta = (WHEEL_NOTCH * need.signum()) as i64;
+            self.wheel(notches, delta, &t).await?;
+            tokio::time::sleep(Duration::from_millis(human_ms(250.0, 0.4, 100.0, 800.0) as u64)).await;
+            let Some(now) = self.measure(sel_js, false).await? else { return Ok(None) };
+            let moved = (now.top - t.top).abs() >= 1.0;
+            t = now;
+            if !moved {
+                break;
+            }
+        }
+        Ok(Some(t))
+    }
+
+    /// Turns the wheel `notches` times by `delta` pixels at the pointer.
+    async fn wheel(&mut self, notches: usize, delta: i64, t: &Target) -> anyhow::Result<()> {
+        let x = self.mouse.0.clamp(1.0, (t.vw - 2.0).max(1.0)).round() as i64;
+        let y = self.mouse.1.clamp(1.0, (t.vh - 2.0).max(1.0)).round() as i64;
+        let gaps: Vec<u64> = (0..notches).map(|_| human_ms(45.0, 0.4, 12.0, 160.0) as u64).collect();
+        if self.kind == Kind::Firefox {
+            let mut actions = Vec::new();
+            for (i, gap) in gaps.into_iter().enumerate() {
+                if i > 0 {
+                    actions.push(json!({ "type": "pause", "duration": gap }));
+                }
+                actions.push(
+                    json!({ "type": "scroll", "x": x, "y": y, "deltaX": 0, "deltaY": delta, "origin": "viewport" }),
+                );
+            }
+            let params = json!({
+                "context": self.context,
+                "actions": [{ "type": "wheel", "id": "gx-wheel", "actions": actions }],
+            });
+            return self.call("input.performActions", params).await.map(drop);
+        }
+        for (i, gap) in gaps.into_iter().enumerate() {
+            if i > 0 {
+                tokio::time::sleep(Duration::from_millis(gap)).await;
+            }
+            let params = json!({ "type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": delta });
+            self.call("Input.dispatchMouseEvent", params).await?;
+        }
+        Ok(())
     }
 
     /// A point inside the element that a click there would reach, or None when the
@@ -620,16 +890,17 @@ impl Session {
         Ok((self.eval(&js).await? == true).then_some((x, y)))
     }
 
-    /// Moves the mouse there along a curve and clicks with the left button, as a
-    /// person would; the page gets real (trusted) mouse events.
-    async fn human_click(&mut self, x: f64, y: f64) -> anyhow::Result<()> {
-        let path = mouse_path(self.mouse, (x, y));
-        let (aim, press) = (rnd(60.0, 180.0) as u64, rnd(50.0, 130.0) as u64);
+    /// Moves the mouse to (x, y) on the element along a curve and clicks with the
+    /// left button, as a person would; the page gets real (trusted) mouse events.
+    async fn human_click(&mut self, (x, y): (f64, f64), t: &Target) -> anyhow::Result<()> {
+        let path = mouse_path(self.mouse, (x, y), t.width.min(t.height), (t.vw, t.vh));
+        let aim = human_ms(110.0, 0.45, 30.0, 500.0) as u64;
+        let press = human_ms(95.0, 0.3, 40.0, 250.0) as u64;
         if self.kind == Kind::Firefox {
             let mut actions: Vec<Value> = path
                 .iter()
                 .map(|&(px, py, ms)| {
-                    json!({ "type": "pointerMove", "x": px.round() as i64, "y": py.round() as i64, "duration": ms, "origin": "viewport" })
+                    json!({ "type": "pointerMove", "x": px as i64, "y": py as i64, "duration": ms, "origin": "viewport" })
                 })
                 .collect();
             actions.push(json!({ "type": "pause", "duration": aim }));
@@ -642,12 +913,16 @@ impl Session {
             });
             self.call("input.performActions", params).await?;
         } else {
+            // Each point at its time from the start, so latency does not pile up.
+            let (start, mut at) = (tokio::time::Instant::now(), 0);
             for (px, py, ms) in path {
+                at += ms;
+                tokio::time::sleep_until(start + Duration::from_millis(at)).await;
                 self.call("Input.dispatchMouseEvent", json!({ "type": "mouseMoved", "x": px, "y": py })).await?;
-                tokio::time::sleep(Duration::from_millis(ms)).await;
             }
             tokio::time::sleep(Duration::from_millis(aim)).await;
-            let at = |kind: &str| json!({ "type": kind, "x": x, "y": y, "button": "left", "clickCount": 1 });
+            let at =
+                |kind: &str| json!({ "type": kind, "x": x, "y": y, "button": "left", "buttons": 1, "clickCount": 1 });
             self.call("Input.dispatchMouseEvent", at("mousePressed")).await?;
             tokio::time::sleep(Duration::from_millis(press)).await;
             self.call("Input.dispatchMouseEvent", at("mouseReleased")).await?;
@@ -657,14 +932,21 @@ impl Session {
     }
 
     async fn press(&mut self, key: &str) -> anyhow::Result<()> {
+        let hold = human_ms(90.0, 0.3, 40.0, 250.0) as u64;
         if self.kind == Kind::Firefox {
             let k = webdriver_key(key).ok_or_else(|| anyhow::anyhow!("unsupported key {key:?}"))?;
+            let hold = json!({ "type": "pause", "duration": hold });
             return self
-                .perform_keys(vec![json!({ "type": "keyDown", "value": k }), json!({ "type": "keyUp", "value": k })])
+                .perform_keys(vec![
+                    json!({ "type": "keyDown", "value": k }),
+                    hold,
+                    json!({ "type": "keyUp", "value": k }),
+                ])
                 .await;
         }
         let (down, up) = key_params(key);
         self.call("Input.dispatchKeyEvent", down).await?;
+        tokio::time::sleep(Duration::from_millis(hold)).await;
         self.call("Input.dispatchKeyEvent", up).await?;
         Ok(())
     }
@@ -714,8 +996,8 @@ impl Session {
         let focused = self.eval(&format!("document.querySelector({sel}).contains(document.activeElement)")).await?;
         if focused != true {
             if let Some((x, y)) = self.click_point(&sel, &target).await? {
-                self.human_click(x, y).await?;
-                tokio::time::sleep(Duration::from_millis(rnd(150.0, 400.0) as u64)).await;
+                self.human_click((x, y), &target).await?;
+                tokio::time::sleep(Duration::from_millis(human_ms(250.0, 0.4, 100.0, 900.0) as u64)).await;
             }
         }
         let js = format!(
@@ -813,7 +1095,7 @@ impl Browser {
                 let sel = sel_js(&selector);
                 let target = s.locate(&sel).await?.ok_or_else(|| anyhow::anyhow!("no element matches {selector:?}"))?;
                 match s.click_point(&sel, &target).await? {
-                    Some((x, y)) => s.human_click(x, y).await?,
+                    Some(point) => s.human_click(point, &target).await?,
                     // Hidden or covered: a mouse cannot reach it, so click it from script.
                     None => {
                         s.eval(&format!("document.querySelector({sel}).click()")).await?;
@@ -938,22 +1220,110 @@ mod tests {
 
     #[test]
     fn mouse_path_ends_on_target() {
-        for _ in 0..100 {
-            let to = (rnd(0.0, 1280.0), rnd(0.0, 800.0));
-            let path = mouse_path((rnd(0.0, 1280.0), rnd(0.0, 800.0)), to);
+        for _ in 0..500 {
+            let to = (rnd(0.0, 1280.0).round(), rnd(0.0, 800.0).round());
+            let size = rnd(5.0, 300.0);
+            let path = mouse_path((rnd(0.0, 1280.0), rnd(0.0, 800.0)), to, size, (1280.0, 800.0));
             let last = path.last().unwrap();
             assert_eq!((last.0, last.1), to);
-            assert!(path.len() <= 40);
-            assert!(path.iter().map(|p| p.2).sum::<u64>() <= 1600);
+            assert!(path.iter().map(|p| p.2).sum::<u64>() <= 2200);
+            for w in path.windows(2) {
+                assert!(w[1].2 >= 1);
+                assert!((w[0].0, w[0].1) != (w[1].0, w[1].1) || w[1] == *last);
+            }
+            for p in &path {
+                assert!(p.0 >= 0.0 && p.0 <= 1280.0 && p.1 >= 0.0 && p.1 <= 800.0, "{p:?}");
+            }
         }
     }
 
     #[test]
+    fn mouse_path_is_slower_for_far_small_targets() {
+        let time = |to: (f64, f64), size: f64| -> u64 {
+            (0..200)
+                .map(|_| mouse_path((100.0, 100.0), to, size, (1280.0, 800.0)).iter().map(|p| p.2).sum::<u64>())
+                .sum()
+        };
+        assert!(time((1100.0, 700.0), 10.0) > time((150.0, 120.0), 200.0));
+    }
+
+    /// The typed characters, in order, from a timeline.
+    fn typed(t: &[(u64, KeyEvent)]) -> String {
+        t.iter()
+            .filter_map(|e| match e.1 {
+                KeyEvent::Down(c) => Some(c),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn key_timeline_is_well_formed() {
+        for text in ["Hello, World! It's 42°C.", "aaa abab\tPassw0rd!@#", "안녕하세요 Genesis X", "AB\ncD"] {
+            for _ in 0..200 {
+                let t = key_timeline(text);
+                assert_eq!(typed(&t), text);
+                assert!(t.windows(2).all(|w| w[0].0 <= w[1].0));
+                let mut held: Vec<char> = Vec::new();
+                let mut shift = false;
+                for &(_, e) in &t {
+                    match e {
+                        KeyEvent::ShiftDown => {
+                            assert!(!shift);
+                            shift = true;
+                        }
+                        KeyEvent::ShiftUp => {
+                            assert!(shift);
+                            shift = false;
+                        }
+                        KeyEvent::Down(c) => {
+                            assert_eq!(shift, needs_shift(c), "{text:?} {c:?}");
+                            assert!(!held.contains(&c), "{c:?} pressed while held");
+                            held.push(c);
+                        }
+                        KeyEvent::Up(c) => {
+                            let i = held.iter().position(|&h| h == c).expect("up before down");
+                            held.remove(i);
+                        }
+                    }
+                }
+                assert!(held.is_empty() && !shift);
+            }
+        }
+    }
+
+    #[test]
+    fn keys_sometimes_overlap() {
+        let overlapped = (0..50).any(|_| {
+            let mut held = 0;
+            key_timeline("the quick brown fox jumps over the lazy dog").iter().any(|e| {
+                match e.1 {
+                    KeyEvent::Down(_) => held += 1,
+                    KeyEvent::Up(_) => held -= 1,
+                    _ => {}
+                }
+                held > 1
+            })
+        });
+        assert!(overlapped);
+    }
+
+    #[test]
     fn long_text_is_typed_faster() {
-        let short: u64 = key_timings("hello").iter().map(|k| k.1 + k.2).sum();
-        assert!(short >= 5 * 60);
-        let long: u64 = key_timings(&"a".repeat(5000)).iter().map(|k| k.1 + k.2).sum();
-        assert!(long <= 31_000, "{long}");
-        assert_eq!(key_timings("a\r\nb").iter().map(|k| k.0).collect::<String>(), "a\nb");
+        let end = |t: &str| key_timeline(t).last().unwrap().0;
+        assert!(end("hello") >= 200);
+        assert!(end(&"a".repeat(5000)) <= 30_000);
+        assert_eq!(typed(&key_timeline("a\r\nb")), "a\nb");
+    }
+
+    #[test]
+    fn scrolls_only_what_is_out_of_view() {
+        let t = |top: f64, height: f64| Target { left: 100.0, top, width: 100.0, height, vw: 1280.0, vh: 800.0 };
+        assert_eq!(scroll_needed(&t(300.0, 40.0)), 0.0);
+        assert!(scroll_needed(&t(1500.0, 40.0)) > 0.0);
+        assert!(scroll_needed(&t(-400.0, 40.0)) < 0.0);
+        assert!(scroll_needed(&t(10.0, 40.0)) < 0.0);
+        assert_eq!(scroll_needed(&t(-500.0, 3000.0)), 0.0);
+        assert!(scroll_needed(&t(700.0, 3000.0)) > 0.0);
     }
 }
