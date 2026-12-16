@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The panel's design tokens (design/ios-app.pen, design/web-panel.pen).
+/// The panel's design tokens (the "Genesis X — iOS app" and "Genesis X — Web panel" designs; see design/README.md).
 enum GX {
     static let bg = Color(hex: 0x0A0A0A)
     static let surface = Color(hex: 0x161616)
