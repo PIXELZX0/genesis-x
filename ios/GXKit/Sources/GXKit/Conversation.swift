@@ -37,6 +37,8 @@ public struct ConversationState: Sendable {
     /// The model a run fell back to, while it runs.
     public var fallback: String?
     public var inbox: [SteerItem] = []
+    /// The agent's plan, kept current by `plan` events.
+    public var plan: Plan?
     private var seq = 0
 
     public init() {}
@@ -57,6 +59,7 @@ public struct ConversationState: Sendable {
         status = s.status
         error = s.error
         inbox = s.inbox ?? []
+        plan = s.plan
         for c in s.tool_calls ?? [] {
             var l = live[c.id] ?? newTool()
             l.vm = c.vm ?? l.vm
@@ -115,6 +118,8 @@ public struct ConversationState: Sendable {
         case "steer_delivered":
             let ids = Set((ev["ids"]?.array ?? []).compactMap { $0.number.map { Int($0) } })
             inbox.removeAll { ids.contains($0.id) }
+        case "plan":
+            if let p = try? ev["plan"]?.decode(Plan.self) { plan = p }
         case "delegate", "approval", "approval_decided":
             return .reload
         case "retry":

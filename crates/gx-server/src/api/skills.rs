@@ -40,11 +40,13 @@ struct Row {
     last_used_at: Option<Time>,
     created_at: Time,
     updated_at: Time,
+    learned_from_session: Option<Uuid>,
 }
 
 const SELECT: &str = "SELECT s.id, s.org_id, s.name, s.description, s.body, s.status, s.source, s.created_by,
         u.name AS created_by_name, s.created_by_agent, a.name AS agent_name, s.pending_description, s.pending_body,
-        pa.name AS pending_agent_name, s.pending_at, s.use_count, s.last_used_at, s.created_at, s.updated_at
+        pa.name AS pending_agent_name, s.pending_at, s.use_count, s.last_used_at, s.created_at, s.updated_at,
+        s.learned_from_session
      FROM skills s LEFT JOIN users u ON u.id = s.created_by LEFT JOIN agents a ON a.id = s.created_by_agent
      LEFT JOIN agents pa ON pa.id = s.pending_agent";
 
@@ -90,6 +92,7 @@ fn row_json(r: &Row, agents: &[(Uuid, String, Option<Vec<Uuid>>)], full: bool, c
         "pending": r.pending_body.as_ref().map(|_| json!({ "agent": r.pending_agent_name, "at": r.pending_at })),
         "use_count": r.use_count, "last_used_at": r.last_used_at, "created_at": r.created_at, "updated_at": r.updated_at,
         "agent_count": using.len(), "chars": r.body.chars().count(),
+        "learned_from": r.learned_from_session,
     });
     if full {
         v["body"] = json!(r.body);

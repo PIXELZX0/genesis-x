@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, ArrowUpRight, Bot, Brain, MessagesSquare, Copy, Download, GitBranch, GitFork, Hand, Hourglass, KeyRound, Layers, Check, History, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, Bot, Brain, Circle, CircleAlert, CircleCheck, LoaderCircle, MessagesSquare, Copy, Download, GitBranch, GitFork, Hand, Hourglass, KeyRound, Layers, Check, History, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench } from 'lucide-react'
 import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type SteerItem, type SubagentRun, type ToolResultPart } from '../api'
+import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type Plan, type PlanStatus, type SteerItem, type SubagentRun, type ToolResultPart } from '../api'
 import { DictationStatus, MicButton, joinText, useDictation } from '../components/Dictation'
 import { HumanRequest, isHumanRequest, requestOutcome } from '../components/HumanRequest'
 import { TerminalView } from '../components/TerminalView'
@@ -174,6 +174,8 @@ function Conversation({ id }: { id: string }) {
   const [fallback, setFallback] = useState<string | null>(null)
   const [inbox, setInbox] = useState<SteerItem[]>([])
   useEffect(() => setInbox(s.data?.inbox ?? []), [s.data])
+  const [plan, setPlan] = useState<Plan | null>(null)
+  useEffect(() => setPlan(s.data?.plan ?? null), [s.data])
   const approvals = useMemo(() => Object.fromEntries((s.data?.approvals ?? []).map((a) => [a.tool_call_id, a])), [s.data])
   const children = useMemo(() => Object.fromEntries((s.data?.children ?? []).map((c) => [c.tool_call_id ?? c.id, c])), [s.data])
   const messaged = useMemo(() => Object.fromEntries((s.data?.agent_messages ?? []).map((m) => [m.tool_call_id, m])), [s.data])
@@ -227,6 +229,9 @@ function Conversation({ id }: { id: string }) {
             break
           case 'tool_result':
             setLive((l) => ({ ...l, [ev.id]: { ...(l[ev.id] ?? { name: '' }), result: { text: ev.text, images: ev.images, files: ev.files, is_error: ev.is_error, duration_ms: ev.duration_ms } } }))
+            break
+          case 'plan':
+            setPlan(ev.plan)
             break
           case 'steer':
             setInbox((q) => (q.some((x) => x.id === ev.item.id) ? q : [...q, ev.item]))
@@ -394,7 +399,7 @@ function Conversation({ id }: { id: string }) {
           <Composer sessionId={id} agentName={d?.agent.name ?? ''} busy={busy} queued={inbox.length} onStop={() => cancel.mutate()} stopping={cancel.isPending} />
         )}
       </div>
-      <RunContext detail={d} agent={a} status={status} usedVms={usedVms} lastVm={lastVm} toolCount={Object.keys(live).length} />
+      <RunContext detail={d} agent={a} status={status} usedVms={usedVms} lastVm={lastVm} toolCount={Object.keys(live).length} plan={plan} subagents={children} />
     </>
   )
 }
@@ -640,10 +645,12 @@ function Steps({ items, active, ctx }: { items: (Step | { key: string; kind: 'te
   const expanded = open ?? (active || waiting)
   const count = (pick: (n: string) => boolean) => tools.filter((s) => pick(s.tool.name)).length
   const n = { commands: count((x) => x === 'bash'), read: count((x) => READS.includes(x)), edited: count((x) => EDITS.includes(x)) }
-  const other = tools.length - n.commands - n.read - n.edited
+  const planned = count((x) => x === 'update_plan')
+  const other = tools.length - n.commands - n.read - n.edited - planned
   const last = items[items.length - 1]
   const parts = [
     items.some((s) => s.kind === 'thinking') ? (active && last.kind === 'thinking' ? t('chat.steps.thinking') : t('chat.steps.thought')) : '',
+    planned ? t('chat.steps.planned') : '',
     ...(['commands', 'read', 'edited'] as const).map((k) => (n[k] ? tr(`chat.steps.${k}`, n[k] === 1 ? 'one' : 'other', { n: n[k] }) : '')),
     other ? tr('chat.steps.tools', other === 1 ? 'one' : 'other', { n: other }) : '',
   ].filter(Boolean)
@@ -779,6 +786,7 @@ function DelegateCard({ input, result, child }: { input: Record<string, unknown>
         <GitFork size={14} className="text-fg-2" />
         <span className="font-mono text-[13px]">delegate_task</span>
         <Tag className="h-[20px]">{String(input.agent ?? child?.agent ?? t('chat.self'))}</Tag>
+        {typeof input.step === 'number' && <Tag className="h-[20px] border-run/70 text-run">{t('chat.planStep', { n: input.step })}</Tag>}
         <span className="ml-auto flex items-center gap-3 font-mono text-[11.5px] text-fg-3">
           {child && child.turns > 0 && `${child.turns === 1 ? t('chat.turn') : t('chat.turns', { n: child.turns })} · ${compact(child.tokens)}`}
           <span className={cx('flex items-center gap-1.5', tone)}>
@@ -1165,7 +1173,7 @@ function Composer({ sessionId, agentName, busy, queued, onStop, stopping }: { se
   )
 }
 
-function RunContext({ detail, agent, status, usedVms, lastVm, toolCount }: { detail?: SessionDetail; agent?: Agent; status: string; usedVms: string[]; lastVm?: string; toolCount: number }) {
+function RunContext({ detail, agent, status, usedVms, lastVm, toolCount, plan, subagents }: { detail?: SessionDetail; agent?: Agent; status: string; usedVms: string[]; lastVm?: string; toolCount: number; plan: Plan | null; subagents: Record<string, SubagentRun> }) {
   const [view, setView] = useState<'desktop' | 'terminal'>('desktop')
   // The computer the agent used last, so a run that switches back to one shows it.
   const vm = agent?.vms.find((v) => v.name === lastVm) ?? agent?.vms.find((v) => v.is_default) ?? agent?.vms[0]
@@ -1187,6 +1195,7 @@ function RunContext({ detail, agent, status, usedVms, lastVm, toolCount }: { det
         <span className="label-caps whitespace-nowrap">{t('chat.runContext')}</span>
         <Segmented value={view} onChange={setView} options={[{ id: 'desktop', label: t('vm.tab.desktop') }, { id: 'terminal', label: t('vm.tab.terminal') }]} />
       </div>
+      {plan && plan.steps.length > 0 && <PlanCard plan={plan} subagents={subagents} />}
       <div className="aspect-[16/10] overflow-hidden rounded-ui border border-line">
         {vm && agent?.can_manage !== false ? view === 'desktop' ? <VncView vmId={vm.id} viewOnly label={vm.name} /> : <TerminalView vmId={vm.id} /> : <div className="flex h-full items-center justify-center font-mono text-[12px] text-fg-3">{t('agents.noVm')}</div>}
       </div>
@@ -1202,6 +1211,54 @@ function RunContext({ detail, agent, status, usedVms, lastVm, toolCount }: { det
         {row(t('chat.elapsed'), detail ? duration(elapsed) : '—')}
         {row(t('col.trigger'), detail ? tr('trigger', detail.kind) : '—')}
       </div>
+    </div>
+  )
+}
+
+const STEP_ICON: Record<PlanStatus, ReactNode> = {
+  done: <CircleCheck size={14} className="text-ok" />,
+  in_progress: <LoaderCircle size={14} className="animate-spin text-run" />,
+  pending: <Circle size={14} className="text-line-strong" />,
+  blocked: <CircleAlert size={14} className="text-warn" />,
+}
+
+/** The goal and steps the agent set with update_plan, with the subagents working on them. */
+function PlanCard({ plan, subagents }: { plan: Plan; subagents: Record<string, SubagentRun> }) {
+  const done = plan.steps.filter((s) => s.status === 'done').length
+  return (
+    <div className="flex flex-col gap-3 rounded-ui border border-line p-3">
+      <div className="flex items-center justify-between">
+        <span className="label-caps">{t('chat.plan')}</span>
+        <span className="font-mono text-[11.5px] text-fg-2">
+          {done} / {plan.steps.length}
+        </span>
+      </div>
+      <p className="text-[13px] leading-snug font-medium">{plan.goal}</p>
+      <div className="h-1 overflow-hidden rounded-full bg-line">
+        <div className="h-full rounded-full bg-ok transition-[width] duration-500" style={{ width: `${(done / plan.steps.length) * 100}%` }} />
+      </div>
+      <ol className="flex flex-col gap-2">
+        {plan.steps.map((s, i) => {
+          const sub = s.call ? subagents[s.call] : undefined
+          return (
+            <li key={i} className="flex items-start gap-2 text-[12.5px]">
+              <span className="mt-[1.5px] shrink-0" title={tr('planStatus', s.status)}>
+                {STEP_ICON[s.status] ?? STEP_ICON.pending}
+              </span>
+              <span className={cx('min-w-0 flex-1 leading-snug', s.status === 'done' ? 'text-fg-3' : 'text-fg')}>
+                {s.title}
+                {s.note && <span className={cx('block text-[11.5px]', s.status === 'blocked' ? 'text-warn' : 'text-fg-3')}>{s.note}</span>}
+              </span>
+              {sub && (
+                <Link to={`/chat/${sub.id}`} title={t('chat.openSession')} className="flex shrink-0 items-center gap-0.5 rounded-[4px] border border-line-strong px-1.5 font-mono text-[11px] text-fg-2 hover:text-fg">
+                  {t('chat.planSubagent')}
+                  <ArrowUpRight size={11} />
+                </Link>
+              )}
+            </li>
+          )
+        })}
+      </ol>
     </div>
   )
 }

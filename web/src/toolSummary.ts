@@ -20,6 +20,10 @@ export function toolSummary(name: string, input: Record<string, unknown>): strin
   if (name === 's3') return [s('action'), [s('bucket'), s('key') || s('prefix')].filter(Boolean).join('/'), s('path') && `· ${s('path')}`].filter(Boolean).join(' ')
   if (name === 'request_secret') return [s('kind') === 'api_key' ? 'API key' : 'login', s('name'), Array.isArray(input.sites) ? (input.sites as string[]).join(', ') : ''].filter(Boolean).join(' · ')
   if (name === 'request_takeover') return s('reason')
+  if (name === 'update_plan') {
+    const steps = Array.isArray(input.steps) ? (input.steps as { status?: string }[]) : []
+    return [s('goal'), steps.length ? `${steps.filter((x) => x.status === 'done').length}/${steps.length}` : ''].filter(Boolean).join(' · ')
+  }
   if (name === 'message_agent') return [s('agent'), s('message')].filter(Boolean).join(' · ')
   if (name === 'browser' || name === 'computer') return [s('action'), s('url') || s('selector') || s('text') || s('keys') || (input.x != null ? `${input.x},${input.y}` : '')].filter(Boolean).join(' ')
   return ''

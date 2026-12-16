@@ -162,6 +162,8 @@ public struct Harness: Codable, Hashable, Sendable {
     public var skill_writes: String?
     public var delegation: Delegation?
     public var memory_review: String?
+    /// Turn hard sessions into skills once they go quiet (servers from 0.9.0).
+    public var skill_review: Bool?
     public var cache_ttl: String?
 
     public init() {}
@@ -532,6 +534,39 @@ public struct SessionDetail: Codable, Hashable, Sendable, Identifiable {
     public let tool_calls: [ToolCallInfo]?
     public let forked_from: ForkedFrom?
     public let channel: Channel?
+    /// The goal and steps the agent set with update_plan (servers from 0.9.0).
+    public let plan: Plan?
+}
+
+/// The goal of a session and the steps to reach it, as the agent keeps them current.
+public struct Plan: Codable, Hashable, Sendable {
+    public struct Step: Codable, Hashable, Sendable {
+        public let title: String
+        /// pending, in_progress, done or blocked.
+        public let status: String
+        public let note: String?
+        /// The delegate_task call of the subagent working on this step.
+        public let call: String?
+
+        public init(title: String, status: String, note: String? = nil, call: String? = nil) {
+            self.title = title
+            self.status = status
+            self.note = note
+            self.call = call
+        }
+    }
+
+    public let goal: String
+    public let steps: [Step]
+
+    public init(goal: String, steps: [Step]) {
+        self.goal = goal
+        self.steps = steps
+    }
+
+    public var done: Int { steps.filter { $0.status == "done" }.count }
+    /// The step being worked on, or else the next one to do.
+    public var current: Step? { steps.first { $0.status == "in_progress" } ?? steps.first { $0.status == "pending" } }
 }
 
 /// A conversation in the organization-wide list.
@@ -937,6 +972,8 @@ public struct Skill: Codable, Hashable, Sendable, Identifiable {
     public let updated_at: String
     public let agent_count: Int
     public let chars: Int
+    /// Set on a skill the agent learned from a hard session: that session (servers from 0.9.0).
+    public let learned_from: ID?
     // Detail only.
     public let body: String?
     public let agents: [AgentUse]?

@@ -299,6 +299,7 @@ impl AgentCtx {
             let (name, desc, s) = super::human::takeover_spec();
             v.push(spec(name, desc, s));
         }
+        v.push(super::plan::spec());
         v.push(ToolSpec {
             name: "list_computers".into(),
             description: "List the computers attached to you, their status and which is the default.".into(),
@@ -519,6 +520,10 @@ impl AgentCtx {
 
     pub async fn verdict(&self, name: &str, input: &Value) -> Verdict {
         let tool = computer_tool(name).unwrap_or(name);
+        // Planning touches nothing outside the session, so no rule holds it up.
+        if tool == super::plan::TOOL {
+            return Verdict::Allow;
+        }
         if tool == "bash" {
             if let (Ok(vm), Some(cmd)) = (self.pick_vm(input).await, input.get("command").and_then(Value::as_str)) {
                 if let Some(why) = vm.is_host().then(|| policy::hardline(cmd)).flatten() {
@@ -547,6 +552,7 @@ impl AgentCtx {
             "skill",
             "delegate_task",
             "message_agent",
+            super::plan::TOOL,
             super::human::SECRET,
         ]
         .contains(&name.as_str())
@@ -740,6 +746,7 @@ impl AgentCtx {
                 return super::inbox::run(&self.st, &self.agent, m, vm, &args).await;
             }
             "skill" => return super::skills::run(&self.st, &self.agent, &args).await,
+            super::plan::TOOL => return super::plan::run(&self.st, self.session, &args).await,
             "delegate_task" if !self.delegates.is_empty() => {
                 return super::delegate::run(&self.st, &self.agent, self.session, id, &args).await
             }

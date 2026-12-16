@@ -47,6 +47,7 @@ struct SkillsView: View {
                                 Text(s.name).font(.mono(14, .medium)).foregroundStyle(GX.text1)
                                 if s.status == "draft" { TagView(t("skills.draft"), tone: .warn) }
                                 if s.pending != nil { TagView(t("skills.changeProposed"), tone: .warn) }
+                                if s.learned_from != nil { TagView(t("skills.learned")) }
                             }
                             Text(s.description).font(.gx(13)).foregroundStyle(GX.text2).lineLimit(2)
                             HStack(spacing: 6) {
@@ -199,6 +200,13 @@ struct SkillDetailView: View {
                         .font(.gx(13)).foregroundStyle(GX.warn)
                 }
                 .listRowBackground(GX.warn.opacity(0.08))
+            }
+            if let from = s.learned_from {
+                Section {
+                    NavigationLink(value: Route.session(from)) {
+                        Label(t("skills.learnedNote"), systemImage: "graduationcap").font(.gx(13)).foregroundStyle(GX.text2)
+                    }
+                }
             }
             Section("SKILL.md") {
                 TextField(t("skills.name"), text: $name).font(.mono(14)).plainInput().disabled(!edit || s.pending != nil)

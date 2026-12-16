@@ -20,8 +20,8 @@ const MAX_CHANGES: usize = 5;
 const MAX_TRANSCRIPT: usize = 60_000;
 const REVIEW_TOKENS: u32 = 2_000;
 
-/// Seconds a session must be quiet before it is reviewed.
-fn quiet_secs() -> i64 {
+/// Seconds a session must be quiet before it is reviewed (for memory and for skills).
+pub(crate) fn quiet_secs() -> i64 {
     std::env::var("GX_MEMORY_REVIEW_QUIET_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(600)
 }
 

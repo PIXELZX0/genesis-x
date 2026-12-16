@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { patch, type Agent, type Harness } from '../api'
-import { ErrorText, Panel, Segmented, Toggle } from '../components/ui'
+import { ErrorText, Panel, Segmented, Toggle, cx } from '../components/ui'
 import { t } from '../i18n'
 import { useSkills } from './Skills'
 
@@ -15,13 +15,17 @@ export function SkillsTab({ agent }: { agent: Agent }) {
   const lib = useSkills()
   const [chosen, setChosen] = useState<string[] | undefined>(agent.harness.skills)
   const [writes, setWrites] = useState<Writes>(agent.harness.skill_writes ?? 'off')
+  const [learn, setLearn] = useState(agent.harness.skill_review ?? false)
   useEffect(() => {
     setChosen(agent.harness.skills)
     setWrites(agent.harness.skill_writes ?? 'off')
+    setLearn(agent.harness.skill_review ?? false)
   }, [agent])
   const save = useMutation({
     mutationFn: () => {
       const h: Harness = { ...agent.harness, skill_writes: writes }
+      if (learn) h.skill_review = true
+      else delete h.skill_review
       if (chosen) h.skills = chosen
       else delete h.skills
       return patch(`/api/agents/${agent.id}`, { harness: h })
@@ -96,6 +100,13 @@ export function SkillsTab({ agent }: { agent: Agent }) {
                   { id: 'publish', label: t('agentSkills.publish') },
                 ]}
               />
+            </div>
+            <div className="flex items-center justify-between gap-4 border-b border-line px-4 py-3">
+              <div>
+                <p className={cx('text-[14px]', writes === 'off' && 'text-fg-3')}>{t('agentSkills.learn')}</p>
+                <p className="text-[12.5px] text-fg-3">{writes === 'off' ? t('agentSkills.learnNeedsWrites') : t('agentSkills.learnSub')}</p>
+              </div>
+              <Toggle checked={learn && writes !== 'off'} disabled={ro || writes === 'off'} onChange={setLearn} />
             </div>
             <p className="px-4 py-3 text-[12.5px] leading-relaxed text-fg-3">{t('agentSkills.writeHelp')}</p>
           </Panel>

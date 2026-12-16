@@ -77,6 +77,9 @@ struct ConversationView: View {
         let s = model.state
         let results = s.results
         VStack(spacing: 0) {
+            if let p = s.plan, !p.steps.isEmpty {
+                PlanBar(plan: p, children: model.children)
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     if let p = d.parent {
@@ -258,12 +261,14 @@ private struct StepsView: View {
         let commands = tools.filter { $0.name == "bash" }.count
         let read = tools.filter { Self.reads.contains($0.name) }.count
         let edited = tools.filter { Self.edits.contains($0.name) }.count
-        let other = tools.count - commands - read - edited
+        let planned = tools.filter { $0.name == "update_plan" }.count
+        let other = tools.count - commands - read - edited - planned
         let thought = steps.contains { if case .thinking = $0 { return true } else { return false } }
         let thinkingNow: Bool = { if active, case .thinking = steps.last { return true } else { return false } }()
         let plural = { (n: Int) in n == 1 ? "one" : "other" }
         let parts: [String] = [
             thought ? t(thinkingNow ? "chat.steps.thinking" : "chat.steps.thought") : "",
+            planned > 0 ? t("chat.steps.planned") : "",
             commands > 0 ? L.tr("chat.steps.commands", plural(commands), ["n": commands]) : "",
             read > 0 ? L.tr("chat.steps.read", plural(read), ["n": read]) : "",
             edited > 0 ? L.tr("chat.steps.edited", plural(edited), ["n": edited]) : "",
@@ -505,6 +510,91 @@ struct DecideButtons: View {
     }
 }
 
+/// The agent's plan, pinned under the header: progress and the current step, opening
+/// into the whole checklist (design: 21-iphone-conversation-plan, 22-…-plan-open).
+private struct PlanBar: View {
+    let plan: Plan
+    let children: [String: SubagentRun]
+    @State private var open = false
+
+    var body: some View {
+        let done = plan.done
+        VStack(alignment: .leading, spacing: 8) {
+            Button { withAnimation(.snappy) { open.toggle() } } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "checklist").font(.system(size: 14)).foregroundStyle(GX.text2)
+                    Text(t("chat.plan")).font(.gx(14, .medium)).foregroundStyle(GX.text1)
+                    Text("\(done) / \(plan.steps.count)").font(.mono(11)).foregroundStyle(GX.text3)
+                    Spacer(minLength: 8)
+                    if !open, let c = plan.current {
+                        Text(c.title).font(.gx(13)).foregroundStyle(GX.text2).lineLimit(1)
+                    }
+                    Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(GX.text3)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("plan-bar")
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(GX.border)
+                    Capsule().fill(GX.ok).frame(width: g.size.width * CGFloat(done) / CGFloat(max(plan.steps.count, 1)))
+                }
+            }
+            .frame(height: 3)
+            .animation(.easeOut(duration: 0.4), value: done)
+            if open {
+                Text(plan.goal).font(.gx(15, .medium)).foregroundStyle(GX.text1).fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(plan.steps.enumerated()), id: \.offset) { _, step in
+                        row(step)
+                    }
+                }
+                .padding(.top, 2)
+                .padding(.bottom, 4)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(GX.bg)
+        .overlay(alignment: .bottom) { Rectangle().fill(GX.border).frame(height: 1) }
+    }
+
+    @ViewBuilder private func row(_ step: Plan.Step) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            icon(step.status).font(.system(size: 15)).accessibilityLabel(L.tr("planStatus", step.status))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(step.title).font(.gx(14)).foregroundStyle(step.status == "done" ? GX.text3 : GX.text1)
+                if let n = step.note, !n.isEmpty {
+                    Text(n).font(.gx(12)).foregroundStyle(step.status == "blocked" ? GX.warn : GX.text3)
+                }
+            }
+            Spacer(minLength: 0)
+            if let call = step.call, let c = children[call] {
+                NavigationLink(value: Route.session(c.id)) {
+                    HStack(spacing: 3) {
+                        Text(t("chat.planSubagent")).font(.mono(11))
+                        Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .semibold))
+                    }
+                    .foregroundStyle(GX.text2)
+                    .padding(.horizontal, 8).padding(.vertical, 2)
+                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(GX.borderStrong, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    @ViewBuilder private func icon(_ status: String) -> some View {
+        switch status {
+        case "done": Image(systemName: "checkmark.circle").foregroundStyle(GX.ok)
+        case "in_progress": Image(systemName: "circle.dotted.circle").foregroundStyle(GX.run)
+        case "blocked": Image(systemName: "exclamationmark.circle").foregroundStyle(GX.warn)
+        default: Image(systemName: "circle").foregroundStyle(GX.borderStrong)
+        }
+    }
+}
+
 /// A delegate_task call: the subagent's task, its progress and its answer.
 private struct DelegateCard: View {
     let input: [String: JSONValue]
@@ -526,6 +616,11 @@ private struct DelegateCard: View {
                 Image(systemName: "arrow.triangle.branch").font(.system(size: 13)).foregroundStyle(GX.text2)
                 Text("delegate_task").font(.mono(13)).foregroundStyle(GX.text1)
                 TagView(input["agent"]?.string ?? child?.agent ?? t("chat.self"))
+                if let n = input["step"]?.number {
+                    Text(t("chat.planStep", ["n": Int(n)])).font(.mono(11.5)).foregroundStyle(GX.run).lineLimit(1)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(GX.run.opacity(0.6), lineWidth: 1))
+                }
                 Spacer()
                 if let c = child, c.turns > 0 {
                     Text("\(c.turns == 1 ? t("chat.turn") : t("chat.turns", ["n": c.turns])) · \(Fmt.compact(c.tokens))").font(.mono(11)).foregroundStyle(GX.text3)

@@ -142,6 +142,10 @@ pub struct Harness {
     /// Review finished sessions for things to remember.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_review: Option<MemoryReview>,
+    /// Turn hard sessions into skills once they go quiet (drafts or published, as
+    /// `skill_writes` says; nothing while it is off).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_review: Option<bool>,
     /// How long the provider keeps the prompt cache: 5 minutes (the default) or an hour.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtl>,

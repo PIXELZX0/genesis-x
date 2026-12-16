@@ -14,6 +14,7 @@ struct AgentSkillsView: View {
     @Environment(AppModel.self) private var app
     @State private var chosen: [String]?
     @State private var writes = "off"
+    @State private var learn = false
     @State private var loaded = false
     @State private var saved = false
 
@@ -56,6 +57,13 @@ struct AgentSkillsView: View {
                         Text(t("agentSkills.draft")).tag("draft")
                         Text(t("agentSkills.publish")).tag("publish")
                     }
+                    Toggle(isOn: Binding(get: { learn && writes != "off" }, set: { learn = $0; saved = false })) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t("agentSkills.learn"))
+                            Text(writes == "off" ? t("agentSkills.learnNeedsWrites") : t("agentSkills.learnSub")).font(.gx(12)).foregroundStyle(GX.text3)
+                        }
+                    }
+                    .disabled(writes == "off")
                 } header: { Text(t("agentSkills.writing")) } footer: { Text(t("agentSkills.mayWriteSub") + " " + t("agentSkills.writeHelp")) }
             }
             .disabled(ro)
@@ -68,6 +76,7 @@ struct AgentSkillsView: View {
             loaded = true
             chosen = a.harness?.skills
             writes = a.harness?.skill_writes ?? "off"
+            learn = a.harness?.skill_review ?? false
         }
         .toolbar {
             if !ro {
@@ -76,6 +85,7 @@ struct AgentSkillsView: View {
                         var h = a.harness ?? Harness()
                         h.skills = chosen
                         h.skill_writes = writes
+                        h.skill_review = learn ? true : nil
                         let _: JSONValue = try await app.api.patch("/api/agents/\(a.id)", ["harness": try JSONValue(encoding: h)] as JSONValue)
                         await store.reload(app)
                         saved = true

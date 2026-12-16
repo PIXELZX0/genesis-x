@@ -155,7 +155,13 @@ On an agent's **Skills** tab, choose whether it sees **All** published skills or
 | Draft | New skills are drafts, and changes to a published skill are proposals. Both wait under **Drafts** until an admin or someone who manages the agent publishes or discards them. |
 | Publish | New skills and changes take effect at once, for every agent that uses the skill. |
 
-The prompt asks such an agent to save what worked after a task that took several attempts or after a correction. Each load counts as a use; **Unused** lists published skills no agent loaded in 30 days, as candidates to update or delete. Skill changes by people and agents go to the audit log.
+The prompt asks such an agent to save what worked after a task that took several attempts or after a correction.
+
+**Learn from hard sessions** (on the same panel, once the agent may write skills) does this without relying on the agent to remember. When a session has been quiet for 10 minutes and was hard (8 or more tool calls, or 2 or more failed calls), the agent's model reads it, with the skills it loaded, and writes at most two skills: a new one with the steps, commands, pitfalls and checks that worked, or a fix to a skill that let it down. Sessions where the agent already wrote a skill, easy sessions, subagent sessions and evals are skipped, and most hard sessions still yield nothing. What it writes follows **Agent may write skills**: drafts wait under **Drafts**, or they are published at once. A learned skill is tagged *learned* and links to the session it came from. Review tokens count toward the agent's daily budget. Each load counts as a use; **Unused** lists published skills no agent loaded in 30 days, as candidates to update or delete. Skill changes by people and agents go to the audit log.
+
+### Plans
+
+Every agent has `update_plan`. For work with three or more steps, the agent sets the goal and breaks it into steps (pending, in progress, done or blocked, each with an optional note), and sends the whole plan again whenever a step changes. The chat shows the plan at the top of the run context, with the goal, a progress bar and the checklist, and updates it live; on the iPhone it is a bar under the conversation header that opens into the checklist. The tool's result tells the model how far along it is and what comes next. Plans touch nothing outside the session, so the tool policy never holds them up. `GET /api/sessions/{id}` returns the plan as `plan`, and the session's event stream sends `{"type": "plan", "plan": …}` on every change.
 
 ### Subagents
 
@@ -164,6 +170,8 @@ Turn on **Delegate tasks** on the Harness tab and the agent gets a `delegate_tas
 A subagent gets only the tool groups the call asks for (never more than its agent has), cannot create or destroy computers, write skills or delegate again, and refuses calls its policy would hold for approval, so the parent can make them instead. It stops at **Turns per subagent** (default 30) or **Tokens per subagent**; its tokens count toward its agent's daily budget. Stopping the parent stops its subagents.
 
 In the chat a delegated task shows its progress and answer, with a link to the subagent's own session (read-only; subagent sessions are not listed under Conversations).
+
+`delegate_task` takes the plan step a subagent carries out (`step`, counted from 1). The step is marked in progress when the subagent starts and done when it finishes, or blocked with the reason when it stops early, and the plan links to the subagent's session. A step that is not in the plan is refused before the subagent starts.
 
 ### Agents writing to each other
 
@@ -446,7 +454,7 @@ cargo build -p gx-vm
 cargo run -p gx-node -- --server http://127.0.0.1:8080 --token gxn_… --provider local --data-dir ./data/node
 ```
 
-The `Echo` provider exercises the whole path without a model: a message like `run: uname -a` becomes a bash tool call that runs on the computer, and `mcp: list` becomes an `mcp` tool call. `memory: {"action":"search","query":"…"}` calls the memory tool, `tool: <name> {json}` calls any tool, `system?` returns the system prompt, and the `echo` embedding model is a deterministic bag-of-words vector.
+The `Echo` provider exercises the whole path without a model: a message like `run: uname -a` becomes a bash tool call that runs on the computer, and `mcp: list` becomes an `mcp` tool call. `memory: {"action":"search","query":"…"}` calls the memory tool, `tool: <name> {json}` calls any tool (`tool: update_plan {…}` makes a plan), `system?` returns the system prompt, a `skill: <name> | <description> | <body>` line in a hard session is what the skill review writes, and the `echo` embedding model is a deterministic bag-of-words vector.
 
 Tests and lints:
 ```bash

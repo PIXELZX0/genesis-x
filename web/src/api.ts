@@ -192,6 +192,8 @@ export interface Harness {
   /** Set when the agent may write to other agents (message_agent). */
   messaging?: { agents?: string[] }
   memory_review?: 'off' | 'suggest' | 'auto'
+  /** Turn hard sessions into skills once they go quiet, as skill_writes allows. */
+  skill_review?: boolean
   cache_ttl?: '5m' | '1h'
 }
 
@@ -217,6 +219,8 @@ export interface Skill {
   updated_at: string
   agent_count: number
   chars: number
+  /** Set on a skill the agent learned from a hard session (skill review): that session. */
+  learned_from: string | null
 }
 
 export interface SkillDetail extends Skill {
@@ -496,6 +500,14 @@ export interface SessionDetail {
   peer?: { id: string; name: string } | null
   /** Set on an agent's session for a chat room. */
   room?: { id: string; name: string } | null
+  /** The goal and steps the agent set with update_plan. */
+  plan?: Plan | null
+}
+
+export type PlanStatus = 'pending' | 'in_progress' | 'done' | 'blocked'
+export interface Plan {
+  goal: string
+  steps: { title: string; status: PlanStatus; note?: string; /** The delegate_task call working on it. */ call?: string }[]
 }
 
 export interface SteerItem {

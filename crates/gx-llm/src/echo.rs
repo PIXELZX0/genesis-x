@@ -9,6 +9,8 @@
 //! * an `<eval-judge>` request -> PASS when the answer contains the criterion, else FAIL
 //! * a `<memory-review>` request -> JSON proposals from the transcript's `[user] remember: <line>`
 //!   (a long-term memory line) and `[user] memo: <name> | <description> | <content>` lines
+//! * a `<skill-review>` request -> JSON skills from the transcript's
+//!   `[user] skill: <name> | <description> | <body>` lines
 //! * a `<task>…</task>` block (a delegated task) -> handled like its contents
 //! * a first line `think: <thought>` -> a thinking block with that thought, then the rest
 //!   of the text is handled as usual
@@ -119,6 +121,20 @@ pub(crate) fn stream(req: ChatRequest) -> EventStream {
                 }
                 (
                     vec![ContentBlock::Text { text: serde_json::json!({ "changes": changes }).to_string() }],
+                    StopReason::EndTurn,
+                )
+            } else if let Some((_, review)) = full.split_once("<skill-review") {
+                let mut skills = Vec::new();
+                for line in review.lines() {
+                    if let Some(m) = line.strip_prefix("[user] skill:") {
+                        let p: Vec<&str> = m.split('|').map(str::trim).collect();
+                        if p.len() == 3 {
+                            skills.push(serde_json::json!({ "action": "create", "name": p[0], "description": p[1], "body": p[2], "reason": "the user asked" }));
+                        }
+                    }
+                }
+                (
+                    vec![ContentBlock::Text { text: serde_json::json!({ "skills": skills }).to_string() }],
                     StopReason::EndTurn,
                 )
             } else if let Some(conv) =

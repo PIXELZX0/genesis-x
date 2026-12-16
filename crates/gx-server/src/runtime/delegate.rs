@@ -61,7 +61,8 @@ pub fn spec(targets: &[(Uuid, String, Vec<String>)]) -> ToolSpec {
                 "task": { "type": "string", "description": "Complete instructions, and what to report back." },
                 "agent": { "type": "string", "description": "Agent to delegate to; omit for a copy of yourself." },
                 "tools": { "type": "array", "items": { "type": "string" }, "description": "Tool groups the subagent gets (shell, files, browser, desktop, mcp, memory, email); omit for all the agent has." },
-                "max_turns": { "type": "integer", "description": "Model turns the subagent may take." }
+                "max_turns": { "type": "integer", "description": "Model turns the subagent may take." },
+                "step": { "type": "integer", "description": "The step of your plan (update_plan) this task carries out, counted from 1. It is marked in progress while the subagent works and done (or blocked) when it ends." }
             },
             "required": ["task"],
             "additionalProperties": false
@@ -130,6 +131,10 @@ pub async fn run(
         None => cap,
     };
     let limits = Limits { tools: tools.clone(), max_turns, session_tokens: d.session_tokens };
+    let step = args.get("step").and_then(Value::as_i64);
+    if let Some(n) = step {
+        super::plan::check_step(st, parent, n).await?;
+    }
 
     {
         let mut g = st.runtime.delegates.lock().expect("lock");
@@ -167,6 +172,9 @@ pub async fn run(
     super::save_message(st, child, &Message::user_text(&prompt)).await.map_err(|e| e.to_string())?;
     let started = json!({ "session": child, "agent": target_name, "tools": tools });
     st.runtime.emit(parent, json!({ "type": "delegate", "id": call_id, "session": child, "agent": target_name }));
+    if let Some(n) = step {
+        super::plan::mark(st, parent, n, super::plan::Status::InProgress, call_id, None).await;
+    }
 
     // Stopping the parent stops the subagent; the subagent can also be stopped alone.
     let parent_token = st.runtime.cancels.lock().expect("lock").get(&parent).cloned();
@@ -188,6 +196,14 @@ pub async fn run(
     let mut data = started;
     data["turns"] = json!(turns);
     data["tokens"] = json!(tokens);
+    if let Some(n) = step {
+        let (status, note) = match &res {
+            Ok(()) => (super::plan::Status::Done, None),
+            Err(e) => (super::plan::Status::Blocked, Some(format!("The subagent stopped: {e}"))),
+        };
+        super::plan::mark(st, parent, n, status, call_id, note.as_deref()).await;
+        data["step"] = json!(n);
+    }
     Ok(match res {
         Ok(()) => out(
             format!(

@@ -145,6 +145,10 @@ public func toolSummary(_ name: String, _ input: [String: JSONValue]) -> String 
         return join([s("action"), target])
     case "delegate_task": return s("task")
     case "skill": return s("name")
+    case "update_plan":
+        let steps = input["steps"]?.array ?? []
+        let done = steps.filter { $0["status"]?.string == "done" }.count
+        return join([s("goal"), steps.isEmpty ? "" : "\(done)/\(steps.count)"], " · ")
     default: return ""
     }
 }

@@ -164,6 +164,7 @@ final class GXKitTests: XCTestCase {
         XCTAssertEqual(toolSummary("send_email", ["to": ["a@x.io"], "cc": ["b@x.io"], "subject": "Hi"]), "a@x.io, b@x.io · Hi")
         XCTAssertEqual(toolSummary("browser", ["action": "click", "x": 10, "y": 20]), "click 10,20")
         XCTAssertEqual(toolSummary("mcp", ["command": "call gh issue", "args": ["n": 1]]), #"call gh issue {"n":1}"#)
+        XCTAssertEqual(toolSummary("update_plan", ["goal": "Ship", "steps": [["title": "a", "status": "done"], ["title": "b", "status": "pending"]]]), "Ship · 1/2")
         XCTAssertEqual(toolSummary("unknown", ["a": "b"]), "")
     }
 
@@ -197,6 +198,19 @@ final class GXKitTests: XCTestCase {
         XCTAssertFalse(c.compacting)
         XCTAssertEqual(c.compactions.count, 1)
         XCTAssertEqual(c.apply(["type": "approval"]), .reload)
+        XCTAssertNil(c.plan)
+        c.apply(["type": "plan", "plan": ["goal": "Ship", "steps": [
+            ["title": "Read", "status": "done"],
+            ["title": "Port", "status": "in_progress", "call": "t9"],
+            ["title": "Test", "status": "pending"],
+        ]]])
+        XCTAssertEqual(c.plan?.goal, "Ship")
+        XCTAssertEqual(c.plan?.done, 1)
+        XCTAssertEqual(c.plan?.current?.title, "Port")
+        XCTAssertEqual(c.plan?.steps[1].call, "t9")
+        // A malformed plan leaves the last good one.
+        c.apply(["type": "plan", "plan": ["goal": "x"]])
+        XCTAssertEqual(c.plan?.goal, "Ship")
         c.apply(["type": "model_fallback", "to": "gpt-5"])
         XCTAssertEqual(c.fallback, "gpt-5")
         c.apply(["type": "error", "message": "boom"])

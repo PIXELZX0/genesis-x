@@ -83,6 +83,7 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
     .fetch_all(&st.db)
     .await?;
     let approvals = super::approvals::for_session(&st, &actor, id).await?;
+    let plan = runtime::plan::get(&st, id).await;
     let inbox = runtime::steer::pending(&st, id).await?;
     // Subagents this session started, and the session that started this one.
     let children: Vec<(Uuid, Option<String>, String, String, Option<String>, i64, i64)> = sqlx::query_as(
@@ -159,6 +160,7 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
         "result": result,
         "messages": history.into_iter().map(|(mid, m)| json!({ "id": mid, "role": m.role, "content": m.content })).collect::<Vec<_>>(),
         "approvals": approvals,
+        "plan": plan,
         "inbox": inbox,
         "children": children.into_iter().map(|(cid, call, agent, status, error, tokens, turns)| json!({
             "id": cid, "tool_call_id": call, "agent": agent, "status": status, "error": error, "tokens": tokens, "turns": turns,

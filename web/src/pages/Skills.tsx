@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, Check, Download, FileUp, Plus, Trash2, User } from 'lucide-react'
+import { ArrowUpRight, Bot, Check, Download, FileUp, GraduationCap, Plus, Trash2, User } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, del, patch, post, type Skill, type SkillDetail } from '../api'
@@ -113,6 +113,7 @@ export default function Skills() {
                       <span className="font-mono text-[13px] font-medium">{s.name}</span>
                       {s.status === 'draft' && <Tag tone="warn">{t('skills.draft')}</Tag>}
                       {s.pending && <Tag tone="warn">{t('skills.changeProposed')}</Tag>}
+                      {s.learned_from && <span title={t('skills.learnedTitle')}><Tag>{t('skills.learned')}</Tag></span>}
                     </span>
                     <span className="mt-0.5 block truncate text-[12.5px] text-fg-3">{s.description}</span>
                   </Td>
@@ -259,6 +260,13 @@ export function SkillPage() {
               <Bot size={15} className="shrink-0 text-warn" />
               {s.pending ? t('skills.pendingNote', { agent: s.pending.agent ?? '—' }) : t('skills.draftNote', { agent: s.author ?? '—' })}
             </div>
+          )}
+          {s.learned_from && (
+            <Link to={`/chat/${s.learned_from}`} className="flex items-center gap-3 rounded-ui border border-line px-4 py-3 text-[13px] text-fg-2 hover:text-fg">
+              <GraduationCap size={15} className="shrink-0 text-fg-3" />
+              {t('skills.learnedNote')}
+              <ArrowUpRight size={14} className="ml-auto text-fg-3" />
+            </Link>
           )}
           <Panel title="SKILL.md">
             <div className="flex flex-col gap-3 p-4">

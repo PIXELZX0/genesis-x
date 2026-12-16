@@ -184,7 +184,8 @@ pub fn guidance(c: Caps) -> String {
 
 # Using tools
 - Calls in the same turn run in parallel. When calls do not depend on each other, make them together in one turn instead of one per turn.
-- Keep tool output small, because everything a tool returns stays in your context: filter and limit what you print, and read large files in parts.",
+- Keep tool output small, because everything a tool returns stays in your context: filter and limit what you print, and read large files in parts.
+- For work with three or more steps, first set the goal and break it into concrete steps with update_plan, then keep the plan current as you go: mark a step in_progress when you start it and done as soon as it is finished, and change the steps when you learn more. Skip it for quick questions and one-step tasks.",
     );
     if c.files {
         s.push_str("\n- For files, use read_file, write_file, edit_file, glob and grep rather than shell commands such as cat, sed or find. Read a file before you change it, and prefer edit_file for changes to an existing file.");
@@ -205,7 +206,7 @@ pub fn guidance(c: Caps) -> String {
         s.push_str("\n- When a site needs something only a person can do (signing in when you have no login, a CAPTCHA, a code sent to their phone or email, an approval on their device), open the page and hand the screen over with request_takeover instead of trying to get around it.");
     }
     if c.delegate {
-        s.push_str("\n- Hand self-contained parts of a large task to subagents with delegate_task, several in one turn when they are independent, and give each everything it needs to know.");
+        s.push_str("\n- Hand self-contained parts of a large task to subagents with delegate_task, several in one turn when they are independent, and give each everything it needs to know. Pass the plan step each one carries out as `step`, so its progress shows in your plan.");
     }
     if c.memory {
         s.push_str("\n- Before you start, check your memory for what you learned on similar tasks. When you learn something that will matter next time (a person's preference, how a system works, a fix that took effort), save it.");
