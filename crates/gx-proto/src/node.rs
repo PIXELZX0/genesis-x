@@ -22,6 +22,10 @@ pub const FEATURE_SNAPSHOTS: &str = "snapshots";
 /// a page, answering passkey requests). Older nodes drop requests they cannot parse.
 pub const FEATURE_BROWSER_VAULT: &str = "browser_vault";
 
+/// A node feature: it relays browser actions in a page's frames (`frame`), and the
+/// vault's typing into desktop apps (`DesktopAction::Fill`).
+pub const FEATURE_FRAMES_DESKTOP_FILL: &str = "frames_desktop_fill";
+
 /// What the control plane asks a node to build. The protocol keeps the name VM; the
 /// panel calls these computers.
 #[derive(Debug, Clone, Serialize, Deserialize)]

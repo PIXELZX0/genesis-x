@@ -373,12 +373,15 @@ pub fn rp_allowed(url: &str, rp_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The client data a browser would make for a ceremony on `origin`.
-pub fn client_data(ty: &str, challenge_b64: &str, origin: &str) -> Vec<u8> {
-    serde_json::to_vec(
-        &serde_json::json!({ "type": ty, "challenge": challenge_b64, "origin": origin, "crossOrigin": false }),
-    )
-    .expect("json")
+/// The client data a browser would make for a ceremony on `origin`, in a frame of a
+/// page on `top_origin` when that is another origin.
+pub fn client_data(ty: &str, challenge_b64: &str, origin: &str, top_origin: Option<&str>) -> Vec<u8> {
+    let mut cd = serde_json::json!({ "type": ty, "challenge": challenge_b64, "origin": origin, "crossOrigin": false });
+    if let Some(top) = top_origin {
+        cd["crossOrigin"] = true.into();
+        cd["topOrigin"] = top.into();
+    }
+    serde_json::to_vec(&cd).expect("json")
 }
 
 pub fn b64(b: &[u8]) -> String {
@@ -631,12 +634,12 @@ mod tests {
         let reg = register("example.com", &id, &key);
         let origin = "https://login.example.com";
         let challenge = b"register-challenge";
-        let cd_json = client_data("webauthn.create", &b64(challenge), origin);
+        let cd_json = client_data("webauthn.create", &b64(challenge), origin, None);
         let cd = ClientData::parse(&cd_json).unwrap();
         let exp = Expect { origin, rp_id: "example.com" };
         let cred = webauthn::verify_registration(&exp, &cd, &reg.attestation_object, &id).unwrap();
 
-        let cd_json = client_data("webauthn.get", &b64(b"sign-in"), origin);
+        let cd_json = client_data("webauthn.get", &b64(b"sign-in"), origin, None);
         let cd = ClientData::parse(&cd_json).unwrap();
         let (auth, sig) = assert("example.com", &key, &Sha256::digest(&cd_json));
         webauthn::verify_assertion(&exp, &cd, &cd_json, &auth, &sig, &cred.public_key, 0).unwrap();
@@ -644,6 +647,21 @@ mod tests {
         let (auth, sig) = assert("evil.com", &key, &Sha256::digest(&cd_json));
         assert!(webauthn::verify_assertion(&exp, &cd, &cd_json, &auth, &sig, &cred.public_key, 0).is_err());
         assert_eq!(spki(&key).len(), 91);
+    }
+
+    #[test]
+    fn frames_on_other_sites_sign_as_cross_origin() {
+        let cd: serde_json::Value =
+            serde_json::from_slice(&client_data("webauthn.get", "Y2g", "https://example.com", None)).unwrap();
+        assert_eq!(cd["crossOrigin"], false);
+        assert!(cd.get("topOrigin").is_none());
+        let cd = client_data("webauthn.get", "Y2g", "https://auth.example.com", Some("https://shop.example"));
+        let cd: serde_json::Value = serde_json::from_slice(&cd).unwrap();
+        assert_eq!(
+            (cd["origin"].as_str(), cd["crossOrigin"].as_bool()),
+            (Some("https://auth.example.com"), Some(true))
+        );
+        assert_eq!(cd["topOrigin"], "https://shop.example");
     }
 
     #[test]

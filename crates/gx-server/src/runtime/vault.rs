@@ -1,8 +1,9 @@
 //! The `credentials` tool: an agent uses the vault items people gave it (see
 //! [`crate::vault`]) without reading them. It types passwords and one-time codes into
-//! the browser, but only on the item's sites; answers passkey requests with keys only
-//! the vault holds; and passes API keys to commands as environment variables. Whatever
-//! a tool returns has the secrets the agent may use replaced by `«secret:name»`.
+//! the browser (in the page or its frames, but only on the item's sites) and into
+//! desktop apps; answers passkey requests with keys only the vault holds; and passes
+//! API keys and logins to commands as environment variables. Whatever a tool returns
+//! has the secrets the agent may use replaced by `«secret:name»`.
 use crate::{
     audit,
     state::AppState,
@@ -11,7 +12,7 @@ use crate::{
     webauthn::from_b64url,
 };
 use gx_llm::ToolSpec;
-use gx_proto::vm::{BrowserAction, VmOutput, VmRequest};
+use gx_proto::vm::{BrowserAction, DesktopAction, VmOutput, VmRequest};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, time::Duration};
@@ -81,8 +82,9 @@ impl Vault {
         self.items.is_empty()
     }
 
-    pub fn has_api_keys(&self) -> bool {
-        self.items.iter().any(|g| g.item.kind == "api_key" && g.secret.is_some())
+    /// Whether any item can go to a command: an API key, or a login with something in it.
+    pub fn has_command_secrets(&self) -> bool {
+        self.items.iter().any(|g| !command_vars(g).is_empty())
     }
 
     /// Replaces every secret the agent may use with `«secret:name»`.
@@ -132,16 +134,22 @@ impl Vault {
         }
     }
 
-    /// The environment for a command: each named API key as its variable.
+    /// The environment for a command: each named API key as its variable, and each
+    /// named login as `<VAR>_USERNAME`, `<VAR>_PASSWORD` and `<VAR>_TOTP` (the code
+    /// current when the command starts), as far as the login has them.
     pub fn env(&self, names: &[String]) -> Result<Vec<(String, String, String)>, String> {
         let mut out = Vec::new();
         for n in names {
             let g = self.find(n)?;
-            let secret = g.secret.clone().ok_or_else(|| format!("{} has no key", g.item.name))?;
-            if g.item.kind != "api_key" {
-                return Err(format!("{} is a login; only API keys go to commands", g.item.name));
+            let vars = command_vars(g);
+            if vars.is_empty() {
+                return Err(format!(
+                    "{} has {}",
+                    g.item.name,
+                    if g.item.kind == "api_key" { "no key" } else { "no username, password or one-time code" }
+                ));
             }
-            out.push((g.item.env(), secret, g.item.name.clone()));
+            out.extend(vars.into_iter().map(|(k, v)| (k, v, g.item.name.clone())));
         }
         Ok(out)
     }
@@ -161,6 +169,25 @@ impl Vault {
         s.push('\n');
         s
     }
+}
+
+/// The environment variables an item gives a command, with their values.
+fn command_vars(g: &Granted) -> Vec<(String, String)> {
+    let var = g.item.env();
+    if g.item.kind == "api_key" {
+        return g.secret.clone().map(|s| vec![(var, s)]).unwrap_or_default();
+    }
+    let mut out = Vec::new();
+    if let Some(u) = g.item.username.clone().filter(|u| !u.is_empty()) {
+        out.push((format!("{var}_USERNAME"), u));
+    }
+    if let Some(p) = g.secret.clone() {
+        out.push((format!("{var}_PASSWORD"), p));
+    }
+    if let Some(t) = &g.totp {
+        out.push((format!("{var}_TOTP"), t.now().0));
+    }
+    out
 }
 
 fn ids(hits: &[&Granted]) -> String {
@@ -184,8 +211,14 @@ fn describe(g: &Granted) -> String {
     }
     let sites = if it.sites.is_empty() { "no site".into() } else { it.sites.join(", ") };
     let user = it.username.as_deref().map(|u| format!(", user {u}")).unwrap_or_default();
+    let vars: Vec<String> = command_vars(g).into_iter().map(|(k, _)| format!("${k}")).collect();
+    let bash = if vars.is_empty() {
+        String::new()
+    } else {
+        format!("; in bash as {} when you pass {:?} in secrets", vars.join(", "), it.name)
+    };
     format!(
-        "{}: login for {sites}{user}; {}",
+        "{}: login for {sites}{user}; {}{bash}",
         it.name,
         if has.is_empty() { "username only".into() } else { has.join(", ") }
     )
@@ -206,9 +239,9 @@ pub fn spec(save: bool) -> ToolSpec {
         description: format!(
             "Use the logins, passkeys and API keys people saved for you in the vault, without seeing them. Secrets never appear in what tools return: where one would, you see «secret:name».\n\
              - list: what you may use.\n\
-             - fill: type a login's username, password or current one-time code (field username, password or totp) into a field of the page open in the browser (selector, a CSS selector). It types only when the page is on one of the login's sites.\n\
-             - passkey: answer the passkey request the page in the browser waits for (signing in, or creating a passkey when you sign up). Click the site's passkey button first. Omit item to pick the passkey by site; cancel=true declines.{generate}\n\
-             To give an API key to a command, pass its name in bash's secrets; the command gets it as an environment variable. Never ask a person to paste a secret into the chat: ask for one you lack with request_secret."
+             - fill: type a login's username, password or current one-time code (field username, password or totp) into a field. In the browser, give selector (a CSS selector), and frame when the field is in an iframe (as for the browser tool); it types only when the page, and every frame down to the field, is on one of the login's sites. In a desktop app, give x and y instead: it clicks there and types into the app's window (not into a web browser window).\n\
+             - passkey: answer the passkey request the page in the browser, or a frame in it, waits for (signing in, or creating a passkey when you sign up). Click the site's passkey button first. Omit item to pick the passkey by site; cancel=true declines.{generate}\n\
+             To give an API key or a login to a command, pass its name in bash's secrets; the command gets environment variables (see list). Never ask a person to paste a secret into the chat: ask for one you lack with request_secret."
         ),
         input_schema: json!({
             "type": "object",
@@ -216,13 +249,16 @@ pub fn spec(save: bool) -> ToolSpec {
                 "action": { "type": "string", "enum": actions },
                 "item": { "type": "string", "description": "The vault item's name (or id)." },
                 "field": { "type": "string", "enum": ["username", "password", "totp", "secret"], "description": "fill: what to type. Default password (secret for API keys)." },
-                "selector": { "type": "string", "description": "fill: the CSS selector of the field." },
+                "selector": { "type": "string", "description": "fill in the browser: the CSS selector of the field." },
+                "frame": { "type": "string", "description": "fill in the browser: the iframe the field is in, as for the browser tool." },
+                "x": { "type": "integer", "description": "fill in a desktop app: where the field is on the desktop (as for the computer tool)." },
+                "y": { "type": "integer", "description": "fill in a desktop app: where the field is on the desktop." },
                 "cancel": { "type": "boolean", "description": "passkey: decline the request." },
                 "site": { "type": "string", "description": "generate: the site's address." },
                 "name": { "type": "string", "description": "generate: a name for the new login (default the site)." },
                 "username": { "type": "string", "description": "generate: the username or email you sign up with." },
                 "length": { "type": "integer", "description": "generate: password length, 12 to 64 (default 20)." },
-                "computer": { "type": "string", "description": "Name of the attached computer whose browser to use. Omit to use the default computer." }
+                "computer": { "type": "string", "description": "Name of the attached computer whose browser or desktop to use. Omit to use the default computer." }
             },
             "required": ["action"],
             "additionalProperties": false
@@ -235,12 +271,12 @@ pub struct Ctx<'a> {
     pub st: &'a AppState,
     pub agent: &'a AgentRow,
     pub vault: &'a tokio::sync::RwLock<Vault>,
-    /// The computer whose browser to use, for fill and passkey.
+    /// The computer whose browser or desktop to use, for fill and passkey.
     pub vm: Option<vmops::Vm>,
     pub save: bool,
 }
 
-pub fn needs_browser(args: &Value) -> bool {
+pub fn needs_computer(args: &Value) -> bool {
     matches!(args["action"].as_str(), Some("fill" | "passkey"))
 }
 
@@ -277,31 +313,59 @@ async fn used(c: &Ctx<'_>, item: &Item, what: &str) {
     .await;
 }
 
-/// Runs a vault action in the computer's browser. Nodes and computers from before the
-/// vault cannot.
-async fn browser(c: &Ctx<'_>, action: BrowserAction) -> Result<VmOutput, String> {
-    if !c.agent.has("browser") {
-        return Err("using credentials in a browser needs the browser tool group".into());
-    }
-    let vm = c.vm.as_ref().ok_or("no computer")?;
+/// Fails unless the node of the computer reports `feature`: nodes drop requests they
+/// cannot parse, and fields they do not know.
+pub async fn require_feature(st: &AppState, vm: &vmops::Vm, feature: &str, what: &str) -> Result<(), String> {
     let features: Vec<String> = match vm.node_id {
         Some(n) => sqlx::query_scalar("SELECT features FROM nodes WHERE id = $1")
             .bind(n)
-            .fetch_optional(&c.st.db)
+            .fetch_optional(&st.db)
             .await
             .map_err(|e| e.to_string())?
             .unwrap_or_default(),
         None => Vec::new(),
     };
-    if !features.iter().any(|f| f == gx_proto::node::FEATURE_BROWSER_VAULT) {
+    if !features.iter().any(|f| f == feature) {
         return Err(format!(
-            "the node of computer {} runs a release without vault support; update the node (Nodes page) first",
+            "the node of computer {} runs a release without {what}; update the node (Nodes page) first",
             vm.name
         ));
     }
-    let out = vmops::call(c.st, vm, VmRequest::Browser { action }, Duration::from_secs(150)).await.map_err(|e| {
+    Ok(())
+}
+
+/// Runs a vault action in the computer's browser. Nodes and computers from before the
+/// vault cannot, and ones from before frames cannot reach into frames.
+async fn browser(c: &Ctx<'_>, action: BrowserAction) -> Result<VmOutput, String> {
+    if !c.agent.has("browser") {
+        return Err("using credentials in a browser needs the browser tool group".into());
+    }
+    let vm = c.vm.as_ref().ok_or("no computer")?;
+    require_feature(c.st, vm, gx_proto::node::FEATURE_BROWSER_VAULT, "vault support").await?;
+    let in_frame = match &action {
+        BrowserAction::Fill { frame, .. } | BrowserAction::PasskeyRespond { frame, .. } => frame.is_some(),
+        _ => false,
+    };
+    if in_frame {
+        require_feature(c.st, vm, gx_proto::node::FEATURE_FRAMES_DESKTOP_FILL, "support for frames").await?;
+    }
+    vm_call(c, vm, VmRequest::Browser { action }).await
+}
+
+/// Types a secret into a desktop app on the computer.
+async fn desktop(c: &Ctx<'_>, action: DesktopAction) -> Result<VmOutput, String> {
+    if !c.agent.has("desktop") {
+        return Err("using credentials in desktop apps needs the desktop tool group".into());
+    }
+    let vm = c.vm.as_ref().ok_or("no computer")?;
+    require_feature(c.st, vm, gx_proto::node::FEATURE_FRAMES_DESKTOP_FILL, "typing secrets into desktop apps").await?;
+    vm_call(c, vm, VmRequest::Desktop { action }).await
+}
+
+async fn vm_call(c: &Ctx<'_>, vm: &vmops::Vm, req: VmRequest) -> Result<VmOutput, String> {
+    let out = vmops::call(c.st, vm, req, Duration::from_secs(150)).await.map_err(|e| {
         if e.contains("HTTP 422") {
-            format!("computer {} runs an older image without vault support; recreate it from a current image", vm.name)
+            format!("computer {} runs an older image that cannot do this; recreate it from a current image", vm.name)
         } else {
             e
         }
@@ -313,7 +377,16 @@ async fn browser(c: &Ctx<'_>, action: BrowserAction) -> Result<VmOutput, String>
 }
 
 async fn fill(c: &Ctx<'_>, args: &Value) -> Result<VmOutput, String> {
-    let selector = args["selector"].as_str().filter(|s| !s.trim().is_empty()).ok_or("selector is required")?;
+    let selector = args["selector"].as_str().filter(|s| !s.trim().is_empty());
+    let point = match (args["x"].as_i64(), args["y"].as_i64()) {
+        (Some(x), Some(y)) => Some((x as i32, y as i32)),
+        (None, None) => None,
+        _ => return Err("give both x and y: where the field is on the desktop".into()),
+    };
+    if selector.is_some() == point.is_some() {
+        return Err("give selector for a field in the browser, or x and y for one in a desktop app".into());
+    }
+    let frame = args["frame"].as_str().map(str::trim).filter(|f| !f.is_empty()).map(str::to_string);
     let g = c.vault.read().await.find(args["item"].as_str().unwrap_or(""))?.clone();
     let it = &g.item;
     let field = args["field"].as_str().unwrap_or(if it.kind == "api_key" { "secret" } else { "password" });
@@ -323,18 +396,31 @@ async fn fill(c: &Ctx<'_>, args: &Value) -> Result<VmOutput, String> {
         ("totp", "login") => g.totp.as_ref().ok_or_else(|| format!("{} has no one-time code", it.name))?.now().0,
         (f, k) => return Err(format!("a {} has no {f}", if k == "api_key" { "API key" } else { "login" })),
     };
+    if let Some((x, y)) = point {
+        let out = desktop(c, DesktopAction::Fill { x, y, text }).await?;
+        used(c, it, &format!("fill {field} · desktop")).await;
+        let app = out.text.rsplit_once(" in ").map(|(_, a)| format!(" in {a}")).unwrap_or_default();
+        return Ok(VmOutput::text(format!(
+            "Filled the {} of {} at ({x}, {y}){app}. Take a screenshot to check it.",
+            field_name(field),
+            it.name
+        )));
+    }
+    let selector = selector.unwrap_or_default();
     // A login's password and codes go only to its own sites; a login without sites
     // would type them wherever the browser is.
     if it.kind == "login" && field != "username" && it.sites.is_empty() {
         return Err(format!(
-            "{} has no site, so its secrets are not typed anywhere; ask a person to add the site in the vault",
+            "{} has no site, so its secrets are not typed into web pages; ask a person to add the site in the vault",
             it.name
         ));
     }
-    let action = BrowserAction::Fill { selector: selector.to_string(), text, sites: it.sites.clone() };
+    let action =
+        BrowserAction::Fill { selector: selector.to_string(), text, sites: it.sites.clone(), frame: frame.clone() };
     browser(c, action).await?;
     used(c, it, &format!("fill {field}")).await;
-    Ok(VmOutput::text(format!("Filled the {} of {} into {selector}.", field_name(field), it.name)))
+    let within = frame.map(|f| format!(" in the frame {f}")).unwrap_or_default();
+    Ok(VmOutput::text(format!("Filled the {} of {} into {selector}{within}.", field_name(field), it.name)))
 }
 
 fn field_name(f: &str) -> &str {
@@ -349,6 +435,7 @@ async fn passkey(c: &Ctx<'_>, args: &Value) -> Result<VmOutput, String> {
     let out = browser(c, BrowserAction::PasskeyRequest { wait_ms: Some(5000) }).await?;
     let data = out.data.unwrap_or_default();
     let url = data["url"].as_str().unwrap_or("").to_string();
+    let frame = data["frame"].as_str().map(str::to_string);
     let req = &data["request"];
     if req.is_null() {
         return Err(if data["script"] == true {
@@ -360,26 +447,48 @@ async fn passkey(c: &Ctx<'_>, args: &Value) -> Result<VmOutput, String> {
     }
     let kind = req["kind"].as_str().unwrap_or("");
     let rp_id = req["rpId"].as_str().unwrap_or("").to_ascii_lowercase();
+    let p = Pending { frame, origin: String::new(), top_origin: None };
     if args["cancel"].as_bool() == Some(true) {
-        respond(c, None).await?;
+        respond(c, &p, None).await?;
         return Ok(VmOutput::text(format!("Declined the page's passkey request for {rp_id}.")));
     }
+    if let Some(why) = data["blocked"].as_str() {
+        respond(c, &p, None).await?;
+        return Err(format!("refused the passkey request: {why}"));
+    }
     if let Err(why) = vault::rp_allowed(&url, &rp_id) {
-        respond(c, None).await?;
+        respond(c, &p, None).await?;
         return Err(format!("refused the passkey request: {why}"));
     }
     let origin = vault::origin_of(&url).ok_or("the page has no origin")?;
+    // A frame on another origin than the page signs as one, as a browser tells the site.
+    let top_origin = data["top_url"].as_str().and_then(vault::origin_of).filter(|t| p.frame.is_some() && *t != origin);
+    let p = Pending { origin, top_origin, ..p };
     let challenge = req["challenge"].as_str().ok_or("the request has no challenge")?.to_string();
     match kind {
-        "get" => sign_in(c, args, req, &rp_id, &origin, &challenge).await,
-        "create" => sign_up(c, args, req, &rp_id, &origin, &challenge).await,
+        "get" => sign_in(c, args, req, &rp_id, &p, &challenge).await,
+        "create" => sign_up(c, args, req, &rp_id, &p, &challenge).await,
         k => Err(format!("unknown passkey request {k:?}")),
     }
 }
 
-async fn respond(c: &Ctx<'_>, response: Option<Value>) -> Result<VmOutput, String> {
+/// Where the passkey request waits: its frame (none for the page) and the origins the
+/// client data names.
+struct Pending {
+    frame: Option<String>,
+    origin: String,
+    top_origin: Option<String>,
+}
+
+impl Pending {
+    fn client_data(&self, ty: &str, challenge: &str) -> Vec<u8> {
+        vault::client_data(ty, challenge, &self.origin, self.top_origin.as_deref())
+    }
+}
+
+async fn respond(c: &Ctx<'_>, p: &Pending, response: Option<Value>) -> Result<VmOutput, String> {
     let error = response.is_none().then(|| "NotAllowedError".to_string());
-    browser(c, BrowserAction::PasskeyRespond { response, error }).await
+    browser(c, BrowserAction::PasskeyRespond { response, error, frame: p.frame.clone() }).await
 }
 
 async fn sign_in(
@@ -387,7 +496,7 @@ async fn sign_in(
     args: &Value,
     req: &Value,
     rp_id: &str,
-    origin: &str,
+    pending: &Pending,
     challenge: &str,
 ) -> Result<VmOutput, String> {
     let allow: Vec<String> =
@@ -419,13 +528,13 @@ async fn sign_in(
             }
         }
     };
-    let cd = vault::client_data("webauthn.get", challenge, origin);
+    let cd = pending.client_data("webauthn.get", challenge);
     let (p, auth, sig) = vault::sign(c.st, pk.id, &Sha256::digest(&cd)).await?;
     let response = json!({
         "id": vault::b64(&p.credential_id), "clientDataJSON": vault::b64(&cd),
         "authenticatorData": vault::b64(&auth), "signature": vault::b64(&sig), "userHandle": vault::b64(&p.user_handle),
     });
-    let out = respond(c, Some(response)).await?;
+    let out = respond(c, pending, Some(response)).await?;
     used(c, &item, &format!("passkey sign-in {rp_id}")).await;
     Ok(VmOutput::text(format!(
         "Signed in to {rp_id} with the passkey of {}{}.\n{}",
@@ -440,18 +549,18 @@ async fn sign_up(
     args: &Value,
     req: &Value,
     rp_id: &str,
-    origin: &str,
+    pending: &Pending,
     challenge: &str,
 ) -> Result<VmOutput, String> {
     let algs: Vec<i64> = req["algs"].as_array().into_iter().flatten().filter_map(Value::as_i64).collect();
     if !algs.is_empty() && !algs.contains(&crate::webauthn::ES256) {
-        respond(c, None).await?;
+        respond(c, pending, None).await?;
         return Err("the site accepts no key type the vault makes (ES256)".into());
     }
     let user = &req["user"];
     let handle = from_b64url(user["id"].as_str().unwrap_or("")).map_err(|_| "the site sent no user id")?;
     if handle.is_empty() || handle.len() > 64 {
-        respond(c, None).await?;
+        respond(c, pending, None).await?;
         return Err("the site's user id is not 1 to 64 bytes".into());
     }
     let user_name = user["name"].as_str().unwrap_or("").to_string();
@@ -473,7 +582,9 @@ async fn sign_up(
     .await
     .map_err(|e| e.to_string())?;
     if let Some(name) = known {
-        browser(c, BrowserAction::PasskeyRespond { response: None, error: Some("InvalidStateError".into()) }).await?;
+        let frame = pending.frame.clone();
+        browser(c, BrowserAction::PasskeyRespond { response: None, error: Some("InvalidStateError".into()), frame })
+            .await?;
         return Err(format!("this account already has a passkey in the vault ({name}); sign in with it instead"));
     }
     let item = match args["item"].as_str().filter(|s| !s.trim().is_empty()) {
@@ -493,13 +604,13 @@ async fn sign_up(
     };
     let (p, reg) =
         vault::add_passkey(c.st, item.id, rp_id, &handle, &user_name, &display).await.map_err(|e| e.to_string())?;
-    let cd = vault::client_data("webauthn.create", challenge, origin);
+    let cd = pending.client_data("webauthn.create", challenge);
     let response = json!({
         "id": vault::b64(&p.credential_id), "clientDataJSON": vault::b64(&cd),
         "attestationObject": vault::b64(&reg.attestation_object), "authenticatorData": vault::b64(&reg.auth_data),
         "publicKey": vault::b64(&vault::public_spki(c.st, p.id).await?),
     });
-    let out = respond(c, Some(response)).await;
+    let out = respond(c, pending, Some(response)).await;
     // The passkey is kept even when the page went away meanwhile: the site may have
     // stored it. A person can delete it in the vault.
     reload(c, item.id).await;
@@ -645,10 +756,13 @@ mod tests {
         };
         let out = v.redact("key=sk-abc123hunter2-long pw=hunter2-long pin=123");
         assert_eq!(out, "key=«secret:OpenAI prod» pw=«secret:site» pin=123");
-        assert!(v.has_api_keys());
+        assert!(v.has_command_secrets());
         let env = v.env(&["openai prod".into()]).unwrap();
         assert_eq!((env[0].0.as_str(), env[0].1.as_str()), ("OPENAI_PROD", "sk-abc123hunter2-long"));
-        assert!(v.env(&["site".into()]).is_err(), "logins do not go to commands");
+        let env = v.env(&["site".into()]).unwrap();
+        let vars: Vec<(&str, &str)> = env.iter().map(|(k, v, _)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(vars, [("SITE_USERNAME", "me@example.com"), ("SITE_PASSWORD", "hunter2-long")]);
+        assert!(v.prompt().contains("$SITE_USERNAME, $SITE_PASSWORD"));
         assert!(v.env(&["nope".into()]).is_err());
         assert!(v.prompt().contains("$OPENAI_PROD") && !v.prompt().contains("hunter2"));
     }

@@ -218,7 +218,7 @@ pub fn guidance(c: Caps) -> String {
         s.push_str("\n- Send an email only when the task asks for it, to the people it names.");
     }
     if c.vault {
-        s.push_str("\n- To sign in or call an API, use the credentials tool: fill usernames, passwords and one-time codes into the page, answer passkey requests, and pass API keys to commands in bash's secrets. Never ask a person to paste a password or key into the chat: when you need one you were not given, ask for it with request_secret. Never try to read, print or send a secret: «secret:name» in a result is a secret you are not shown.");
+        s.push_str("\n- To sign in or call an API, use the credentials tool: fill usernames, passwords and one-time codes into the page (or its frames) or a desktop app, answer passkey requests, and pass API keys and logins to commands in bash's secrets. Never ask a person to paste a password or key into the chat: when you need one you were not given, ask for it with request_secret. Never try to read, print or send a secret: «secret:name» in a result is a secret you are not shown.");
     }
     s.push_str(
         "\n\n# Communicating

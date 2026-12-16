@@ -243,10 +243,10 @@ impl AgentCtx {
                 "command": { "type": "string" },
                 "timeout_ms": { "type": "integer", "description": "Default 120000, max 600000." }
             });
-            if self.vault.read().await.has_api_keys() {
+            if self.vault.read().await.has_command_secrets() {
                 props["secrets"] = json!({
                     "type": "array", "items": { "type": "string" },
-                    "description": "Names of vault API keys to give the command, each as its environment variable (see credentials list). Their values never show in the output."
+                    "description": "Names of vault API keys and logins to give the command as environment variables (see credentials list). Their values never show in the output."
                 });
             }
             v.push(spec(
@@ -281,10 +281,11 @@ impl AgentCtx {
             ));
         }
         if self.agent.has("browser") {
-            v.push(spec("browser", "Control a Firefox browser on the computer. Actions: navigate(url), click(selector), type(selector, text), press(key: Enter|Tab|Escape|Backspace|Arrow*), screenshot, get_text(selector?), eval(script), back. Selectors are CSS selectors.",
+            v.push(spec("browser", "Control a Firefox browser on the computer. Actions: navigate(url), click(selector), type(selector, text), press(key: Enter|Tab|Escape|Backspace|Arrow*), screenshot, get_text(selector?), eval(script), back. Selectors are CSS selectors. For an element inside an iframe (a sign-in form embedded in the page, for one), pass frame: the iframe's CSS selector, as navigate and click list the page's frames; for an iframe inside an iframe, the selectors from the page down joined by >>.",
                 schema(json!({
                     "action": { "type": "string", "enum": ["navigate","click","type","press","screenshot","get_text","eval","back"] },
-                    "url": {"type":"string"}, "selector": {"type":"string"}, "text": {"type":"string"}, "key": {"type":"string"}, "script": {"type":"string"}
+                    "url": {"type":"string"}, "selector": {"type":"string"}, "text": {"type":"string"}, "key": {"type":"string"}, "script": {"type":"string"},
+                    "frame": {"type":"string","description":"click, type, press, get_text, eval: the iframe to work in (outer >> inner for nested ones). Omit for the page itself."}
                 }), &["action"])));
         }
         if self.agent.has("desktop") {
@@ -702,6 +703,10 @@ impl AgentCtx {
                     return Err(format!("unknown browser action {:?}", args["action"]));
                 }
                 let vm = self.pick_vm(input).await?;
+                if args["frame"].as_str().is_some_and(|f| !f.trim().is_empty()) {
+                    let feature = gx_proto::node::FEATURE_FRAMES_DESKTOP_FILL;
+                    super::vault::require_feature(&self.st, &vm, feature, "support for frames").await?;
+                }
                 let mut out = vmops::call(&self.st, &vm, req, Duration::from_secs(150)).await?;
                 if let Some(note) =
                     out.data.as_ref().and_then(|d| super::vault::passkey_note(d, self.agent.has("vault")))
@@ -787,7 +792,7 @@ impl AgentCtx {
                 return super::human::answer(&self.st, self.session, id, vm).await;
             }
             "credentials" if self.agent.has("vault") => {
-                let vm = if super::vault::needs_browser(&args) { Some(self.pick_vm(input).await?) } else { None };
+                let vm = if super::vault::needs_computer(&args) { Some(self.pick_vm(input).await?) } else { None };
                 let ctx = super::vault::Ctx {
                     st: &self.st,
                     agent: &self.agent,

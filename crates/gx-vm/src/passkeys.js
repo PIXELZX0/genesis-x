@@ -1,11 +1,12 @@
-// Runs in every top-level page before its own scripts (a preload script). It stands in
+// Runs in every page and frame before their own scripts (a preload script; Chromium runs
+// it in the page only, passing topOnly). It stands in
 // for the browser's passkey authenticator: navigator.credentials.create() and .get()
 // with publicKey options wait here until the control plane answers through
 // window.__gxPasskeys. The vault keeps the private keys; this page never sees them.
 // The origin the vault signs for comes from the browser, not from this script, so a
 // page that tampers with it only gets signatures for its own site.
-() => {
-  if (window.top !== window || window.__gxPasskeys) return;
+(topOnly) => {
+  if ((topOnly && window.top !== window) || window.__gxPasskeys) return;
   const creds = navigator.credentials;
   if (!creds || typeof PublicKeyCredential === 'undefined') return;
 

@@ -108,6 +108,15 @@ pub enum DesktopAction {
         #[serde(default)]
         amount: Option<u32>,
     },
+    /// Clicks (x, y) and types a secret from the vault into the window that has focus
+    /// then, unless that window is a web browser (pages get secrets only through
+    /// BrowserAction::Fill, which checks their site). The result never repeats the
+    /// text. Only the control plane sends it, never the model.
+    Fill {
+        x: i32,
+        y: i32,
+        text: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -118,47 +127,66 @@ pub enum BrowserAction {
     },
     Click {
         selector: String,
+        /// The iframe the selector is in: its CSS selector in the page, and for frames in
+        /// frames the selectors from the page down joined by `>>`. None is the page itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<String>,
     },
     Type {
         selector: String,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<String>,
     },
     Press {
         key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<String>,
     },
     Screenshot,
     GetText {
         #[serde(default)]
         selector: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<String>,
     },
     Eval {
         script: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<String>,
     },
     Back,
-    /// Types a secret from the vault into a field of the top-level page, at a person's
-    /// pace, after checking that the page is on one of `sites` (host names; a subdomain
-    /// matches its parent; empty allows any page). The result never repeats the text.
-    /// Only the control plane sends it, never the model.
+    /// Types a secret from the vault into a field of the page or of one of its frames,
+    /// at a person's pace, after checking that the page and every frame down to the
+    /// field are on one of `sites` (host names; a subdomain matches its parent; empty
+    /// allows any page). The result never repeats the text. Only the control plane
+    /// sends it, never the model.
     Fill {
         selector: String,
         text: String,
         #[serde(default)]
         sites: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<String>,
     },
-    /// The WebAuthn request (passkey sign-in or sign-up) the page is waiting on, if any,
-    /// with the page's URL as the browser reports it. Waits up to `wait_ms` for one.
+    /// The WebAuthn request (passkey sign-in or sign-up) the page or one of its frames
+    /// is waiting on, if any, with the URLs of that frame and of the page as the browser
+    /// reports them. Waits up to `wait_ms` for one.
     PasskeyRequest {
         #[serde(default)]
         wait_ms: Option<u64>,
     },
     /// Answers the waiting WebAuthn request: with the credential the vault made
     /// (`response`), or with an error (`error`, a DOMException name such as
-    /// NotAllowedError).
+    /// NotAllowedError). `frame` is the browsing context PasskeyRequest named, for a
+    /// request from a frame.
     PasskeyRespond {
         #[serde(default)]
         response: Option<serde_json::Value>,
         #[serde(default)]
         error: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<String>,
     },
 }
 

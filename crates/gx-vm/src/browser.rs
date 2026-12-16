@@ -16,11 +16,11 @@ use tokio_tungstenite::{
 const DEBUG_PORT: u16 = 9222;
 const MAX_TEXT: usize = 20_000;
 
-/// The passkey authenticator every top-level page gets (see passkeys.js), without its
-/// leading comment so it reads as one function expression.
+/// The passkey authenticator pages get (see passkeys.js), without its leading comment so
+/// it reads as one function expression. Called with `true` it stays out of frames.
 fn passkey_shim() -> &'static str {
     let src = include_str!("passkeys.js");
-    let start = src.find("() =>").unwrap_or(0);
+    let start = src.find("(topOnly) =>").unwrap_or(0);
     src[start..].trim_end()
 }
 
@@ -63,6 +63,67 @@ struct Session {
     /// Where the mouse pointer is in the viewport, so the next move starts there.
     mouse: (f64, f64),
 }
+
+/// One step from a document into one of its iframes.
+#[derive(Clone)]
+struct Hop {
+    /// The browsing context the iframe element is in.
+    parent: String,
+    /// The iframe element's selector there, as a JSON string.
+    selector: String,
+    /// The iframe's own browsing context.
+    context: String,
+}
+
+/// Where an action runs: the page itself (no hops), or a frame reached through them.
+#[derive(Clone, Default)]
+struct Frame {
+    hops: Vec<Hop>,
+}
+
+/// Most frames a passkey request is looked for in.
+const MAX_FRAMES: usize = 40;
+
+/// Finds an iframe and gives its window (serialized by BiDi as its browsing context).
+const IFRAME_JS: &str = "(sel) => { const el = document.querySelector(sel); if (!el) return 'none'; \
+     if (el.tagName !== 'IFRAME' && el.tagName !== 'FRAME') return 'not a frame'; return el.contentWindow || 'empty'; }";
+
+/// Where an iframe's content box starts in its document's viewport.
+const IFRAME_ORIGIN_JS: &str = "(sel) => { const el = document.querySelector(sel); if (!el) return null; \
+     const r = el.getBoundingClientRect(), s = getComputedStyle(el); \
+     return [r.left + el.clientLeft + parseFloat(s.paddingLeft || 0), r.top + el.clientTop + parseFloat(s.paddingTop || 0)]; }";
+
+/// The page's visible frames: a selector for each, its window, and its size.
+const FRAMES_JS: &str = r#"(() => {
+  const path = (el) => {
+    if (el.id && document.querySelectorAll('#' + CSS.escape(el.id)).length === 1) return '#' + CSS.escape(el.id);
+    const tag = el.tagName.toLowerCase();
+    for (const a of ['name', 'title']) {
+      const v = el.getAttribute(a);
+      if (!v) continue;
+      const s = tag + '[' + a + '="' + v.replace(/["\\]/g, '\\$&') + '"]';
+      if (document.querySelectorAll(s).length === 1) return s;
+    }
+    const parts = [];
+    for (let e = el; e && e !== document.documentElement; e = e.parentElement) {
+      if (e !== el && e.id && document.querySelectorAll('#' + CSS.escape(e.id)).length === 1) {
+        parts.unshift('#' + CSS.escape(e.id));
+        break;
+      }
+      let i = 1;
+      for (let p = e.previousElementSibling; p; p = p.previousElementSibling) if (p.tagName === e.tagName) i++;
+      parts.unshift(e.tagName.toLowerCase() + ':nth-of-type(' + i + ')');
+    }
+    return parts.join(' > ');
+  };
+  return Array.from(document.querySelectorAll('iframe, frame'))
+    .filter((el) => {
+      const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+      return r.width >= 20 && r.height >= 20 && s.visibility !== 'hidden' && s.display !== 'none';
+    })
+    .slice(0, 8)
+    .map((el) => [path(el), el.contentWindow]);
+})()"#;
 
 /// An element on screen: its box and the viewport's size, in CSS pixels.
 struct Target {
@@ -610,7 +671,9 @@ impl Session {
         let mut s =
             Self { _child: child, ws, next_id: 1, kind: Kind::Chromium, context: String::new(), mouse: start_mouse() };
         // Chromium runs scripts on new documents only for sessions with Page enabled.
-        let source = format!("({})();", passkey_shim());
+        // Its frames on other sites run in other processes, out of this session's reach,
+        // so the authenticator stays in the page itself.
+        let source = format!("({})(true);", passkey_shim());
         let installed = match s.call("Page.enable", json!({})).await {
             Ok(_) => s.call("Page.addScriptToEvaluateOnNewDocument", json!({ "source": source })).await,
             Err(e) => Err(e),
@@ -655,15 +718,49 @@ impl Session {
     }
 
     async fn eval(&mut self, expr: &str) -> anyhow::Result<Value> {
+        self.eval_in(&Frame::default(), expr).await
+    }
+
+    /// The browsing context a frame's scripts run in.
+    fn ctx_of(&self, f: &Frame) -> String {
+        f.hops.last().map_or_else(|| self.context.clone(), |h| h.context.clone())
+    }
+
+    /// A command for a frame: a frame that went away is no reason to drop the tab.
+    async fn call_in(&mut self, ctx: &str, method: &str, params: Value) -> anyhow::Result<Value> {
+        match self.call(method, params).await {
+            Err(e) if is_tab_gone(&e) && ctx != self.context => Err(anyhow::anyhow!("the frame went away")),
+            r => r,
+        }
+    }
+
+    /// Evaluates in a frame (Firefox) and gives the result as BiDi serialized it.
+    async fn eval_raw(&mut self, ctx: &str, expr: &str) -> anyhow::Result<Value> {
+        let params = json!({
+            "expression": expr,
+            "target": { "context": ctx },
+            "awaitPromise": true,
+            "resultOwnership": "none",
+            "serializationOptions": { "maxObjectDepth": 3 },
+        });
+        let r = self.call_in(ctx, "script.evaluate", params).await?;
+        if r["type"] == "exception" {
+            anyhow::bail!("JavaScript error: {}", r["exceptionDetails"]["text"].as_str().unwrap_or("exception"));
+        }
+        Ok(r["result"].clone())
+    }
+
+    async fn eval_in(&mut self, f: &Frame, expr: &str) -> anyhow::Result<Value> {
         if self.kind == Kind::Firefox {
+            let ctx = self.ctx_of(f);
             let params = json!({
                 "expression": expr,
-                "target": { "context": self.context },
+                "target": { "context": ctx },
                 "awaitPromise": true,
                 "resultOwnership": "none",
                 "serializationOptions": { "maxObjectDepth": 20 },
             });
-            let r = self.call("script.evaluate", params).await?;
+            let r = self.call_in(&ctx, "script.evaluate", params).await?;
             if r["type"] == "exception" {
                 let ex = &r["exceptionDetails"];
                 let msg = ex["text"].as_str().unwrap_or("exception");
@@ -719,8 +816,11 @@ impl Session {
         Ok(())
     }
 
-    /// Types text into the focused element one key at a time, at a person's pace.
-    async fn insert_text(&mut self, text: &str) -> anyhow::Result<()> {
+    /// Types text into the focused element one key at a time, at a person's pace. Keys
+    /// for a field in a frame go to the frame: one on another site runs in its own
+    /// process, which keys sent to the tab do not reach.
+    async fn insert_text(&mut self, f: &Frame, text: &str) -> anyhow::Result<()> {
+        let ctx = self.ctx_of(f);
         let timeline = key_timeline(text);
         if self.kind == Kind::Firefox {
             // In chunks, so no one command runs long; each ends with every key up.
@@ -739,11 +839,11 @@ impl Session {
                 held += if kind == "keyDown" { 1 } else { -1 };
                 actions.push(json!({ "type": kind, "value": value }));
                 if held == 0 && actions.len() >= 160 {
-                    self.perform_keys(std::mem::take(&mut actions)).await?;
+                    self.perform_keys(&ctx, std::mem::take(&mut actions)).await?;
                 }
             }
             if !actions.is_empty() {
-                self.perform_keys(actions).await?;
+                self.perform_keys(&ctx, actions).await?;
             }
             return Ok(());
         }
@@ -790,13 +890,18 @@ impl Session {
 
     /// Where the element is, scrolling it into view the instant way when `jump`.
     async fn measure(&mut self, sel_js: &str, jump: bool) -> anyhow::Result<Option<Target>> {
+        self.measure_in(&Frame::default(), sel_js, jump).await
+    }
+
+    /// Where the element is in its frame's own viewport.
+    async fn measure_in(&mut self, f: &Frame, sel_js: &str, jump: bool) -> anyhow::Result<Option<Target>> {
         let scroll =
             if jump { "el.scrollIntoView({block:'center', inline:'center', behavior:'instant'});" } else { "" };
         let js = format!(
             "(() => {{ const el = document.querySelector({sel_js}); if (!el) return null; {scroll} \
              const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height, innerWidth, innerHeight]; }})()"
         );
-        let v = self.eval(&js).await?;
+        let v = self.eval_in(f, &js).await?;
         let Some(a) = v.as_array() else { return Ok(None) };
         let n = |i: usize| a.get(i).and_then(Value::as_f64).unwrap_or(0.0);
         Ok(Some(Target { left: n(0), top: n(1), width: n(2), height: n(3), vw: n(4), vh: n(5) }))
@@ -805,8 +910,163 @@ impl Session {
     /// Brings the element into view and returns where it is, or None if nothing
     /// matches. It scrolls with the mouse wheel, as a person would; an element the
     /// wheel cannot bring (in a scroller away from the pointer, off to the side)
-    /// is jumped to.
-    async fn locate(&mut self, sel_js: &str) -> anyhow::Result<Option<Target>> {
+    /// is jumped to. In a frame, the box is in the page's viewport: each iframe on the
+    /// way is brought into view in its document (the outermost with the wheel), then
+    /// the element in its frame.
+    async fn locate_in(&mut self, f: &Frame, sel_js: &str) -> anyhow::Result<Option<Target>> {
+        if f.hops.is_empty() {
+            return self.locate_top(sel_js).await;
+        }
+        for (i, hop) in f.hops.iter().enumerate() {
+            let parent = Frame { hops: f.hops[..i].to_vec() };
+            let found = if i == 0 {
+                self.locate_top(&hop.selector).await?
+            } else {
+                self.in_frame_view(&parent, &hop.selector).await?
+            };
+            if found.is_none() {
+                anyhow::bail!("the frame {} is gone", hop.selector);
+            }
+        }
+        let Some(mut t) = self.in_frame_view(f, sel_js).await? else { return Ok(None) };
+        let (ox, oy) = self.frame_offset(f).await?;
+        let (vw, vh) = self.viewport().await?;
+        t.left += ox;
+        t.top += oy;
+        (t.vw, t.vh) = (vw, vh);
+        Ok(Some(t))
+    }
+
+    /// The element in its frame's own viewport, jumped to when it is out of it.
+    async fn in_frame_view(&mut self, f: &Frame, sel_js: &str) -> anyhow::Result<Option<Target>> {
+        let Some(t) = self.measure_in(f, sel_js, false).await? else { return Ok(None) };
+        if scroll_needed(&t) != 0.0 || !x_in_view(&t) {
+            return self.measure_in(f, sel_js, true).await;
+        }
+        Ok(Some(t))
+    }
+
+    async fn viewport(&mut self) -> anyhow::Result<(f64, f64)> {
+        let v = self.eval("[innerWidth, innerHeight]").await?;
+        let n = |i: usize| v.get(i).and_then(Value::as_f64).unwrap_or(0.0);
+        Ok((n(0), n(1)))
+    }
+
+    /// Where each iframe on the way to the frame starts in its document's viewport.
+    async fn hop_origins(&mut self, f: &Frame) -> anyhow::Result<Vec<(f64, f64)>> {
+        let mut out = Vec::new();
+        for hop in &f.hops {
+            let r = self.eval_raw(&hop.parent.clone(), &format!("({IFRAME_ORIGIN_JS})({})", hop.selector)).await?;
+            let v = remote_to_json(&r);
+            let n = |i: usize| v.get(i).and_then(Value::as_f64);
+            match (n(0), n(1)) {
+                (Some(x), Some(y)) => out.push((x, y)),
+                _ => anyhow::bail!("the frame {} is gone", hop.selector),
+            }
+        }
+        Ok(out)
+    }
+
+    /// Where the frame's viewport starts in the page's.
+    async fn frame_offset(&mut self, f: &Frame) -> anyhow::Result<(f64, f64)> {
+        Ok(self.hop_origins(f).await?.into_iter().fold((0.0, 0.0), |(x, y), (dx, dy)| (x + dx, y + dy)))
+    }
+
+    /// Resolves a `frame` argument (iframe selectors joined by `>>`) to the frame.
+    async fn frame(&mut self, spec: Option<&str>) -> anyhow::Result<Frame> {
+        let Some(spec) = spec.map(str::trim).filter(|s| !s.is_empty()) else { return Ok(Frame::default()) };
+        if self.kind != Kind::Firefox {
+            anyhow::bail!("this computer's browser is Chromium, which the browser tool drives in the page only, not in its frames");
+        }
+        let mut f = Frame::default();
+        for part in spec.split(">>").map(str::trim) {
+            if part.is_empty() {
+                anyhow::bail!("frame {spec:?} has an empty selector");
+            }
+            let parent = self.ctx_of(&f);
+            let selector = serde_json::to_string(part)?;
+            let r = self.eval_raw(&parent, &format!("({IFRAME_JS})({selector})")).await?;
+            let context = match (r["type"].as_str(), r["value"].as_str()) {
+                (Some("window"), _) => r["value"]["context"].as_str().unwrap_or("").to_string(),
+                (_, Some("not a frame")) => anyhow::bail!("{part:?} is not an iframe"),
+                (_, Some("empty")) => anyhow::bail!("the frame {part:?} has no document yet"),
+                _ => anyhow::bail!("no iframe matches {part:?}"),
+            };
+            if context.is_empty() {
+                anyhow::bail!("the frame {part:?} has no document yet");
+            }
+            f.hops.push(Hop { parent, selector, context });
+        }
+        Ok(f)
+    }
+
+    /// The URLs of the page and of each frame on the way to `f`, as the browser
+    /// reports them.
+    async fn chain_urls(&mut self, f: &Frame) -> anyhow::Result<Vec<String>> {
+        let mut urls = vec![self.top_url().await?];
+        for hop in &f.hops {
+            urls.push(self.url_of(&hop.context.clone()).await?);
+        }
+        Ok(urls)
+    }
+
+    /// The URL a browsing context shows (Firefox).
+    async fn url_of(&mut self, ctx: &str) -> anyhow::Result<String> {
+        let tree = self.call_in(ctx, "browsingContext.getTree", json!({ "root": ctx, "maxDepth": 0 })).await?;
+        Ok(tree["contexts"].get(0).and_then(|c| c["url"].as_str()).unwrap_or("").to_string())
+    }
+
+    /// Every frame of the page, outermost first, with its parent and URL (Firefox).
+    async fn all_frames(&mut self) -> anyhow::Result<Vec<(String, String, String)>> {
+        let tree = self.call("browsingContext.getTree", json!({ "root": self.context })).await?;
+        let mut out = Vec::new();
+        let mut queue: Vec<(String, Value)> = tree["contexts"]
+            .get(0)
+            .and_then(|c| c["children"].as_array())
+            .map(|c| c.iter().map(|c| (self.context.clone(), c.clone())).collect())
+            .unwrap_or_default();
+        while !queue.is_empty() && out.len() < MAX_FRAMES {
+            let (parent, c) = queue.remove(0);
+            let id = c["context"].as_str().unwrap_or("").to_string();
+            for child in c["children"].as_array().into_iter().flatten() {
+                queue.push((id.clone(), child.clone()));
+            }
+            out.push((id, parent, c["url"].as_str().unwrap_or("").to_string()));
+        }
+        Ok(out)
+    }
+
+    /// A line per visible frame of the page, for the result of a page change.
+    async fn frames_summary(&mut self) -> String {
+        if self.kind != Kind::Firefox {
+            return String::new();
+        }
+        let ctx = self.context.clone();
+        let (r, frames) = match (self.eval_raw(&ctx, FRAMES_JS).await, self.all_frames().await) {
+            (Ok(r), Ok(f)) => (r, f),
+            (Err(e), _) | (_, Err(e)) => {
+                tracing::warn!("cannot list the page's frames: {e:#}");
+                return String::new();
+            }
+        };
+        let mut lines = Vec::new();
+        for pair in r["value"].as_array().into_iter().flatten() {
+            let sel = pair["value"][0]["value"].as_str().unwrap_or("");
+            let win = pair["value"][1]["value"]["context"].as_str().unwrap_or("");
+            let url = frames.iter().find(|(id, _, _)| id == win).map(|(_, _, u)| u.as_str()).unwrap_or("");
+            let url: String = url.chars().take(120).collect();
+            if !sel.is_empty() {
+                lines.push(format!("- {sel} {url}"));
+            }
+        }
+        if lines.is_empty() {
+            return String::new();
+        }
+        format!("\nframes (pass frame to work inside one):\n{}", lines.join("\n"))
+    }
+
+    /// `locate_in` for the page itself.
+    async fn locate_top(&mut self, sel_js: &str) -> anyhow::Result<Option<Target>> {
         let Some(mut t) = self.measure(sel_js, false).await? else { return Ok(None) };
         if t.width >= 1.0 && t.height >= 1.0 && scroll_needed(&t) != 0.0 && x_in_view(&t) {
             match self.wheel_into_view(sel_js, t).await? {
@@ -876,42 +1136,71 @@ impl Session {
     }
 
     /// A point inside the element that a click there would reach, or None when the
-    /// element has no size or something covers it.
-    async fn click_point(&mut self, sel_js: &str, t: &Target) -> anyhow::Result<Option<(f64, f64)>> {
+    /// element has no size or something covers it. In a frame (`t` in the page's
+    /// viewport) the point must hit each iframe on the way, then the element.
+    async fn click_point_in(&mut self, f: &Frame, sel_js: &str, t: &Target) -> anyhow::Result<Option<(f64, f64)>> {
         if t.width < 1.0 || t.height < 1.0 {
             return Ok(None);
         }
         let x = (t.left + t.width * rnd(0.3, 0.7)).clamp(1.0, (t.vw - 2.0).max(1.0)).round();
         let y = (t.top + t.height * rnd(0.3, 0.7)).clamp(1.0, (t.vh - 2.0).max(1.0)).round();
-        let js = format!(
-            "(() => {{ const el = document.querySelector({sel_js}); const hit = document.elementFromPoint({x}, {y}); \
-             return !!(el && hit && (el === hit || el.contains(hit))); }})()"
-        );
-        Ok((self.eval(&js).await? == true).then_some((x, y)))
+        let hits = |sel: &str, px: f64, py: f64| {
+            format!(
+                "(() => {{ const el = document.querySelector({sel}); const hit = document.elementFromPoint({px}, {py}); \
+                 return !!(el && hit && (el === hit || el.contains(hit))); }})()"
+            )
+        };
+        let origins = self.hop_origins(f).await?;
+        let (mut px, mut py) = (x, y);
+        for (i, hop) in f.hops.iter().enumerate() {
+            let parent = Frame { hops: f.hops[..i].to_vec() };
+            if self.eval_in(&parent, &hits(&hop.selector, px, py)).await? != true {
+                return Ok(None);
+            }
+            px -= origins[i].0;
+            py -= origins[i].1;
+        }
+        Ok((self.eval_in(f, &hits(sel_js, px, py)).await? == true).then_some((x, y)))
     }
 
     /// Moves the mouse to (x, y) on the element along a curve and clicks with the
-    /// left button, as a person would; the page gets real (trusted) mouse events.
-    async fn human_click(&mut self, (x, y): (f64, f64), t: &Target) -> anyhow::Result<()> {
+    /// left button, as a person would; the page gets real (trusted) mouse events. For
+    /// an element in a frame (x, y in the page's viewport), the pointer moves in the
+    /// page until it enters the frame and in the frame from there, and clicks in the
+    /// frame: one on another site runs in its own process, which events sent to the tab
+    /// do not reach.
+    async fn human_click(&mut self, f: &Frame, (x, y): (f64, f64), t: &Target) -> anyhow::Result<()> {
         let path = mouse_path(self.mouse, (x, y), t.width.min(t.height), (t.vw, t.vh));
         let aim = human_ms(110.0, 0.45, 30.0, 500.0) as u64;
         let press = human_ms(95.0, 0.3, 40.0, 250.0) as u64;
         if self.kind == Kind::Firefox {
-            let mut actions: Vec<Value> = path
+            let (ox, oy, fw, fh) = if f.hops.is_empty() {
+                (0.0, 0.0, f64::INFINITY, f64::INFINITY)
+            } else {
+                let (ox, oy) = self.frame_offset(f).await?;
+                let v = self.eval_in(f, "[innerWidth, innerHeight]").await?;
+                let n = |i: usize| v.get(i).and_then(Value::as_f64).unwrap_or(1.0).max(1.0);
+                (ox, oy, n(0), n(1))
+            };
+            let inside = |px: f64, py: f64| px >= ox && py >= oy && px < ox + fw && py < oy + fh;
+            // The last point is the target, so some part of the path is in the frame.
+            let split = path.iter().position(|&(px, py, _)| inside(px, py)).unwrap_or(path.len().saturating_sub(1));
+            let mv = |px: f64, py: f64, ms: u64| json!({ "type": "pointerMove", "x": px.round() as i64, "y": py.round() as i64, "duration": ms, "origin": "viewport" });
+            if split > 0 {
+                let outer: Vec<Value> = path[..split].iter().map(|&(px, py, ms)| mv(px, py, ms)).collect();
+                let top = self.context.clone();
+                self.pointer_actions(&top, outer).await?;
+            }
+            let mut actions: Vec<Value> = path[split..]
                 .iter()
-                .map(|&(px, py, ms)| {
-                    json!({ "type": "pointerMove", "x": px as i64, "y": py as i64, "duration": ms, "origin": "viewport" })
-                })
+                .map(|&(px, py, ms)| mv((px - ox).clamp(0.0, fw - 1.0), (py - oy).clamp(0.0, fh - 1.0), ms))
                 .collect();
             actions.push(json!({ "type": "pause", "duration": aim }));
             actions.push(json!({ "type": "pointerDown", "button": 0 }));
             actions.push(json!({ "type": "pause", "duration": press }));
             actions.push(json!({ "type": "pointerUp", "button": 0 }));
-            let params = json!({
-                "context": self.context,
-                "actions": [{ "type": "pointer", "id": "gx-mouse", "parameters": { "pointerType": "mouse" }, "actions": actions }],
-            });
-            self.call("input.performActions", params).await?;
+            let ctx = self.ctx_of(f);
+            self.pointer_actions(&ctx, actions).await?;
         } else {
             // Each point at its time from the start, so latency does not pile up.
             let (start, mut at) = (tokio::time::Instant::now(), 0);
@@ -931,17 +1220,25 @@ impl Session {
         Ok(())
     }
 
-    async fn press(&mut self, key: &str) -> anyhow::Result<()> {
+    async fn pointer_actions(&mut self, ctx: &str, actions: Vec<Value>) -> anyhow::Result<()> {
+        let params = json!({
+            "context": ctx,
+            "actions": [{ "type": "pointer", "id": "gx-mouse", "parameters": { "pointerType": "mouse" }, "actions": actions }],
+        });
+        self.call_in(ctx, "input.performActions", params).await.map(drop)
+    }
+
+    async fn press(&mut self, f: &Frame, key: &str) -> anyhow::Result<()> {
+        let ctx = self.ctx_of(f);
         let hold = human_ms(90.0, 0.3, 40.0, 250.0) as u64;
         if self.kind == Kind::Firefox {
             let k = webdriver_key(key).ok_or_else(|| anyhow::anyhow!("unsupported key {key:?}"))?;
             let hold = json!({ "type": "pause", "duration": hold });
             return self
-                .perform_keys(vec![
-                    json!({ "type": "keyDown", "value": k }),
-                    hold,
-                    json!({ "type": "keyUp", "value": k }),
-                ])
+                .perform_keys(
+                    &ctx,
+                    vec![json!({ "type": "keyDown", "value": k }), hold, json!({ "type": "keyUp", "value": k })],
+                )
                 .await;
         }
         let (down, up) = key_params(key);
@@ -951,12 +1248,12 @@ impl Session {
         Ok(())
     }
 
-    async fn perform_keys(&mut self, actions: Vec<Value>) -> anyhow::Result<()> {
+    async fn perform_keys(&mut self, ctx: &str, actions: Vec<Value>) -> anyhow::Result<()> {
         let params = json!({
-            "context": self.context,
+            "context": ctx,
             "actions": [{ "type": "key", "id": "gx-keyboard", "actions": actions }],
         });
-        self.call("input.performActions", params).await.map(drop)
+        self.call_in(ctx, "input.performActions", params).await.map(drop)
     }
 
     async fn screenshot(&mut self) -> anyhow::Result<String> {
@@ -981,22 +1278,76 @@ impl Session {
         Ok(h["entries"].get(i).and_then(|e| e["url"].as_str()).unwrap_or("").to_string())
     }
 
-    /// The WebAuthn request the page waits on, if any; `None` also when the page has
-    /// no passkey script (it was loaded before the browser got one).
-    async fn passkey_pending(&mut self) -> anyhow::Result<Option<Value>> {
-        let v = self.eval("window.__gxPasskeys ? window.__gxPasskeys.pending() : null").await?;
-        Ok(v.as_str().and_then(|s| serde_json::from_str(s).ok()))
+    /// The WebAuthn request the page or one of its frames waits on, if any, with the
+    /// frame's browsing context (`None` for the page); `None` also when the page has no
+    /// passkey script (it was loaded before the browser got one).
+    async fn passkey_pending(&mut self) -> anyhow::Result<Option<(Option<String>, Value)>> {
+        const JS: &str = "window.__gxPasskeys ? window.__gxPasskeys.pending() : null";
+        let parse = |v: Value| v.as_str().and_then(|s| serde_json::from_str::<Value>(s).ok());
+        if let Some(r) = parse(self.eval(JS).await?) {
+            return Ok(Some((None, r)));
+        }
+        if self.kind != Kind::Firefox {
+            return Ok(None);
+        }
+        for (id, _, _) in self.all_frames().await.unwrap_or_default() {
+            // A frame may go away while it is asked; that is no reason to fail.
+            if let Ok(v) = self.eval_raw(&id, JS).await {
+                if let Some(r) = parse(remote_to_json(&v)) {
+                    return Ok(Some((Some(id), r)));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Why a frame may not use passkeys, if it may not: as in a browser, a frame on
+    /// another origin than the page needs its iframe to allow it
+    /// (`allow="publickey-credentials-get"`, or `-create` to make one), and so does
+    /// every such frame around it.
+    async fn passkey_blocked(&mut self, frame: &str, kind: &str) -> anyhow::Result<Option<String>> {
+        let feature = if kind == "create" { "publickey-credentials-create" } else { "publickey-credentials-get" };
+        let frames = self.all_frames().await?;
+        let top = vault_origin(&self.top_url().await?);
+        let mut at = frame.to_string();
+        while let Some((_, parent, url)) = frames.iter().find(|(id, _, _)| *id == at).cloned() {
+            if vault_origin(&url) != top {
+                let js = "Array.from(document.querySelectorAll('iframe, frame')).map((el) => [el.contentWindow, el.getAttribute('allow') || ''])";
+                let r = self.eval_raw(&parent, js).await?;
+                let allow = r["value"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|p| p["value"][0]["value"]["context"].as_str() == Some(at.as_str()))
+                    .and_then(|p| p["value"][1]["value"].as_str())
+                    .unwrap_or("")
+                    .to_string();
+                if !allows(&allow, feature) {
+                    return Ok(Some(format!(
+                        "the frame from {} is on another site than the page, and its iframe does not allow {feature}",
+                        url_host(&url).unwrap_or_default()
+                    )));
+                }
+            }
+            if parent == self.context {
+                break;
+            }
+            at = parent;
+        }
+        Ok(None)
     }
 
     /// Clicks into a field as a person would, unless it already has focus, and leaves
-    /// the caret at the end of what is there. Refuses fields in frames.
-    async fn focus_field(&mut self, selector: &str) -> anyhow::Result<()> {
+    /// the caret at the end of what is there. Keys then go to it: in a frame, only when
+    /// each iframe on the way is the active element of its document too.
+    async fn focus_field(&mut self, selector: &str, f: &Frame) -> anyhow::Result<()> {
         let sel = serde_json::to_string(selector)?;
-        let target = self.locate(&sel).await?.ok_or_else(|| anyhow::anyhow!("no element matches {selector:?}"))?;
-        let focused = self.eval(&format!("document.querySelector({sel}).contains(document.activeElement)")).await?;
-        if focused != true {
-            if let Some((x, y)) = self.click_point(&sel, &target).await? {
-                self.human_click((x, y), &target).await?;
+        let target =
+            self.locate_in(f, &sel).await?.ok_or_else(|| anyhow::anyhow!("no element matches {selector:?}"))?;
+        let has = format!("document.querySelector({sel}).contains(document.activeElement)");
+        if !(self.eval_in(f, &has).await? == true && self.frames_active(f).await?) {
+            if let Some((x, y)) = self.click_point_in(f, &sel, &target).await? {
+                self.human_click(f, (x, y), &target).await?;
                 tokio::time::sleep(Duration::from_millis(human_ms(250.0, 0.4, 100.0, 900.0) as u64)).await;
             }
         }
@@ -1007,13 +1358,30 @@ impl Session {
              if (typeof a.value === 'string') {{ try {{ a.setSelectionRange(a.value.length, a.value.length); }} catch (e) {{}} }} \
              return 'ok'; }})()"
         );
-        match self.eval(&js).await?.as_str() {
-            Some("ok") => Ok(()),
+        match self.eval_in(f, &js).await?.as_str() {
+            Some("ok") => {}
             Some("frame") => {
-                anyhow::bail!("{selector:?} is in a frame; only fields of the page itself can be typed into")
+                anyhow::bail!("{selector:?} is an iframe; pass it as frame and the field inside it as selector")
             }
             _ => anyhow::bail!("no element matches {selector:?}"),
         }
+        if !self.frames_active(f).await? {
+            anyhow::bail!("{selector:?} cannot get the keyboard: something covers it; scroll or close what is over it");
+        }
+        Ok(())
+    }
+
+    /// Whether each iframe on the way to the frame is the active element of its
+    /// document, so that keys pressed in the page reach the frame.
+    async fn frames_active(&mut self, f: &Frame) -> anyhow::Result<bool> {
+        for (i, hop) in f.hops.iter().enumerate() {
+            let parent = Frame { hops: f.hops[..i].to_vec() };
+            let js = format!("document.activeElement === document.querySelector({})", hop.selector);
+            if self.eval_in(&parent, &js).await? != true {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     async fn back(&mut self) -> anyhow::Result<()> {
@@ -1088,31 +1456,36 @@ impl Browser {
             BrowserAction::Navigate { url } => {
                 s.navigate(&url).await?;
                 s.wait_ready().await;
-                let out = VmOutput::text(s.summary().await?);
+                let out = VmOutput::text(format!("{}{}", s.summary().await?, s.frames_summary().await));
                 Ok(with_passkey_request(s, out).await)
             }
-            BrowserAction::Click { selector } => {
+            BrowserAction::Click { selector, frame } => {
+                let f = s.frame(frame.as_deref()).await?;
                 let sel = sel_js(&selector);
-                let target = s.locate(&sel).await?.ok_or_else(|| anyhow::anyhow!("no element matches {selector:?}"))?;
-                match s.click_point(&sel, &target).await? {
-                    Some(point) => s.human_click(point, &target).await?,
+                let target =
+                    s.locate_in(&f, &sel).await?.ok_or_else(|| anyhow::anyhow!("no element matches {selector:?}"))?;
+                match s.click_point_in(&f, &sel, &target).await? {
+                    Some(point) => s.human_click(&f, point, &target).await?,
                     // Hidden or covered: a mouse cannot reach it, so click it from script.
                     None => {
-                        s.eval(&format!("document.querySelector({sel}).click()")).await?;
+                        s.eval_in(&f, &format!("document.querySelector({sel}).click()")).await?;
                     }
                 }
                 tokio::time::sleep(Duration::from_millis(300)).await;
                 s.wait_ready().await;
-                let out = VmOutput::text(format!("clicked {selector}\n{}", s.summary().await?));
+                let out =
+                    VmOutput::text(format!("clicked {selector}\n{}{}", s.summary().await?, s.frames_summary().await));
                 Ok(with_passkey_request(s, out).await)
             }
-            BrowserAction::Type { selector, text } => {
-                s.focus_field(&selector).await?;
-                s.insert_text(&text).await?;
+            BrowserAction::Type { selector, text, frame } => {
+                let f = s.frame(frame.as_deref()).await?;
+                s.focus_field(&selector, &f).await?;
+                s.insert_text(&f, &text).await?;
                 Ok(VmOutput::text(format!("typed {} characters into {selector}", text.chars().count())))
             }
-            BrowserAction::Press { key } => {
-                s.press(&key).await?;
+            BrowserAction::Press { key, frame } => {
+                let f = s.frame(frame.as_deref()).await?;
+                s.press(&f, &key).await?;
                 tokio::time::sleep(Duration::from_millis(300)).await;
                 Ok(with_passkey_request(s, VmOutput::text(format!("pressed {key}"))).await)
             }
@@ -1124,41 +1497,50 @@ impl Browser {
                     ..Default::default()
                 })
             }
-            BrowserAction::GetText { selector } => {
+            BrowserAction::GetText { selector, frame } => {
+                let f = s.frame(frame.as_deref()).await?;
                 let js = match &selector {
                     Some(sel) => format!("(document.querySelector({})||{{}}).innerText ?? null", sel_js(sel)),
                     None => "document.body ? document.body.innerText : ''".into(),
                 };
-                let v = s.eval(&js).await?;
+                let v = s.eval_in(&f, &js).await?;
                 let text = v.as_str().ok_or_else(|| anyhow::anyhow!("no element matches {:?}", selector))?;
                 Ok(VmOutput::text(clip(text)))
             }
-            BrowserAction::Eval { script } => {
-                let v = s.eval(&script).await?;
+            BrowserAction::Eval { script, frame } => {
+                let f = s.frame(frame.as_deref()).await?;
+                let v = s.eval_in(&f, &script).await?;
                 Ok(VmOutput::text(clip(&serde_json::to_string_pretty(&v)?)))
             }
             BrowserAction::Back => {
                 s.back().await?;
                 tokio::time::sleep(Duration::from_millis(300)).await;
                 s.wait_ready().await;
-                let out = VmOutput::text(s.summary().await?);
+                let out = VmOutput::text(format!("{}{}", s.summary().await?, s.frames_summary().await));
                 Ok(with_passkey_request(s, out).await)
             }
-            BrowserAction::Fill { selector, text, sites } => {
-                let url = s.top_url().await?;
-                check_site(&url, &sites)?;
-                s.focus_field(&selector).await?;
-                s.insert_text(&text).await?;
-                // A page that navigated away while the text was typed got part of it.
-                let after = s.top_url().await?;
-                if url_host(&after) != url_host(&url) {
-                    anyhow::bail!("the page left {} while the secret was typed", url_host(&url).unwrap_or_default());
+            BrowserAction::Fill { selector, text, sites, frame } => {
+                let f = s.frame(frame.as_deref()).await?;
+                let urls = s.chain_urls(&f).await?;
+                check_chain(&urls, &sites)?;
+                s.focus_field(&selector, &f).await?;
+                s.insert_text(&f, &text).await?;
+                // A page or frame that navigated away while the text was typed got part of it.
+                let after = s.chain_urls(&f).await?;
+                for (before, after) in urls.iter().zip(&after) {
+                    if url_host(after) != url_host(before) {
+                        anyhow::bail!(
+                            "the {} left {} while the secret was typed",
+                            if f.hops.is_empty() { "page" } else { "frame" },
+                            url_host(before).unwrap_or_default()
+                        );
+                    }
                 }
                 Ok(VmOutput::text(format!("filled {selector}")))
             }
             BrowserAction::PasskeyRequest { wait_ms } => {
                 let deadline = tokio::time::Instant::now() + Duration::from_millis(wait_ms.unwrap_or(0).min(30_000));
-                let request = loop {
+                let pending = loop {
                     let r = s.passkey_pending().await?;
                     if r.is_some() || tokio::time::Instant::now() >= deadline {
                         break r;
@@ -1166,14 +1548,25 @@ impl Browser {
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 };
                 let script = s.eval("!!window.__gxPasskeys").await? == true;
-                let url = s.top_url().await?;
+                let top_url = s.top_url().await?;
+                let (frame, request) = pending.unwrap_or((None, Value::Null));
+                let (url, blocked) = match &frame {
+                    Some(f) => {
+                        let kind = request["kind"].as_str().unwrap_or("get").to_string();
+                        (s.url_of(f).await?, s.passkey_blocked(f, &kind).await?)
+                    }
+                    None => (top_url.clone(), None),
+                };
                 Ok(VmOutput {
                     text: String::new(),
-                    data: Some(json!({ "url": url, "request": request, "script": script })),
+                    data: Some(json!({
+                        "url": url, "top_url": top_url, "frame": frame, "blocked": blocked,
+                        "request": request, "script": script,
+                    })),
                     ..Default::default()
                 })
             }
-            BrowserAction::PasskeyRespond { response, error } => {
+            BrowserAction::PasskeyRespond { response, error, frame } => {
                 let js = match (response, error) {
                     (Some(r), _) => format!("window.__gxPasskeys ? window.__gxPasskeys.respond({r}) : 'none'"),
                     (None, e) => format!(
@@ -1181,7 +1574,12 @@ impl Browser {
                         serde_json::to_string(e.as_deref().unwrap_or("NotAllowedError"))?
                     ),
                 };
-                if s.eval(&js).await? != "ok" {
+                let answered = match &frame {
+                    Some(f) if s.kind == Kind::Firefox => remote_to_json(&s.eval_raw(f, &js).await?),
+                    Some(_) => anyhow::bail!("only Firefox answers passkey requests from frames"),
+                    None => s.eval(&js).await?,
+                };
+                if answered != "ok" {
                     anyhow::bail!("the page is no longer waiting for a passkey");
                 }
                 tokio::time::sleep(Duration::from_millis(500)).await;
@@ -1192,23 +1590,48 @@ impl Browser {
     }
 }
 
-/// Refuses a page that is not on one of the sites (none means any page).
-fn check_site(url: &str, sites: &[String]) -> anyhow::Result<()> {
+/// Refuses unless the page and every frame down to the field (`urls`, the page first)
+/// are on one of the sites (none means any page). A page around a frame could take the
+/// focus while the secret is typed, so it must be one the secret may go to as well.
+fn check_chain(urls: &[String], sites: &[String]) -> anyhow::Result<()> {
     if sites.is_empty() {
         return Ok(());
     }
-    let host = url_host(url).ok_or_else(|| anyhow::anyhow!("the browser is not on a website ({url})"))?;
-    if sites.iter().any(|site| site_matches(&host, site)) {
-        Ok(())
-    } else {
-        anyhow::bail!("the page is on {host}, which is not a site of this credential ({})", sites.join(", "))
+    for (i, url) in urls.iter().enumerate() {
+        let what = match (i, urls.len()) {
+            (0, 1) => "the page",
+            (0, _) => "the page around the frame",
+            (i, n) if i + 1 < n => "a frame around the field's frame",
+            _ => "the frame",
+        };
+        let host = url_host(url).ok_or_else(|| anyhow::anyhow!("{what} is not on a website ({url})"))?;
+        if !sites.iter().any(|site| site_matches(&host, site)) {
+            anyhow::bail!("{what} is on {host}, which is not a site of this credential ({})", sites.join(", "));
+        }
     }
+    Ok(())
+}
+
+/// The scheme, host and port of a URL, for telling whether two are the same origin.
+fn vault_origin(url: &str) -> String {
+    let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
+    let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let auth = auth.rsplit_once('@').map_or(auth, |(_, h)| h);
+    format!("{}://{}", scheme.to_ascii_lowercase(), auth.to_ascii_lowercase())
+}
+
+/// Whether an iframe's `allow` attribute lets its frame use `feature`.
+fn allows(allow: &str, feature: &str) -> bool {
+    allow.split(';').any(|d| {
+        let mut words = d.split_whitespace();
+        words.next() == Some(feature) && !words.any(|w| w == "'none'")
+    })
 }
 
 /// Notes in the output's data when the page now waits on a passkey request, so the
 /// control plane can tell the agent.
 async fn with_passkey_request(s: &mut Session, mut out: VmOutput) -> VmOutput {
-    if let Ok(Some(req)) = s.passkey_pending().await {
+    if let Ok(Some((_, req))) = s.passkey_pending().await {
         out.data = Some(json!({ "passkey_request": req }));
     }
     out
@@ -1314,6 +1737,30 @@ mod tests {
         assert!(end("hello") >= 200);
         assert!(end(&"a".repeat(5000)) <= 30_000);
         assert_eq!(typed(&key_timeline("a\r\nb")), "a\nb");
+    }
+
+    #[test]
+    fn secrets_go_only_where_every_frame_is_a_site() {
+        let sites = vec!["example.com".to_string()];
+        let urls = |u: &[&str]| u.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(check_chain(&urls(&["https://www.example.com/login"]), &sites).is_ok());
+        assert!(check_chain(&urls(&["https://www.example.com/", "https://auth.example.com/frame"]), &sites).is_ok());
+        let e = check_chain(&urls(&["https://evil.io/", "https://auth.example.com/frame"]), &sites).unwrap_err();
+        assert!(e.to_string().starts_with("the page around the frame is on evil.io"), "{e}");
+        let e = check_chain(&urls(&["https://example.com/", "https://evil.io/frame"]), &sites).unwrap_err();
+        assert!(e.to_string().starts_with("the frame is on evil.io"), "{e}");
+        assert!(check_chain(&urls(&["https://example.com/", "about:blank"]), &sites).is_err());
+        assert!(check_chain(&urls(&["https://evil.io/"]), &[]).is_ok());
+    }
+
+    #[test]
+    fn iframe_allow_attribute() {
+        assert!(allows("publickey-credentials-get", "publickey-credentials-get"));
+        assert!(allows("camera; publickey-credentials-get *", "publickey-credentials-get"));
+        assert!(!allows("publickey-credentials-get 'none'", "publickey-credentials-get"));
+        assert!(!allows("publickey-credentials-create", "publickey-credentials-get"));
+        assert!(!allows("", "publickey-credentials-get"));
+        assert_eq!(vault_origin("https://A.example.com:8443/x?y"), "https://a.example.com:8443");
     }
 
     #[test]
