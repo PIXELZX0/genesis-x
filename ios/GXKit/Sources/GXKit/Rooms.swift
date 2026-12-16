@@ -14,13 +14,18 @@ public struct RoomMessage: Codable, Hashable, Sendable, Identifiable {
     public let id: Int
     public let user_id: ID?
     public let user: String?
+    /// Set on an agent's message.
+    public let agent_id: ID?
+    public let agent: String?
     public let body: String
     public let created_at: String
 
-    public init(id: Int, user_id: ID?, user: String?, body: String, created_at: String) {
+    public init(id: Int, user_id: ID?, user: String?, agent_id: ID? = nil, agent: String? = nil, body: String, created_at: String) {
         self.id = id
         self.user_id = user_id
         self.user = user
+        self.agent_id = agent_id
+        self.agent = agent
         self.body = body
         self.created_at = created_at
     }

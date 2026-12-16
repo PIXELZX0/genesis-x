@@ -36,13 +36,26 @@ pub async fn auth_test(token: &str) -> anyhow::Result<Value> {
     Ok(json!({ "team": v["team"], "user": v["user"], "user_id": v["user_id"], "bot_id": v["bot_id"] }))
 }
 
+/// Sends a reply in a markdown block, which Slack renders from standard Markdown; `text`
+/// carries the same words for notifications. A piece Slack refuses goes again as plain
+/// text.
 pub async fn send(token: &str, target: &Value, text: &str) -> anyhow::Result<()> {
     for piece in super::chunks(text, MAX_MESSAGE) {
         let mut body = json!({ "channel": target["channel"], "text": piece });
         if let Some(ts) = target.get("thread_ts").filter(|t| !t.is_null()) {
             body["thread_ts"] = ts.clone();
         }
-        call(token, "chat.postMessage", body).await?;
+        let mut md = body.clone();
+        md["blocks"] = json!([{ "type": "markdown", "text": piece }]);
+        match call(token, "chat.postMessage", md).await {
+            Err(e) if e.to_string().starts_with("Slack ") => {
+                tracing::warn!("Slack refused the markdown block, sending the reply plain: {e}");
+                call(token, "chat.postMessage", body).await?;
+            }
+            r => {
+                r?;
+            }
+        }
     }
     Ok(())
 }

@@ -3,6 +3,7 @@
 //! [`plugin`]). Each conversation (a Telegram chat, a Slack DM or thread, a Matrix room)
 //! is one session of kind `channel`; when a run ends, its reply is posted back where the
 //! message came from.
+mod markdown;
 pub mod plugin;
 pub mod slack;
 pub mod telegram;

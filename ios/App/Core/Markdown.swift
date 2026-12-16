@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Renders the Markdown agents write: headings, lists, quotes, fenced code and
+/// Renders the Markdown agents write: headings, lists, quotes, fenced code, tables and
 /// paragraphs, with inline styles (bold, italic, code, links) inside each block.
 struct MarkdownText: View {
     let text: String
@@ -54,7 +54,36 @@ struct MarkdownText: View {
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(GX.border, lineWidth: 1))
         case .rule:
             Rectangle().fill(GX.border).frame(height: 1)
+        case .table(let header, let align, let rows):
+            ScrollView(.horizontal, showsIndicators: false) {
+                Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+                    GridRow {
+                        ForEach(Array(header.enumerated()), id: \.offset) { i, cell in
+                            tableCell(cell, align: align[i]).font(.gx(size - 1, .semibold)).background(GX.raised)
+                        }
+                    }
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        Divider().gridCellUnsizedAxes(.horizontal)
+                        GridRow {
+                            ForEach(Array(row.enumerated()), id: \.offset) { i, cell in
+                                tableCell(cell, align: align[i]).font(.gx(size - 1))
+                            }
+                        }
+                    }
+                }
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(GX.border, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
         }
+    }
+
+    func tableCell(_ s: String, align: MarkdownBlock.Align) -> some View {
+        inline(s).foregroundStyle(GX.text1)
+            .multilineTextAlignment(align == .right ? .trailing : align == .center ? .center : .leading)
+            .frame(maxWidth: 260, alignment: align == .right ? .trailing : align == .center ? .center : .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .gridColumnAlignment(align == .right ? .trailing : align == .center ? .center : .leading)
     }
 
     func inline(_ s: String) -> Text {
@@ -83,6 +112,13 @@ enum MarkdownBlock: Equatable {
     case list([Item], ordered: Bool)
     case code(String, String)
     case rule
+    /// A GitHub-style table: header cells, one alignment per column, then the rows,
+    /// each padded or cut to the header's width.
+    case table([String], [Align], [[String]])
+
+    enum Align: Equatable {
+        case left, center, right
+    }
 
     static func parse(_ text: String) -> [MarkdownBlock] {
         var out: [MarkdownBlock] = []
@@ -116,6 +152,23 @@ enum MarkdownBlock: Equatable {
             if trimmed.isEmpty {
                 flush()
                 continue
+            }
+            if trimmed.contains("|"), let sep = lines.first, let align = tableAlign(sep) {
+                let header = tableCells(trimmed)
+                if header.count == align.count {
+                    flush()
+                    lines = lines.dropFirst()
+                    var rows: [[String]] = []
+                    while let l = lines.first {
+                        let t = l.trimmingCharacters(in: .whitespaces)
+                        if t.isEmpty || !t.contains("|") { break }
+                        lines = lines.dropFirst()
+                        let cells = tableCells(t)
+                        rows.append((0..<header.count).map { $0 < cells.count ? cells[$0] : "" })
+                    }
+                    out.append(.table(header, align, rows))
+                    continue
+                }
             }
             if trimmed == "---" || trimmed == "***" || trimmed == "___" {
                 flush()
@@ -151,6 +204,53 @@ enum MarkdownBlock: Equatable {
         }
         flush()
         return out
+    }
+
+    /// The cells of a table line, without the outer pipes. A pipe written `\|` or inside
+    /// backticks stays in its cell.
+    static func tableCells(_ line: String) -> [String] {
+        var s = Substring(line.trimmingCharacters(in: .whitespaces))
+        if s.hasPrefix("|") { s = s.dropFirst() }
+        if s.hasSuffix("|"), !s.hasSuffix("\\|") { s = s.dropLast() }
+        var cells: [String] = []
+        var cur = ""
+        var code = false
+        var escaped = false
+        for c in s {
+            if escaped {
+                cur.append(c == "|" ? "|" : "\\\(c)")
+                escaped = false
+            } else if c == "\\" {
+                escaped = true
+            } else if c == "`" {
+                code.toggle()
+                cur.append(c)
+            } else if c == "|", !code {
+                cells.append(cur.trimmingCharacters(in: .whitespaces))
+                cur = ""
+            } else {
+                cur.append(c)
+            }
+        }
+        if escaped { cur.append("\\") }
+        cells.append(cur.trimmingCharacters(in: .whitespaces))
+        return cells
+    }
+
+    /// The alignments a table's separator line (`|---|:--:|--:|`) sets, or nil when the
+    /// line is not one.
+    static func tableAlign(_ line: String) -> [Align]? {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        guard t.contains("-"), t.allSatisfy({ "|:- ".contains($0) }) else { return nil }
+        let cells = tableCells(t)
+        var out: [Align] = []
+        for c in cells {
+            let dashes = c.trimmingCharacters(in: CharacterSet(charactersIn: ":"))
+            guard !dashes.isEmpty, dashes.allSatisfy({ $0 == "-" }) else { return nil }
+            out.append(c.hasPrefix(":") && c.hasSuffix(":") ? .center : c.hasSuffix(":") ? .right : .left)
+        }
+        // A lone `---` is a rule, not a table.
+        return t.contains("|") ? out : nil
     }
 
     static func listItem(_ s: String) -> (text: String, ordered: Bool)? {

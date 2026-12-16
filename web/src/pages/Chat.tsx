@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUp, ArrowUpRight, Bot, Brain, Circle, CircleAlert, CircleCheck, LoaderCircle, MessagesSquare, Copy, Download, GitBranch, GitFork, Hand, Hourglass, KeyRound, Layers, Check, History, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench } from 'lucide-react'
-import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type Plan, type PlanStatus, type SteerItem, type SubagentRun, type ToolResultPart } from '../api'
 import { DictationStatus, MicButton, joinText, useDictation } from '../components/Dictation'
+import { Markdown } from '../components/LazyMarkdown'
 import { HumanRequest, isHumanRequest, requestOutcome } from '../components/HumanRequest'
 import { TerminalView } from '../components/TerminalView'
 import { Button, Dot, Empty, ErrorText, SearchBox, Segmented, Tag, cx } from '../components/ui'
@@ -16,16 +17,6 @@ import { Initial, ListRow, NewChat, RoomAvatar, RoomView, roomPreview } from './
 import { useRooms, type Room } from '../rooms'
 import { useFileLimits } from './SystemFiles'
 import { t, tr } from '../i18n'
-
-// The renderer and KaTeX load in their own chunk; replies show as plain text until it arrives.
-const MarkdownBody = lazy(() => import('../components/Markdown').then((m) => ({ default: m.Markdown })))
-function Markdown({ text }: { text: string }) {
-  return (
-    <Suspense fallback={<p className="text-[14px] leading-relaxed whitespace-pre-wrap">{text}</p>}>
-      <MarkdownBody text={text} />
-    </Suspense>
-  )
-}
 
 export default function Chat() {
   const { sessionId, roomId } = useParams()

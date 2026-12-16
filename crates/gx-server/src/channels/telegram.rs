@@ -33,10 +33,21 @@ pub async fn get_me(token: &str) -> anyhow::Result<Value> {
     Ok(json!({ "id": me["id"], "username": me["username"] }))
 }
 
+/// Sends a reply, its Markdown as Telegram HTML. A piece Telegram cannot parse goes
+/// again as plain text.
 pub async fn send(token: &str, target: &Value, text: &str) -> anyhow::Result<()> {
+    let timeout = Duration::from_secs(30);
     for piece in super::chunks(text, MAX_MESSAGE) {
-        call(token, "sendMessage", json!({ "chat_id": target["chat_id"], "text": piece }), Duration::from_secs(30))
-            .await?;
+        let html = json!({ "chat_id": target["chat_id"], "text": super::markdown::telegram_html(&piece), "parse_mode": "HTML" });
+        match call(token, "sendMessage", html, timeout).await {
+            Err(e) if e.to_string().contains("Bad Request") => {
+                tracing::warn!("Telegram refused the formatted reply, sending it plain: {e}");
+                call(token, "sendMessage", json!({ "chat_id": target["chat_id"], "text": piece }), timeout).await?;
+            }
+            r => {
+                r?;
+            }
+        }
     }
     Ok(())
 }
@@ -137,7 +148,11 @@ async fn handle(st: &AppState, ch: &super::Channel, m: &Value) -> anyhow::Result
     let group = m["chat"]["type"].as_str() != Some("private");
     // A voice note or audio file is transcribed with the organization's speech model.
     let voice = m["voice"]["file_id"].as_str().or(m["audio"]["file_id"].as_str()).map(str::to_string);
-    let Some(mut text) = m["text"].as_str().or(m["caption"].as_str()).map(str::to_string).or_else(|| voice.as_ref().map(|_| String::new()))
+    let Some(mut text) = m["text"]
+        .as_str()
+        .or(m["caption"].as_str())
+        .map(str::to_string)
+        .or_else(|| voice.as_ref().map(|_| String::new()))
     else {
         return Ok(());
     };
@@ -209,6 +224,7 @@ async fn voice_text(st: &AppState, ch: &super::Channel, file_id: &str, m: &Value
     let res = HTTP.get(format!("{}/file/bot{token}/{path}", base())).timeout(Duration::from_secs(60)).send().await?;
     anyhow::ensure!(res.status().is_success(), "Telegram file download: HTTP {}", res.status());
     let bytes = res.bytes().await?.to_vec();
-    let media_type = m["voice"]["mime_type"].as_str().or(m["audio"]["mime_type"].as_str()).unwrap_or("audio/ogg").to_string();
+    let media_type =
+        m["voice"]["mime_type"].as_str().or(m["audio"]["mime_type"].as_str()).unwrap_or("audio/ogg").to_string();
     crate::api::speech::transcribe_for_agent(st, ch.agent_id, gx_llm::Audio { bytes, media_type }).await
 }

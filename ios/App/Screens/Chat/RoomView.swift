@@ -202,17 +202,24 @@ private struct RoomMessageRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
         } else {
-            let who = message.user ?? t("rooms.formerMember")
+            let who = message.agent ?? message.user ?? t("rooms.formerMember")
             HStack(alignment: .top, spacing: 10) {
                 if showsHeader { Avatar(name: who, size: 30) } else { Color.clear.frame(width: 30, height: 1) }
                 VStack(alignment: .leading, spacing: 4) {
                     if showsHeader {
                         HStack(spacing: 8) {
-                            Text(who).font(.gx(13.5, .medium)).foregroundStyle(message.user == nil ? GX.text3 : GX.text1)
+                            Text(who).font(.gx(13.5, .medium)).foregroundStyle(message.user == nil && message.agent == nil ? GX.text3 : GX.text1)
                             Text(Fmt.clock(message.created_at)).font(.mono(11)).foregroundStyle(GX.text3)
                         }
                     }
-                    Text(message.body).font(.gx(15)).foregroundStyle(GX.text1).textSelection(.enabled)
+                    Group {
+                        // Agents reply in Markdown; people's messages show as written.
+                        if message.agent_id != nil {
+                            MarkdownText(text: message.body)
+                        } else {
+                            Text(message.body).font(.gx(15)).foregroundStyle(GX.text1).textSelection(.enabled)
+                        }
+                    }
                         .padding(.horizontal, 13).padding(.vertical, 9)
                         .background(RoundedRectangle(cornerRadius: 14).fill(GX.surface))
                         .overlay(RoundedRectangle(cornerRadius: 14).stroke(GX.border, lineWidth: 1))

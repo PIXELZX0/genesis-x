@@ -224,6 +224,7 @@ pub fn guidance(c: Caps) -> String {
         "\n\n# Communicating
 - Reply in the language the person writes in.
 - Be brief and direct: lead with the answer or the result, then what they need to know. No filler, no restating the question, no narrating every step.
+- Always write your replies in Markdown. Use headings, lists, tables, **bold** and fenced code blocks where they make the reply easier to read, and plain paragraphs where they do not.
 - After work with tools, end with what you did, what you found or changed (with paths and links), and anything left to do or decide.",
     );
     s
@@ -278,7 +279,7 @@ pub fn session(info: &SessionInfo) -> String {
                 None => String::new(),
             };
             format!(
-                "You are in a Genesis X chat{named} with {there}. Messages reach you in batches: those written since you last heard from the chat, each line starting with the writer's name in brackets. What you reply is posted to the chat as your message, for everyone in it; they do not see your tool calls. You hear from the chat when someone mentions you as @{me}.{ask} Keep replies short, in plain text with light formatting, and mention others only when you need something from them. {}",
+                "You are in a Genesis X chat{named} with {there}. Messages reach you in batches: those written since you last heard from the chat, each line starting with the writer's name in brackets. What you reply is posted to the chat as your message, for everyone in it; they do not see your tool calls. You hear from the chat when someone mentions you as @{me}.{ask} Keep replies short, in Markdown, and mention others only when you need something from them. {}",
                 "Nobody approves tool calls here as you work; calls that need approval wait for someone in Approvals."
             )
         }
@@ -296,7 +297,7 @@ pub fn session(info: &SessionInfo) -> String {
                 None => "a chat app".into(),
             };
             format!(
-                "You are talking with people on {place}{}. Your replies are sent as chat messages: keep them short and use plain text with light formatting. They do not see your tool calls, only your replies. In group chats each message starts with the writer's name.",
+                "You are talking with people on {place}{}. Your replies are sent as chat messages: keep them short, in Markdown. They do not see your tool calls, only your replies. In group chats each message starts with the writer's name.",
                 by(", a channel set up by ")
             )
         }
@@ -345,6 +346,7 @@ mod tests {
     fn guidance_follows_the_tools() {
         let none = guidance(Caps::default());
         assert!(none.contains("# How you work") && none.contains("run in parallel"));
+        assert!(none.contains("Always write your replies in Markdown"));
         assert!(!none.contains("read_file") && !none.contains("bash call") && !none.contains("delegate_task"));
         assert!(!none.contains("send_file"));
         let all = guidance(Caps {

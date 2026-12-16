@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUp, ArrowUpRight, Bot, Hash, LogOut, Pencil, UserPlus, Users, X } from 'lucide-react'
 import { DictationStatus, MicButton, joinText, useDictation } from '../components/Dictation'
+import { Markdown } from '../components/LazyMarkdown'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, del, patch, post, type Agent, type Member, type SessionListItem } from '../api'
@@ -474,7 +475,7 @@ export function RoomView({ id }: { id: string }) {
                           <span className="font-mono text-[11px] text-fg-3">{time(m.created_at)}</span>
                         </div>
                       )}
-                      <p className="text-[14px] leading-relaxed break-words whitespace-pre-wrap">{m.body}</p>
+                      {m.agent_id ? <Markdown text={m.body} /> : <p className="text-[14px] leading-relaxed break-words whitespace-pre-wrap">{m.body}</p>}
                     </div>
                   </div>
                 </Fragment>
