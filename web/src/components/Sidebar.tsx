@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { BookOpen, Bot, Database, Lock, ChevronsUpDown, FileClock, HardDrive, KeyRound, LayoutGrid, LogOut, Mail, MessageCircle, Plus, Puzzle, Radio, Server, Settings, ShieldCheck, Timer, Users, Wrench, Check, Languages, KeyRound as PasskeyIcon } from 'lucide-react'
+import { BookOpen, Bot, Database, Lock, ChevronsUpDown, FileClock, HardDrive, KeyRound, LayoutGrid, LogOut, Mail, MessageCircle, Plus, Puzzle, AtSign, Server, Settings, ShieldCheck, Timer, Users, Wrench, Check, Languages, KeyRound as PasskeyIcon } from 'lucide-react'
 import { useState } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import { post } from '../api'
@@ -74,7 +74,7 @@ export function Sidebar() {
         <Item to="/agents" icon={<Bot size={I} />} label={t('nav.agents')} />
         <Item to="/skills" icon={<BookOpen size={I} />} label={t('nav.skills')} />
         <Item to="/chat" icon={<MessageCircle size={I} />} label={t('nav.chat')} badge={unread} tone="ink" />
-        <Item to="/channels" icon={<Radio size={I} />} label={t('nav.channels')} />
+        <Item to="/accounts" icon={<AtSign size={I} />} label={t('nav.accounts')} />
         <Item to="/computers" icon={<Server size={I} />} label={t('nav.vms')} />
         <Item to="/automation" icon={<Timer size={I} />} label={t('nav.automation')} />
         <Item to="/approvals" icon={<ShieldCheck size={I} />} label={t('nav.approvals')} badge={approvals.data?.filter((a) => a.can_decide).length} />

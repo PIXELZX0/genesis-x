@@ -3,6 +3,7 @@ import { Ellipsis, Hash, MessagesSquare, Plus, Send, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, del, patch, post, type Agent } from '../api'
 import { Button, Copyable, ErrorText, Field, Input, Modal, Panel, Segmented, Toggle, cx } from '../components/ui'
+import { useOrg } from '../ctx'
 import { ago } from '../format'
 import { t, tr } from '../i18n'
 
@@ -20,8 +21,9 @@ export interface Channel {
   name: string
   /** Telegram, Slack, or the plugin channel's title. */
   service: string
-  /** The agent that answers on it. */
-  agent: { id: string; name: string }
+  /** The agent that answers on it; none: nobody answers yet. */
+  agent: { id: string; name: string } | null
+  created_by?: string | null
   /** For a channel a plugin brings. */
   plugin: { id: string; name: string; channel: string; missing: boolean } | null
   /** A plugin channel that answers anyone when nobody is listed. */
@@ -35,7 +37,7 @@ export interface Channel {
   last_event_at: string | null
   conversations: number
   request_url: string | null
-  /** In the organization's list: whether the person manages its agent, and the agents it can be given to. */
+  /** In the organization's list: whether the person may change it, and the agents it can be attached to. */
   can_manage?: boolean
   movable_to?: string[]
 }
@@ -80,13 +82,14 @@ const KindIcon = ({ kind }: { kind: Kind }) => (
 
 const availableId = (a: { plugin_id: string; channel: string }) => `plugin:${a.plugin_id}:${a.channel}`
 
-/** Refresh every list of channels: the agent's and the organization's. */
+/** Refresh every list of accounts: the agent's and the organization's. */
 const refresh = (qc: QueryClient) => qc.invalidateQueries({ queryKey: ['channels'] })
 
-/** The Channels tab: Telegram and Slack bots, and channels from plugins, that talk to the agent. */
-export function ChannelsTab({ agent }: { agent: Agent }) {
+/** The Accounts tab: the Telegram and Slack bots, and accounts from plugins, the agent answers on. */
+export function AccountsTab({ agent }: { agent: Agent }) {
   const q = useQuery({ queryKey: ['channels', agent.id], queryFn: () => api<{ channels: Channel[]; available: Available[]; refused: Refused[] }>(`/api/agents/${agent.id}/channels`), refetchInterval: 10000 })
   const [editing, setEditing] = useState<Channel | 'new' | null>(null)
+  const [attaching, setAttaching] = useState(false)
   const [created, setCreated] = useState<{ name: string; request_url: string | null } | null>(null)
   const channels = q.data?.channels ?? []
   const refused = q.data?.refused ?? []
@@ -96,13 +99,17 @@ export function ChannelsTab({ agent }: { agent: Agent }) {
       <div className="flex flex-col gap-6">
         <Panel title={t('channels.title')}>
           {channels.map((c) => (
-            <ChannelRow key={c.id} channel={c} canManage onEdit={() => setEditing(c)} />
+            <ChannelRow key={c.id} channel={c} canManage={!!agent.can_manage} onEdit={() => setEditing(c)} />
           ))}
           <ChannelErrors channels={channels} />
           <div className="flex items-center justify-between px-4 py-2.5">
-            <button type="button" onClick={() => setEditing('new')} className="flex cursor-pointer items-center gap-2 text-[13px] hover:text-fg">
-              <Plus size={14} /> {t('channels.add')}
-            </button>
+            {agent.can_manage ? (
+              <button type="button" onClick={() => setAttaching(true)} className="flex cursor-pointer items-center gap-2 text-[13px] hover:text-fg">
+                <Plus size={14} /> {t('accounts.attach')}
+              </button>
+            ) : (
+              <span />
+            )}
             <span className="font-mono text-[11px] text-fg-3" title={t('channels.morePlugins')}>
               {['Telegram', 'Slack', ...available.map((a) => a.title)].join(' · ')}
             </span>
@@ -114,8 +121,19 @@ export function ChannelsTab({ agent }: { agent: Agent }) {
         <p>{t('channels.how1')}</p>
         <p className="font-mono text-[11.5px] text-fg-3">{t('channels.commands')}</p>
         <p>{t('channels.how2')}</p>
+        <p>{t('accounts.how4')}</p>
         <p>{t('channels.how3')}</p>
       </Panel>
+      {attaching && (
+        <AttachModal
+          agent={agent}
+          onClose={() => setAttaching(false)}
+          onNew={() => {
+            setAttaching(false)
+            setEditing('new')
+          }}
+        />
+      )}
       {editing && (
         <ChannelModal
           agent={agent}
@@ -133,6 +151,83 @@ export function ChannelsTab({ agent }: { agent: Agent }) {
   )
 }
 
+/** Pick an account for `agent`: one attached to no agent, or one another agent answers on (which then moves). */
+function AttachModal({ agent, onClose, onNew }: { agent: Agent; onClose: () => void; onNew: () => void }) {
+  const { org } = useOrg()
+  const qc = useQueryClient()
+  const list = useQuery({ queryKey: ['channels', 'org', org.id], queryFn: () => api<{ channels: Channel[] }>(`/api/orgs/${org.id}/channels`) })
+  const options = (list.data?.channels ?? []).filter((c) => c.agent?.id !== agent.id)
+  const usable = (c: Channel) => !!c.can_manage && !!c.movable_to?.includes(agent.id)
+  const [picked, setPicked] = useState<string | null>(null)
+  const choice = options.find((c) => c.id === (picked ?? options.find(usable)?.id))
+  const attach = useMutation({
+    mutationFn: (c: Channel) => post(`/api/channels/${c.id}/assign`, { agent_id: agent.id }),
+    onSuccess: () => {
+      refresh(qc)
+      onClose()
+    },
+  })
+  const why = (c: Channel) =>
+    c.plugin && !c.movable_to?.includes(agent.id)
+      ? t('accounts.needsPlugin', { plugin: c.plugin.name, agent: agent.name })
+      : !c.can_manage
+        ? t('accounts.notYours')
+        : null
+  return (
+    <Modal
+      title={t('accounts.attach')}
+      subtitle={t('accounts.attachSub', { name: agent.name })}
+      onClose={onClose}
+      width={600}
+      footer={
+        <>
+          <button type="button" onClick={onNew} className="mr-auto flex cursor-pointer items-center gap-2 text-[13px] hover:text-fg">
+            <Plus size={14} /> {t('accounts.new')}
+          </button>
+          <ErrorText error={attach.error} />
+          <Button onClick={onClose}>{t('common.cancel')}</Button>
+          <Button variant="primary" disabled={!choice || !usable(choice) || attach.isPending} onClick={() => choice && attach.mutate(choice)}>
+            {t('accounts.attachButton')}
+          </Button>
+        </>
+      }
+    >
+      {list.error && <ErrorText error={list.error} />}
+      {list.data && options.length === 0 ? (
+        <p className="text-[13px] text-fg-2">{t('accounts.noneToAttach')}</p>
+      ) : (
+        <div className="overflow-hidden rounded-ui border border-line">
+          {options.map((c) => {
+            const reason = why(c)
+            const on = choice?.id === c.id
+            return (
+              <button
+                type="button"
+                key={c.id}
+                disabled={!!reason}
+                onClick={() => setPicked(c.id)}
+                title={reason ?? undefined}
+                className={cx('flex w-full items-center gap-3 border-b border-line px-4 py-3 text-left last:border-b-0', on && 'bg-raised', reason ? 'cursor-not-allowed opacity-45' : 'cursor-pointer hover:bg-raised')}
+              >
+                <span className={cx('flex size-4 shrink-0 items-center justify-center rounded-full border', on ? 'border-fg' : 'border-line-strong')}>{on && <span className="size-2 rounded-full bg-fg" />}</span>
+                <KindIcon kind={c.kind} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13.5px] font-medium">{c.name}</span>
+                  <span className="block truncate text-[12px] text-fg-3">
+                    {reason ?? (c.agent ? t('accounts.movesFrom', { service: c.service, from: c.agent.name, to: agent.name }) : `${c.service} · ${t('accounts.statusUnattached')}`)}
+                  </span>
+                </span>
+                {c.agent && <span className="shrink-0 rounded-[4px] border border-line-strong px-1.5 py-0.5 font-mono text-[11px] text-fg-2">{c.agent.name}</span>}
+              </button>
+            )
+          })}
+        </div>
+      )}
+      <p className="text-[12px] leading-relaxed text-fg-3">{t('accounts.moveNote')}</p>
+    </Modal>
+  )
+}
+
 /** What to do next after adding a Slack channel: paste its request URL in the Slack app. */
 export function SlackNext({ created, onClose }: { created: { name: string; request_url: string | null }; onClose: () => void }) {
   return (
@@ -145,10 +240,10 @@ export function SlackNext({ created, onClose }: { created: { name: string; reque
   )
 }
 
-/** One channel: what it is, its status, on or off, and its menu. `assign` goes between the name and the status. */
+/** One account: what it is, its status, on or off, and its menu. `assign` goes between the name and the status. */
 export function ChannelRow({ channel: c, canManage, onEdit, assign }: { channel: Channel; canManage: boolean; onEdit: () => void; assign?: ReactNode }) {
   const qc = useQueryClient()
-  const toggle = useMutation({ mutationFn: () => patch(`/api/agents/${c.agent.id}/channels/${c.id}`, { enabled: !c.enabled }), onSettled: () => refresh(qc) })
+  const toggle = useMutation({ mutationFn: () => patch(`/api/channels/${c.id}`, { enabled: !c.enabled }), onSettled: () => refresh(qc) })
   return (
     <div className="flex items-center gap-3 border-b border-line px-4 py-3">
       <KindIcon kind={c.kind} />
@@ -158,8 +253,8 @@ export function ChannelRow({ channel: c, canManage, onEdit, assign }: { channel:
       </div>
       {assign}
       <span className="flex w-[130px] shrink-0 items-center gap-1.5 font-mono text-[11px] text-fg-2" title={c.last_error ?? undefined}>
-        <span className={cx('size-[7px] rounded-full', !c.enabled ? 'bg-fg-3' : c.status === 'connected' ? 'bg-ok' : c.status === 'error' ? 'bg-err' : 'bg-warn')} />
-        {!c.enabled ? t('channels.off') : `${tr('channels.status', c.status ?? 'starting')}${c.last_event_at ? ` · ${ago(c.last_event_at)}` : ''}`}
+        <span className={cx('size-[7px] rounded-full', !c.enabled || !c.agent ? 'bg-fg-3' : c.status === 'connected' ? 'bg-ok' : c.status === 'error' ? 'bg-err' : 'bg-warn')} />
+        {!c.enabled ? t('channels.off') : !c.agent ? t('accounts.statusUnattached') : `${tr('channels.status', c.status ?? 'starting')}${c.last_event_at ? ` · ${ago(c.last_event_at)}` : ''}`}
       </span>
       <Toggle checked={c.enabled} disabled={!canManage} onChange={() => toggle.mutate()} />
       {canManage ? <ChannelMenu channel={c} onEdit={onEdit} /> : <span className="w-4" />}
@@ -167,9 +262,9 @@ export function ChannelRow({ channel: c, canManage, onEdit, assign }: { channel:
   )
 }
 
-/** The errors of channels that are on and failing. */
+/** The errors of accounts that are on and failing. */
 export function ChannelErrors({ channels }: { channels: Channel[] }) {
-  const failing = channels.filter((c) => c.enabled && c.status === 'error' && c.last_error)
+  const failing = channels.filter((c) => c.enabled && c.agent && c.status === 'error' && c.last_error)
   if (failing.length === 0) return null
   return (
     <div className="border-b border-line px-4 py-2.5">
@@ -182,11 +277,11 @@ export function ChannelErrors({ channels }: { channels: Channel[] }) {
   )
 }
 
-/** People who wrote to a channel but are not on its list, to allow or dismiss. */
+/** People who wrote to an account but are not on its list, to allow or dismiss. */
 export function RefusedPanel({ refused, channels }: { refused: Refused[]; channels: Channel[] }) {
   const qc = useQueryClient()
   const byId = Object.fromEntries(channels.map((c) => [c.id, c]))
-  const url = (r: Refused, what: string) => `/api/agents/${byId[r.channel_id]?.agent.id}/channels/${r.channel_id}/${what}`
+  const url = (r: Refused, what: string) => `/api/channels/${r.channel_id}/${what}`
   const allow = useMutation({ mutationFn: (r: Refused) => post(url(r, 'allow'), { user_key: r.user_key }), onSettled: () => refresh(qc) })
   const dismiss = useMutation({ mutationFn: (r: Refused) => post(url(r, 'dismiss'), { user_key: r.user_key }), onSettled: () => refresh(qc) })
   const shown = refused.filter((r) => byId[r.channel_id])
@@ -255,7 +350,8 @@ function ChannelMenu({ channel, onEdit }: { channel: Channel; onEdit: () => void
     window.addEventListener('mousedown', h)
     return () => window.removeEventListener('mousedown', h)
   }, [open])
-  const remove = useMutation({ mutationFn: () => del(`/api/agents/${channel.agent.id}/channels/${channel.id}`), onSettled: () => refresh(qc) })
+  const remove = useMutation({ mutationFn: () => del(`/api/channels/${channel.id}`), onSettled: () => refresh(qc) })
+  const detach = useMutation({ mutationFn: () => post(`/api/channels/${channel.id}/assign`, { agent_id: null }), onError: (e) => alert((e as Error).message), onSettled: () => refresh(qc) })
   const item = 'block w-full cursor-pointer px-3 py-1.5 text-left text-[13px] hover:bg-line/50'
   return (
     <div ref={ref} className="relative">
@@ -272,6 +368,11 @@ function ChannelMenu({ channel, onEdit }: { channel: Channel; onEdit: () => void
               {t('channels.copyUrl')}
             </button>
           )}
+          {channel.agent && channel.kind !== 'plugin' && (
+            <button type="button" className={item} onClick={() => (setOpen(false), confirm(t('accounts.detachConfirm', { name: channel.name, agent: channel.agent!.name })) && detach.mutate())}>
+              {t('accounts.detach')}
+            </button>
+          )}
           <button type="button" className={cx(item, 'text-err')} onClick={() => (setOpen(false), confirm(t('channels.deleteConfirm', { name: channel.name })) && remove.mutate())}>
             {t('common.delete')}
           </button>
@@ -281,7 +382,8 @@ function ChannelMenu({ channel, onEdit }: { channel: Channel; onEdit: () => void
   )
 }
 
-/** Add or edit a channel of `agent`. `picker`, shown first, lets the person choose the agent. */
+/** Add or edit an account of `agent`, or one attached to no agent. `picker`, shown first, lets the
+ * person choose the agent; with `org`, the account is added to the organization (with the agent, if any). */
 export function ChannelModal({
   agent,
   channel,
@@ -289,13 +391,15 @@ export function ChannelModal({
   onClose,
   onCreated,
   picker,
+  org,
 }: {
-  agent: Pick<Agent, 'id' | 'name'>
+  agent: Pick<Agent, 'id' | 'name'> | null
   channel: Channel | null
   available: Available[]
   onClose: () => void
   onCreated: (r: { name: string; request_url: string | null }) => void
   picker?: ReactNode
+  org?: string
 }) {
   const qc = useQueryClient()
   const [f, setF] = useState({
@@ -318,7 +422,10 @@ export function ChannelModal({
       const body = offer
         ? { ...common, kind: 'plugin', plugin_id: offer.plugin_id, channel: offer.channel, vars: Object.fromEntries(Object.entries(f.vars).map(([k, v]) => [k, v.trim()]).filter(([k, v]) => v && v !== before[k])) }
         : { ...common, kind, bot_token: f.token.trim() || undefined, signing_secret: f.secret.trim() || undefined }
-      return channel ? patch(`/api/agents/${agent.id}/channels/${channel.id}`, body) : post<{ name: string; request_url: string | null }>(`/api/agents/${agent.id}/channels`, body)
+      type Created = { name: string; request_url: string | null }
+      if (channel) return patch(`/api/channels/${channel.id}`, body)
+      if (org) return post<Created>(`/api/orgs/${org}/channels`, { ...body, agent_id: agent?.id ?? null })
+      return post<Created>(`/api/agents/${agent!.id}/channels`, body)
     },
     onSuccess: (r) => {
       refresh(qc)
@@ -336,7 +443,7 @@ export function ChannelModal({
   return (
     <Modal
       title={channel ? t('channels.edit') : t('channels.add')}
-      subtitle={t('channels.modalSub', { name: agent.name })}
+      subtitle={agent ? t('channels.modalSub', { name: agent.name }) : t('accounts.modalSubNone')}
       onClose={onClose}
       width={600}
       footer={

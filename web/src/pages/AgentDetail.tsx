@@ -11,7 +11,7 @@ import { NewMailboxModal, useMailHosts } from '../components/MailHosts'
 import { Page } from '../components/Page'
 import { HARNESS_FORM, HarnessTab } from './AgentHarness'
 import { SKILLS_FORM, SkillsTab } from './AgentSkills'
-import { ChannelsTab } from './AgentChannels'
+import { AccountsTab } from './AgentAccounts'
 import { EvalsTab, ExportModal } from './AgentEvals'
 import { MemoryReviewPanels } from './AgentMemoryReview'
 import { TOOL_META } from '../components/ToolIcons'
@@ -22,7 +22,7 @@ import { useOrg } from '../ctx'
 import { ago, clock, compact, dateTime, mem, until } from '../format'
 import { t, tr } from '../i18n'
 
-type Tab = 'settings' | 'runs' | 'mcp' | 'plugins' | 'memory' | 'skills' | 'harness' | 'schedules' | 'webhooks' | 'channels' | 'evals' | 'vault'
+type Tab = 'settings' | 'runs' | 'mcp' | 'plugins' | 'memory' | 'skills' | 'harness' | 'schedules' | 'webhooks' | 'accounts' | 'evals' | 'vault'
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 
 export default function AgentDetail() {
@@ -78,7 +78,7 @@ export default function AgentDetail() {
             { id: 'harness', label: t('agent.tab.harness') },
             { id: 'schedules', label: t('agent.tab.schedules') },
             { id: 'webhooks', label: t('agent.tab.webhooks') },
-            { id: 'channels', label: t('agent.tab.channels') },
+            { id: 'accounts', label: t('agent.tab.accounts') },
             { id: 'evals', label: t('agent.tab.evals') },
             { id: 'vault', label: t('agent.tab.vault') },
           ]}
@@ -94,7 +94,7 @@ export default function AgentDetail() {
         {tab === 'harness' && <HarnessTab agent={a} />}
         {tab === 'schedules' && <Schedules agent={a} />}
         {tab === 'webhooks' && <Webhooks agent={a} />}
-        {tab === 'channels' && <ChannelsTab agent={a} />}
+        {tab === 'accounts' && <AccountsTab agent={a} />}
         {tab === 'evals' && <EvalsTab agent={a} />}
         {tab === 'vault' && <AgentVault agent={a} />}
       </div>

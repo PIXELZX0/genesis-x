@@ -58,14 +58,14 @@ pub struct Channel {
     pub plugin: Option<(Uuid, String)>,
 }
 
-/// An enabled channel (whose plugin, if any, is enabled too).
+/// An enabled channel attached to an agent (whose plugin, if any, is enabled too).
 pub async fn load(st: &AppState, id: Uuid) -> anyhow::Result<Option<Channel>> {
     type Row = (Uuid, Uuid, String, Vec<u8>, Vec<String>, bool, Value, Option<Uuid>, Option<String>, bool);
     let row: Option<Row> = sqlx::query_as(
         "SELECT c.id, c.agent_id, c.kind, c.secrets_enc, c.allowed, c.groups, c.info, c.plugin_id, c.plugin_channel,
                 COALESCE((p.channels -> c.plugin_channel ->> 'open')::boolean, false)
          FROM agent_channels c LEFT JOIN agent_plugins p ON p.id = c.plugin_id
-         WHERE c.id = $1 AND c.enabled AND (c.plugin_id IS NULL OR p.enabled)",
+         WHERE c.id = $1 AND c.enabled AND c.agent_id IS NOT NULL AND (c.plugin_id IS NULL OR p.enabled)",
     )
     .bind(id)
     .fetch_optional(&st.db)
@@ -392,7 +392,7 @@ pub(crate) fn chunks(text: &str, max: usize) -> Vec<String> {
     out
 }
 
-/// Keep one poller running per enabled Telegram or plugin channel. A changed channel, or
+/// Keep one poller running per enabled Telegram or plugin channel attached to an agent. A changed channel, or
 /// an updated plugin, restarts its poller.
 pub fn spawn(st: AppState) {
     tokio::spawn(async move {
@@ -402,7 +402,8 @@ pub fn spawn(st: AppState) {
             let rows: Vec<(Uuid, String, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
                 "SELECT c.id, c.kind, GREATEST(c.updated_at, p.updated_at) FROM agent_channels c
                  LEFT JOIN agent_plugins p ON p.id = c.plugin_id
-                 WHERE c.kind IN ('telegram', 'plugin') AND c.enabled AND (c.plugin_id IS NULL OR p.enabled)",
+                 WHERE c.kind IN ('telegram', 'plugin') AND c.enabled AND c.agent_id IS NOT NULL
+                   AND (c.plugin_id IS NULL OR p.enabled)",
             )
             .fetch_all(&st.db)
             .await

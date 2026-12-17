@@ -105,10 +105,37 @@ fn verify(secret: &str, headers: &HeaderMap, body: &[u8]) -> bool {
         && expected.bytes().zip(h("x-slack-signature").bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
 }
 
+/// An enabled Slack account attached to no agent: it passes Slack's URL check, so it can
+/// be set up before it is attached, and nobody answers what is written to it.
+async fn unattached(st: &AppState, id: Uuid, headers: &HeaderMap, body: &[u8]) -> Response {
+    let enc: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT secrets_enc FROM agent_channels WHERE id = $1 AND kind = 'slack' AND enabled AND agent_id IS NULL",
+    )
+    .bind(id)
+    .fetch_optional(&st.db)
+    .await
+    .ok()
+    .flatten();
+    let secret = enc
+        .and_then(|e| st.crypto.open(&e).ok())
+        .and_then(|b| serde_json::from_slice::<super::Secrets>(&b).ok())
+        .and_then(|s| s.signing_secret);
+    let Some(secret) = secret else { return StatusCode::NOT_FOUND.into_response() };
+    if !verify(&secret, headers, body) {
+        return (StatusCode::UNAUTHORIZED, "bad signature").into_response();
+    }
+    let v: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    if v["type"] == "url_verification" {
+        return Json(json!({ "challenge": v["challenge"] })).into_response();
+    }
+    StatusCode::OK.into_response()
+}
+
 /// POST /api/channels/{id}/slack: Slack's Events API.
 pub async fn events(State(st): State<AppState>, Path(id): Path<Uuid>, headers: HeaderMap, body: Bytes) -> Response {
     let ch = match super::load(&st, id).await {
         Ok(Some(ch)) if ch.kind == "slack" => ch,
+        Ok(None) => return unattached(&st, id, &headers, &body).await,
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     let Some(secret) = ch.secrets.signing_secret.as_deref() else { return StatusCode::NOT_FOUND.into_response() };

@@ -1,15 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, MessagesSquare, Plus } from 'lucide-react'
+import { AtSign, Bot, Plus, Unlink } from 'lucide-react'
 import { useState } from 'react'
 import { api, post, type Agent } from '../api'
 import { Page } from '../components/Page'
 import { Button, Empty, ErrorText, Field, PageHeader, Panel, SearchBox, Segmented, Select } from '../components/ui'
 import { useOrg } from '../ctx'
 import { t } from '../i18n'
-import { ChannelErrors, ChannelModal, ChannelRow, RefusedPanel, SlackNext, type Available, type Channel, type Refused } from './AgentChannels'
+import { ChannelErrors, ChannelModal, ChannelRow, RefusedPanel, SlackNext, type Available, type Channel, type Refused } from './AgentAccounts'
 
-/** The organization's channels in one place, each given to the agent that answers on it. */
-export default function Channels() {
+/** The organization's accounts in one place: add them, and attach each to the agent that answers on it. */
+export default function Accounts() {
   const { org } = useOrg()
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState('all')
@@ -19,20 +19,21 @@ export default function Channels() {
   const agents = useQuery({ queryKey: ['agents', org.id], queryFn: () => api<Agent[]>(`/api/orgs/${org.id}/agents`) })
   const managed = (agents.data ?? []).filter((a) => a.can_manage)
   const channels = list.data?.channels ?? []
+  const unattached = channels.filter((c) => !c.agent).length
   const needle = q.trim().toLowerCase()
   const rows = channels.filter(
     (c) =>
-      (filter === 'all' || (filter === 'on' ? c.enabled : !c.enabled)) &&
-      (!needle || [c.name, c.service, c.agent.name].some((s) => s.toLowerCase().includes(needle))),
+      (filter === 'all' || (filter === 'attached' ? !!c.agent : filter === 'unattached' ? !c.agent : !c.enabled)) &&
+      (!needle || [c.name, c.service, c.agent?.name ?? ''].some((s) => s.toLowerCase().includes(needle))),
   )
 
   return (
     <Page>
       <PageHeader
-        title={t('nav.channels')}
-        subtitle={t('channelsPage.subtitle')}
+        title={t('nav.accounts')}
+        subtitle={t('channelsPage.subtitle', { org: org.name })}
         actions={
-          <Button variant="primary" icon={<Plus size={16} />} disabled={managed.length === 0} title={managed.length === 0 ? t('channelsPage.noAgents') : undefined} onClick={() => setEditing('new')}>
+          <Button variant="primary" icon={<Plus size={16} />} onClick={() => setEditing('new')}>
             {t('channels.add')}
           </Button>
         }
@@ -44,20 +45,21 @@ export default function Channels() {
           onChange={setFilter}
           options={[
             { id: 'all', label: t('filter.all') },
-            { id: 'on', label: t('channelsPage.on') },
+            { id: 'attached', label: t('accounts.attached') },
+            { id: 'unattached', label: t('accounts.notAttachedFilter') },
             { id: 'off', label: t('channelsPage.off') },
           ]}
         />
       </div>
       <div className="mt-6 flex flex-col gap-6">
-        <Panel>
+        <Panel title={t('channels.title')} action={channels.length > 0 ? <span className="font-mono text-[11px] text-fg-3">{t('accounts.count', { n: channels.length, unattached })}</span> : undefined}>
           {list.error && (
             <div className="px-4 py-3">
               <ErrorText error={list.error} />
             </div>
           )}
           {list.data && rows.length === 0 ? (
-            <Empty icon={<MessagesSquare size={28} />} title={channels.length ? t('channelsPage.noMatch') : t('channelsPage.none')}>
+            <Empty icon={<AtSign size={28} />} title={channels.length ? t('channelsPage.noMatch') : t('channelsPage.none')}>
               {channels.length ? t('common.tryOtherFilter') : t('channelsPage.noneBody')}
             </Empty>
           ) : (
@@ -77,9 +79,10 @@ export default function Channels() {
           )}
         </Panel>
         <RefusedPanel refused={list.data?.refused ?? []} channels={channels} />
+        <p className="text-[12.5px] leading-relaxed text-fg-3">{t('accounts.note')}</p>
       </div>
       {editing && (
-        <ChannelEditor
+        <AccountEditor
           channel={editing === 'new' ? null : editing}
           agents={managed}
           onClose={() => setEditing(null)}
@@ -94,24 +97,32 @@ export default function Channels() {
   )
 }
 
-/** The agent a channel belongs to; someone who manages it can give the channel to another agent. */
+/** The agent an account is attached to; someone who may change it can attach it to another agent, or detach it. */
 function AssignAgent({ channel: c, agents }: { channel: Channel; agents: Agent[] }) {
   const qc = useQueryClient()
   const assign = useMutation({
-    mutationFn: (agent_id: string) => post(`/api/channels/${c.id}/assign`, { agent_id }),
+    mutationFn: (agent_id: string | null) => post(`/api/channels/${c.id}/assign`, { agent_id }),
     onSettled: () => qc.invalidateQueries({ queryKey: ['channels'] }),
   })
-  const targets = agents.filter((a) => a.id === c.agent.id || c.movable_to?.includes(a.id))
+  const targets = agents.filter((a) => a.id === c.agent?.id || c.movable_to?.includes(a.id))
+  // A plugin's account stays with an agent that has the plugin.
+  const detachable = c.kind !== 'plugin'
   const pick = (id: string) => {
+    if (id === (c.agent?.id ?? '')) return
     const to = agents.find((a) => a.id === id)
-    if (!to || id === c.agent.id) return
-    if (confirm(t('channelsPage.assignConfirm', { channel: c.name, from: c.agent.name, to: to.name }))) assign.mutate(id)
+    if (!to) {
+      if (c.agent && confirm(t('accounts.detachConfirm', { name: c.name, agent: c.agent.name }))) assign.mutate(null)
+      return
+    }
+    if (!c.agent || confirm(t('channelsPage.assignConfirm', { channel: c.name, from: c.agent.name, to: to.name }))) assign.mutate(id)
   }
   const hint = c.plugin && targets.length <= 1 ? t('channelsPage.pluginOnly', { plugin: c.plugin.name }) : undefined
+  const choices = targets.length + (detachable ? 1 : 0)
   return (
     <div className="w-[200px] shrink-0" title={hint}>
-      {c.can_manage && targets.length > 1 ? (
-        <Select value={c.agent.id} disabled={assign.isPending} onChange={(e) => pick(e.target.value)} className="!h-[30px] text-[13px]">
+      {c.can_manage && choices > 1 ? (
+        <Select value={c.agent?.id ?? ''} disabled={assign.isPending} onChange={(e) => pick(e.target.value)} className={c.agent ? '!h-[30px] text-[13px]' : '!h-[30px] text-[13px] text-fg-3'}>
+          {detachable && <option value="">{t('accounts.notAttached')}</option>}
           {targets.map((a) => (
             <option key={a.id} value={a.id}>
               {a.name}
@@ -120,8 +131,8 @@ function AssignAgent({ channel: c, agents }: { channel: Channel; agents: Agent[]
         </Select>
       ) : (
         <span className="flex items-center gap-2 truncate text-[13px] text-fg-2">
-          <Bot size={14} className="shrink-0 text-fg-3" />
-          <span className="truncate">{c.agent.name}</span>
+          {c.agent ? <Bot size={14} className="shrink-0 text-fg-3" /> : <Unlink size={14} className="shrink-0 text-fg-3" />}
+          <span className="truncate">{c.agent?.name ?? t('accounts.notAttached')}</span>
         </span>
       )}
       {assign.error && <p className="mt-1 line-clamp-2 text-[11.5px] leading-snug text-err">{(assign.error as Error).message}</p>}
@@ -129,8 +140,8 @@ function AssignAgent({ channel: c, agents }: { channel: Channel; agents: Agent[]
   )
 }
 
-/** Add a channel for an agent picked here, or edit one with its agent's plugin channels at hand. */
-function ChannelEditor({
+/** Add an account, attached to an agent picked here or to none yet, or edit one with its agent's plugin accounts at hand. */
+function AccountEditor({
   channel,
   agents,
   onClose,
@@ -141,20 +152,23 @@ function ChannelEditor({
   onClose: () => void
   onCreated: (r: { name: string; request_url: string | null }) => void
 }) {
-  const [agentId, setAgentId] = useState(channel?.agent.id ?? agents[0]?.id ?? '')
-  const agent = channel?.agent ?? agents.find((a) => a.id === agentId) ?? { id: agentId, name: '' }
-  const of = useQuery({ queryKey: ['channels', agent.id], queryFn: () => api<{ available: Available[] }>(`/api/agents/${agent.id}/channels`), enabled: !!agent.id })
+  const { org } = useOrg()
+  const [agentId, setAgentId] = useState('')
+  const agent = channel ? channel.agent : (agents.find((a) => a.id === agentId) ?? null)
+  const of = useQuery({ queryKey: ['channels', agent?.id], queryFn: () => api<{ available: Available[] }>(`/api/agents/${agent!.id}/channels`), enabled: !!agent })
   return (
     <ChannelModal
       agent={agent}
       channel={channel}
-      available={of.data?.available ?? []}
+      available={agent ? (of.data?.available ?? []) : []}
       onClose={onClose}
       onCreated={onCreated}
+      org={org.id}
       picker={
         !channel && (
           <Field label={t('channelsPage.colAgent')} hint={t('channelsPage.agentHint')}>
             <Select value={agentId} onChange={(e) => setAgentId(e.target.value)}>
+              <option value="">{t('accounts.notAttachedYet')}</option>
               {agents.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.name}

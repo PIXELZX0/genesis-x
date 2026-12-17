@@ -6,7 +6,7 @@ import AgentDetail from './pages/AgentDetail'
 import Agents from './pages/Agents'
 import ApiKeys from './pages/ApiKeys'
 import Approvals from './pages/Approvals'
-import Channels from './pages/Channels'
+import Accounts from './pages/Accounts'
 import Skills, { SkillPage } from './pages/Skills'
 import AuditLog from './pages/AuditLog'
 import Automation from './pages/Automation'
@@ -66,7 +66,8 @@ export default function App() {
         <Route path="chat" element={<Chat />} />
         <Route path="chat/:sessionId" element={<Chat />} />
         <Route path="chat/room/:roomId" element={<Chat />} />
-        <Route path="channels" element={<Channels />} />
+        <Route path="accounts" element={<Accounts />} />
+        <Route path="channels" element={<Navigate to="/accounts" replace />} />
         <Route path="computers" element={<Vms />} />
         <Route path="computers/:id" element={<VmDetail />} />
         <Route path="vms" element={<Navigate to="/computers" replace />} />
