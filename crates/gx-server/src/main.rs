@@ -18,6 +18,7 @@ mod runtime;
 mod s3;
 mod scheduler;
 mod state;
+mod transfer;
 mod vault;
 mod vmops;
 mod web;

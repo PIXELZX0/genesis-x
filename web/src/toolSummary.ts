@@ -17,6 +17,7 @@ export function toolSummary(name: string, input: Record<string, unknown>): strin
   }
   if (name === 'create_computer' || name === 'destroy_computer') return s('name') || s('computer')
   if (name === 'glob' || name === 'grep') return s('pattern')
+  if (name === 'transfer_file') return `${s('computer') ? `${s('computer')}:` : ''}${s('path')} → ${s('to_computer')}:${s('to_path') || '~'}`
   if (name === 's3') return [s('action'), [s('bucket'), s('key') || s('prefix')].filter(Boolean).join('/'), s('path') && `· ${s('path')}`].filter(Boolean).join(' ')
   if (name === 'request_secret') return [s('kind') === 'api_key' ? 'API key' : 'login', s('name'), Array.isArray(input.sites) ? (input.sites as string[]).join(', ') : ''].filter(Boolean).join(' · ')
   if (name === 'request_takeover') return s('reason')

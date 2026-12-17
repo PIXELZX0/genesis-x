@@ -49,7 +49,14 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid
     .fetch_all(&st.db)
     .await?;
     let agents = agents_of(&st, &vms.iter().map(|v| v.id).collect::<Vec<_>>()).await?;
-    Ok(Json(json!(vms.iter().map(|v| vm_json(v, &agents)).collect::<Vec<_>>())))
+    Ok(Json(json!(vms
+        .iter()
+        .map(|v| {
+            let mut j = vm_json(v, &agents);
+            j["can_manage"] = json!(a.can_manage(v.team_id, v.creator()));
+            j
+        })
+        .collect::<Vec<_>>())))
 }
 
 #[derive(Deserialize)]

@@ -1,5 +1,10 @@
-//! The `s3` tool (tool group `storage`): the buckets an agent was given, to list, move
-//! files between them and its computers, delete from, and share with links.
+//! The `s3` tool (tool group `storage`): the buckets an agent was given, or that go to
+//! every agent, to list, move files between them and its computers, delete from, and
+//! share with links.
+//!
+//! Buckets are storage agents share. Each file an agent uploads is recorded with the
+//! agent and the note it gave (`bucket_objects`), and `list`, `info` and `recent` show
+//! them, so another agent can tell what a file is and who made it.
 //!
 //! The keys never reach a computer. A download or upload gives the computer a presigned
 //! URL for that one object, good for 15 minutes, in an environment variable of the
@@ -28,6 +33,10 @@ const SHARE_SECS: u64 = 3600;
 const MAX_SHARE_SECS: u64 = 604_800;
 /// Entries one `list` call shows.
 const LIST_MAX: u32 = 200;
+/// Files `recent` shows.
+const RECENT_MAX: i64 = 30;
+/// The longest note kept with a file.
+const NOTE_MAX: usize = 500;
 
 /// A bucket the agent may use.
 #[derive(Debug, Clone)]
@@ -39,10 +48,19 @@ pub struct Grant {
     pub write: bool,
 }
 
+/// The buckets given to the agent, and those every agent of its organization (or team)
+/// gets; the wider access wins when both apply.
 pub async fn grants(st: &AppState, agent: Uuid) -> Vec<Grant> {
     let rows: Vec<(Uuid, String, String, String, String)> = sqlx::query_as(
-        "SELECT b.id, b.name, b.bucket, b.prefix, ab.access FROM agent_buckets ab JOIN buckets b ON b.id = ab.bucket_id
-         WHERE ab.agent_id = $1 ORDER BY lower(b.name)",
+        "SELECT b.id, b.name, b.bucket, b.prefix,
+                CASE WHEN ab.access = 'write' OR b.agents_access = 'write' THEN 'write' ELSE 'read' END
+         FROM agents a
+         JOIN buckets b ON b.org_id = a.org_id
+         LEFT JOIN agent_buckets ab ON ab.bucket_id = b.id AND ab.agent_id = a.id
+         WHERE a.id = $1
+           AND (ab.agent_id IS NOT NULL
+                OR (b.agents_access <> 'none' AND (b.team_id IS NULL OR b.team_id IS NOT DISTINCT FROM a.team_id)))
+         ORDER BY lower(b.name)",
     )
     .bind(agent)
     .fetch_all(&st.db)
@@ -61,11 +79,12 @@ pub fn spec(grants: &[Grant]) -> ToolSpec {
     ToolSpec {
         name: "s3".into(),
         description: format!(
-            "Use the S3 buckets you were given: {}. Actions:\n\
-             - list: objects and folders under `prefix` (one level; `recursive` for every key below it). Pass `token` from the last page for the next.\n\
-             - info: an object's size, type and date.\n\
+            "Use the S3 buckets you were given: {}. They are shared storage: other agents use the same buckets, so what you save there they can find, and what they saved you can use. Actions:\n\
+             - list: objects and folders under `prefix` (one level; `recursive` for every key below it), with who saved each file and their note. Pass `token` from the last page for the next.\n\
+             - recent: the files agents saved most recently, in every bucket you have or in `bucket`; look here first for what other agents made.\n\
+             - info: an object's size, type, date, who saved it and their note.\n\
              - download: copy an object to a computer (`path`, default ~/downloads/<file name>).\n\
-             - upload: copy a file from a computer (`path`) to `key` (default: the file's name), up to 5 GB; an object already at that key is replaced.\n\
+             - upload: copy a file from a computer (`path`) to `key` (default: the file's name), up to 5 GB; an object already at that key is replaced. Give `note`: one line saying what the file is and how to use it, for the agents and people who find it later.\n\
              - delete: delete an object.\n\
              - share: a link anyone can use to download the object, for `expires_in` seconds (default 3600, at most 604800). Only share when the person asks for a link.\n\
              Keys are paths such as reports/2024/summary.csv, relative to the bucket's folder for you.",
@@ -74,8 +93,9 @@ pub fn spec(grants: &[Grant]) -> ToolSpec {
         input_schema: json!({
             "type": "object",
             "properties": {
-                "action": { "type": "string", "enum": ["list", "info", "download", "upload", "delete", "share"] },
-                "bucket": { "type": "string", "description": "Name of the bucket, as listed above." },
+                "action": { "type": "string", "enum": ["list", "recent", "info", "download", "upload", "delete", "share"] },
+                "bucket": { "type": "string", "description": "Name of the bucket, as listed above (optional for recent)." },
+                "note": { "type": "string", "description": "upload: what the file is, for the other agents (one line)." },
                 "key": { "type": "string", "description": "The object's key (info, download, upload, delete, share)." },
                 "prefix": { "type": "string", "description": "list: the folder to list, e.g. reports/ (default: the top)." },
                 "recursive": { "type": "boolean", "description": "list: every key below the prefix instead of one level." },
@@ -84,7 +104,7 @@ pub fn spec(grants: &[Grant]) -> ToolSpec {
                 "expires_in": { "type": "integer", "description": "share: seconds the link works." },
                 "computer": { "type": "string", "description": "download/upload: name of the attached computer. Omit for the default computer." }
             },
-            "required": ["action", "bucket"],
+            "required": ["action"],
             "additionalProperties": false
         }),
     }
@@ -96,7 +116,7 @@ pub fn prompt(grants: &[Grant]) -> String {
         .map(|g| format!("{} ({}{})", g.name, if g.write { "read and write" } else { "read only" }, bucket_note(g)))
         .collect();
     format!(
-        "S3 buckets, used through the `s3` tool (it moves files between a bucket and your computers): {}.\n",
+        "S3 buckets, used through the `s3` tool (it moves files between a bucket and your computers): {}. Other agents share them: check `recent` for files they saved before making your own, and save results others may need there, with a note.\n",
         list.join(", ")
     )
 }
@@ -136,11 +156,15 @@ fn base_name(s: &str) -> &str {
 pub async fn run(
     st: &AppState,
     agent: &super::tools::AgentRow,
+    session: Uuid,
     grants: &[Grant],
     vm: Option<vmops::Vm>,
     args: &Value,
 ) -> Result<VmOutput, String> {
     let action = str_arg(args, "action").ok_or("action is required")?;
+    if action == "recent" {
+        return recent(st, grants, str_arg(args, "bucket")).await;
+    }
     let name = str_arg(args, "bucket").ok_or("bucket is required")?;
     let g = grants.iter().find(|g| g.name.eq_ignore_ascii_case(name)).ok_or_else(|| {
         format!(
@@ -154,23 +178,47 @@ pub async fn run(
         return Err(format!("{} is read only for you", g.name));
     }
     let res = match action {
-        "list" => list(&b, g, args).await,
-        "info" => info(&b, &key_arg(args)?).await,
+        "list" => list(st, &b, g, args).await,
+        "info" => info(st, &b, g, &key_arg(args)?).await,
         "download" => download(st, &b, g, vm.ok_or("no computer")?, args).await,
-        "upload" => upload(st, &b, g, vm.ok_or("no computer")?, args).await,
+        "upload" => {
+            let (res, key, size) = upload(st, &b, g, vm.ok_or("no computer")?, args).await?;
+            let note: String = str_arg(args, "note").unwrap_or("").chars().take(NOTE_MAX).collect();
+            let _ = sqlx::query(
+                "INSERT INTO bucket_objects (bucket_id, key, agent_id, agent_name, note, size, session_id)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)
+                 ON CONFLICT (bucket_id, key) DO UPDATE SET agent_id = $3, agent_name = $4, note = $5, size = $6,
+                     session_id = $7, saved_at = now()",
+            )
+            .bind(g.id)
+            .bind(&key)
+            .bind(agent.id)
+            .bind(&agent.name)
+            .bind(&note)
+            .bind(size as i64)
+            .bind(session)
+            .execute(&st.db)
+            .await
+            .map_err(|e| tracing::warn!("recording an upload: {e}"));
+            Ok(res)
+        }
         "delete" => {
             let key = key_arg(args)?;
             match b.head(&key).await.map_err(|e| format!("{e:#}"))? {
                 None => Err(format!("there is no object {key} in {}", g.name)),
-                Some(_) => b
-                    .delete(&key)
-                    .await
-                    .map(|_| out(format!("Deleted {key} from {}.", g.name)))
-                    .map_err(|e| format!("{e:#}")),
+                Some(_) => {
+                    b.delete(&key).await.map_err(|e| format!("{e:#}"))?;
+                    let _ = sqlx::query("DELETE FROM bucket_objects WHERE bucket_id = $1 AND key = $2")
+                        .bind(g.id)
+                        .bind(&key)
+                        .execute(&st.db)
+                        .await;
+                    Ok(out(format!("Deleted {key} from {}.", g.name)))
+                }
             }
         }
         "share" => share(&b, g, args).await,
-        a => Err(format!("unknown action {a:?}; use list, info, download, upload, delete or share")),
+        a => Err(format!("unknown action {a:?}; use list, recent, info, download, upload, delete or share")),
     }?;
     if writes || action == "share" {
         let what = format!("{} · {}/{}", action, g.name, str_arg(args, "key").unwrap_or(""));
@@ -186,7 +234,48 @@ pub async fn run(
     Ok(res)
 }
 
-async fn list(b: &Bucket, g: &Grant, args: &Value) -> Result<VmOutput, String> {
+/// " · saved by researcher: Market scan for Q1", for a file an agent saved.
+fn saved_note(s: Option<&(String, String)>) -> String {
+    match s {
+        Some((who, note)) if note.is_empty() => format!(" · saved by {who}"),
+        Some((who, note)) => format!(" · saved by {who}: {note}"),
+        None => String::new(),
+    }
+}
+
+/// The files agents saved most recently in the buckets the agent has (or in `only`).
+async fn recent(st: &AppState, grants: &[Grant], only: Option<&str>) -> Result<VmOutput, String> {
+    let ids: Vec<Uuid> =
+        grants.iter().filter(|g| only.is_none_or(|n| g.name.eq_ignore_ascii_case(n))).map(|g| g.id).collect();
+    if ids.is_empty() {
+        return Err(format!("you were not given a bucket named {:?}", only.unwrap_or("")));
+    }
+    let rows: Vec<(Uuid, String, String, String, i64, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+        "SELECT bucket_id, key, agent_name, note, size, saved_at FROM bucket_objects
+         WHERE bucket_id = ANY($1) ORDER BY saved_at DESC LIMIT $2",
+    )
+    .bind(&ids)
+    .bind(RECENT_MAX)
+    .fetch_all(&st.db)
+    .await
+    .map_err(|e| e.to_string())?;
+    if rows.is_empty() {
+        return Ok(out("No agent has saved a file there yet. `list` shows everything in a bucket.".into()));
+    }
+    let mut text = String::from("Saved by agents, newest first (bucket/key, size, when, who: note):\n");
+    for (bid, key, who, note, size, at) in rows {
+        let bucket = grants.iter().find(|g| g.id == bid).map(|g| g.name.as_str()).unwrap_or("?");
+        text.push_str(&format!(
+            "{bucket}/{key}  {}  {}  {who}{}\n",
+            gx_llm::human_size(size.max(0) as u64),
+            at.format("%Y-%m-%d %H:%M"),
+            if note.is_empty() { String::new() } else { format!(": {note}") }
+        ));
+    }
+    Ok(out(text))
+}
+
+async fn list(st: &AppState, b: &Bucket, g: &Grant, args: &Value) -> Result<VmOutput, String> {
     let mut prefix = str_arg(args, "prefix").unwrap_or("").trim_start_matches('/').to_string();
     if !prefix.is_empty() {
         s3::check_key(&prefix)?;
@@ -208,9 +297,11 @@ async fn list(b: &Bucket, g: &Grant, args: &Value) -> Result<VmOutput, String> {
     for f in &l.folders {
         text.push_str(&format!("{f}\n"));
     }
+    let keys: Vec<String> = l.objects.iter().map(|o| o.key.clone()).collect();
+    let saved = crate::api::buckets::saved_by(st, g.id, &keys).await.unwrap_or_default();
     for o in &l.objects {
         let when = o.modified.get(..16).unwrap_or(&o.modified).replace('T', " ");
-        text.push_str(&format!("{}  {}  {when}\n", o.key, gx_llm::human_size(o.size)));
+        text.push_str(&format!("{}  {}  {when}{}\n", o.key, gx_llm::human_size(o.size), saved_note(saved.get(&o.key))));
     }
     if let Some(t) = &l.next {
         text.push_str(&format!("More entries follow: call list again with token {t:?}.\n"));
@@ -218,16 +309,20 @@ async fn list(b: &Bucket, g: &Grant, args: &Value) -> Result<VmOutput, String> {
     Ok(out(text))
 }
 
-async fn info(b: &Bucket, key: &str) -> Result<VmOutput, String> {
+async fn info(st: &AppState, b: &Bucket, g: &Grant, key: &str) -> Result<VmOutput, String> {
     match b.head(key).await.map_err(|e| format!("{e:#}"))? {
         None => Err(format!("there is no object {key}; list the folder to see what is there")),
-        Some(h) => Ok(out(format!(
-            "{key}: {} ({} bytes){}{}",
-            gx_llm::human_size(h.size),
-            h.size,
-            h.content_type.map(|t| format!(", {t}")).unwrap_or_default(),
-            h.modified.map(|m| format!(", modified {m}")).unwrap_or_default()
-        ))),
+        Some(h) => {
+            let saved = crate::api::buckets::saved_by(st, g.id, &[key.to_string()]).await.unwrap_or_default();
+            Ok(out(format!(
+                "{key}: {} ({} bytes){}{}{}",
+                gx_llm::human_size(h.size),
+                h.size,
+                h.content_type.map(|t| format!(", {t}")).unwrap_or_default(),
+                h.modified.map(|m| format!(", modified {m}")).unwrap_or_default(),
+                saved_note(saved.get(key)),
+            )))
+        }
     }
 }
 
@@ -334,7 +429,14 @@ async fn download(st: &AppState, b: &Bucket, g: &Grant, vm: vmops::Vm, args: &Va
     Ok(out(format!("Downloaded {}/{key} to {at} on {} ({}){how}.", g.name, vm.name, gx_llm::human_size(size))))
 }
 
-async fn upload(st: &AppState, b: &Bucket, g: &Grant, vm: vmops::Vm, args: &Value) -> Result<VmOutput, String> {
+/// Uploads a file; returns the result, the key and the size.
+async fn upload(
+    st: &AppState,
+    b: &Bucket,
+    g: &Grant,
+    vm: vmops::Vm,
+    args: &Value,
+) -> Result<(VmOutput, String, u64), String> {
     let path = str_arg(args, "path").ok_or("path is required")?;
     let key = match str_arg(args, "key") {
         Some(_) => key_arg(args)?,
@@ -360,7 +462,8 @@ async fn upload(st: &AppState, b: &Bucket, g: &Grant, vm: vmops::Vm, args: &Valu
             (size, from, " (through the server, as the computer could not reach the storage service)")
         }
     };
-    Ok(out(format!("Uploaded {from} ({}) to {}/{key}{how}.", gx_llm::human_size(size), g.name)))
+    let text = format!("Uploaded {from} ({}) to {}/{key}{how}.", gx_llm::human_size(size), g.name);
+    Ok((out(text), key, size))
 }
 
 /// Reads the file off the computer a piece at a time and writes it to the bucket.

@@ -1,8 +1,10 @@
-//! S3 buckets an organization connects (Settings › Storage), the agents given each, and
-//! the bucket the organization keeps its chat files in.
+//! S3 buckets an organization connects (Storage): storage its agents share. What one
+//! agent saves there, the other agents with the bucket find and use; each file an agent
+//! saves is recorded with who saved it and its note (`bucket_objects`).
 //!
 //! Org admins connect org-wide buckets; members of a team connect the team's own. The
-//! secret key is sealed and never shown again. Agents get a bucket to read, or to read
+//! secret key is sealed and never shown again. A bucket goes to every agent of its
+//! organization or team (`agents_access`), or to agents one by one, to read or to read
 //! and write, from someone who manages both the agent and the bucket.
 use crate::{
     audit::{self, By},
@@ -37,9 +39,14 @@ struct Row {
     created_at: chrono::DateTime<chrono::Utc>,
     checked_at: Option<chrono::DateTime<chrono::Utc>>,
     last_error: Option<String>,
+    /// `none`, or what every agent of the bucket's organization or team may do.
+    agents_access: String,
 }
 
-const COLS: &str = "id, org_id, team_id, name, endpoint, region, bucket, prefix, path_style, access_key_id, created_by, created_at, checked_at, last_error";
+const COLS: &str = "id, org_id, team_id, name, endpoint, region, bucket, prefix, path_style, access_key_id, created_by, created_at, checked_at, last_error, agents_access";
+
+/// What `agents_access` may be.
+const AGENTS_ACCESS: [&str; 3] = ["none", "read", "write"];
 
 async fn row(st: &AppState, id: Uuid) -> ApiResult<Row> {
     sqlx::query_as(&format!("SELECT {COLS} FROM buckets WHERE id = $1"))
@@ -90,12 +97,14 @@ fn row_json(r: &Row, acc: &Access) -> Value {
         "id": r.id, "name": r.name, "team_id": r.team_id, "endpoint": r.endpoint, "region": r.region,
         "bucket": r.bucket, "prefix": r.prefix, "path_style": r.path_style, "access_key_id": r.access_key_id,
         "created_at": r.created_at, "checked_at": r.checked_at, "last_error": r.last_error,
+        "agents_access": r.agents_access,
         "can_manage": acc.can_manage(r.team_id, r.created_by),
     })
 }
 
 /// `GET /api/orgs/{org}/buckets`: the connections the caller sees, with how many agents
-/// use each, and which one keeps the chat files.
+/// were given each one by one, and how many chat files from earlier releases are still being
+/// moved out of it.
 pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid>) -> ApiResult<Json<Value>> {
     let acc = org_access(&st.db, &actor, org).await?;
     let rows: Vec<Row> = sqlx::query_as(&format!("SELECT {COLS} FROM buckets WHERE org_id = $1 ORDER BY lower(name)"))
@@ -110,10 +119,6 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid
     .bind(org)
     .fetch_all(&st.db)
     .await?;
-    let files: Option<Uuid> = sqlx::query_scalar("SELECT files_bucket_id FROM organizations WHERE id = $1")
-        .bind(org)
-        .fetch_one(&st.db)
-        .await?;
     Ok(Json(json!(rows
         .iter()
         .filter(|r| acc.can_view(r.team_id))
@@ -122,7 +127,6 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid
             let mut v = row_json(r, &acc);
             v["agent_count"] = json!(agents);
             v["chat_files"] = json!(stored);
-            v["holds_chat_files"] = json!(files == Some(r.id));
             v
         })
         .collect::<Vec<_>>())))
@@ -141,6 +145,8 @@ pub struct Body {
     access_key_id: Option<String>,
     /// Left out on update to keep the stored one.
     secret_access_key: Option<String>,
+    /// `none`, `read` or `write`: what every agent of the organization (or team) may do.
+    agents_access: Option<String>,
 }
 
 /// Names agents use in the `s3` tool: letters, digits, '-', '_' and '.'.
@@ -161,6 +167,7 @@ struct Checked {
     prefix: String,
     path_style: bool,
     access_key_id: String,
+    agents_access: String,
 }
 
 /// The settings to store, from the body over what is stored (`old`).
@@ -186,7 +193,12 @@ fn check(b: &Body, old: Option<&Row>) -> ApiResult<Checked> {
         return Err(bad("enter the access key ID"));
     }
     let path_style = b.path_style.or(old.map(|o| o.path_style)).unwrap_or(false);
-    Ok(Checked { name, endpoint, region, bucket, prefix, path_style, access_key_id })
+    let agents_access = pick(&b.agents_access, old.map(|o| &o.agents_access));
+    let agents_access = if agents_access.is_empty() { "none".to_string() } else { agents_access };
+    if !AGENTS_ACCESS.contains(&agents_access.as_str()) {
+        return Err(bad("agents_access is none, read or write"));
+    }
+    Ok(Checked { name, endpoint, region, bucket, prefix, path_style, access_key_id, agents_access })
 }
 
 fn secret(b: &Body) -> ApiResult<Option<String>> {
@@ -227,8 +239,8 @@ pub async fn create(
     let secret = secret(&b)?.ok_or_else(|| bad("enter the secret access key"))?;
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO buckets (id, org_id, team_id, name, endpoint, region, bucket, prefix, path_style, access_key_id, secret_enc, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+        "INSERT INTO buckets (id, org_id, team_id, name, endpoint, region, bucket, prefix, path_style, access_key_id, secret_enc, created_by, agents_access)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
     )
     .bind(id)
     .bind(org)
@@ -242,10 +254,14 @@ pub async fn create(
     .bind(&c.access_key_id)
     .bind(st.crypto.seal(secret.as_bytes()))
     .bind(actor.user_id)
+    .bind(&c.agents_access)
     .execute(&st.db)
     .await
     .map_err(name_taken)?;
     audit::record(&st.db, Some(org), By::User(&actor), "bucket.create", &format!("{} · {}", c.name, c.bucket)).await;
+    if c.agents_access != "none" {
+        give_to_all(&st, &actor, org, b.team_id, &c.name, &c.agents_access).await?;
+    }
     Ok(Json(json!({ "id": id })))
 }
 
@@ -261,7 +277,8 @@ pub async fn update(
     let secret = secret(&b)?;
     sqlx::query(
         "UPDATE buckets SET name = $2, endpoint = $3, region = $4, bucket = $5, prefix = $6, path_style = $7,
-             access_key_id = $8, secret_enc = COALESCE($9, secret_enc), updated_at = now(), checked_at = NULL, last_error = NULL
+             access_key_id = $8, secret_enc = COALESCE($9, secret_enc), agents_access = $10, updated_at = now(),
+             checked_at = NULL, last_error = NULL
          WHERE id = $1",
     )
     .bind(id)
@@ -273,22 +290,75 @@ pub async fn update(
     .bind(c.path_style)
     .bind(&c.access_key_id)
     .bind(secret.map(|s| st.crypto.seal(s.as_bytes())))
+    .bind(&c.agents_access)
     .execute(&st.db)
     .await
     .map_err(name_taken)?;
     audit::record(&st.db, Some(old.org_id), By::User(&actor), "bucket.update", &c.name).await;
+    if c.agents_access != old.agents_access {
+        if c.agents_access == "none" {
+            audit::record(
+                &st.db,
+                Some(old.org_id),
+                By::User(&actor),
+                "bucket.revoke",
+                &format!("{} · all agents", c.name),
+            )
+            .await;
+        } else {
+            give_to_all(&st, &actor, old.org_id, old.team_id, &c.name, &c.agents_access).await?;
+        }
+    }
     Ok(Json(json!({ "ok": true })))
 }
 
+/// Every agent of the organization (or of the team) gets a bucket: their storage tool
+/// group is turned on, so the bucket shows up in their next session.
+async fn give_to_all(
+    st: &AppState,
+    actor: &Actor,
+    org: Uuid,
+    team: Option<Uuid>,
+    name: &str,
+    access: &str,
+) -> ApiResult<()> {
+    sqlx::query(
+        "UPDATE agents SET tools = array_append(tools, 'storage')
+         WHERE org_id = $1 AND ($2::uuid IS NULL OR team_id = $2) AND NOT ('storage' = ANY(tools))",
+    )
+    .bind(org)
+    .bind(team)
+    .execute(&st.db)
+    .await?;
+    let who = if team.is_some() { "all agents of the team" } else { "all agents" };
+    audit::record(&st.db, Some(org), By::User(actor), "bucket.grant", &format!("{name} ({access}) → {who}")).await;
+    Ok(())
+}
+
+/// Whether some bucket goes to every agent of the organization or of `team`, for a new
+/// agent's tool groups.
+pub async fn shared_with_all(st: &AppState, org: Uuid, team: Option<Uuid>) -> bool {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM buckets WHERE org_id = $1 AND agents_access <> 'none'
+                        AND (team_id IS NULL OR team_id IS NOT DISTINCT FROM $2))",
+    )
+    .bind(org)
+    .bind(team)
+    .fetch_one(&st.db)
+    .await
+    .unwrap_or(false)
+}
+
 /// `DELETE /api/buckets/{id}`: agents lose it; the objects in it stay. A bucket that
-/// still holds chat files stays connected, or they could no longer be downloaded.
+/// still holds chat files from earlier releases stays connected until the server has moved
+/// them into the database, or they could no longer be downloaded.
 pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     let (r, _) = managed(&st, &actor, id).await?;
     let files: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM attachments WHERE bucket_id = $1").bind(id).fetch_one(&st.db).await?;
     if files > 0 {
         return Err(AppError::Conflict(format!(
-            "{files} chat files are kept in this bucket; they stay downloadable only while it is connected. Store new chat files elsewhere, and remove the bucket once the conversations that hold them are deleted"
+            "{files} chat files are still being moved from this bucket into the database; remove the bucket once that is done (the Storage page shows how many are left)"
         )));
     }
     sqlx::query("DELETE FROM buckets WHERE id = $1").bind(id).execute(&st.db).await?;
@@ -353,12 +423,80 @@ pub async fn objects(
     let b = connection(&st, id).await?;
     let l =
         b.list(&q.prefix, true, q.token.as_deref(), 200).await.map_err(|e| AppError::Unavailable(format!("{e:#}")))?;
+    let keys: Vec<String> = l.objects.iter().map(|o| o.key.clone()).collect();
+    let saved = saved_by(&st, id, &keys).await?;
     Ok(Json(json!({
         "prefix": q.prefix,
         "folders": l.folders,
-        "objects": l.objects.iter().map(|o| json!({ "key": o.key, "size": o.size, "modified": o.modified })).collect::<Vec<_>>(),
+        "objects": l.objects.iter().map(|o| {
+            let s = saved.get(&o.key);
+            json!({
+                "key": o.key, "size": o.size, "modified": o.modified,
+                "saved_by": s.map(|s| &s.0), "note": s.map(|s| &s.1),
+            })
+        }).collect::<Vec<_>>(),
         "next": l.next,
     })))
+}
+
+/// Who saved each of `keys` in a bucket, and the note they left: `key → (agent, note)`,
+/// for the keys an agent saved.
+pub async fn saved_by(
+    st: &AppState,
+    bucket: Uuid,
+    keys: &[String],
+) -> Result<std::collections::HashMap<String, (String, String)>, sqlx::Error> {
+    let rows: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT key, agent_name, note FROM bucket_objects WHERE bucket_id = $1 AND key = ANY($2)")
+            .bind(bucket)
+            .bind(keys)
+            .fetch_all(&st.db)
+            .await?;
+    Ok(rows.into_iter().map(|(k, a, n)| (k, (a, n))).collect())
+}
+
+#[derive(Deserialize, Default)]
+pub struct RecentQuery {
+    limit: Option<i64>,
+}
+
+/// `GET /api/orgs/{org}/bucket-files`: the files agents saved most recently, in the
+/// buckets the caller sees.
+pub async fn recent(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(org): Path<Uuid>,
+    Query(q): Query<RecentQuery>,
+) -> ApiResult<Json<Value>> {
+    let acc = org_access(&st.db, &actor, org).await?;
+    let rows: Vec<(
+        Uuid,
+        Option<Uuid>,
+        String,
+        String,
+        Option<Uuid>,
+        String,
+        String,
+        i64,
+        chrono::DateTime<chrono::Utc>,
+    )> = sqlx::query_as(
+        "SELECT b.id, b.team_id, b.name, o.key, o.agent_id, o.agent_name, o.note, o.size, o.saved_at
+             FROM bucket_objects o JOIN buckets b ON b.id = o.bucket_id
+             WHERE b.org_id = $1 ORDER BY o.saved_at DESC LIMIT 500",
+    )
+    .bind(org)
+    .fetch_all(&st.db)
+    .await?;
+    let limit = q.limit.unwrap_or(20).clamp(1, 100) as usize;
+    Ok(Json(json!(rows
+        .into_iter()
+        .filter(|r| acc.can_view(r.1))
+        .take(limit)
+        .map(|(bid, _, bucket, key, agent_id, agent, note, size, at)| json!({
+            "bucket_id": bid, "bucket": bucket, "key": key, "agent_id": agent_id, "agent": agent,
+            "note": note, "size": size, "saved_at": at,
+        }))
+        .collect::<Vec<_>>())))
 }
 
 // ---- Agents ----
@@ -381,9 +519,15 @@ pub async fn agent_buckets(State(st): State<AppState>, actor: Actor, Path(id): P
     .bind(agent.team_id)
     .fetch_all(&st.db)
     .await?;
+    let everyone: Vec<&Row> =
+        rows.iter().filter(|r| r.agents_access != "none" && !given.iter().any(|g| g.0 == r.id)).collect();
     Ok(Json(json!({
         "buckets": given.iter().map(|(bid, name, bucket, access, team)| json!({
             "id": bid, "name": name, "bucket": bucket, "access": access, "team_id": team,
+        })).collect::<Vec<_>>(),
+        // Buckets every agent gets, whether given one by one or not.
+        "all_agents": everyone.iter().map(|r| json!({
+            "id": r.id, "name": r.name, "bucket": r.bucket, "access": r.agents_access, "team_id": r.team_id,
         })).collect::<Vec<_>>(),
         "available": rows.iter().filter(|r| acc.can_manage(r.team_id, r.created_by)).map(|r| json!({
             "id": r.id, "name": r.name, "bucket": r.bucket, "prefix": r.prefix, "team_id": r.team_id,
@@ -471,75 +615,4 @@ pub async fn put_agent_buckets(
         .await?;
     }
     agent_buckets(State(st), actor, Path(id)).await
-}
-
-// ---- Chat files ----
-
-/// `GET /api/orgs/{org}/files-storage`: where the organization's new chat files go.
-pub async fn get_files_storage(
-    State(st): State<AppState>,
-    actor: Actor,
-    Path(org): Path<Uuid>,
-) -> ApiResult<Json<Value>> {
-    org_access(&st.db, &actor, org).await?;
-    let row: Option<(Uuid, String)> = sqlx::query_as(
-        "SELECT b.id, b.name FROM organizations o JOIN buckets b ON b.id = o.files_bucket_id WHERE o.id = $1",
-    )
-    .bind(org)
-    .fetch_optional(&st.db)
-    .await?;
-    let (in_db, in_buckets): (i64, i64) = sqlx::query_as(
-        "SELECT COUNT(*) FILTER (WHERE bucket_id IS NULL), COUNT(*) FILTER (WHERE bucket_id IS NOT NULL) FROM attachments WHERE org_id = $1",
-    )
-    .bind(org)
-    .fetch_one(&st.db)
-    .await?;
-    Ok(Json(json!({
-        "bucket": row.map(|(id, name)| json!({ "id": id, "name": name })),
-        "files_in_database": in_db, "files_in_buckets": in_buckets,
-    })))
-}
-
-#[derive(Deserialize)]
-pub struct FilesStorageBody {
-    /// null keeps new chat files in PostgreSQL.
-    bucket_id: Option<Uuid>,
-}
-
-/// `PUT /api/orgs/{org}/files-storage` (org admins): `{ bucket_id }`, an org-wide bucket
-/// or null. Files already stored stay where they are.
-pub async fn put_files_storage(
-    State(st): State<AppState>,
-    actor: Actor,
-    Path(org): Path<Uuid>,
-    Json(b): Json<FilesStorageBody>,
-) -> ApiResult<Json<Value>> {
-    org_access(&st.db, &actor, org).await?.require_admin()?;
-    let name = match b.bucket_id {
-        Some(id) => {
-            let r = row(&st, id).await?;
-            if r.org_id != org {
-                return Err(AppError::NotFound("bucket".into()));
-            }
-            if r.team_id.is_some() {
-                return Err(bad("chat files go to an organization-wide bucket, not a team's"));
-            }
-            // Writing must work before chat files depend on it.
-            let conn = connection(&st, id).await?;
-            let key = format!(".genesis-x-check-{}", Uuid::new_v4().simple());
-            conn.put(&key, b"Genesis X checks that it can write here.".to_vec(), "text/plain")
-                .await
-                .map_err(|e| bad(format!("cannot write to {}: {e:#}", r.name)))?;
-            let _ = conn.delete(&key).await;
-            r.name
-        }
-        None => "database".into(),
-    };
-    sqlx::query("UPDATE organizations SET files_bucket_id = $2 WHERE id = $1")
-        .bind(org)
-        .bind(b.bucket_id)
-        .execute(&st.db)
-        .await?;
-    audit::record(&st.db, Some(org), By::User(&actor), "org.files_storage", &name).await;
-    get_files_storage(State(st), actor, Path(org)).await
 }

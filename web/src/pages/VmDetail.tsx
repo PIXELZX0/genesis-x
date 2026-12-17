@@ -1,12 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, Camera, File, Folder, Play, RotateCw, Square, SquareTerminal, Trash2, ArrowUp, UserPlus } from 'lucide-react'
+import { Bot, Camera, File, Folder, LoaderCircle, Play, RotateCw, Send, Square, SquareTerminal, Trash2, ArrowUp, UserPlus } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { api, del, post, type Vm } from '../api'
+import { api, del, fileSize, post, type Transfer, type Vm } from '../api'
 import { shortImage } from '../components/Choice'
 import { Page } from '../components/Page'
 import { TerminalView } from '../components/TerminalView'
-import { Button, Empty, ErrorText, IconButton, PageHeader, Panel, Status, Tabs, Tag, Td, Th } from '../components/ui'
+import { Button, Empty, ErrorText, Field, IconButton, Input, Modal, PageHeader, Panel, Select, Status, Tabs, Tag, Td, Th } from '../components/ui'
 import { VmAgentsModal } from '../components/VmAgents'
 import { VncView } from '../components/VncView'
 import { useOrg } from '../ctx'
@@ -115,7 +115,7 @@ export default function VmDetail() {
             </>
           )}
           {tab === 'desktop' && (canUse ? <VncView vmId={v.id} label={v.name} /> : <Unavailable vm={v} />)}
-          {tab === 'files' && (canUse ? <Files vmId={v.id} /> : <Unavailable vm={v} />)}
+          {tab === 'files' && (canUse ? <Files vm={v} /> : <Unavailable vm={v} />)}
           {tab === 'activity' && <Activity vm={v} />}
           {tab === 'snapshots' && <Snapshots vm={v} />}
         </div>
@@ -172,11 +172,13 @@ interface Entry {
   modified: number
 }
 
-function Files({ vmId }: { vmId: string }) {
+function Files({ vm }: { vm: Vm }) {
+  const vmId = vm.id
   const [path, setPath] = useState('.')
   const [open, setOpen] = useState<string | null>(null)
+  const [sending, setSending] = useState<{ path: string; name: string; dir: boolean; size: number | null } | null>(null)
   const list = useQuery({ queryKey: ['files', vmId, path], queryFn: () => api<{ path: string; entries: Entry[] }>(`/api/vms/${vmId}/files?path=${encodeURIComponent(path)}`) })
-  const file = useQuery({ queryKey: ['file', vmId, open], queryFn: () => api<{ text: string; images: { media_type: string; data: string }[]; is_error: boolean }>(`/api/vms/${vmId}/files/content?path=${encodeURIComponent(open!)}`), enabled: !!open })
+  const file = useQuery({ queryKey: ['file', vmId, open], queryFn: () => api<{ text: string; images?: { media_type: string; data: string }[]; is_error: boolean }>(`/api/vms/${vmId}/files/content?path=${encodeURIComponent(open!)}`), enabled: !!open })
   const join = (n: string) => (path === '.' ? n : `${path.replace(/\/$/, '')}/${n}`)
   const up = () => setPath(path === '.' || path === '/' ? path : path.includes('/') ? path.slice(0, path.lastIndexOf('/')) || '/' : '.')
   const entries = [...(list.data?.entries ?? [])].sort((a, b) => Number(b.is_dir) - Number(a.is_dir) || a.name.localeCompare(b.name))
@@ -195,22 +197,150 @@ function Files({ vmId }: { vmId: string }) {
         <div className="flex-1 overflow-y-auto">
           {list.error && <div className="p-3"><ErrorText error={list.error} /></div>}
           {entries.map((e) => (
-            <button key={e.name} onClick={() => (e.is_dir ? (setPath(join(e.name)), setOpen(null)) : setOpen(join(e.name)))} className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left font-mono text-[12.5px] hover:bg-surface">
-              {e.is_dir ? <Folder size={14} className="text-fg-2" /> : <File size={14} className="text-fg-3" />}
-              <span className="truncate">{e.name}</span>
-              {!e.is_dir && <span className="ml-auto text-[11px] text-fg-3">{e.size < 1024 ? `${e.size} B` : `${Math.round(e.size / 1024)} KB`}</span>}
-            </button>
+            <div key={e.name} className={`group flex items-center ${open === join(e.name) ? 'bg-surface' : 'hover:bg-surface'}`}>
+              <button onClick={() => (e.is_dir ? (setPath(join(e.name)), setOpen(null)) : setOpen(join(e.name)))} className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1.5 pr-3 pl-3 text-left font-mono text-[12.5px] group-hover:pr-2">
+                {e.is_dir ? <Folder size={14} className="shrink-0 text-fg-2" /> : <File size={14} className="shrink-0 text-fg-3" />}
+                <span className="truncate">{e.name}</span>
+                {!e.is_dir && <span className="ml-auto text-[11px] text-fg-3 group-hover:hidden">{fileSize(e.size)}</span>}
+              </button>
+              <button title={t('transfer.send')} className="mr-3 hidden cursor-pointer text-fg-3 group-hover:block hover:text-fg" onClick={() => setSending({ path: join(e.name), name: e.name, dir: e.is_dir, size: e.is_dir ? null : e.size })}>
+                <Send size={13} />
+              </button>
+            </div>
           ))}
           {list.data && entries.length === 0 && <p className="px-3 py-3 text-[12.5px] text-fg-3">{t('files.empty')}</p>}
         </div>
       </div>
-      <div className="min-h-0 overflow-auto bg-[#050505] p-4">
-        {!open && <p className="font-mono text-[12px] text-fg-3">{t('files.select')}</p>}
-        {file.data?.images.map((i, k) => <img key={k} src={`data:${i.media_type};base64,${i.data}`} className="max-w-full" />)}
-        {file.data && <pre className={`font-mono text-[12px] leading-relaxed whitespace-pre ${file.data.is_error ? 'text-err' : 'text-fg-2'}`}>{file.data.text}</pre>}
-        {file.error && <ErrorText error={file.error} />}
+      <div className="flex min-h-0 flex-col bg-[#050505]">
+        {open && (
+          <div className="flex h-[34px] shrink-0 items-center gap-2 border-b border-line bg-bg px-3">
+            <File size={13} className="shrink-0 text-fg-3" />
+            <span className="truncate font-mono text-[11.5px] text-fg-2">{open}</span>
+            {(() => {
+              const e = entries.find((x) => join(x.name) === open)
+              return (
+                <>
+                  {e && <span className="shrink-0 font-mono text-[11px] text-fg-3">{fileSize(e.size)}</span>}
+                  <Button size="sm" className="ml-auto shrink-0" icon={<Send size={12} />} onClick={() => setSending({ path: open, name: open.split('/').pop() ?? open, dir: false, size: e?.size ?? null })}>
+                    {t('transfer.send')}
+                  </Button>
+                </>
+              )
+            })()}
+          </div>
+        )}
+        <div className="min-h-0 flex-1 overflow-auto p-4">
+          {!open && <p className="font-mono text-[12px] text-fg-3">{t('files.select')}</p>}
+          {file.data?.images?.map((i, k) => <img key={k} src={`data:${i.media_type};base64,${i.data}`} className="max-w-full" />)}
+          {file.data && <pre className={`font-mono text-[12px] leading-relaxed whitespace-pre ${file.data.is_error ? 'text-err' : 'text-fg-2'}`}>{file.data.text}</pre>}
+          {file.error && <ErrorText error={file.error} />}
+        </div>
       </div>
+      {sending && <SendModal vm={vm} item={sending} base={list.data?.path ?? ''} onClose={() => setSending(null)} />}
     </div>
+  )
+}
+
+/** Copies a file or folder to another computer, and follows the copy. */
+function SendModal({ vm, item, base, onClose }: { vm: Vm; item: { path: string; name: string; dir: boolean; size: number | null }; base: string; onClose: () => void }) {
+  const { org } = useOrg()
+  const vms = useQuery({ queryKey: ['vms', org.id], queryFn: () => api<Vm[]>(`/api/orgs/${org.id}/vms`) })
+  const targets = (vms.data ?? []).filter((x) => x.id !== vm.id && x.can_manage && x.status === 'running')
+  const [to, setTo] = useState('')
+  const target = targets.find((x) => x.id === to) ?? targets[0]
+  // The path as the list showed it, absolute when the list knows where it is.
+  const abs = base && !item.path.startsWith('/') ? `${base.replace(/\/$/, '')}/${item.name}` : item.path
+  const [toPath, setToPath] = useState(`~/${item.name}`)
+  const [id, setId] = useState<string | null>(null)
+  const start = useMutation({
+    mutationFn: () => post<Transfer>(`/api/vms/${vm.id}/transfers`, { path: abs, to_vm: target!.id, to_path: toPath.trim() }),
+    onSuccess: (r) => setId(r.id),
+  })
+  const job = useQuery({
+    queryKey: ['transfer', id],
+    queryFn: () => api<Transfer>(`/api/transfers/${id}`),
+    enabled: !!id,
+    refetchInterval: (q) => (q.state.data?.status === 'running' || !q.state.data ? 1000 : false),
+  })
+  const j = job.data
+  const pct = j?.size ? Math.min(100, Math.round((j.done / j.size) * 100)) : 0
+  return (
+    <Modal
+      title={t('transfer.title')}
+      subtitle={t('transfer.sub', { name: vm.name })}
+      width={480}
+      onClose={onClose}
+      footer={
+        id ? (
+          <Button onClick={onClose}>{t('common.close')}</Button>
+        ) : (
+          <>
+            <Button onClick={onClose}>{t('common.cancel')}</Button>
+            <Button variant="primary" icon={<Send size={14} />} disabled={!target || !toPath.trim() || start.isPending} onClick={() => start.mutate()}>
+              {t('transfer.go')}
+            </Button>
+          </>
+        )
+      }
+    >
+      {!id ? (
+        <>
+          <Field label={t('transfer.from')}>
+            <div className="flex items-center gap-2.5 rounded-ui border border-line bg-surface px-3 py-2.5">
+              {item.dir ? <Folder size={14} className="shrink-0 text-fg-2" /> : <File size={14} className="shrink-0 text-fg-2" />}
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-mono text-[13px]">{item.name}{item.dir && '/'}</span>
+                <span className="block truncate font-mono text-[11.5px] text-fg-3">
+                  {vm.name} · {abs}
+                </span>
+              </span>
+              {item.size != null && <span className="shrink-0 font-mono text-[11.5px] text-fg-3">{fileSize(item.size)}</span>}
+            </div>
+          </Field>
+          <Field label={t('transfer.to')} hint={t('transfer.toHint')}>
+            <Select value={target?.id ?? ''} onChange={(e) => setTo(e.target.value)} disabled={targets.length === 0}>
+              {targets.length === 0 && <option value="">{t('transfer.noTargets')}</option>}
+              {targets.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name} · {x.node_name ?? x.status}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={t('transfer.path', { name: target?.name ?? '…' })} hint={t('transfer.pathHint')}>
+            <Input mono value={toPath} onChange={(e) => setToPath(e.target.value)} />
+          </Field>
+          <ErrorText error={start.error} />
+        </>
+      ) : (
+        <div className="flex flex-col gap-3">
+          <div className="flex items-start gap-2.5">
+            {j?.status === 'running' || !j ? <LoaderCircle size={14} className="mt-0.5 shrink-0 animate-spin text-fg-2" /> : <Send size={14} className={`mt-0.5 shrink-0 ${j.status === 'done' ? 'text-ok' : 'text-err'}`} />}
+            <span className="min-w-0">
+              <span className="block text-[13px] font-medium">
+                {!j || j.status === 'running' ? t('transfer.copying', { name: `${item.name}${item.dir ? '/' : ''}`, to: target?.name ?? '' }) : j.status === 'done' ? t('transfer.done', { to: j.to }) : t('transfer.failed')}
+              </span>
+              <span className="block truncate font-mono text-[11.5px] text-fg-3">
+                {j?.from_path ?? abs} → {j?.result_path ?? toPath}
+              </span>
+            </span>
+          </div>
+          {j?.status !== 'failed' && (
+            <>
+              <div className="h-1 overflow-hidden rounded-full bg-line">
+                <div className="h-full bg-fg transition-all" style={{ width: `${j?.status === 'done' ? 100 : pct}%` }} />
+              </div>
+              <div className="flex justify-between font-mono text-[11.5px]">
+                <span className="text-fg-2">{j?.size != null ? t('transfer.progress', { done: fileSize(j.done), size: fileSize(j.size) }) : t('transfer.preparing')}</span>
+                <span className="text-fg-3">{j?.status === 'done' ? '100%' : `${pct}%`}</span>
+              </div>
+            </>
+          )}
+          {j?.status === 'failed' && <p className="text-[12.5px] text-err">{j.error}</p>}
+          {j?.status !== 'done' && j?.status !== 'failed' && <p className="text-[12px] leading-snug text-fg-3">{t('transfer.note')}</p>}
+        </div>
+      )}
+    </Modal>
   )
 }
 

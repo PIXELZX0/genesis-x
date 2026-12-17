@@ -68,5 +68,7 @@ async fn housekeeping(st: &AppState) -> anyhow::Result<()> {
     sqlx::query("DELETE FROM user_sessions WHERE expires_at < now()").execute(&st.db).await?;
     crate::api::attachments::sweep(st).await?;
     crate::api::attachments::sweep_buckets(st).await?;
+    crate::api::attachments::start_return(st);
+    crate::transfer::sweep(st).await?;
     Ok(())
 }

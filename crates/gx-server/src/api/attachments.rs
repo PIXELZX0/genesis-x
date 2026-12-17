@@ -5,18 +5,17 @@
 //! is. Agents send files with the `send_file` tool: [`from_computer`] reads the file off
 //! the computer into this table, and the tool result's `file` part offers it in the chat.
 //!
-//! The bytes are kept in `attachment_pieces`, [`PIECE`] at a time, or, when the
-//! organization keeps its chat files in an S3 bucket (`organizations.files_bucket_id`),
-//! in an object there. Every path here (upload, download, copying to and from
-//! computers) moves one piece at a time, so a file of hundreds of MB never sits in
-//! memory whole. How large a file may be is a system setting ([`max_size`], 500 MB
+//! The bytes are kept in `attachment_pieces`, [`PIECE`] at a time. Earlier releases
+//! let an organization keep its chat files in an S3 bucket instead; [`return_from_buckets`]
+//! moves those back, and until it has, they are read from the bucket. Every path here
+//! (upload, download, copying to and from computers) moves one piece at a time, so a
+//! file of hundreds of MB never sits in memory whole. How large a file may be is a system setting ([`max_size`], 500 MB
 //! unless changed).
 use crate::{
     api::sessions,
     audit::{self, By},
     auth::Actor,
     error::{bad, ApiResult, AppError},
-    s3,
     state::AppState,
     vmops,
 };
@@ -134,33 +133,19 @@ async fn discard(st: &AppState, id: Uuid) {
     let _ = sqlx::query("DELETE FROM attachments WHERE id = $1").bind(id).execute(&st.db).await;
 }
 
-/// Where a new attachment's bytes go: pieces in the database, or an object in the
-/// organization's files bucket.
-enum Sink {
-    Db { id: Uuid, n: i32, buf: Vec<u8> },
-    Bucket(Box<s3::Writer>),
+/// Where a new attachment's bytes go: pieces in the database.
+struct Sink {
+    id: Uuid,
+    n: i32,
+    buf: Vec<u8>,
 }
 
 impl Sink {
     /// Inserts the attachment's row (unsent, size 0) and opens where its bytes go.
     async fn create(st: &AppState, row: NewRow<'_>) -> ApiResult<Sink> {
-        let bucket: Option<Uuid> = sqlx::query_scalar("SELECT files_bucket_id FROM organizations WHERE id = $1")
-            .bind(row.org)
-            .fetch_one(&st.db)
-            .await?;
-        let target = match bucket {
-            Some(b) => {
-                let conn = crate::api::buckets::connection(st, b)
-                    .await
-                    .map_err(|e| AppError::Unavailable(format!("the chat files bucket: {e:#}")))?;
-                let key = conn.full_key(&format!("chat-files/{}/{}/{}", row.session, row.id, row.name));
-                Some((b, key, conn))
-            }
-            None => None,
-        };
         sqlx::query(
-            "INSERT INTO attachments (id, org_id, session_id, user_id, name, media_type, size, bucket_id, object_key)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            "INSERT INTO attachments (id, org_id, session_id, user_id, name, media_type, size)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
         )
         .bind(row.id)
         .bind(row.org)
@@ -169,51 +154,30 @@ impl Sink {
         .bind(row.name)
         .bind(row.media_type)
         .bind(row.size as i64)
-        .bind(target.as_ref().map(|t| t.0))
-        .bind(target.as_ref().map(|t| t.1.clone()))
         .execute(&st.db)
         .await?;
-        Ok(match target {
-            Some((_, key, conn)) => Sink::Bucket(Box::new(conn.writer(key, row.media_type))),
-            None => Sink::Db { id: row.id, n: 0, buf: Vec::with_capacity(PIECE) },
-        })
+        Ok(Sink { id: row.id, n: 0, buf: Vec::with_capacity(PIECE) })
     }
 
     async fn write(&mut self, st: &AppState, mut data: &[u8]) -> anyhow::Result<()> {
-        match self {
-            Sink::Bucket(w) => w.write(data).await,
-            Sink::Db { id, n, buf } => {
-                while !data.is_empty() {
-                    let take = (PIECE - buf.len()).min(data.len());
-                    buf.extend_from_slice(&data[..take]);
-                    data = &data[take..];
-                    if buf.len() == PIECE {
-                        put_piece(st, *id, *n, buf).await?;
-                        buf.clear();
-                        *n += 1;
-                    }
-                }
-                Ok(())
+        while !data.is_empty() {
+            let take = (PIECE - self.buf.len()).min(data.len());
+            self.buf.extend_from_slice(&data[..take]);
+            data = &data[take..];
+            if self.buf.len() == PIECE {
+                put_piece(st, self.id, self.n, &self.buf).await?;
+                self.buf.clear();
+                self.n += 1;
             }
         }
+        Ok(())
     }
 
     async fn finish(self, st: &AppState) -> anyhow::Result<()> {
-        match self {
-            Sink::Bucket(w) => w.finish().await.map(|_| ()),
-            Sink::Db { id, n, buf } => {
-                if !buf.is_empty() {
-                    put_piece(st, id, n, &buf).await?;
-                }
-                Ok(())
-            }
+        if !self.buf.is_empty() {
+            put_piece(st, self.id, self.n, &self.buf).await?;
         }
-    }
-
-    async fn abort(self) {
-        if let Sink::Bucket(w) = self {
-            w.abort().await;
-        }
+        Ok(())
     }
 }
 
@@ -227,9 +191,10 @@ struct NewRow<'a> {
     size: u64,
 }
 
-type ByteStream = futures::stream::BoxStream<'static, anyhow::Result<Bytes>>;
+pub(crate) type ByteStream = futures::stream::BoxStream<'static, anyhow::Result<Bytes>>;
 
-/// The bytes of an attachment, as they come: its pieces, or its object's body.
+/// The bytes of an attachment, as they come: its pieces, or the body of the object it
+/// still has in a bucket.
 async fn source(st: &AppState, id: Uuid) -> anyhow::Result<ByteStream> {
     let (bucket, key): (Option<Uuid>, Option<String>) =
         sqlx::query_as("SELECT bucket_id, object_key FROM attachments WHERE id = $1")
@@ -344,10 +309,7 @@ pub async fn upload(
     .await;
     let stored = match stored {
         Ok(size) => sink.finish(&st).await.map(|_| size).map_err(store_error),
-        Err(e) => {
-            sink.abort().await;
-            Err(e)
-        }
+        Err(e) => Err(e),
     };
     let size = match stored {
         Ok(size) => size,
@@ -360,7 +322,7 @@ pub async fn upload(
     Ok(Json(json!({ "id": aid, "name": name, "media_type": media_type, "size": size })))
 }
 
-/// Storing failed: the database's errors are ours, a bucket's are its own.
+/// Storing failed.
 fn store_error(e: anyhow::Error) -> AppError {
     match e.downcast::<sqlx::Error>() {
         Ok(db) => db.into(),
@@ -469,7 +431,7 @@ pub async fn blocks(st: &AppState, session: Uuid, agent: Uuid, ids: &[Uuid]) -> 
 }
 
 /// Single-quotes a string for bash.
-fn sh_quote(s: &str) -> String {
+pub(crate) fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
@@ -489,7 +451,12 @@ async fn place(st: &AppState, vm: &vmops::Vm, id: Uuid, name: &str) -> Result<St
 
 /// Writes a stream under `tmp` on a computer as numbered base64 files, [`PIECE`] at a
 /// time; returns how many bytes it wrote.
-async fn write_stream(st: &AppState, vm: &vmops::Vm, tmp: &str, mut stream: ByteStream) -> Result<u64, String> {
+pub(crate) async fn write_stream(
+    st: &AppState,
+    vm: &vmops::Vm,
+    tmp: &str,
+    mut stream: ByteStream,
+) -> Result<u64, String> {
     let (mut i, mut size) = (0, 0u64);
     let mut buf: Vec<u8> = Vec::with_capacity(PIECE);
     while let Some(chunk) = stream.next().await {
@@ -509,7 +476,7 @@ async fn write_stream(st: &AppState, vm: &vmops::Vm, tmp: &str, mut stream: Byte
 
 /// Bash that sets `p` to `path` resolved like the file tools do: relative to the home
 /// directory unless absolute, with `~/` for the home directory.
-fn resolve_sh(path: &str) -> String {
+pub(crate) fn resolve_sh(path: &str) -> String {
     format!(
         "p={}\ncase \"$p\" in /*) ;; \"~\"/*) p=\"$HOME/${{p#\"~\"/}}\" ;; \"~\") p=\"$HOME\" ;; *) p=\"$HOME/$p\" ;; esac\n",
         sh_quote(path)
@@ -554,7 +521,7 @@ pub(crate) async fn stream_to_path(
     }
 }
 
-fn upload_dir() -> String {
+pub(crate) fn upload_dir() -> String {
     format!("/tmp/.gx-upload-{}", Uuid::new_v4().simple())
 }
 
@@ -574,7 +541,7 @@ async fn write_chunks(st: &AppState, vm: &vmops::Vm, tmp: &str, first: usize, da
     Ok(i)
 }
 
-async fn remove(st: &AppState, vm: &vmops::Vm, tmp: &str) -> Result<(), String> {
+pub(crate) async fn remove(st: &AppState, vm: &vmops::Vm, tmp: &str) -> Result<(), String> {
     let command = format!("rm -rf {}", sh_quote(tmp));
     let req = VmRequest::Exec { command, cwd: None, timeout_ms: Some(60_000), env: Default::default() };
     vmops::call(st, vm, req, Duration::from_secs(90)).await.map(|_| ())
@@ -619,7 +586,7 @@ async fn assemble(st: &AppState, vm: &vmops::Vm, tmp: &str, dir: &str, name: &st
 
 /// Raw bytes per piece read back from a computer: the daemon's responses have no size
 /// limit, so this only bounds what one call holds in memory.
-const READ_CHUNK: u64 = 4 << 20;
+pub(crate) const READ_CHUNK: u64 = 4 << 20;
 
 /// A file an agent sent, as its tool result's `file` part describes it.
 #[derive(Debug, Clone, PartialEq)]
@@ -659,7 +626,7 @@ fn split_script(path: &str, tmp: &str, max: u64, what: &str) -> String {
 /// ends in `.png` whole, as base64, on every version of the daemon. So the file is split
 /// into pieces with that suffix and each piece is read.
 pub(crate) struct Split {
-    tmp: String,
+    pub tmp: String,
     pub size: u64,
     /// The file's absolute path.
     pub real: String,
@@ -755,10 +722,7 @@ pub async fn from_computer(
     split.remove(st, vm).await;
     let res = match res {
         Ok(()) => sink.finish(st).await.map_err(|e| format!("{e:#}")),
-        Err(e) => {
-            sink.abort().await;
-            Err(e)
-        }
+        Err(e) => Err(e),
     };
     if let Err(e) = res {
         discard(st, id).await;
@@ -785,6 +749,93 @@ pub async fn bytes(st: &AppState, id: Uuid, max: u64) -> anyhow::Result<Vec<u8>>
         data.extend_from_slice(&chunk?);
     }
     Ok(data)
+}
+
+/// Whether [`return_from_buckets`] is running.
+static RETURNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Starts moving the chat files still kept in buckets back into the database, unless
+/// that is already under way. Housekeeping calls it on every round.
+pub fn start_return(st: &AppState) {
+    use std::sync::atomic::Ordering;
+    if RETURNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let st = st.clone();
+    tokio::spawn(async move {
+        if let Err(e) = return_from_buckets(&st).await {
+            tracing::warn!("moving chat files back from buckets: {e:#}");
+        }
+        RETURNING.store(false, Ordering::SeqCst);
+    });
+}
+
+/// Chat files that failed to come back in this server's life, and how often: each is
+/// tried again on later rounds, at most ten times.
+static RETURN_FAILURES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<Uuid, u32>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Copies every chat file still kept in a bucket into `attachment_pieces`, one file at a
+/// time, then points its row at the database and sends the object to the bucket's
+/// trash. Downloads keep working throughout: a row reads from its bucket until the
+/// moment it is switched.
+pub async fn return_from_buckets(st: &AppState) -> anyhow::Result<()> {
+    loop {
+        let skip: Vec<Uuid> =
+            RETURN_FAILURES.lock().unwrap().iter().filter(|(_, n)| **n >= 10).map(|(id, _)| *id).collect();
+        let next: Option<(Uuid, Uuid, String)> = sqlx::query_as(
+            "SELECT id, bucket_id, object_key FROM attachments
+             WHERE bucket_id IS NOT NULL AND object_key IS NOT NULL AND NOT (id = ANY($1))
+             ORDER BY created_at LIMIT 1",
+        )
+        .bind(&skip)
+        .fetch_optional(&st.db)
+        .await?;
+        let Some((id, bucket, key)) = next else { return Ok(()) };
+        match return_one(st, id, bucket, &key).await {
+            Ok(()) => tracing::info!(%id, %bucket, "moved a chat file from its bucket into the database"),
+            Err(e) => {
+                *RETURN_FAILURES.lock().unwrap().entry(id).or_default() += 1;
+                tracing::warn!(%id, %bucket, "moving a chat file into the database: {e:#}");
+                // The bucket may be down: try the rest on a later round.
+                return Ok(());
+            }
+        }
+    }
+}
+
+async fn return_one(st: &AppState, id: Uuid, bucket: Uuid, key: &str) -> anyhow::Result<()> {
+    let conn = crate::api::buckets::connection(st, bucket).await?;
+    let mut body = conn.get_full(key).await?.bytes_stream();
+    // Pieces left by an earlier try that broke off.
+    sqlx::query("DELETE FROM attachment_pieces WHERE attachment_id = $1").bind(id).execute(&st.db).await?;
+    let mut sink = Sink { id, n: 0, buf: Vec::with_capacity(PIECE) };
+    let mut size = 0u64;
+    while let Some(chunk) = body.next().await {
+        let chunk = chunk?;
+        size += chunk.len() as u64;
+        sink.write(st, &chunk).await?;
+    }
+    sink.finish(st).await?;
+    let mut tx = st.db.begin().await?;
+    let switched = sqlx::query(
+        "UPDATE attachments SET bucket_id = NULL, object_key = NULL, size = $3 WHERE id = $1 AND bucket_id = $2",
+    )
+    .bind(id)
+    .bind(bucket)
+    .bind(size as i64)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if switched == 1 {
+        sqlx::query("INSERT INTO bucket_trash (bucket_id, object_key) VALUES ($1, $2)")
+            .bind(bucket)
+            .bind(key)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Deletes the objects of chat files that are gone from their buckets, a batch at a

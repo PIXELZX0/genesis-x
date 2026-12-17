@@ -20,6 +20,7 @@ pub mod sessions;
 pub mod skills;
 pub mod speech;
 pub mod system;
+pub mod transfers;
 pub mod unlock;
 pub mod vault;
 pub mod vms;
@@ -109,9 +110,9 @@ pub fn router() -> Router<AppState> {
         .route("/api/mail-hosts/{id}", axum::routing::patch(mail_hosts::update).delete(mail_hosts::delete))
         .route("/api/mail-hosts/{id}/domains", get(mail_hosts::domains))
         .route("/api/mail-hosts/{id}/mailboxes", post(mail_hosts::create_mailbox))
-        // S3 buckets: agents move files with them, and chat files may be kept in one
+        // S3 buckets: storage agents share
         .route("/api/orgs/{org}/buckets", get(buckets::list).post(buckets::create))
-        .route("/api/orgs/{org}/files-storage", get(buckets::get_files_storage).put(buckets::put_files_storage))
+        .route("/api/orgs/{org}/bucket-files", get(buckets::recent))
         .route("/api/buckets/{id}", axum::routing::patch(buckets::update).delete(buckets::delete))
         .route("/api/buckets/{id}/test", post(buckets::test))
         .route("/api/buckets/{id}/objects", get(buckets::objects))
@@ -140,6 +141,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/vms/{id}/power", post(vms::power))
         .route("/api/vms/{id}/files", get(vms::list_files))
         .route("/api/vms/{id}/files/content", get(vms::read_file))
+        .route("/api/vms/{id}/transfers", post(transfers::start))
+        .route("/api/transfers/{id}", get(transfers::get))
         .route("/api/vms/{id}/terminal", get(vms::terminal))
         .route("/api/vms/{id}/vnc", get(vms::vnc))
         .route("/api/vms/{id}/agents", put(vms::set_agents))

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Database, Plus, TriangleAlert } from 'lucide-react'
+import { Database, Plus, TriangleAlert, Users } from 'lucide-react'
 import { useState } from 'react'
 import { api, put, type Agent, type AgentBuckets as Grants } from '../api'
 import { useOrg } from '../ctx'
@@ -26,7 +26,8 @@ export function AgentBuckets({ agent }: { agent: Agent }) {
     },
   })
   const d = g.data
-  if (!d || (!d.buckets.length && !d.available.length)) return null
+  if (!d || (!d.buckets.length && !d.available.length && !d.all_agents.length)) return null
+  const has = d.buckets.length + d.all_agents.length > 0
   return (
     <Panel
       title={t('agent.buckets.title')}
@@ -39,17 +40,17 @@ export function AgentBuckets({ agent }: { agent: Agent }) {
         )
       }
     >
-      {!agent.tools.includes('storage') && d.buckets.length > 0 && (
+      {!agent.tools.includes('storage') && has && (
         <p className="flex items-center gap-2 border-b border-line px-4 py-2 text-[12.5px] text-warn">
           <TriangleAlert size={13} /> {t('agent.buckets.off')}
         </p>
       )}
-      {d.buckets.length === 0 ? (
+      {!has ? (
         <Empty icon={<Database size={22} />} title={t('agent.buckets.none')}>
           {t('agent.buckets.noneBody')}
         </Empty>
       ) : (
-        d.buckets.map((b) => (
+        [...d.buckets.map((b) => ({ ...b, all: false })), ...d.all_agents.map((b) => ({ ...b, all: true }))].map((b) => (
           <div key={b.id} className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0">
             <span className="flex size-8 items-center justify-center rounded-ui border border-line text-fg-2">
               <Database size={14} />
@@ -58,6 +59,13 @@ export function AgentBuckets({ agent }: { agent: Agent }) {
               <p className="truncate text-[14px]">{b.name}</p>
               <p className="truncate font-mono text-[11.5px] text-fg-3">{b.bucket}</p>
             </div>
+            {b.all && (
+              <Tag tone="ok">
+                <span className="flex items-center gap-1" title={t('agent.buckets.allAgentsHint')}>
+                  <Users size={11} /> {t('agent.buckets.allAgents')}
+                </span>
+              </Tag>
+            )}
             <Tag tone={b.access === 'write' ? 'warn' : undefined}>{b.access === 'write' ? t('agent.buckets.write') : t('agent.buckets.read')}</Tag>
           </div>
         ))

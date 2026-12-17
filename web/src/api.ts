@@ -777,11 +777,41 @@ export interface Bucket {
   checked_at: string | null
   last_error: string | null
   can_manage: boolean
+  /** Agents given it one by one. */
   agent_count: number
-  /** Chat files stored in this bucket. */
+  /** What every agent of the organization (or of its team) may do with it. */
+  agents_access: 'none' | 'read' | 'write'
+  /** Chat files from earlier releases still being moved out of it into the database. */
   chat_files: number
-  /** New chat files go here. */
-  holds_chat_files: boolean
+}
+
+/** A file an agent saved to a bucket with the s3 tool. */
+export interface SavedFile {
+  bucket_id: string
+  bucket: string
+  key: string
+  agent_id: string | null
+  agent: string
+  note: string
+  size: number
+  saved_at: string
+}
+
+/** A copy of a file or folder from one computer to another. */
+export interface Transfer {
+  id: string
+  from: string
+  to: string
+  from_path: string
+  to_path: string
+  is_dir: boolean | null
+  size: number | null
+  done: number
+  status: 'running' | 'done' | 'failed'
+  error: string | null
+  result_path: string | null
+  created_at: string
+  finished_at: string | null
 }
 
 export interface BucketTest {
@@ -796,18 +826,14 @@ export interface BucketTest {
 export interface BucketListing {
   prefix: string
   folders: string[]
-  objects: { key: string; size: number; modified: string }[]
+  objects: { key: string; size: number; modified: string; saved_by: string | null; note: string | null }[]
   next: string | null
 }
 
 export interface AgentBuckets {
   buckets: { id: string; name: string; bucket: string; access: 'read' | 'write'; team_id: string | null }[]
+  /** Buckets every agent gets. */
+  all_agents: { id: string; name: string; bucket: string; access: 'read' | 'write'; team_id: string | null }[]
   available: { id: string; name: string; bucket: string; prefix: string; team_id: string | null }[]
   can_manage: boolean
-}
-
-export interface FilesStorage {
-  bucket: { id: string; name: string } | null
-  files_in_database: number
-  files_in_buckets: number
 }

@@ -270,6 +270,17 @@ impl AgentCtx {
             v.push(spec("grep", "Search file contents with a regular expression; returns path:line:text.",
                 schema(json!({ "pattern": {"type":"string"}, "path": {"type":"string"}, "glob": {"type":"string","description":"Only files matching this glob, e.g. *.py"}, "case_insensitive": {"type":"boolean"} }), &["pattern"])));
         }
+        if self.transfers().await {
+            v.push(spec(
+                crate::transfer::TOOL,
+                "Copy a file or a folder from one of your computers (`computer`, default: the default computer) to another (`to_computer`). The copy goes through the control plane, so the computers need not reach each other; the original stays. `to_path` works like cp: an existing folder receives the file or folder inside it, otherwise the copy gets that path, and a file already there is replaced. Without `to_path` it lands in the home folder under its own name. Paths are relative to the home directory unless absolute.",
+                schema(json!({
+                    "path": { "type": "string", "description": "The file or folder to copy." },
+                    "to_computer": { "type": "string", "description": "Name of the attached computer to copy to." },
+                    "to_path": { "type": "string", "description": "Where it goes on to_computer." }
+                }), &["path", "to_computer"]),
+            ));
+        }
         if self.sends_files() {
             v.push(spec(
                 "send_file",
@@ -777,9 +788,10 @@ impl AgentCtx {
             "schedules" if self.perms.schedules => {
                 return super::schedules::run(&self.st, &self.agent, self.session, &args).await;
             }
+            crate::transfer::TOOL if self.agent.has("files") => return self.transfer(input).await,
             "s3" if !self.buckets.is_empty() => {
                 let vm = if super::storage::uses_computer(&args) { Some(self.pick_vm(input).await?) } else { None };
-                return super::storage::run(&self.st, &self.agent, &self.buckets, vm, &args).await;
+                return super::storage::run(&self.st, &self.agent, self.session, &self.buckets, vm, &args).await;
             }
             _ if super::device::service(name).is_some() && self.agent.has("device") => {
                 return super::device::run(&self.st, &self.agent, self.device_owner.as_ref(), name, &args).await;
@@ -806,6 +818,45 @@ impl AgentCtx {
         };
         let vm = self.pick_vm(input).await?;
         vmops::call(&self.st, &vm, req, timeout).await
+    }
+
+    /// Whether the agent gets `transfer_file`: it uses files and has more than one
+    /// computer, or may create another.
+    async fn transfers(&self) -> bool {
+        self.agent.has("files") && (self.vms.read().await.len() > 1 || self.perms.vm_create)
+    }
+
+    /// `transfer_file`: copies a file or folder between two of the agent's computers.
+    async fn transfer(&self, input: &Value) -> Result<VmOutput, String> {
+        let from = self.pick_vm(input).await?;
+        let to_name = input.get("to_computer").and_then(Value::as_str).map(str::trim).unwrap_or("");
+        if to_name.is_empty() {
+            return Err("to_computer is required: the computer to copy to".into());
+        }
+        let to = self.pick_vm(&json!({ COMPUTER_ARG: to_name })).await?;
+        let path = input.get("path").and_then(Value::as_str).map(str::trim).unwrap_or("");
+        let to_path = input.get("to_path").and_then(Value::as_str).map(str::trim).unwrap_or("");
+        let job =
+            crate::transfer::Job::new(&self.st, &from, path, &to, to_path, crate::transfer::Who::Agent(self.agent.id))
+                .await?;
+        let done = job.run(&self.st, &from, &to).await?;
+        audit::record(
+            &self.st.db,
+            Some(self.agent.org_id),
+            audit::By::Agent { id: self.agent.id, name: &self.agent.name },
+            "vm.transfer",
+            &format!("{}:{} → {}:{}", from.name, done.from, to.name, done.to),
+        )
+        .await;
+        Ok(VmOutput::text(format!(
+            "Copied {}{} from {} to {} at {} ({}).",
+            done.from,
+            if done.is_dir { " (a folder)" } else { "" },
+            from.name,
+            to.name,
+            done.to,
+            gx_llm::human_size(done.size)
+        )))
     }
 
     /// Whether the agent gets `send_file`: it works on a computer, and someone reads
