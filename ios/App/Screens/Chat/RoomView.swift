@@ -189,12 +189,25 @@ private struct RoomMessageRow: View {
     let mine: Bool
     let showsHeader: Bool
 
+    /// The message it answers, and a message it forwards.
+    @ViewBuilder func extras(onInk: Bool) -> some View {
+        if let r = message.reply_to {
+            QuoteView(who: r.who ?? t("rooms.formerMember"), text: r.body ?? t("chat.replyGone"), onInk: onInk)
+        }
+        if let f = message.forwarded {
+            ForwardedView(from: f.from, text: f.text, onInk: onInk)
+        }
+    }
+
     var body: some View {
         if mine {
             VStack(alignment: .trailing, spacing: 4) {
                 HStack {
                     Spacer(minLength: 56)
-                    Text(message.body).font(.gx(15)).foregroundStyle(GX.onInk).textSelection(.enabled)
+                    VStack(alignment: .leading, spacing: 8) {
+                        extras(onInk: true)
+                        if !message.body.isEmpty { Text(message.body).font(.gx(15)).foregroundStyle(GX.onInk).textSelection(.enabled) }
+                    }
                         .padding(.horizontal, 13).padding(.vertical, 9)
                         .background(RoundedRectangle(cornerRadius: 14).fill(GX.ink))
                 }
@@ -214,9 +227,12 @@ private struct RoomMessageRow: View {
                             Text(Fmt.clock(message.created_at)).font(.mono(11)).foregroundStyle(GX.text3)
                         }
                     }
-                    Group {
+                    VStack(alignment: .leading, spacing: 8) {
+                        extras(onInk: false)
                         // Agents reply in Markdown; people's messages show as written.
-                        if message.agent_id != nil {
+                        if message.body.isEmpty {
+                            EmptyView()
+                        } else if message.agent_id != nil {
                             MarkdownText(text: message.body)
                         } else {
                             Text(message.body).font(.gx(15)).foregroundStyle(GX.text1).textSelection(.enabled)

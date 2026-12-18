@@ -135,5 +135,10 @@
   "channelsPage.pluginOnly": "{plugin} 플러그인이 설치된 에이전트에게만 할당할 수 있어요.",
   "channelsPage.search": "채널이나 에이전트 검색",
   "channelsPage.subtitle": "모든 에이전트의 텔레그램·슬랙·플러그인 채널이에요. 채널마다 답할 에이전트를 정하세요.",
-  "nav.channels": "채널"
+  "nav.channels": "채널",
+  "chat.history": "기록",
+  "chat.newShort": "새 대화",
+  "chat.newWithAgent": "이 에이전트와 새 대화 시작",
+  "chat.earlier": "이 에이전트와의 대화",
+  "chat.noEarlier": "다른 대화가 아직 없어요."
 }

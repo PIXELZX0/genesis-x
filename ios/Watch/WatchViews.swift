@@ -115,7 +115,13 @@ struct Line: Identifiable, Hashable {
     static func from(_ m: ChatMessage) -> Line? {
         let words = m.content.compactMap { b -> String? in
             switch b {
-            case .text(let s): return s
+            case .text(let s):
+                // A reply's quote and a forwarded message, without their tags.
+                switch Framing.parse(s) {
+                case .reply(_, let from, let text)?: return "↩ \(from): \(text.split(separator: "\n").first.map(String.init) ?? "")"
+                case .forwarded(let from, _, let text)?: return "\(t("chat.forwardedFrom", ["name": from]))\n\(text)"
+                case nil: return s
+                }
             case .file(let f): return "📎 \(f.name)"
             case .image: return "🖼"
             default: return nil

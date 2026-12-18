@@ -164,7 +164,7 @@ struct ConversationView: View {
             } else if let c = d.channel {
                 Footnote(text: t("chat.channelNoReply", ["kind": c.service ?? (c.kind == "slack" ? "Slack" : "Telegram"), "name": c.name]))
             } else {
-                Composer(model: model, agentName: d.agent.name)
+                Composer(model: model, agentName: d.agent.name) { opened = $0 }
             }
         }
     }
@@ -228,13 +228,16 @@ private struct UserBubble: View {
     let message: ChatMessage
 
     var body: some View {
-        let texts = message.content.compactMap(\.text)
+        // Reply quotes and forwarded messages show as quotes, not as their tags.
+        let framing = message.framing
+        let texts = message.ownTexts
         let images: [PlatformImage] = message.content.compactMap { if case .image(_, let d) = $0 { return decodeImage(d) } else { return nil } }
         let files = message.content.compactMap(\.file)
-        if !texts.isEmpty || !images.isEmpty || !files.isEmpty {
+        if !texts.isEmpty || !images.isEmpty || !files.isEmpty || !framing.isEmpty {
             HStack {
                 Spacer(minLength: 48)
                 VStack(alignment: .leading, spacing: 8) {
+                    FramingViews(framing: framing, onInk: true)
                     ForEach(images.indices, id: \.self) { Image(platformImage: images[$0]).resizable().scaledToFit().frame(maxHeight: 200).clipShape(RoundedRectangle(cornerRadius: 6)) }
                     ForEach(files) { FileChip(file: $0) }
                     let text = Self.taskOnly(texts.joined(separator: "\n"))
@@ -735,6 +738,8 @@ private struct PendingFile: Identifiable {
 private struct Composer: View {
     let model: ConversationModel
     let agentName: String
+    /// `/new` started the next session of the conversation: open it.
+    var onNew: (String) -> Void = { _ in }
     @Environment(AppModel.self) private var app
     @State private var text = ""
     @State private var images: [ImageData] = []
@@ -994,8 +999,9 @@ private struct Composer: View {
         Task {
             defer { sending = false }
             do {
-                try await model.send(body, images: imgs, attachments: sentFiles.compactMap(\.uploaded?.id), interrupt: interrupt && model.state.busy)
+                let next = try await model.send(body, images: imgs, attachments: sentFiles.compactMap(\.uploaded?.id), interrupt: interrupt && model.state.busy)
                 text = ""
+                if let next, next != model.id { onNew(next) }
                 images = []
                 files.removeAll { f in sentFiles.contains { $0.id == f.id } }
             } catch {

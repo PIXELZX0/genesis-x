@@ -381,3 +381,28 @@ final class GXKitTests: XCTestCase {
         XCTAssertFalse(p.canChat)
     }
 }
+
+final class FramingTests: XCTestCase {
+    func testReplyAndForward() {
+        let r = Framing.parse("<reply_to message=\"42\" from=\"orchestrator\">\nFixed. It now uses\na fixture.\n</reply_to>")
+        XCTAssertEqual(r, .reply(message: 42, from: "orchestrator", text: "Fixed. It now uses\na fixture."))
+        let f = Framing.parse("<forwarded from=\"minho\" at=\"2026-12-18T09:41:00+00:00\">\nBilling v2.4 is on staging.\n</forwarded>")
+        XCTAssertEqual(f, .forwarded(from: "minho", at: "2026-12-18T09:41:00+00:00", text: "Billing v2.4 is on staging."))
+        XCTAssertNil(Framing.parse("Does the payouts job use the same cache?"))
+        XCTAssertNil(Framing.parse("<reply_to message=\"x\" from=\"a\">\nb\n</reply_to>"))
+        let m = ChatMessage(id: 1, role: "user", content: [.text("<reply_to message=\"3\" from=\"a\">\nq\n</reply_to>"), .text("hi")])
+        XCTAssertEqual(m.framing.count, 1)
+        XCTAssertEqual(m.ownTexts, ["hi"])
+    }
+}
+
+final class RoomReplyTests: XCTestCase {
+    func testDecodesReplyAndForward() throws {
+        let json = #"{"id":3,"user_id":"u1","user":"ana","agent_id":null,"agent":null,"kind":"text","body":"","created_at":"2026-12-18T09:00:00Z","reply_to":{"id":1,"who":"minho","body":"On it."},"forwarded":{"from":"orchestrator","text":"Fixed.","at":"2026-12-18T08:00:00Z"}}"#
+        let m = try JSONDecoder().decode(RoomMessage.self, from: Data(json.utf8))
+        XCTAssertEqual(m.reply_to?.who, "minho")
+        XCTAssertEqual(m.forwarded?.text, "Fixed.")
+        let old = try JSONDecoder().decode(RoomMessage.self, from: Data(#"{"id":1,"user_id":null,"user":null,"body":"x","created_at":"t"}"#.utf8))
+        XCTAssertNil(old.reply_to)
+    }
+}

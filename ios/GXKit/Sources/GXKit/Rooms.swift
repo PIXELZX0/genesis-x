@@ -19,8 +19,23 @@ public struct RoomMessage: Codable, Hashable, Sendable, Identifiable {
     public let agent: String?
     public let body: String
     public let created_at: String
+    /// The message in this chat it answers, and how that one starts.
+    public let reply_to: Reply?
+    /// A copy of a message forwarded from elsewhere; the body is the forwarder's own note.
+    public let forwarded: Forwarded?
 
-    public init(id: Int, user_id: ID?, user: String?, agent_id: ID? = nil, agent: String? = nil, body: String, created_at: String) {
+    public struct Reply: Codable, Hashable, Sendable {
+        public let id: Int
+        public let who: String?
+        public let body: String?
+    }
+
+    public struct Forwarded: Codable, Hashable, Sendable {
+        public let from: String
+        public let text: String
+    }
+
+    public init(id: Int, user_id: ID?, user: String?, agent_id: ID? = nil, agent: String? = nil, body: String, created_at: String, reply_to: Reply? = nil, forwarded: Forwarded? = nil) {
         self.id = id
         self.user_id = user_id
         self.user = user
@@ -28,6 +43,8 @@ public struct RoomMessage: Codable, Hashable, Sendable, Identifiable {
         self.agent = agent
         self.body = body
         self.created_at = created_at
+        self.reply_to = reply_to
+        self.forwarded = forwarded
     }
 }
 

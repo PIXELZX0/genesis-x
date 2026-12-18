@@ -80,9 +80,13 @@ final class ConversationModel {
         artifacts = Dictionary(list.map { ($0.slug, $0) }, uniquingKeysWith: { _, b in b })
     }
 
-    func send(_ text: String, images: [ImageData], attachments: [String] = [], interrupt: Bool) async throws {
+    /// Sends a message. `/new` starts the next session instead of a run; its id comes back.
+    @discardableResult
+    func send(_ text: String, images: [ImageData], attachments: [String] = [], interrupt: Bool) async throws -> String? {
         struct Body: Encodable { let text: String; let images: [ImageData]; let attachments: [String]; let interrupt: Bool }
-        let _: JSONValue = try await app!.api.post("/api/sessions/\(id)/messages", Body(text: text, images: images, attachments: attachments, interrupt: interrupt))
+        struct Sent: Decodable { let status: String?; let session: String? }
+        let r: Sent = try await app!.api.post("/api/sessions/\(id)/messages", Body(text: text, images: images, attachments: attachments, interrupt: interrupt))
+        return r.status == "new" ? r.session : nil
     }
 
     /// Uploads a file for the next message; sending it places it on the agent's computer.
