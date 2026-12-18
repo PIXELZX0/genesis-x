@@ -119,5 +119,21 @@
   "ios.device.status.off": "Not connected: turn something on below.",
   "ios.device.status.connecting": "Connecting…",
   "ios.device.status.connected": "Connected to {org}",
-  "ios.device.status.old": "This server is too old for agent access. Update it to use this."
+  "ios.device.status.old": "This server is too old for agent access. Update it to use this.",
+  "agent.tab.channels": "Accounts",
+  "channels.deleteConfirm": "Delete the channel {name}? Its conversations stay in Genesis X.",
+  "channels.how2": "Calls that need approval wait for a decision in Genesis X; the chat gets a link. People not on a channel's list get no answer: they show up under Not allowed yet.",
+  "channels.how3": "More services come from plugins: install one with a channel, such as matrix from the official repository, and it shows up under Add channel. Its bridge runs on the agent's default computer.",
+  "channels.pluginMissing": "The {plugin} plugin no longer offers the {channel} channel, or it was removed.",
+  "channelsPage.agentHint": "The agent that answers on this channel. You can give it to another agent later.",
+  "channelsPage.assignConfirm": "Give {channel} to {to}? From now on {to} answers there. Conversations start over; the earlier ones stay in {from}'s history.",
+  "channelsPage.colChannel": "Channel",
+  "channelsPage.noAgents": "You manage no agent to add a channel to.",
+  "channelsPage.noMatch": "No channels match",
+  "channelsPage.none": "No channels yet",
+  "channelsPage.noneBody": "Add a Telegram or Slack bot and give it to an agent: people then talk to that agent there.",
+  "channelsPage.pluginOnly": "Only agents with the {plugin} plugin installed can take this channel.",
+  "channelsPage.search": "Search channels or agents",
+  "channelsPage.subtitle": "The Telegram, Slack and plugin channels of every agent. Choose the agent that answers on each.",
+  "nav.channels": "Channels"
 }

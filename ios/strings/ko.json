@@ -119,5 +119,21 @@
   "ios.device.status.off": "연결 안 됨: 아래에서 하나 이상 켜세요.",
   "ios.device.status.connecting": "연결 중…",
   "ios.device.status.connected": "{org}에 연결됨",
-  "ios.device.status.old": "이 서버는 에이전트 접근을 지원하지 않습니다. 서버를 업데이트하세요."
+  "ios.device.status.old": "이 서버는 에이전트 접근을 지원하지 않습니다. 서버를 업데이트하세요.",
+  "agent.tab.channels": "계정",
+  "channels.deleteConfirm": "채널 {name}을(를) 삭제할까요? 대화는 Genesis X에 남아요.",
+  "channels.how2": "승인이 필요한 호출은 Genesis X에서 결정을 기다리고, 채팅에는 링크가 가요. 목록에 없는 사람에게는 답하지 않고 '아직 허용 안 됨'에 표시돼요.",
+  "channels.how3": "다른 서비스는 플러그인으로 더해요. 채널이 있는 플러그인(예: 공식 저장소의 matrix)을 설치하면 채널 추가에 나타나요. 브리지는 에이전트의 기본 컴퓨터에서 돌아가요.",
+  "channels.pluginMissing": "{plugin} 플러그인이 더 이상 {channel} 채널을 제공하지 않거나 제거되었어요.",
+  "channelsPage.agentHint": "이 채널에서 답할 에이전트예요. 나중에 다른 에이전트에게 넘길 수 있어요.",
+  "channelsPage.assignConfirm": "{channel} 채널을 {to}에게 할당할까요? 이제부터 {to}가 답해요. 대화는 새로 시작되고, 이전 대화는 {from}의 기록에 남아요.",
+  "channelsPage.colChannel": "채널",
+  "channelsPage.noAgents": "채널을 추가할 수 있는 (관리 중인) 에이전트가 없어요.",
+  "channelsPage.noMatch": "맞는 채널이 없어요",
+  "channelsPage.none": "아직 채널이 없어요",
+  "channelsPage.noneBody": "텔레그램이나 슬랙 봇을 추가해 에이전트에게 할당하세요. 사람들이 그곳에서 그 에이전트와 대화해요.",
+  "channelsPage.pluginOnly": "{plugin} 플러그인이 설치된 에이전트에게만 할당할 수 있어요.",
+  "channelsPage.search": "채널이나 에이전트 검색",
+  "channelsPage.subtitle": "모든 에이전트의 텔레그램·슬랙·플러그인 채널이에요. 채널마다 답할 에이전트를 정하세요.",
+  "nav.channels": "채널"
 }
