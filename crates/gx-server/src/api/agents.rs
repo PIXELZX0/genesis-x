@@ -21,6 +21,28 @@ use uuid::Uuid;
 
 pub const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 
+/// The characters an agent can appear as. The apps have a picture of each (design/characters).
+pub const CHARACTERS: &[&str] = &["exi", "nova", "puff", "dew", "tofu", "mochi", "boo", "bean"];
+
+/// The character the fewest of the organization's agents use, the first of them on a tie.
+async fn next_character(st: &AppState, org: Uuid) -> ApiResult<&'static str> {
+    let used: Vec<(String, i64)> =
+        sqlx::query_as("SELECT character, COUNT(*) FROM agents WHERE org_id = $1 GROUP BY character")
+            .bind(org)
+            .fetch_all(&st.db)
+            .await?;
+    Ok(least_used(&used))
+}
+
+fn least_used(used: &[(String, i64)]) -> &'static str {
+    let count = |c: &str| used.iter().find(|(u, _)| u == c).map_or(0, |(_, n)| *n);
+    CHARACTERS.iter().copied().min_by_key(|c| count(c)).unwrap_or(CHARACTERS[0])
+}
+
+fn is_color(s: &str) -> bool {
+    s.strip_prefix('#').is_some_and(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 async fn agent_json(st: &AppState, a: &AgentRow) -> ApiResult<Value> {
     let vms: Vec<(Uuid, String, String, bool, Option<String>)> = sqlx::query_as(
         "SELECT v.id, v.name, v.status, av.is_default, n.name FROM agent_vms av JOIN vms v ON v.id = av.vm_id
@@ -141,6 +163,11 @@ pub struct AgentBody {
     /// The organization mail server the `email` tool group sends through; null clears it.
     #[serde(default, deserialize_with = "double")]
     mail_server_id: Option<Option<Uuid>>,
+    /// One of [`CHARACTERS`]; a new agent without one gets the least used.
+    character: Option<String>,
+    /// The character's colour, `#rrggbb`; null is its own.
+    #[serde(default, deserialize_with = "double")]
+    character_color: Option<Option<String>>,
     /// On create: VMs to attach (the first is the default) …
     vm_ids: Option<Vec<Uuid>>,
     /// … or a new VM to create for the agent.
@@ -169,6 +196,16 @@ fn validate(b: &AgentBody) -> ApiResult<()> {
     if let Some(Some(e)) = &b.effort {
         if !EFFORTS.contains(&e.as_str()) {
             return Err(bad("effort must be low, medium, high, xhigh or max"));
+        }
+    }
+    if let Some(c) = &b.character {
+        if !CHARACTERS.contains(&c.as_str()) {
+            return Err(bad(format!("character must be one of {}", CHARACTERS.join(", "))));
+        }
+    }
+    if let Some(Some(c)) = &b.character_color {
+        if !is_color(c) {
+            return Err(bad("character_color must look like #1a2b3c, or be null for the character's own colour"));
         }
     }
     if let Some(h) = &b.harness {
@@ -306,10 +343,14 @@ pub async fn create(
     if !tools.iter().any(|t| t == "storage") && super::buckets::shared_with_all(&st, org, team).await {
         tools.push("storage".into());
     }
+    let character = match &b.character {
+        Some(c) => c.as_str(),
+        None => next_character(&st, org).await?,
+    };
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO agents (id, org_id, team_id, name, description, system_prompt, credential_id, model, effort, tools, permissions, created_by, mail_server_id, harness)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
+        "INSERT INTO agents (id, org_id, team_id, name, description, system_prompt, credential_id, model, effort, tools, permissions, created_by, mail_server_id, harness, character, character_color)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
     )
     .bind(id)
     .bind(org)
@@ -325,6 +366,8 @@ pub async fn create(
     .bind(actor.user_id)
     .bind(b.mail_server_id.flatten())
     .bind(json!(b.harness.clone().unwrap_or_default()))
+    .bind(character)
+    .bind(b.character_color.clone().flatten().map(|c| c.to_lowercase()))
     .execute(&st.db)
     .await?;
     if let Some(nv) = b.new_vm {
@@ -401,7 +444,8 @@ pub async fn update(
             tools = COALESCE($9, tools), permissions = COALESCE($10, permissions),
             team_id = CASE WHEN $11 THEN $12 ELSE team_id END,
             mail_server_id = CASE WHEN $13 THEN $14 ELSE mail_server_id END,
-            harness = COALESCE($15, harness), updated_at = now()
+            harness = COALESCE($15, harness), character = COALESCE($16, character),
+            character_color = CASE WHEN $17 THEN $18 ELSE character_color END, updated_at = now()
          WHERE id = $1",
     )
     .bind(id)
@@ -419,6 +463,9 @@ pub async fn update(
     .bind(b.mail_server_id.is_some())
     .bind(b.mail_server_id.flatten())
     .bind(b.harness.as_ref().map(|h| json!(h)))
+    .bind(b.character.as_deref())
+    .bind(b.character_color.is_some())
+    .bind(b.character_color.clone().flatten().map(|c| c.to_lowercase()))
     .execute(&st.db)
     .await?;
     audit::record(&st.db, Some(a.org_id), By::User(&actor), "agent.update", &a.name).await;
@@ -1060,4 +1107,27 @@ pub async fn decide_suggestion(
         .await?;
     }
     Ok(Json(json!({ "ok": true })))
+}
+
+#[cfg(test)]
+mod character_tests {
+    use super::*;
+
+    #[test]
+    fn colours_are_six_hex_digits() {
+        assert!(is_color("#f5402c") && is_color("#F5402C"));
+        for c in ["", "f5402c", "#fff", "#f5402c0", "#gggggg", "red", "#é1234"] {
+            assert!(!is_color(c), "{c}");
+        }
+    }
+
+    #[test]
+    fn new_agents_get_the_least_used_character() {
+        assert_eq!(least_used(&[]), "exi");
+        assert_eq!(least_used(&[("exi".into(), 1)]), "nova");
+        let mut all: Vec<(String, i64)> = CHARACTERS.iter().map(|c| (c.to_string(), 2)).collect();
+        assert_eq!(least_used(&all), "exi");
+        all[5].1 = 1;
+        assert_eq!(least_used(&all), CHARACTERS[5]);
+    }
 }

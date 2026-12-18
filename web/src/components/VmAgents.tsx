@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot } from 'lucide-react'
 import { useState } from 'react'
+import { Character } from './Character'
 import { api, put, type Agent, type Vm } from '../api'
 import { useOrg } from '../ctx'
 import { t } from '../i18n'
@@ -74,7 +74,7 @@ export function VmAgentsModal({ vm, onClose }: { vm: Vm; onClose: () => void }) 
               <span className={cx(why && 'pointer-events-none')}>
                 <Checkbox checked={on} onChange={() => !why && flip(a.id)} />
               </span>
-              <Bot size={15} className="shrink-0 text-fg-2" />
+              <Character character={a.character} color={a.character_color} size={28} />
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2 text-[13.5px]">
                   <span className="truncate">{a.name}</span>

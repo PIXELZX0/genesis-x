@@ -66,6 +66,8 @@ final class AppModel {
     var pendingApprovals = 0
     /// Chats with people (servers from 0.4.0), newest first, for the chat list and badges.
     private(set) var rooms: [Room] = []
+    /// The character of each agent, for lists that know an agent only by its id.
+    private(set) var characters: [ID: CharacterLook] = [:]
     /// Bumped for a room on each of its events, so an open room fetches what is new.
     private(set) var roomVersions: [ID: Int] = [:]
     /// Unread messages from people, for the Chat badge.
@@ -242,6 +244,7 @@ final class AppModel {
         pendingApprovals = 0
         vaultOpen = nil
         rooms = []
+        characters = [:]
         roomVersions = [:]
         speech = nil
         phase = .ready
@@ -368,6 +371,12 @@ final class AppModel {
         if let list: [Approval] = try? await c.get("/api/orgs/\(o.id)/approvals") {
             pendingApprovals = list.filter { $0.status == "pending" && $0.can_decide }.count
         }
+    }
+
+    /// Fetches what each agent looks like; keeps what it has when that fails.
+    func reloadCharacters() async {
+        guard let c = client, let o = org, let list: [Agent] = try? await c.get("/api/orgs/\(o.id)/agents") else { return }
+        characters = Dictionary(list.compactMap { a in a.character.map { (a.id, CharacterLook(id: $0, color: a.character_color)) } }, uniquingKeysWith: { a, _ in a })
     }
 
     /// Keeps chats with people current while the app is open: the list, and the

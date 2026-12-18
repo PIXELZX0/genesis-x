@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, Eye, EyeOff, Fingerprint, KeyRound, Lock, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { Eye, EyeOff, Fingerprint, KeyRound, Lock, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { api, del, patch, post, put, type Agent, type VaultItem } from '../api'
+import { AgentCharacter } from '../components/Character'
 import { Choice } from '../components/Choice'
 import { Page } from '../components/Page'
 import { LockButton, VaultGate, useVaultLock } from '../components/VaultGate'
@@ -258,7 +259,7 @@ function ItemModal({ item, onClose }: { item: VaultItem | null; onClose: () => v
                     className={cx('flex cursor-pointer items-center gap-2 rounded-ui border px-2.5 py-1.5 text-[13px]', on ? 'border-ink text-fg' : 'border-line-strong text-fg-2 hover:border-fg-3')}
                   >
                     <Checkbox checked={on} onChange={() => {}} />
-                    <Bot size={13} /> {a.name}
+                    <AgentCharacter id={a.id} size={20} /> {a.name}
                   </button>
                 )
               })}

@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, ArrowUpRight, Bot, Brain, Circle, CircleAlert, CircleCheck, LoaderCircle, MessagesSquare, Copy, Download, GitBranch, GitFork, Hand, Hourglass, KeyRound, Layers, Check, History, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, Brain, Circle, CircleAlert, CircleCheck, LoaderCircle, MessagesSquare, Copy, Download, GitBranch, GitFork, Hand, Hourglass, KeyRound, Layers, Check, History, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type Plan, type PlanStatus, type SteerItem, type SubagentRun, type ToolResultPart } from '../api'
+import { AgentCharacter } from '../components/Character'
 import { DictationStatus, MicButton, joinText, useDictation } from '../components/Dictation'
 import { Markdown } from '../components/LazyMarkdown'
 import { HumanRequest, isHumanRequest, requestOutcome } from '../components/HumanRequest'
@@ -13,7 +14,7 @@ import { useOrg } from '../ctx'
 import { clock, compact, duration, until } from '../format'
 import { toolSummary as summary } from '../toolSummary'
 import { DecideButtons, decisionLabel } from './Approvals'
-import { Initial, ListRow, NewChat, RoomAvatar, RoomView, roomPreview } from './ChatRooms'
+import { ListRow, NewChat, RoomAvatar, RoomView, roomPreview } from './ChatRooms'
 import { useRooms, type Room } from '../rooms'
 import { useFileLimits } from './SystemFiles'
 import { t, tr } from '../i18n'
@@ -54,7 +55,7 @@ export default function Chat() {
               key={s.id}
               active={!!sessionId && (s.id === sessionId || s.agent_id === openAgent)}
               onClick={() => nav(`/chat/${s.id}`)}
-              avatar={<Initial name={s.agent} />}
+              avatar={<AgentCharacter id={s.agent_id} working={s.status === 'running'} />}
               title={s.agent}
               time={clock(s.updated_at)}
               dot={<Dot status={s.status === 'running' || s.status === 'queued' ? 'active' : s.status} />}
@@ -307,14 +308,17 @@ function Conversation({ id }: { id: string }) {
     <>
       <div className="flex min-w-0 flex-1 flex-col border-r border-line">
         <div className="flex h-[60px] shrink-0 items-center justify-between border-b border-line px-6">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 text-[15px] font-semibold">
-              <Dot status={busy ? 'active' : status} />
-              {d?.agent.name}
-            </div>
-            <div className="truncate font-mono text-[11.5px] text-fg-3">
-              {d?.agent.model}
-              {d?.title ? ` · ${d.title}` : ''}
+          <div className="flex min-w-0 items-center gap-3">
+            {d && <AgentCharacter id={d.agent.id} size={34} working={busy} />}
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-[15px] font-semibold">
+                <Dot status={busy ? 'active' : status} />
+                {d?.agent.name}
+              </div>
+              <div className="truncate font-mono text-[11.5px] text-fg-3">
+                {d?.agent.model}
+                {d?.title ? ` · ${d.title}` : ''}
+              </div>
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -352,12 +356,17 @@ function Conversation({ id }: { id: string }) {
             )}
             {d?.peer && (
               <Link to={`/agents/${d.peer.id}`} className="flex items-center gap-2 rounded-ui border border-line px-3 py-2 text-[12.5px] text-fg-2 hover:text-fg">
-                <Bot size={13} className="text-fg-3" />
+                <AgentCharacter id={d.peer.id} size={18} />
                 {t('chat.peerSession', { peer: d.peer.name, agent: d.agent.name })}
               </Link>
             )}
             {d?.forked_from && <ForkBanner from={d.forked_from} at={d.created_at} />}
-            {messages.length === 0 && d && <p className="py-10 text-center text-[14px] text-fg-3">{t('chat.sendToStart', { name: d.agent.name })}</p>}
+            {messages.length === 0 && d && (
+              <div className="flex flex-col items-center gap-4 py-10">
+                <AgentCharacter id={d.agent.id} size={112} />
+                <p className="text-center text-[14px] text-fg-3">{t('chat.sendToStart', { name: d.agent.name })}</p>
+              </div>
+            )}
             <Transcript
               sessionId={id}
               messages={messages}

@@ -229,6 +229,10 @@ public struct Agent: Codable, Hashable, Sendable, Identifiable {
     public let harness_defaults: HarnessDefaults?
     public let usage_today: Usage?
     public let usage_week: Usage?
+    /// What it looks like, one of the app's `Characters`. Older servers leave it out.
+    public let character: String?
+    /// `#rrggbb`; nil is the character's own color.
+    public let character_color: String?
 
     public var defaultVm: AgentVm? { vms.first(where: \.is_default) ?? vms.first }
 }

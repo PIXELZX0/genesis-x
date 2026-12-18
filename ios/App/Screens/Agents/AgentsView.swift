@@ -39,7 +39,7 @@ private struct AgentRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            IconTile(systemName: "cpu", size: 40)
+            CharacterView(character: agent.character, color: agent.character_color, size: 44, working: agent.status == "running")
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 7) {
                     StatusDot(agent.status == "running" ? "active" : "idle")

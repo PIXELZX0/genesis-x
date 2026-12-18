@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AtSign, Bot, Plus, Unlink } from 'lucide-react'
+import { AtSign, Plus, Unlink } from 'lucide-react'
 import { useState } from 'react'
 import { api, post, type Agent } from '../api'
+import { AgentCharacter } from '../components/Character'
 import { Page } from '../components/Page'
 import { Button, Empty, ErrorText, Field, PageHeader, Panel, SearchBox, Segmented, Select } from '../components/ui'
 import { useOrg } from '../ctx'
@@ -131,7 +132,7 @@ function AssignAgent({ channel: c, agents }: { channel: Channel; agents: Agent[]
         </Select>
       ) : (
         <span className="flex items-center gap-2 truncate text-[13px] text-fg-2">
-          {c.agent ? <Bot size={14} className="shrink-0 text-fg-3" /> : <Unlink size={14} className="shrink-0 text-fg-3" />}
+          {c.agent ? <AgentCharacter id={c.agent.id} size={20} /> : <Unlink size={14} className="shrink-0 text-fg-3" />}
           <span className="truncate">{c.agent?.name ?? t('accounts.notAttached')}</span>
         </span>
       )}

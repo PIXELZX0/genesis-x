@@ -1275,7 +1275,12 @@ private struct RunContextView: View {
             .listRowBackground(GX.surface)
             if let a = model.agent {
                 Section {
-                    NavigationLink(value: Route.agent(a.id)) { Label(a.name, systemImage: "cpu") }
+                    NavigationLink(value: Route.agent(a.id)) {
+                        HStack(spacing: 10) {
+                            CharacterView(character: a.character, color: a.character_color, size: 26)
+                            Text(a.name)
+                        }
+                    }
                     ForEach(a.vms) { v in
                         NavigationLink(value: Route.computer(v.id)) {
                             HStack {

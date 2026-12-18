@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUp, ArrowUpRight, Bot, Hash, LogOut, Pencil, UserPlus, Users, X } from 'lucide-react'
+import { AgentCharacter, Character } from '../components/Character'
 import { DictationStatus, MicButton, joinText, useDictation } from '../components/Dictation'
 import { Markdown } from '../components/LazyMarkdown'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
@@ -69,14 +70,6 @@ export function noticeText(body: string) {
   }
 }
 
-export function AgentAvatar({ size = 28 }: { size?: number }) {
-  return (
-    <span style={{ width: size, height: size }} className="flex shrink-0 items-center justify-center rounded-ui border border-line-strong bg-surface text-fg-2">
-      <Bot size={Math.round(size * 0.5)} />
-    </span>
-  )
-}
-
 /** Agents to pick for a chat: those that have a computer to work on. */
 function AgentChoices({ agents, picked, toggle, have = [] }: { agents: Agent[]; picked: string[]; toggle: (id: string) => void; have?: string[] }) {
   const choices = agents.filter((a) => !have.includes(a.id))
@@ -86,7 +79,7 @@ function AgentChoices({ agents, picked, toggle, have = [] }: { agents: Agent[]; 
       {choices.map((a) => (
         <label key={a.id} className={cx('flex cursor-pointer items-center gap-3 rounded-ui px-2 py-1.5', a.vms.length === 0 && 'opacity-40', picked.includes(a.id) ? 'bg-raised' : 'hover:bg-raised/60')}>
           <Checkbox checked={picked.includes(a.id)} onChange={() => a.vms.length > 0 && toggle(a.id)} />
-          <AgentAvatar size={26} />
+          <Character character={a.character} color={a.character_color} size={28} />
           <span className="min-w-0 flex-1">
             <span className="block text-[13.5px]">{a.name}</span>
             <span className="block truncate font-mono text-[11px] text-fg-3">{a.vms.length ? a.description || a.model : t('agents.noVm')}</span>
@@ -465,7 +458,7 @@ export function RoomView({ id }: { id: string }) {
                     </div>
                   )}
                   <div className={cx('group flex gap-3', head ? 'mt-4 first:mt-0' : 'mt-1')}>
-                    {head ? m.agent_id ? <AgentAvatar size={30} /> : <Initial name={m.user ?? '?'} size={30} /> : <span className="w-[30px] shrink-0 pt-0.5 text-right font-mono text-[10px] text-fg-3 opacity-0 group-hover:opacity-100">{time(m.created_at)}</span>}
+                    {head ? m.agent_id ? <AgentCharacter id={m.agent_id} size={30} /> : <Initial name={m.user ?? '?'} size={30} /> : <span className="w-[30px] shrink-0 pt-0.5 text-right font-mono text-[10px] text-fg-3 opacity-0 group-hover:opacity-100">{time(m.created_at)}</span>}
                     <div className="min-w-0 flex-1">
                       {head && (
                         <div className="mb-0.5 flex items-baseline gap-2">
@@ -513,7 +506,7 @@ export function RoomView({ id }: { id: string }) {
               </div>
               {d.agents.map((a) => (
                 <div key={a.agent_id} className="group flex items-center gap-3 px-4 py-1.5">
-                  <AgentAvatar size={26} />
+                  <AgentCharacter id={a.agent_id} size={28} working={working(a)} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13px]">{a.name}</span>
                     <span className="flex items-center gap-1.5 font-mono text-[11px] text-fg-3">

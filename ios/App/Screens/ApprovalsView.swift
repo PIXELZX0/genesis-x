@@ -39,6 +39,7 @@ struct ApprovalsView: View {
             }
         }
         .gxBackground()
+        .task { await app.reloadCharacters() }
         .navigationTitle(t("approvals.title"))
     }
 }
@@ -68,7 +69,7 @@ private struct ApprovalCard: View {
                 let summary = toolSummary(a.tool, a.input)
                 Text(summary.isEmpty ? JSONValue.object(a.input).prettyText : summary).font(.mono(12.5)).foregroundStyle(GX.text1).textSelection(.enabled)
                 HStack(spacing: 6) {
-                    Image(systemName: "cpu").font(.system(size: 11))
+                    AgentAvatar(id: a.agent.id, name: a.agent.name, size: 20)
                     Text("\(a.agent.name) · \(a.rule)")
                 }
                 .font(.mono(11.5)).foregroundStyle(GX.text3)

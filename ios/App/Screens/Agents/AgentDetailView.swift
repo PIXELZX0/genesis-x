@@ -73,6 +73,7 @@ struct AgentDetailView: View {
         List {
             Section {
                 VStack(alignment: .leading, spacing: 8) {
+                    CharacterView(character: a.character, color: a.character_color, size: 88, working: a.status == "running")
                     HStack(spacing: 10) {
                         StatusDot(a.status == "running" ? "active" : "idle", size: 9)
                         Text(a.name).font(.gx(26, .semibold)).foregroundStyle(GX.text1)
@@ -252,6 +253,8 @@ struct AgentSettingsView: View {
         var tools: [String]
         var perms: Perms
         var mailServer: String?
+        var character: String
+        var color: String?
 
         init(_ a: Agent) {
             name = a.name
@@ -264,6 +267,8 @@ struct AgentSettingsView: View {
             tools = a.tools
             perms = a.permissions
             mailServer = a.mail_server_id
+            character = Characters.known(a.character)
+            color = a.character_color
         }
     }
 
@@ -319,6 +324,13 @@ struct AgentSettingsView: View {
     @ViewBuilder func fields(_ a: Agent, providers: [Provider], mail: [MailServer]) -> some View {
         let binding = Binding(get: { f! }, set: { f = $0; saved = false })
         let provider = providers.first { $0.id == binding.wrappedValue.credential }
+        // Servers without characters would not keep the choice.
+        if a.character != nil {
+            Section(t("agent.character")) {
+                CharacterPicker(selection: binding.character, color: binding.wrappedValue.color)
+                CharacterColorPicker(character: binding.wrappedValue.character, selection: binding.color)
+            }
+        }
         Section {
             TextField(t("common.name"), text: binding.name)
             TeamPicker(selection: binding.team, allowNone: app.isAdmin)
@@ -386,9 +398,11 @@ struct AgentSettingsView: View {
             "credential_id": .string(f.credential), "model": .string(f.model), "effort": f.effort.map { .string($0) } ?? .null,
             "system_prompt": .string(f.systemPrompt), "tools": .array(f.tools.map { .string($0) }),
             "permissions": try JSONValue(encoding: f.perms), "mail_server_id": f.mailServer.map { .string($0) } ?? .null,
+            "character": .string(f.character), "character_color": f.color.map { .string($0) } ?? .null,
         ]
         let _: JSONValue = try await app.api.patch("/api/agents/\(a.id)", body)
         await store.reload(app)
+        await app.reloadCharacters()
         if let n = store.agent { self.f = Draft(n) }
         saved = true
     }

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api, del, patch, post, put, type Agent, type LongTermMemory, type McpServer, type MemoryList, type Perms, type Provider, type SessionSummary, type Vm, type Automation, type MailServer, chatProviders } from '../api'
 import { AgentPlugins } from '../components/AgentPlugins'
+import { Character, CharacterPicker, ColorPicker } from '../components/Character'
 import { ModelSelect } from '../components/NewAgent'
 import { kindInfo } from '../providers'
 import { NewVmModal, TeamSelect } from '../components/NewVm'
@@ -46,6 +47,7 @@ export default function AgentDetail() {
     <Page>
       <PageHeader
         crumbs={[{ label: t('nav.agents'), onClick: () => nav('/agents') }, { label: a.name }]}
+        picture={<Character character={a.character} color={a.character_color} size={52} working={a.status === 'running'} />}
         title={a.name}
         status={<Status status={a.status === 'running' ? 'active' : 'idle'} label={tr('status', a.status === 'running' ? 'active' : 'idle')} />}
         actions={
@@ -194,6 +196,8 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
         tools: f.tools,
         permissions: f.permissions,
         mail_server_id: f.mail_server_id,
+        character: f.character,
+        character_color: f.character_color,
       }),
     onSuccess: () => {
       onSaved()
@@ -221,6 +225,11 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
         }}
       >
         <fieldset disabled={ro} className="contents">
+          <div className="flex flex-col gap-2">
+            <span className="text-[13px] text-fg-2">{t('agent.character')}</span>
+            <CharacterPicker value={f.character} color={f.character_color} onChange={(character) => setF({ ...f, character })} disabled={ro} />
+            <ColorPicker character={f.character} value={f.character_color} onChange={(character_color) => setF({ ...f, character_color })} disabled={ro} />
+          </div>
           <div className="grid grid-cols-2 gap-4">
             <Field label={t('common.name')}>
               <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />

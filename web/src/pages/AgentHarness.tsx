@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, Bot, Lock, Plus, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Lock, Plus, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, patch, type Agent, type Fallback, type Harness, type PolicyAction, type PolicyRule, type Provider, chatProviders } from '../api'
+import { AgentCharacter } from '../components/Character'
 import { ModelSelect } from '../components/NewAgent'
 import { HooksPanel } from './AgentHooks'
 import { useOrg } from '../ctx'
@@ -345,7 +346,7 @@ function SubagentsPanel({ agent, h, set }: PanelProps) {
             <div className="flex flex-wrap items-center gap-2">
               {chosen.map((id) => (
                 <span key={id} className="flex items-center gap-1.5 rounded-[4px] border border-line-strong px-2 py-[3px] text-[12px]">
-                  <Bot size={12} className="text-fg-3" />
+                  <AgentCharacter id={id} size={18} />
                   {name(id)}
                   <button type="button" onClick={() => setD({ agents: chosen.filter((x) => x !== id) })} className="cursor-pointer text-fg-3 hover:text-err">
                     <X size={12} />
@@ -407,7 +408,7 @@ function MessagingPanel({ agent, h, set }: PanelProps) {
           <div className="flex flex-wrap items-center gap-2">
             {chosen.map((id) => (
               <span key={id} className="flex items-center gap-1.5 rounded-[4px] border border-line-strong px-2 py-[3px] text-[12px]">
-                <Bot size={12} className="text-fg-3" />
+                <AgentCharacter id={id} size={18} />
                 {name(id)}
                 <button type="button" onClick={() => set({ messaging: { agents: chosen.filter((x) => x !== id) } })} className="cursor-pointer text-fg-3 hover:text-err">
                   <X size={12} />

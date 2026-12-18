@@ -32,6 +32,7 @@ Browser (React panel) ──HTTP/WS──► gx-server ─ PostgreSQL
   - **Container** (the default): an isolated container with a size (vCPU, memory) and an image, placed on the least-loaded node that fits.
   - **Whole node**: the node itself is the computer. Tools run as root directly on the host, with no isolation and no limits, and the node runs no other computer. Only the system administrator can create one, on a node that runs no computers and runs a release that supports it. See [Using a whole node as a computer](#using-a-whole-node-as-a-computer).
 - The code, the API and the database still call computers VMs (`/api/orgs/{org}/vms`, `vm_id`, the `vms` table).
+- Every agent appears as one of eight characters (`character`: `exi`, `nova`, `puff`, `dew`, `tofu`, `mochi`, `boo` or `bean`) in the panel and the iOS app. A new agent gets the one the organization uses least; change it, and its color (`character_color`, `#rrggbb`, or null for the character's own), on the agent's Settings tab.
 - Every agent picks the computer each tool call runs on with the `computer` parameter, and `list_computers` shows what is attached. A call without `computer` runs on the default computer.
 - Per-agent permissions:
   - `vm_create`: creates new container computers within the team quota (`create_computer`) and attaches them to itself.

@@ -159,6 +159,10 @@ export interface Agent {
   last_active: string | null
   status: 'running' | 'idle'
   can_manage?: boolean
+  /** What it looks like: one of CHARACTERS (components/Character.tsx). */
+  character: string
+  /** '#rrggbb'; null is the character's own colour. */
+  character_color: string | null
   harness: Harness
   /** What the runtime uses for fields left unset. */
   harness_defaults: {

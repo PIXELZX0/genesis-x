@@ -132,32 +132,42 @@ export function Panel({ title, action, children, className, bodyClass }: { title
   )
 }
 
-export function PageHeader({ title, subtitle, crumbs, actions, status }: { title: ReactNode; subtitle?: ReactNode; crumbs?: { label: string; to?: string; onClick?: () => void }[]; actions?: ReactNode; status?: ReactNode }) {
+export function PageHeader({ title, subtitle, crumbs, actions, status, picture }: { title: ReactNode; subtitle?: ReactNode; crumbs?: { label: string; to?: string; onClick?: () => void }[]; actions?: ReactNode; status?: ReactNode; picture?: ReactNode }) {
+  const titles = (
+    <div className="min-w-0">
+      {crumbs && (
+        <div className="mb-1.5 flex items-center gap-2 text-[13px] text-fg-3">
+          {crumbs.map((c, i) => (
+            <span key={i} className="flex items-center gap-2">
+              {i > 0 && <span>›</span>}
+              {c.onClick ? (
+                <button className="cursor-pointer hover:text-fg-2" onClick={c.onClick}>
+                  {c.label}
+                </button>
+              ) : (
+                <span className={i === crumbs.length - 1 ? 'text-fg-2' : ''}>{c.label}</span>
+              )}
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="flex items-center gap-3">
+        <h1 className="truncate text-[24px] font-semibold tracking-tight">{title}</h1>
+        {status}
+      </div>
+      {subtitle && <p className="mt-1 text-[14px] text-fg-2">{subtitle}</p>}
+    </div>
+  )
   return (
     <div className="flex items-start justify-between gap-6">
-      <div className="min-w-0">
-        {crumbs && (
-          <div className="mb-1.5 flex items-center gap-2 text-[13px] text-fg-3">
-            {crumbs.map((c, i) => (
-              <span key={i} className="flex items-center gap-2">
-                {i > 0 && <span>›</span>}
-                {c.onClick ? (
-                  <button className="cursor-pointer hover:text-fg-2" onClick={c.onClick}>
-                    {c.label}
-                  </button>
-                ) : (
-                  <span className={i === crumbs.length - 1 ? 'text-fg-2' : ''}>{c.label}</span>
-                )}
-              </span>
-            ))}
-          </div>
-        )}
-        <div className="flex items-center gap-3">
-          <h1 className="truncate text-[24px] font-semibold tracking-tight">{title}</h1>
-          {status}
+      {picture ? (
+        <div className="flex min-w-0 items-center gap-4">
+          {picture}
+          {titles}
         </div>
-        {subtitle && <p className="mt-1 text-[14px] text-fg-2">{subtitle}</p>}
-      </div>
+      ) : (
+        titles
+      )}
       {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
     </div>
   )

@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
-import { Bot, Plus, Server } from 'lucide-react'
+import { Plus, Server } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, type Agent } from '../api'
+import { Character } from '../components/Character'
 import { NewAgentModal } from '../components/NewAgent'
 import { Page } from '../components/Page'
 import { ToolIcons } from '../components/ToolIcons'
@@ -37,7 +38,7 @@ export default function Agents() {
       </div>
       <Panel className="mt-6">
         {agents.data && rows.length === 0 ? (
-          <Empty icon={<Bot size={28} />} title={agents.data.length ? t('agents.noMatch') : t('agents.none')}>
+          <Empty icon={<Character size={64} />} title={agents.data.length ? t('agents.noMatch') : t('agents.none')}>
             {agents.data.length ? t('common.tryOtherSearch') : t('agents.noneBody')}
           </Empty>
         ) : (
@@ -56,8 +57,13 @@ export default function Agents() {
               {rows.map((a) => (
                 <tr key={a.id} className="cursor-pointer hover:bg-surface/50" onClick={() => nav(`/agents/${a.id}`)}>
                   <Td className="h-[58px]">
-                    <div className="truncate font-medium">{a.name}</div>
-                    <div className="truncate text-[12.5px] text-fg-3">{a.description || a.provider?.name || ''}</div>
+                    <div className="flex items-center gap-3">
+                      <Character character={a.character} color={a.character_color} size={34} working={a.status === 'running'} />
+                      <div className="min-w-0">
+                        <div className="truncate font-medium">{a.name}</div>
+                        <div className="truncate text-[12.5px] text-fg-3">{a.description || a.provider?.name || ''}</div>
+                      </div>
+                    </div>
                   </Td>
                   <Td className="truncate font-mono text-[12.5px] text-fg-2">{a.model}</Td>
                   <Td>

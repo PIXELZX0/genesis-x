@@ -81,3 +81,10 @@ input, textarea, select, button { font: inherit; color: inherit; }
 .md img { max-width: 100%; border-radius: var(--radius-ui); }
 .md .katex { font-size: 1.08em; }
 .md .katex-display { overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+
+/* Agents' characters (components/Character.tsx): the closed-eyes picture shows for a moment now and then. */
+.character-blink { opacity: 0; animation: character-blink 5.6s step-end infinite; }
+@keyframes character-blink { 0%, 100% { opacity: 0; } 95% { opacity: 1; } 98% { opacity: 0; } }
+.character-working { animation: character-bob 0.9s ease-in-out infinite alternate; transform-origin: 50% 100%; }
+@keyframes character-bob { from { transform: translateY(4%) scale(1.04, 0.95); } to { transform: translateY(-6%) scale(0.98, 1.03); } }
+@media (prefers-reduced-motion: reduce) { .character-blink, .character-working { animation: none; } }

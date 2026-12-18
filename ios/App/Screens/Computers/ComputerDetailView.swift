@@ -196,7 +196,7 @@ struct ComputerInfo: View {
                     ForEach(vm.agents) { a in
                         NavigationLink(value: Route.agent(a.id)) {
                             HStack {
-                                Image(systemName: "cpu").foregroundStyle(GX.text2)
+                                AgentAvatar(id: a.id, name: a.name, size: 24)
                                 Text(a.name).font(.gx(14.5)).foregroundStyle(GX.text1)
                                 Spacer()
                                 Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(GX.text3)

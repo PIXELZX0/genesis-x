@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, post, type Approval } from '../api'
+import { AgentCharacter } from '../components/Character'
 import { isHumanRequest, requestOutcome } from '../components/HumanRequest'
 import { Page } from '../components/Page'
 import { Button, Empty, ErrorText, PageHeader, Panel, Tabs, Tag, Td, Th } from '../components/ui'
@@ -82,10 +83,15 @@ export default function Approvals() {
               {rows.map((a) => (
                 <tr key={a.id}>
                   <Td>
-                    <span className="block truncate text-[14px] font-medium">{a.agent.name}</span>
-                    <Link to={`/chat/${a.session.id}`} className="block truncate text-[12.5px] text-fg-3 hover:text-fg-2">
-                      {[a.session.title || t('chat.new'), tr('trigger', a.session.kind), a.session.started_by].filter(Boolean).join(' · ')}
-                    </Link>
+                    <div className="flex items-center gap-3">
+                      <AgentCharacter id={a.agent.id} size={34} />
+                      <div className="min-w-0">
+                        <span className="block truncate text-[14px] font-medium">{a.agent.name}</span>
+                        <Link to={`/chat/${a.session.id}`} className="block truncate text-[12.5px] text-fg-3 hover:text-fg-2">
+                          {[a.session.title || t('chat.new'), tr('trigger', a.session.kind), a.session.started_by].filter(Boolean).join(' · ')}
+                        </Link>
+                      </div>
+                    </div>
                   </Td>
                   <Td className="font-mono text-[12.5px]">{isHumanRequest(a) ? tr('human.kind', a.kind ?? '') : a.tool}</Td>
                   <Td>

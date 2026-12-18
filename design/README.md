@@ -14,5 +14,6 @@ The PNG exports of each frame stay here, for docs and review:
 - `screens/` — web panel frames
 - `screens-ios/` — iPhone, iPad and Mac frames
 - `logo/` — the logo
+- `characters/` — the eight characters agents appear as, 512 px, with the program that renders them. After changing a shape, colour or face in `render.c`, run `sh design/characters/render.sh`: it also updates the pictures in the web panel and the iOS app. The apps get paint maps, not finished pictures, and colour them themselves, so an agent's character can have any colour; `render.c` gives the formula, and a character's own colour is in `LOOKS` there, in `OWN` in `Character.tsx` and in `Characters.own` in `Characters.swift`. Keep them plain: one lump of clay, two eyes and a smile, with no limbs, ears or things worn. A new character goes in `render.c`, `render.sh`, `CHARACTERS` in `crates/gx-server/src/api/agents.rs`, `web/src/components/Character.tsx` and `ios/App/Core/Characters.swift`, and needs a `character.<id>` name in `web/src/i18n`.
 
 When you add a frame, export it as a PNG numbered after the highest one in its folder.

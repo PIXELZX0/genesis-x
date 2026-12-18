@@ -55,9 +55,11 @@ struct ChatListView: View {
             .refreshable {
                 await reload()
                 await app.reloadRooms()
+                await app.reloadCharacters()
             }
         }
         .gxBackground()
+        .task(id: org.id) { await app.reloadCharacters() }
         .searchBar(text: $query, prompt: t("common.search"))
         .navigationTitle(t("chat.conversations"))
         .toolbar {
@@ -115,7 +117,7 @@ private struct AgentChatRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Avatar(name: s.agent, size: 40)
+            AgentAvatar(id: s.agent_id, name: s.agent, size: 40, working: s.status == "running")
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
                     Text(s.agent).font(.gx(16, .medium)).foregroundStyle(GX.text1).lineLimit(1)
@@ -284,7 +286,7 @@ struct NewChatView: View {
                 ForEach(agents) { a in
                     ActionButton(action: { try await startAgent(a) }) {
                         HStack(spacing: 12) {
-                            Avatar(name: a.name, size: 32)
+                            AgentAvatar(id: a.id, name: a.name, size: 34)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(a.name).font(.gx(15)).foregroundStyle(GX.text1)
                                 Text("\(a.model) · \(a.vms.isEmpty ? t("agents.noVm") : a.vms.map(\.name).joined(separator: ", "))")

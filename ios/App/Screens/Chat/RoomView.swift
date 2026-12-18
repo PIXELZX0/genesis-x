@@ -204,7 +204,9 @@ private struct RoomMessageRow: View {
         } else {
             let who = message.agent ?? message.user ?? t("rooms.formerMember")
             HStack(alignment: .top, spacing: 10) {
-                if showsHeader { Avatar(name: who, size: 30) } else { Color.clear.frame(width: 30, height: 1) }
+                if showsHeader {
+                    if let agent = message.agent_id { AgentAvatar(id: agent, name: who, size: 30) } else { Avatar(name: who, size: 30) }
+                } else { Color.clear.frame(width: 30, height: 1) }
                 VStack(alignment: .leading, spacing: 4) {
                     if showsHeader {
                         HStack(spacing: 8) {

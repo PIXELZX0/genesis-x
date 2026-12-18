@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, Camera, File, Folder, LoaderCircle, Play, RotateCw, Send, Square, SquareTerminal, Trash2, ArrowUp, UserPlus } from 'lucide-react'
+import { Camera, File, Folder, LoaderCircle, Play, RotateCw, Send, Square, SquareTerminal, Trash2, ArrowUp, UserPlus } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, del, fileSize, post, type Transfer, type Vm } from '../api'
+import { AgentCharacter } from '../components/Character'
 import { shortImage } from '../components/Choice'
 import { Page } from '../components/Page'
 import { TerminalView } from '../components/TerminalView'
@@ -147,7 +148,7 @@ export default function VmDetail() {
             {v.agents.length === 0 && <p className="px-4 py-3 text-[13px] text-fg-3">{t('vm.noAgents')}</p>}
             {v.agents.map((a) => (
               <button key={a.id} onClick={() => nav(`/agents/${a.id}`)} className="flex w-full cursor-pointer items-center gap-2 border-b border-line px-4 py-3 text-left text-[14px] last:border-b-0 hover:bg-surface/50">
-                <Bot size={15} className="text-fg-2" /> {a.name}
+                <AgentCharacter id={a.id} size={24} /> {a.name}
               </button>
             ))}
           </Panel>
