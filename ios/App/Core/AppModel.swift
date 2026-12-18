@@ -415,6 +415,17 @@ final class AppModel {
         }
     }
 
+    /// Your conversation with an agent: its latest session, made when there is none.
+    /// Servers before the one conversation per agent have no `/chat`: there the latest
+    /// chat you started is reopened, or a new one made.
+    func openChat(agent: ID) async throws -> ID {
+        if let s: Created = try? await api.post("/api/agents/\(agent)/chat") { return s.id }
+        let past: [SessionListItem] = (try? await api.get("/api/orgs/\(org!.id)/sessions", query: ["agent": agent, "limit": "30"])) ?? []
+        if let mine = past.first(where: { $0.kind == "chat" && $0.mine == true && $0.agent_id == agent }) { return mine.id }
+        let s: Created = try await api.post("/api/agents/\(agent)/sessions")
+        return s.id
+    }
+
     /// Fetches the chats with people; false when the server has none to offer.
     @discardableResult
     func reloadRooms() async -> Bool {

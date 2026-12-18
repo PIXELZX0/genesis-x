@@ -309,14 +309,7 @@ struct NewChatView: View {
 
     /// One conversation per agent: reopens yours when there is one.
     func startAgent(_ a: Agent) async throws {
-        let past: [SessionListItem] = (try? await app.api.get("/api/orgs/\(app.org!.id)/sessions", query: ["agent": a.id, "limit": "30"])) ?? []
-        let id: ID
-        if let mine = past.first(where: { $0.kind == "chat" && $0.mine == true && $0.agent_id == a.id }) {
-            id = mine.id
-        } else {
-            let s: Created = try await app.api.post("/api/agents/\(a.id)/sessions")
-            id = s.id
-        }
+        let id = try await app.openChat(agent: a.id)
         dismiss()
         started(.session(id))
     }

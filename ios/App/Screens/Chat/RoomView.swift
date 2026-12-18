@@ -2,7 +2,7 @@ import GXKit
 import SwiftUI
 
 /// A chat with people: a team's chat, a group chat or a direct chat
-/// (design: 14-iphone-team-chat). New messages arrive over the organization's chat
+/// (design: 14-iphone-team-chat; replies and forwarding: iOS 49). New messages arrive over the organization's chat
 /// events, which `AppModel.followRooms` follows.
 struct RoomView: View {
     let id: ID
@@ -15,6 +15,10 @@ struct RoomView: View {
     @State private var loadingOlder = false
     @State private var markedRead = 0
     @State private var showInfo = false
+    @State private var reply: ReplyTarget?
+    @State private var forwarding: ForwardItem?
+    @State private var openedSession: String?
+    @State private var openedRoom: ID?
 
     var body: some View {
         Group {
@@ -51,6 +55,16 @@ struct RoomView: View {
                 RoomInfoView(room: room, changed: { Task { await refresh() } }, left: { dismiss() })
             }
         }
+        .sheet(item: $forwarding) { item in
+            ForwardSheet(item: item) { to in
+                switch to {
+                case .session(let s): openedSession = s
+                case .room(let r): if r != id { openedRoom = r } else { Task { await refresh() } }
+                }
+            }
+        }
+        .navigationDestination(item: $openedSession) { ConversationView(id: $0) }
+        .navigationDestination(item: $openedRoom) { RoomView(id: $0) }
         .task(id: id) { await refresh() }
         .onChange(of: app.roomVersions[id]) { Task { await refresh() } }
     }
@@ -89,6 +103,7 @@ struct RoomView: View {
                                 DayRule(iso: m.created_at).padding(.vertical, 10)
                             }
                             RoomMessageRow(message: m, mine: m.user_id != nil && m.user_id == me, showsHeader: Self.startsGroup(prev, m))
+                                .contextMenu { menu(m, mine: m.user_id != nil && m.user_id == me) }
                                 .padding(.top, Self.startsGroup(prev, m) ? 10 : 3)
                                 .id(m.id)
                         }
@@ -104,10 +119,19 @@ struct RoomView: View {
                     if let last { withAnimation { proxy.scrollTo(last, anchor: .bottom) } }
                 }
             }
-            RoomComposer(room: room) { sent in
+            RoomComposer(room: room, reply: $reply) { sent in
                 merge([sent])
             }
         }
+    }
+
+    /// A long press on a message: Reply, Forward, Copy.
+    @ViewBuilder func menu(_ m: RoomMessage, mine: Bool) -> some View {
+        let who = mine ? (app.me?.name ?? t("rooms.you")) : (m.agent ?? m.user ?? t("rooms.formerMember"))
+        let text = m.body.isEmpty ? (m.forwarded?.text ?? "") : m.body
+        Button(t("chat.reply"), systemImage: "arrowshape.turn.up.left") { reply = ReplyTarget(id: m.id, who: who, text: text) }
+        Button(t("chat.forward"), systemImage: "arrowshape.turn.up.right") { forwarding = ForwardItem(source: .roomMessage(m.id), who: who, text: text) }
+        if !text.isEmpty { Button(t("common.copy"), systemImage: "doc.on.doc") { Clipboard.copy(text) } }
     }
 
     /// A new author, or the same one after five minutes, starts a group with a header.
@@ -189,12 +213,25 @@ private struct RoomMessageRow: View {
     let mine: Bool
     let showsHeader: Bool
 
+    /// The message it answers, and a message it forwards.
+    @ViewBuilder func extras(onInk: Bool) -> some View {
+        if let r = message.reply_to {
+            QuoteView(who: r.who ?? t("rooms.formerMember"), text: r.body ?? t("chat.replyGone"), onInk: onInk)
+        }
+        if let f = message.forwarded {
+            ForwardedView(from: f.from, text: f.text, onInk: onInk)
+        }
+    }
+
     var body: some View {
         if mine {
             VStack(alignment: .trailing, spacing: 4) {
                 HStack {
                     Spacer(minLength: 56)
-                    Text(message.body).font(.gx(15)).foregroundStyle(GX.onInk).textSelection(.enabled)
+                    VStack(alignment: .leading, spacing: 8) {
+                        extras(onInk: true)
+                        if !message.body.isEmpty { Text(message.body).font(.gx(15)).foregroundStyle(GX.onInk).textSelection(.enabled) }
+                    }
                         .padding(.horizontal, 13).padding(.vertical, 9)
                         .background(RoundedRectangle(cornerRadius: 14).fill(GX.ink))
                 }
@@ -214,9 +251,12 @@ private struct RoomMessageRow: View {
                             Text(Fmt.clock(message.created_at)).font(.mono(11)).foregroundStyle(GX.text3)
                         }
                     }
-                    Group {
+                    VStack(alignment: .leading, spacing: 8) {
+                        extras(onInk: false)
                         // Agents reply in Markdown; people's messages show as written.
-                        if message.agent_id != nil {
+                        if message.body.isEmpty {
+                            EmptyView()
+                        } else if message.agent_id != nil {
                             MarkdownText(text: message.body)
                         } else {
                             Text(message.body).font(.gx(15)).foregroundStyle(GX.text1).textSelection(.enabled)
@@ -234,22 +274,28 @@ private struct RoomMessageRow: View {
 
 private struct RoomComposer: View {
     let room: RoomDetail
+    @Binding var reply: ReplyTarget?
     let sent: (RoomMessage) -> Void
     @Environment(AppModel.self) private var app
     @State private var text = ""
     @State private var sending = false
     @State private var error: String?
     @State private var dictation = Dictation()
+    @FocusState private var focused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             DictationStatus(dictation: dictation)
+            if let r = reply {
+                ReplyBar(target: r) { reply = nil }
+            }
             HStack(alignment: .bottom, spacing: 8) {
                 TextField(room.isTeam ? t("rooms.messageTeam", ["name": room.title]) : t("chat.message", ["name": room.title]), text: $text, axis: .vertical)
                     .font(.gx(15))
                     .foregroundStyle(GX.text1)
                     .tint(GX.text1)
                     .lineLimit(1...6)
+                    .focused($focused)
                     .padding(.vertical, 8)
                     .padding(.leading, 8)
                     .accessibilityIdentifier("room-composer")
@@ -279,6 +325,7 @@ private struct RoomComposer: View {
         .padding(.vertical, 8)
         .background(GX.bg)
         .overlay(alignment: .top) { Rectangle().fill(GX.border).frame(height: 1) }
+        .onChange(of: reply) { _, r in if r != nil { focused = true } }
     }
 
     var canSend: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !sending }
@@ -288,12 +335,14 @@ private struct RoomComposer: View {
         sending = true
         error = nil
         let body = text
+        let replyTo = reply?.id
         Task {
             defer { sending = false }
-            struct Body: Encodable { let body: String }
+            struct Body: Encodable { let body: String; let reply_to: Int? }
             do {
-                let m: RoomMessage = try await app.api.post("/api/rooms/\(room.id)/messages", Body(body: body))
+                let m: RoomMessage = try await app.api.post("/api/rooms/\(room.id)/messages", Body(body: body, reply_to: replyTo))
                 text = ""
+                reply = nil
                 sent(m)
             } catch {
                 app.check(error)

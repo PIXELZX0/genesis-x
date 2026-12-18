@@ -381,3 +381,53 @@ final class GXKitTests: XCTestCase {
         XCTAssertFalse(p.canChat)
     }
 }
+
+final class FramingTests: XCTestCase {
+    func testReplyAndForward() {
+        let r = Framing.parse("<reply_to message=\"42\" from=\"orchestrator\">\nFixed. It now uses\na fixture.\n</reply_to>")
+        XCTAssertEqual(r, .reply(message: 42, from: "orchestrator", text: "Fixed. It now uses\na fixture."))
+        let f = Framing.parse("<forwarded from=\"minho\" at=\"2026-12-18T09:41:00+00:00\">\nBilling v2.4 is on staging.\n</forwarded>")
+        XCTAssertEqual(f, .forwarded(from: "minho", at: "2026-12-18T09:41:00+00:00", text: "Billing v2.4 is on staging."))
+        XCTAssertNil(Framing.parse("Does the payouts job use the same cache?"))
+        XCTAssertNil(Framing.parse("<reply_to message=\"x\" from=\"a\">\nb\n</reply_to>"))
+        let m = ChatMessage(id: 1, role: "user", content: [.text("<reply_to message=\"3\" from=\"a\">\nq\n</reply_to>"), .text("hi")])
+        XCTAssertEqual(m.framing.count, 1)
+        XCTAssertEqual(m.ownTexts, ["hi"])
+    }
+}
+
+final class RoomReplyTests: XCTestCase {
+    func testDecodesReplyAndForward() throws {
+        let json = #"{"id":3,"user_id":"u1","user":"ana","agent_id":null,"agent":null,"kind":"text","body":"","created_at":"2026-12-18T09:00:00Z","reply_to":{"id":1,"who":"minho","body":"On it."},"forwarded":{"from":"orchestrator","text":"Fixed.","at":"2026-12-18T08:00:00Z"}}"#
+        let m = try JSONDecoder().decode(RoomMessage.self, from: Data(json.utf8))
+        XCTAssertEqual(m.reply_to?.who, "minho")
+        XCTAssertEqual(m.forwarded?.text, "Fixed.")
+        let old = try JSONDecoder().decode(RoomMessage.self, from: Data(#"{"id":1,"user_id":null,"user":null,"body":"x","created_at":"t"}"#.utf8))
+        XCTAssertNil(old.reply_to)
+    }
+}
+
+final class ThreadTests: XCTestCase {
+    func testCommands() {
+        XCTAssertEqual(ChatCommand.matching("/"), [.new])
+        XCTAssertEqual(ChatCommand.matching("/ne"), [.new])
+        XCTAssertEqual(ChatCommand.matching("/new"), [.new])
+        XCTAssertEqual(ChatCommand.matching("/new now"), [])
+        XCTAssertEqual(ChatCommand.matching("hello"), [])
+        XCTAssertEqual(ChatCommand.new.hint, "chat.cmd.new")
+    }
+
+    func testThreadPageAndFork() throws {
+        let p = try JSONDecoder().decode(ThreadPage.self, from: Data(#"{"sessions":[{"id":"a","title":"","status":"idle","created_at":"t","forked":false}],"has_more":true}"#.utf8))
+        XCTAssertEqual(p.sessions.first?.id, "a")
+        XCTAssertTrue(p.has_more)
+    }
+
+    func testTranscriptAfter() {
+        var s = ConversationState()
+        s.messages = [ChatMessage(id: 1, role: "user", content: [.text("old")]), ChatMessage(id: 2, role: "assistant", content: [.text("old answer")]),
+                      ChatMessage(id: 3, role: "user", content: [.text("new")])]
+        XCTAssertEqual(s.transcript(actions: false, after: 2).map(\.id), ["u3"])
+        XCTAssertEqual(s.transcript(actions: false).count, 3)
+    }
+}

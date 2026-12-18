@@ -79,9 +79,12 @@ pub struct Runtime {
     cancels: Mutex<HashMap<Uuid, CancellationToken>>,
     /// Subagents running per parent session.
     delegates: Mutex<HashMap<Uuid, usize>>,
-    /// Agent conversations answering a `message_agent` call, and how deep in agents
-    /// writing to each other each is.
-    depth: Mutex<HashMap<Uuid, usize>>,
+    /// Agent conversations answering a `message_agent` call: how deep in agents
+    /// writing to each other each is, and the session waiting for its answer.
+    depth: Mutex<HashMap<Uuid, (usize, Uuid)>>,
+    /// What an agent wrote back, with `message_agent`, to the agent waiting on its
+    /// conversation: its answer, which ends its turn (see [`converse`]).
+    replies: Mutex<HashMap<Uuid, String>>,
     /// Stops the current step (model response or tool calls) of a running session,
     /// for a message that interrupts it.
     steps: Mutex<HashMap<Uuid, CancellationToken>>,
@@ -147,7 +150,8 @@ pub async fn submit(st: &AppState, session: Uuid, content: Vec<ContentBlock>) ->
     let text: String = content
         .iter()
         .filter_map(|c| match c {
-            ContentBlock::Text { text } => Some(text.as_str()),
+            // A reply's quote or a forwarded message does not name the session.
+            ContentBlock::Text { text } if !crate::api::chat::is_framing(text) => Some(text.as_str()),
             _ => None,
         })
         .collect();
@@ -159,6 +163,14 @@ pub async fn submit(st: &AppState, session: Uuid, content: Vec<ContentBlock>) ->
             .fetch_one(&mut *tx)
             .await?;
     let mut title: String = text.lines().next().unwrap_or("").chars().take(80).collect();
+    if title.trim().is_empty() {
+        if let Some(f) = content.iter().find_map(|c| match c {
+            ContentBlock::Text { text } if text.starts_with("<forwarded ") => Some(text),
+            _ => None,
+        }) {
+            title = f.lines().nth(1).unwrap_or("").chars().take(80).collect();
+        }
+    }
     if title.trim().is_empty() {
         // A message with only files is named after the first.
         if let Some(ContentBlock::File { name, .. }) = content.iter().find(|c| matches!(c, ContentBlock::File { .. })) {
@@ -393,6 +405,7 @@ pub(crate) fn run_child(
         let outcome = run_session(&st, session, &cancel).await;
         st.runtime.cancels.lock().expect("lock").remove(&session);
         st.runtime.steps.lock().expect("lock").remove(&session);
+        st.runtime.replies.lock().expect("lock").remove(&session);
         finish(&st, session, &outcome).await;
         match outcome {
             Ok(Outcome::Done) => Ok(()),
@@ -1001,12 +1014,24 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
         };
         let id = save_message(st, session, &m).await.map_err(re)?;
         history.push((id, m));
+        if answered_back(st, session).await? {
+            return Ok(Outcome::Done);
+        }
     }
     Err(RunError(match max_turns {
         Some(1) => "stopped after 1 model turn".into(),
         Some(n) => format!("stopped after {n} model turns"),
         None => unreachable!("an unlimited run only ends from inside the loop"),
     }))
+}
+
+/// When the agent wrote back to the agent waiting on this conversation, its message
+/// becomes its reply, the answer the waiting agent gets, and the turn ends.
+async fn answered_back(st: &AppState, session: Uuid) -> Result<bool, RunError> {
+    let Some(text) = st.runtime.replies.lock().expect("lock").remove(&session) else { return Ok(false) };
+    let m = Message { role: Role::Assistant, content: vec![ContentBlock::Text { text }] };
+    save_message(st, session, &m).await.map_err(re)?;
+    Ok(true)
 }
 
 /// Run a turn's tool calls in parallel and return every result in one message; a

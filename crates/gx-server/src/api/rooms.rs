@@ -48,7 +48,7 @@ pub(crate) async fn fetch(db: &sqlx::PgPool, id: Uuid) -> ApiResult<Room> {
 }
 
 /// The room, if the caller is in it: on its team for a team chat, a member otherwise.
-async fn load(st: &AppState, actor: &Actor, id: Uuid) -> ApiResult<Room> {
+pub(crate) async fn load(st: &AppState, actor: &Actor, id: Uuid) -> ApiResult<Room> {
     let room = fetch(&st.db, id).await?;
     let acc = org_access(&st.db, actor, room.org_id).await?;
     let inside = match room.team_id {
@@ -203,7 +203,8 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid
            FROM rooms r
            LEFT JOIN teams t ON t.id = r.team_id
            LEFT JOIN room_members rm ON rm.room_id = r.id AND rm.user_id = $2
-           LEFT JOIN LATERAL (SELECT body, user_id, agent_id, agent_name, kind, created_at FROM room_messages
+           LEFT JOIN LATERAL (SELECT CASE WHEN body = '' AND forwarded IS NOT NULL THEN forwarded->>'text' ELSE body END AS body,
+                                    user_id, agent_id, agent_name, kind, created_at FROM room_messages
                                WHERE room_id = r.id ORDER BY id DESC LIMIT 1) lm ON true
            LEFT JOIN agents la ON la.id = lm.agent_id
            LEFT JOIN users lu ON lu.id = lm.user_id
@@ -375,33 +376,86 @@ pub struct PageQuery {
 /// Who wrote a message.
 #[derive(Debug, Clone)]
 pub(crate) enum Author {
-    Person(Uuid, String),
+    Person(Uuid),
     Agent(Uuid, String),
     /// Genesis X itself; the body is JSON the panel words (`{ "code": …, … }`).
     Notice,
 }
 
-type MessageRow = (i64, Option<Uuid>, Option<String>, String, DateTime<Utc>, Option<Uuid>, Option<String>, String);
+#[derive(sqlx::FromRow)]
+struct MessageRow {
+    id: i64,
+    user_id: Option<Uuid>,
+    user: Option<String>,
+    body: String,
+    created_at: DateTime<Utc>,
+    agent_id: Option<Uuid>,
+    agent: Option<String>,
+    kind: String,
+    forwarded: Option<Value>,
+    reply_id: Option<i64>,
+    reply_who: Option<String>,
+    reply_body: Option<String>,
+}
 
+/// A room message, with who wrote the message it replies to and how that one starts.
 const MESSAGE_SQL: &str =
-    "SELECT m.id, m.user_id, u.name, m.body, m.created_at, m.agent_id, COALESCE(a.name, m.agent_name), m.kind
-     FROM room_messages m LEFT JOIN users u ON u.id = m.user_id LEFT JOIN agents a ON a.id = m.agent_id";
+    "SELECT m.id, m.user_id, u.name AS user, m.body, m.created_at, m.agent_id, COALESCE(a.name, m.agent_name) AS agent, m.kind,
+            m.forwarded, r.id AS reply_id, COALESCE(ru.name, ra.name, r.agent_name) AS reply_who,
+            left(CASE WHEN r.body = '' THEN r.forwarded->>'text' ELSE r.body END, 300) AS reply_body
+     FROM room_messages m LEFT JOIN users u ON u.id = m.user_id LEFT JOIN agents a ON a.id = m.agent_id
+     LEFT JOIN room_messages r ON r.id = m.reply_to LEFT JOIN users ru ON ru.id = r.user_id LEFT JOIN agents ra ON ra.id = r.agent_id";
 
-fn message_json((id, user_id, user, body, at, agent_id, agent, kind): MessageRow) -> Value {
-    json!({ "id": id, "user_id": user_id, "user": user, "agent_id": agent_id, "agent": agent, "kind": kind, "body": body, "created_at": at })
+fn message_json(m: MessageRow) -> Value {
+    json!({
+        "id": m.id, "user_id": m.user_id, "user": m.user, "agent_id": m.agent_id, "agent": m.agent, "kind": m.kind,
+        "body": m.body, "created_at": m.created_at, "forwarded": m.forwarded,
+        "reply_to": m.reply_id.map(|id| json!({ "id": id, "who": m.reply_who, "body": m.reply_body })),
+    })
+}
+
+/// What a person's message adds to plain text: the message it answers, or a copy of
+/// one forwarded from elsewhere.
+#[derive(Default)]
+pub(crate) struct Extras {
+    pub reply_to: Option<i64>,
+    pub forwarded: Option<Value>,
 }
 
 /// Posts a message to a room and sends it to everyone in it. A person's or agent's
 /// message then reaches the agents it calls on.
 pub(crate) async fn post(st: &AppState, room: &Room, author: Author, body: &str) -> ApiResult<Value> {
+    post_with(st, room, author, body, Extras::default()).await
+}
+
+pub(crate) async fn post_with(
+    st: &AppState,
+    room: &Room,
+    author: Author,
+    body: &str,
+    extras: Extras,
+) -> ApiResult<Value> {
     let (user, agent, kind) = match &author {
-        Author::Person(u, _) => (Some(*u), None, "text"),
+        Author::Person(u) => (Some(*u), None, "text"),
         Author::Agent(a, n) => (None, Some((*a, n.clone())), "text"),
         Author::Notice => (None, None, "notice"),
     };
-    let (mid, at): (i64, DateTime<Utc>) = sqlx::query_as(
-        "INSERT INTO room_messages (room_id, user_id, agent_id, agent_name, kind, body) VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING id, created_at",
+    let reply_to = match extras.reply_to {
+        Some(r) => Some(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT id FROM room_messages WHERE id = $1 AND room_id = $2 AND kind = 'text'",
+            )
+            .bind(r)
+            .bind(room.id)
+            .fetch_optional(&st.db)
+            .await?
+            .ok_or_else(|| bad("the message replied to is not in this chat"))?,
+        ),
+        None => None,
+    };
+    let mid: i64 = sqlx::query_scalar(
+        "INSERT INTO room_messages (room_id, user_id, agent_id, agent_name, kind, body, reply_to, forwarded)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
     )
     .bind(room.id)
     .bind(user)
@@ -409,26 +463,16 @@ pub(crate) async fn post(st: &AppState, room: &Room, author: Author, body: &str)
     .bind(agent.as_ref().map(|a| a.1.clone()))
     .bind(kind)
     .bind(crate::runtime::pg_text(body).as_ref())
+    .bind(reply_to)
+    .bind(&extras.forwarded)
     .fetch_one(&st.db)
     .await?;
     sqlx::query("UPDATE rooms SET updated_at = now() WHERE id = $1").bind(room.id).execute(&st.db).await?;
     if let Some(u) = user {
         mark_read(&st.db, room.id, u, mid).await?;
     }
-    let name = match &author {
-        Author::Person(_, n) => Some(n.clone()),
-        _ => None,
-    };
-    let msg = message_json((
-        mid,
-        user,
-        name,
-        body.to_string(),
-        at,
-        agent.as_ref().map(|a| a.0),
-        agent.map(|a| a.1),
-        kind.into(),
-    ));
+    let row: MessageRow = sqlx::query_as(&format!("{MESSAGE_SQL} WHERE m.id = $1")).bind(mid).fetch_one(&st.db).await?;
+    let msg = message_json(row);
     let users = recipients(&st.db, room).await?;
     st.rooms.send(users, json!({ "type": "message", "org_id": room.org_id, "room_id": room.id, "message": msg }));
     if kind == "text" {
@@ -493,6 +537,9 @@ pub async fn get(
 #[derive(Deserialize)]
 pub struct SendBody {
     body: String,
+    /// The message in this chat it answers.
+    #[serde(default)]
+    reply_to: Option<i64>,
 }
 
 /// Marks everything up to `upto` read for `user`.
@@ -524,7 +571,8 @@ pub async fn send(
     if body.chars().count() > MAX_BODY {
         return Err(bad(format!("messages are at most {MAX_BODY} characters")));
     }
-    let msg = post(&st, &room, Author::Person(actor.user_id, actor.name.clone()), body).await?;
+    let extras = Extras { reply_to: b.reply_to, forwarded: None };
+    let msg = post_with(&st, &room, Author::Person(actor.user_id), body, extras).await?;
     Ok(Json(msg))
 }
 

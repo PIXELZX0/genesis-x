@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { AtSign, BookOpen, Bot, Check, ChevronsUpDown, Database, FileClock, HardDrive, KeyRound, KeyRound as PasskeyIcon, Languages, LayoutDashboard, LayoutGrid, Lock, LogOut, Mail, MessageCircle, Plus, Puzzle, Server, Settings, Shapes, ShieldCheck, Timer, Users, Wrench } from 'lucide-react'
+import { BookOpen, Bot, Database, Lock, ChevronsUpDown, FileClock, HardDrive, KeyRound, LayoutGrid, LogOut, Mail, MessageCircle, Plus, Shapes, Puzzle, AtSign, Server, Settings, ShieldCheck, Timer, Users, Wrench, Check, ChevronDown, ChevronRight, Languages, KeyRound as PasskeyIcon, LayoutDashboard } from 'lucide-react'
 import { useState } from 'react'
-import { NavLink, useNavigate } from 'react-router-dom'
+import { NavLink, matchPath, useLocation, useNavigate } from 'react-router-dom'
 import { post } from '../api'
 import { useOrg } from '../ctx'
 import { cx, Segmented } from './ui'
@@ -13,7 +13,7 @@ import { useRoomEvents, useRooms } from '../rooms'
 
 function Item({ to, icon, label, end, badge, tone = 'warn' }: { to: string; icon: React.ReactNode; label: string; end?: boolean; badge?: number; tone?: 'warn' | 'ink' }) {
   return (
-    <NavLink to={to} end={end} className={({ isActive }) => cx('flex h-[34px] items-center gap-3 overflow-hidden rounded-ui px-3 text-[14px] whitespace-nowrap', isActive ? 'bg-surface font-medium text-fg' : 'text-fg-2 hover:text-fg')}>
+    <NavLink to={to} end={end} className={({ isActive }) => cx('flex h-[34px] shrink-0 items-center gap-3 overflow-hidden rounded-ui px-3 text-[14px] whitespace-nowrap', isActive ? 'bg-surface font-medium text-fg' : 'text-fg-2 hover:text-fg')}>
       <span className="relative shrink-0 text-fg-2">
         {icon}
         {!!badge && <span className={cx('absolute -top-0.5 -right-1 size-[7px] rounded-full transition-opacity expanded:opacity-0', tone === 'ink' ? 'bg-ink' : 'bg-warn')} />}
@@ -24,14 +24,39 @@ function Item({ to, icon, label, end, badge, tone = 'warn' }: { to: string; icon
   )
 }
 
-/** A group heading; a thin rule while the rail is collapsed. */
-function Section({ label }: { label: string }) {
+/** A group heading that folds its items away; a thin rule while the rail is collapsed. */
+function Section({ label, open, count, onToggle }: { label: string; open: boolean; count: number; onToggle: () => void }) {
   return (
-    <div className="relative mt-5 mb-1.5 h-4">
+    <button type="button" onClick={onToggle} aria-expanded={open} className="group relative mt-4 mb-0.5 flex h-6 w-full shrink-0 cursor-pointer items-center rounded-[4px] text-left">
       <span className="absolute inset-x-2 top-1/2 h-px bg-line transition-opacity expanded:opacity-0" />
-      <p className="label-caps px-3 !text-[10.5px] leading-4 whitespace-nowrap opacity-0 transition-opacity expanded:opacity-100 expanded:delay-100">{label}</p>
-    </div>
+      <span className="flex w-full items-center gap-1.5 px-3 whitespace-nowrap opacity-0 transition-opacity expanded:opacity-100 expanded:delay-100">
+        <span className="label-caps !text-[10.5px] leading-4 group-hover:!text-fg-2">{label}</span>
+        {!open && <span className="font-mono text-[10.5px] text-fg-3/60">{count}</span>}
+        <span className="ml-auto text-fg-3 group-hover:text-fg-2">{open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</span>
+      </span>
+    </button>
   )
+}
+
+const FOLDED = 'gx.nav.folded'
+
+/** The categories folded away, kept in this browser. */
+function useFolded() {
+  const [folded, setFolded] = useState<string[]>(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(FOLDED) ?? '[]')
+      return Array.isArray(v) ? v : []
+    } catch {
+      return []
+    }
+  })
+  const toggle = (id: string) =>
+    setFolded((f) => {
+      const next = f.includes(id) ? f.filter((x) => x !== id) : [...f, id]
+      localStorage.setItem(FOLDED, JSON.stringify(next))
+      return next
+    })
+  return [folded, toggle] as const
 }
 
 const I = 17
@@ -46,6 +71,37 @@ export function Sidebar() {
   const approvals = usePendingApprovals()
   useRoomEvents()
   const unread = useRooms().data?.reduce((n, r) => n + r.unread, 0)
+  const [folded, toggle] = useFolded()
+  const { pathname } = useLocation()
+
+  type Entry = { to: string; icon: React.ReactNode; label: string; show?: boolean }
+  const workspace: Entry[] = [
+    { to: '/members', icon: <Users size={I} />, label: t('nav.members') },
+    { to: '/providers', icon: <Wrench size={I} />, label: t('nav.providers') },
+    { to: '/plugins', icon: <Puzzle size={I} />, label: t('nav.plugins') },
+    { to: '/email', icon: <Mail size={I} />, label: t('nav.email') },
+    { to: '/vault', icon: <Lock size={I} />, label: t('nav.vault') },
+    { to: '/storage', icon: <Database size={I} />, label: t('nav.storage') },
+    { to: '/keys', icon: <KeyRound size={I} />, label: t('nav.keys') },
+  ]
+  const admin: Entry[] = [
+    { to: '/nodes', icon: <HardDrive size={I} />, label: t('nav.nodes'), show: me.is_superadmin },
+    { to: '/audit', icon: <FileClock size={I} />, label: t('nav.audit'), show: org.role !== 'member' },
+    { to: '/settings', icon: <Settings size={I} />, label: t('nav.settings'), show: me.is_superadmin },
+  ].filter((e) => e.show)
+  // A folded category still shows the page you are on.
+  const here = (e: Entry) => !!matchPath({ path: e.to, end: false }, pathname)
+  const group = (id: string, label: string, entries: Entry[]) =>
+    entries.length > 0 && (
+      <>
+        <Section label={label} open={!folded.includes(id)} count={entries.length} onToggle={() => toggle(id)} />
+        {entries
+          .filter((e) => !folded.includes(id) || here(e))
+          .map((e) => (
+            <Item key={e.to} to={e.to} icon={e.icon} label={e.label} />
+          ))}
+      </>
+    )
 
   async function logout() {
     await post('/api/auth/logout')
@@ -69,7 +125,8 @@ export function Sidebar() {
         <LogoMark className="shrink-0 text-ink" />
         <span className="text-[16px] font-semibold tracking-tight">Genesis X</span>
       </div>
-      <nav className="flex flex-col gap-1">
+      {/* The list scrolls between the brand and the account when the window is short. */}
+      <nav className="nav-scroll -mx-3 flex min-h-0 flex-1 flex-col gap-1 overflow-x-hidden overflow-y-auto px-3 pb-2">
         <Item to="/" end icon={<LayoutGrid size={I} />} label={t('nav.overview')} />
         <Item to="/agents" icon={<Bot size={I} />} label={t('nav.agents')} />
         <Item to="/skills" icon={<BookOpen size={I} />} label={t('nav.skills')} />
@@ -80,20 +137,10 @@ export function Sidebar() {
         <Item to="/computers" icon={<Server size={I} />} label={t('nav.vms')} />
         <Item to="/automation" icon={<Timer size={I} />} label={t('nav.automation')} />
         <Item to="/approvals" icon={<ShieldCheck size={I} />} label={t('nav.approvals')} badge={approvals.data?.filter((a) => a.can_decide).length} />
-        <Section label={t('nav.workspace')} />
-        <Item to="/members" icon={<Users size={I} />} label={t('nav.members')} />
-        <Item to="/providers" icon={<Wrench size={I} />} label={t('nav.providers')} />
-        <Item to="/plugins" icon={<Puzzle size={I} />} label={t('nav.plugins')} />
-        <Item to="/email" icon={<Mail size={I} />} label={t('nav.email')} />
-        <Item to="/vault" icon={<Lock size={I} />} label={t('nav.vault')} />
-        <Item to="/storage" icon={<Database size={I} />} label={t('nav.storage')} />
-        <Item to="/keys" icon={<KeyRound size={I} />} label={t('nav.keys')} />
-        {(me.is_superadmin || org.role !== 'member') && <Section label={t('nav.admin')} />}
-        {me.is_superadmin && <Item to="/nodes" icon={<HardDrive size={I} />} label={t('nav.nodes')} />}
-        {org.role !== 'member' && <Item to="/audit" icon={<FileClock size={I} />} label={t('nav.audit')} />}
-        {me.is_superadmin && <Item to="/settings" icon={<Settings size={I} />} label={t('nav.settings')} />}
+        {group('workspace', t('nav.workspace'), workspace)}
+        {group('admin', t('nav.admin'), admin)}
       </nav>
-      <div className="relative mt-auto">
+      <div className="relative shrink-0 pt-2">
         {open && (
           <div className="absolute right-0 bottom-[60px] left-0 z-20 rounded-ui border border-line-strong bg-surface p-1 shadow-xl">
             <p className="label-caps px-3 pt-2 pb-1">{t('menu.organizations')}</p>

@@ -36,7 +36,7 @@ export default function AgentDetail() {
   const a = agent.data
 
   const openChat = useMutation({
-    mutationFn: () => post<{ id: string }>(`/api/agents/${id}/sessions`),
+    mutationFn: () => post<{ id: string }>(`/api/agents/${id}/chat`),
     onSuccess: (s) => nav(`/chat/${s.id}`),
   })
 

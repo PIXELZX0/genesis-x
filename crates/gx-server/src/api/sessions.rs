@@ -61,7 +61,7 @@ pub(crate) async fn load(
 }
 
 pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
-    let (s, agent, _) = load(&st, &actor, id).await?;
+    let (s, agent, created_by) = load(&st, &actor, id).await?;
     let history = runtime::load_history(&st, id).await?;
     let calls: Vec<(String, Option<String>, Option<i32>, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
         "SELECT t.id, v.name, t.duration_ms, t.started_at FROM tool_calls t LEFT JOIN vms v ON v.id = t.vm_id WHERE t.session_id = $1 ORDER BY t.started_at",
@@ -94,8 +94,11 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
     .bind(id)
     .fetch_all(&st.db)
     .await?;
-    let forked: Option<(Option<Uuid>, Option<String>, Option<i64>)> = sqlx::query_as(
-        "SELECT s.forked_from_session_id, o.title, s.forked_from_message_id FROM sessions s
+    // A fork's copied messages were written with the session, in one transaction.
+    let forked: Option<(Option<Uuid>, Option<String>, Option<i64>, Option<i64>)> = sqlx::query_as(
+        "SELECT s.forked_from_session_id, o.title, s.forked_from_message_id,
+                (SELECT MAX(m.id) FROM messages m WHERE m.session_id = s.id AND m.created_at <= s.created_at)
+         FROM sessions s
          LEFT JOIN sessions o ON o.id = s.forked_from_session_id WHERE s.id = $1 AND s.forked_from_message_id IS NOT NULL",
     )
     .bind(id)
@@ -155,6 +158,7 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
     Ok(Json(json!({
         "id": s.id, "agent": { "id": agent.id, "name": agent.name, "model": agent.model },
         "kind": s.kind, "title": s.title, "status": s.status, "error": extra.0,
+        "mine": created_by == Some(actor.user_id),
         "input_tokens": extra.1, "output_tokens": extra.2, "created_at": extra.3,
         "cache_read_tokens": extra.4, "cache_write_tokens": extra.5,
         "result": result,
@@ -169,7 +173,7 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
         "agent_messages": messaged.into_iter().map(|(call, conv, agent)| json!({ "tool_call_id": call, "session": conv, "agent": agent })).collect::<Vec<_>>(),
         "peer": peer.map(|(pid, name)| json!({ "id": pid, "name": name })),
         "room": room.map(|(rid, name)| json!({ "id": rid, "name": name })),
-        "forked_from": forked.map(|(fid, title, mid)| json!({ "id": fid, "title": title, "message_id": mid })),
+        "forked_from": forked.map(|(fid, title, mid, copied)| json!({ "id": fid, "title": title, "message_id": mid, "copied_through": copied })),
         "parent": parent.map(|(pid, agent, title, limits)| json!({ "id": pid, "agent": agent, "title": title, "limits": limits })),
         "compactions": compactions.into_iter().map(|(cid, through, summary, before, after, fallback, at)| json!({
             "id": cid, "through_message_id": through, "summary": summary, "tokens_before": before,
@@ -192,6 +196,10 @@ pub struct SendBody {
     /// waiting for the step to finish.
     #[serde(default)]
     interrupt: bool,
+    /// The message it answers: in this session, or in an earlier session of the same
+    /// conversation with the agent.
+    #[serde(default)]
+    reply_to: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -213,35 +221,67 @@ pub async fn send(
     if let Some(why) = not_for_people(&s.kind) {
         return Err(bad(why));
     }
+    // `/new` starts the next session of the conversation; the agent starts without the
+    // earlier context. A session nobody wrote in yet is already new.
+    if b.text.trim() == "/new" && b.images.is_empty() && b.attachments.is_empty() && b.reply_to.is_none() {
+        let empty: bool = sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM messages WHERE session_id = $1)")
+            .bind(id)
+            .fetch_one(&st.db)
+            .await?;
+        let next = if empty && matches!(s.kind.as_str(), "chat" | "api") {
+            id
+        } else {
+            super::chat::new_session(&st, &actor, &agent).await?
+        };
+        return Ok(Json(json!({ "ok": true, "status": "new", "session": next })));
+    }
     let files = super::attachments::blocks(&st, id, agent.id, &b.attachments).await?;
-    let mut content: Vec<ContentBlock> = b
-        .images
-        .into_iter()
-        .filter(|i| ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(&i.media_type.as_str()))
-        .map(|i| ContentBlock::Image { media_type: i.media_type, data: i.data })
-        .collect();
+    let mut content: Vec<ContentBlock> = Vec::new();
+    if let Some(mid) = b.reply_to {
+        content.push(ContentBlock::Text { text: super::chat::reply_to(&st, &actor, id, &agent, mid).await? });
+    }
+    content.extend(
+        b.images
+            .into_iter()
+            .filter(|i| ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(&i.media_type.as_str()))
+            .map(|i| ContentBlock::Image { media_type: i.media_type, data: i.data }),
+    );
     content.extend(files);
     if !b.text.trim().is_empty() {
         content.push(ContentBlock::Text { text: b.text });
     }
-    if s.status == "running" || s.status == "queued" {
+    let status = deliver(&st, &actor, id, &s.status, content, b.interrupt).await?;
+    Ok(Json(json!({ "ok": true, "status": status })))
+}
+
+/// Hands a person's message to a session: read at the run's next step while one is
+/// going (or now, with `interrupt`), else it starts the next run. Replying while
+/// calls wait for approval denies them. Says which: "steering" or "queued".
+pub(crate) async fn deliver(
+    st: &AppState,
+    actor: &Actor,
+    id: Uuid,
+    status: &str,
+    content: Vec<ContentBlock>,
+    interrupt: bool,
+) -> ApiResult<&'static str> {
+    if status == "running" || status == "queued" {
         // Steering: the run reads it at its next step, or now when it interrupts.
-        runtime::steer::queue(&st, id, &content, b.interrupt, Some(actor.user_id)).await?;
+        runtime::steer::queue(st, id, &content, interrupt, Some(actor.user_id)).await?;
         // The run may have ended in the meantime; then the message starts the next one.
         let now: String =
             sqlx::query_scalar("SELECT status FROM sessions WHERE id = $1").bind(id).fetch_one(&st.db).await?;
         if !["running", "queued", "waiting"].contains(&now.as_str()) {
-            runtime::steer::deliver_leftover(&st, id).await?;
+            runtime::steer::deliver_leftover(st, id).await?;
         }
-        return Ok(Json(json!({ "ok": true, "status": "steering" })));
+        return Ok("steering");
     }
-    if s.status == "waiting" {
+    if status == "waiting" {
         // Replying instead of deciding denies what waits; the agent sees the reply next.
-        runtime::approvals::deny_pending(&st, id, Some(actor.user_id), "The user replied instead of approving.")
-            .await?;
+        runtime::approvals::deny_pending(st, id, Some(actor.user_id), "The user replied instead of approving.").await?;
     }
-    runtime::submit(&st, id, content).await?;
-    Ok(Json(json!({ "ok": true, "status": "queued" })))
+    runtime::submit(st, id, content).await?;
+    Ok("queued")
 }
 
 /// Stop the current step for the messages waiting to be read.

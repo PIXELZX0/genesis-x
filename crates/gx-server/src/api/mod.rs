@@ -6,6 +6,7 @@ pub mod auth;
 pub mod automation;
 pub mod buckets;
 pub mod channels;
+pub mod chat;
 pub mod devices;
 pub mod evals;
 pub mod keys;
@@ -183,6 +184,9 @@ pub fn router() -> Router<AppState> {
         .route("/api/agents/{id}/long-term-memory", get(agents::get_long_term_memory).put(agents::set_long_term_memory))
         .route("/api/agents/{id}/memories/{name}", delete(agents::delete_memory))
         .route("/api/agents/{id}/sessions", get(agents::list_sessions).post(agents::create_session))
+        .route("/api/agents/{id}/chat", post(chat::open))
+        .route("/api/agents/{id}/thread", get(chat::thread))
+        .route("/api/forward", post(chat::forward))
         .route("/api/agents/{id}/tasks", post(agents::create_task))
         .route("/api/agents/{id}/schedules", post(automation::create_schedule))
         .route("/api/agents/{id}/webhooks", post(automation::create_webhook))

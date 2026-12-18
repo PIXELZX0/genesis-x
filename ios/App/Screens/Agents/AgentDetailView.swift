@@ -56,8 +56,7 @@ struct AgentDetailView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 ActionButton(action: {
-                    let s: Created = try await app.api.post("/api/agents/\(id)/sessions")
-                    chat = s.id
+                    chat = try await app.openChat(agent: id)
                 }) { Image(systemName: "bubble.left") }
                 .accessibilityLabel(t("agent.openChat"))
                 Button { task = true } label: { Image(systemName: "play") }.accessibilityLabel(t("agent.runTask"))

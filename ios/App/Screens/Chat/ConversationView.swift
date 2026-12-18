@@ -4,15 +4,25 @@ import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// A conversation with an agent (design: 05-iphone-conversation, 11-ipad-chat).
+/// A conversation with an agent (design: 05-iphone-conversation, 11-ipad-chat). A
+/// person's chats with an agent read as one conversation: the earlier sessions above,
+/// the latest one at the bottom to write in (design: iOS 44-49).
 struct ConversationView: View {
     let id: String
     @Environment(AppModel.self) private var app
     @State private var model: ConversationModel
     @State private var showInfo = false
-    @State private var showHistory = false
     @State private var opened: String?
+    @State private var openedRoom: ID?
     @State private var error: String?
+    /// The person's sessions with the agent, oldest first, when this is their chat.
+    @State private var thread: [ThreadSession] = []
+    @State private var threadMore = false
+    @State private var loadingEarlier = false
+    /// The session that was opened when it is an earlier one: the conversation scrolls to it.
+    @State private var anchor: String?
+    @State private var reply: ReplyTarget?
+    @State private var forwarding: ForwardItem?
 
     init(id: String) {
         self.id = id
@@ -30,7 +40,7 @@ struct ConversationView: View {
             }
         }
         .background(GX.bg.ignoresSafeArea())
-        .task(id: id) { await model.start(app) }
+        .task(id: model.id) { await run() }
         .inlineTitle()
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -51,11 +61,6 @@ struct ConversationView: View {
                     }
                     .accessibilityIdentifier("stop")
                 }
-                if model.detail?.parent == nil, model.detail?.channel == nil {
-                    Button { showHistory = true } label: { Image(systemName: "clock.arrow.circlepath") }
-                        .accessibilityLabel(t("chat.history"))
-                        .disabled(model.detail == nil)
-                }
                 Button { showInfo = true } label: { Image(systemName: "info.circle") }
                     .accessibilityLabel(t("chat.runContext"))
             }
@@ -64,16 +69,315 @@ struct ConversationView: View {
             SheetStack { RunContextView(model: model).withRoutes() }
                 .presentationDetents([.medium, .large])
         }
-        .sheet(isPresented: $showHistory) {
-            if let d = model.detail {
-                AgentHistoryView(agentId: d.agent.id, agentName: d.agent.name, current: id) { opened = $0 }
+        .sheet(item: $forwarding) { item in
+            ForwardSheet(item: item) { to in
+                switch to {
+                case .session(let s): if s != model.id { opened = s } else { Task { await model.reload() } }
+                case .room(let r): openedRoom = r
+                }
             }
         }
         .navigationDestination(item: $opened) { ConversationView(id: $0) }
+        .navigationDestination(item: $openedRoom) { RoomView(id: $0) }
         .sheet(item: $model.openArtifact) { ref in
             SheetStack { ArtifactSheet(ref: ref) }
         }
         .errorAlert($error)
+    }
+
+    /// Loads the session; a person's chat joins the conversation, which opens at its
+    /// latest session (scrolled to this one when it is earlier). Then follows it.
+    func run() async {
+        await model.prepare(app)
+        guard let d = model.detail, d.threaded else {
+            await model.follow()
+            return
+        }
+        if thread.last?.id != model.id { await loadThread(until: model.id) }
+        if let last = thread.last, last.id != model.id, thread.contains(where: { $0.id == model.id }) {
+            anchor = model.id
+            model = ConversationModel(id: last.id)
+            return
+        }
+        await model.follow()
+    }
+
+    /// The conversation's latest sessions, with earlier pages until `target` is in them.
+    func loadThread(until target: String? = nil) async {
+        guard let agent = model.detail?.agent.id else { return }
+        do {
+            var page: ThreadPage = try await app.api.get("/api/agents/\(agent)/thread", query: ["limit": "10"])
+            var all = page.sessions
+            var pages = 0
+            while let target, page.has_more, !all.contains(where: { $0.id == target }), let first = all.first, pages < 20 {
+                page = try await app.api.get("/api/agents/\(agent)/thread", query: ["limit": "10", "before": first.id])
+                all = page.sessions + all
+                pages += 1
+            }
+            thread = all
+            threadMore = page.has_more
+        } catch is CancellationError {
+        } catch {
+            // A server without the conversation shows the session alone.
+            thread = []
+            threadMore = false
+        }
+    }
+
+    func loadEarlier() async {
+        guard let agent = model.detail?.agent.id, let first = thread.first, !loadingEarlier else { return }
+        loadingEarlier = true
+        defer { loadingEarlier = false }
+        if let page: ThreadPage = try? await app.api.get("/api/agents/\(agent)/thread", query: ["limit": "10", "before": first.id]) {
+            thread = page.sessions + thread
+            threadMore = page.has_more
+        }
+    }
+
+    /// `/new` started the next session: the conversation goes on in it.
+    func newSession(_ next: String) {
+        if model.detail?.threaded == true { model = ConversationModel(id: next) } else { opened = next }
+    }
+
+    @ViewBuilder func content(_ d: SessionDetail) -> some View {
+        let s = model.state
+        let earlier = d.threaded ? thread.filter { $0.id != model.id } : []
+        let canReply = d.parent == nil && d.channel == nil
+        VStack(spacing: 0) {
+            if let p = s.plan, !p.steps.isEmpty {
+                PlanBar(plan: p, children: model.children)
+            }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        if d.threaded && threadMore {
+                            Button { Task { await loadEarlier() } } label: {
+                                if loadingEarlier { ProgressView().controlSize(.small).tint(GX.text3) } else { Text(t("rooms.older")) }
+                            }
+                            .font(.gx(13)).foregroundStyle(GX.text2)
+                            .frame(maxWidth: .infinity)
+                        }
+                        ForEach(Array(earlier.enumerated()), id: \.element.id) { i, e in
+                            EarlierSessionView(id: e.id, first: i == 0 && !threadMore, agentName: d.agent.name,
+                                               onFork: { opened = $0 }, onReply: { reply = $0 }, onForward: { forwarding = $0 }, onError: { error = $0 })
+                                .id("session-\(e.id)")
+                        }
+                        if let p = d.parent {
+                            NavigationLink(value: Route.session(p.id)) {
+                                Banner(icon: "arrow.triangle.branch", text: t("chat.subagentOf", ["agent": p.agent, "title": p.title.isEmpty ? t("chat.new") : p.title]),
+                                       trailing: p.limits.map { "\($0.tools.joined(separator: " · ")) · \($0.max_turns < 0 ? t("chat.unlimitedTurns") : t("chat.maxTurns", ["n": $0.max_turns]))" })
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        SessionStart(first: earlier.isEmpty && !threadMore, forked: d.forked_from, at: d.created_at)
+                            .id("session-\(model.id)")
+                        if s.messages.isEmpty && earlier.isEmpty {
+                            Text(t("chat.sendToStart", ["name": d.agent.name])).font(.gx(14)).foregroundStyle(GX.text3)
+                                .frame(maxWidth: .infinity).padding(.vertical, 40)
+                        }
+                        TranscriptRows(model: model, actions: d.parent == nil, canReply: canReply, after: d.threaded ? d.forked_from?.copied_through : nil,
+                                       agentName: d.agent.name, onFork: { opened = $0 }, onReply: { reply = $0 }, onForward: { forwarding = $0 }, onError: { error = $0 })
+                        ForEach(s.inbox) { QueuedView(item: $0, model: model) }
+                        if s.status == "waiting" { Text(t("chat.waiting")).font(.mono(12)).foregroundStyle(GX.warn) }
+                        if let f = s.fallback, s.busy { Text(t("chat.fallback", ["model": f])).font(.mono(12)).foregroundStyle(GX.warn) }
+                        // An open group says it is working in its own header.
+                        if s.busy && s.streaming.isEmpty && !s.transcript(actions: false).contains(where: { if case .steps(_, _, true) = $0 { return true } else { return false } }) {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.mini).tint(GX.text3)
+                                Text(s.compacting ? t("chat.compacting") : s.status == "queued" ? t("chat.queued") : t("chat.working"))
+                                    .font(.mono(12)).foregroundStyle(GX.text3)
+                            }
+                        }
+                        if let e = s.error, !s.busy { ErrorText(e) }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+                    .frame(maxWidth: 780)
+                    .frame(maxWidth: .infinity)
+                }
+                .defaultScrollAnchor(.bottom)
+                .scrollDismissesKeyboard(.interactively)
+                .task(id: anchor) {
+                    // Opened at an earlier session: show it once the sessions above have loaded.
+                    guard let a = anchor else { return }
+                    try? await Task.sleep(for: .milliseconds(500))
+                    proxy.scrollTo("session-\(a)", anchor: .top)
+                    anchor = nil
+                }
+            }
+
+            if d.parent != nil {
+                Footnote(text: t("chat.subagentNoReply"))
+            } else if let c = d.channel {
+                Footnote(text: t("chat.channelNoReply", ["kind": c.service ?? (c.kind == "slack" ? "Slack" : "Telegram"), "name": c.name]))
+            } else {
+                Composer(model: model, agentName: d.agent.name, reply: $reply) { newSession($0) }
+            }
+        }
+    }
+}
+
+/// Where a session of the conversation begins: nothing for the first, a fork's
+/// origin, or the `/new` that started it.
+private struct SessionStart: View {
+    let first: Bool
+    let forked: SessionDetail.ForkedFrom?
+    let at: String
+
+    var body: some View {
+        if let f = forked {
+            let banner = Banner(icon: "arrow.triangle.branch", text: "\(t("chat.forkedFrom")) \(f.title ?? t("chat.new")) · \(Fmt.clock(at))",
+                                trailing: f.id == nil ? nil : t("chat.openOriginal"))
+            if let fid = f.id {
+                NavigationLink(value: Route.session(fid)) { banner }.buttonStyle(.plain)
+            } else {
+                banner
+            }
+        } else if !first {
+            HStack {
+                Spacer(minLength: 48)
+                Text(ChatCommand.new.rawValue).font(.gx(15)).foregroundStyle(GX.onInk)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(GX.ink))
+            }
+        }
+    }
+}
+
+/// An earlier session of the conversation, as it ended (or as it goes, while it runs).
+private struct EarlierSessionView: View {
+    let id: String
+    let first: Bool
+    let agentName: String
+    let onFork: (String) -> Void
+    let onReply: (ReplyTarget) -> Void
+    let onForward: (ForwardItem) -> Void
+    let onError: (String) -> Void
+    @Environment(AppModel.self) private var app
+    @State private var model: ConversationModel
+
+    init(id: String, first: Bool, agentName: String, onFork: @escaping (String) -> Void, onReply: @escaping (ReplyTarget) -> Void,
+         onForward: @escaping (ForwardItem) -> Void, onError: @escaping (String) -> Void) {
+        self.id = id
+        self.first = first
+        self.agentName = agentName
+        self.onFork = onFork
+        self.onReply = onReply
+        self.onForward = onForward
+        self.onError = onError
+        _model = State(initialValue: ConversationModel(id: id))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let d = model.detail {
+                SessionStart(first: first, forked: d.forked_from, at: d.created_at)
+                TranscriptRows(model: model, actions: true, canReply: true, after: d.forked_from?.copied_through, agentName: agentName,
+                               onFork: onFork, onReply: onReply, onForward: onForward, onError: onError)
+                if model.state.busy { Text(t("chat.working")).font(.mono(12)).foregroundStyle(GX.text3) }
+            } else {
+                Color.clear.frame(height: 40)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .sheet(item: $model.openArtifact) { ref in
+            SheetStack { ArtifactSheet(ref: ref) }
+        }
+        .task {
+            await model.prepare(app)
+            while !Task.isCancelled, model.state.busy {
+                try? await Task.sleep(for: .seconds(3))
+                await model.reload()
+            }
+        }
+    }
+}
+
+/// A session's messages as the chat shows them. A long press on a message offers
+/// Reply, Forward, Copy and Fork (design: iOS 45).
+private struct TranscriptRows: View {
+    let model: ConversationModel
+    let actions: Bool
+    let canReply: Bool
+    var after: Int?
+    let agentName: String
+    let onFork: (String) -> Void
+    let onReply: (ReplyTarget) -> Void
+    let onForward: (ForwardItem) -> Void
+    let onError: (String) -> Void
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let s = model.state
+        let results = s.results
+        ForEach(s.transcript(actions: actions, after: after)) { item in
+            switch item {
+            case .compaction(let c):
+                CompactionMark(c: c)
+            case .user(let m):
+                UserBubble(message: m)
+                    .contextMenu { userMenu(m) }
+            case .actions(let i, let m):
+                TurnActions(text: s.turnText(i),
+                            reply: canReply ? { onReply(ReplyTarget(id: m.id, who: agentName, text: s.turnText(i))) } : nil,
+                            forward: canReply ? { onForward(ForwardItem(source: .message(m.id), who: agentName, text: s.turnText(i))) } : nil) {
+                    await fork(m.id)
+                }
+            case .text(let id, let text):
+                MarkdownText(text: text)
+                    .contextMenu { agentMenu(id, text: text) }
+            case .delegate(let id, let input):
+                DelegateCard(input: input, result: results[id], child: model.children[id])
+            case .artifact(let id, let input):
+                artifactCard(id: id, input: input, done: results[id] != nil || s.live[id]?.result != nil)
+            case .sentFiles(let id, let input):
+                SentFilesView(input: input, files: results[id].map { $0.content.compactMap(\.file) } ?? s.live[id]?.result?.files, vm: s.live[id]?.vm)
+            case .steps(_, let steps, let active):
+                StepsView(steps: steps, active: active, results: results, model: model)
+            }
+        }
+    }
+
+    func fork(_ message: Int) async {
+        do { onFork(try await model.fork(at: message)) } catch { onError(error.localizedDescription) }
+    }
+
+    /// The message that ends the turn a piece of the agent's text is in (`m<id>.<block>`).
+    func turnEnd(of item: String) -> Int? {
+        let s = model.state
+        guard item.hasPrefix("m"), let dot = item.firstIndex(of: "."), let mid = Int(item[item.index(after: item.startIndex)..<dot]),
+              var i = s.messages.firstIndex(where: { $0.id == mid }) else { return nil }
+        while i < s.messages.count {
+            if s.turnEnd(i) { return i }
+            i += 1
+        }
+        return nil
+    }
+
+    @ViewBuilder func agentMenu(_ item: String, text: String) -> some View {
+        let s = model.state
+        if let i = turnEnd(of: item), !(s.busy && i == s.messages.count - 1) {
+            let m = s.messages[i]
+            let turn = s.turnText(i)
+            if canReply {
+                Button(t("chat.reply"), systemImage: "arrowshape.turn.up.left") { onReply(ReplyTarget(id: m.id, who: agentName, text: turn)) }
+                Button(t("chat.forward"), systemImage: "arrowshape.turn.up.right") { onForward(ForwardItem(source: .message(m.id), who: agentName, text: turn)) }
+            }
+            Button(t("common.copy"), systemImage: "doc.on.doc") { Clipboard.copy(turn) }
+            if actions { Button(t("chat.fork"), systemImage: "arrow.triangle.branch") { Task { await fork(m.id) } } }
+        } else {
+            Button(t("common.copy"), systemImage: "doc.on.doc") { Clipboard.copy(text) }
+        }
+    }
+
+    @ViewBuilder func userMenu(_ m: ChatMessage) -> some View {
+        let text = m.ownTexts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        let me = app.me?.name ?? t("rooms.you")
+        if canReply {
+            Button(t("chat.reply"), systemImage: "arrowshape.turn.up.left") { onReply(ReplyTarget(id: m.id, who: me, text: text)) }
+            Button(t("chat.forward"), systemImage: "arrowshape.turn.up.right") { onForward(ForwardItem(source: .message(m.id), who: me, text: text)) }
+        }
+        if !text.isEmpty { Button(t("common.copy"), systemImage: "doc.on.doc") { Clipboard.copy(text) } }
     }
 
     /// An artifact call: the card that opens the version it made.
@@ -84,89 +388,6 @@ struct ConversationView: View {
         let meta = [a.map(\.kindLabel) ?? Artifact.label(kind, nil), version.map { "v\($0)" }].compactMap { $0 }.joined(separator: " · ")
         return ArtifactCardView(title: a?.title ?? input["title"]?.string ?? input["id"]?.string ?? "", kind: kind, meta: meta, running: !done,
                                 open: a.map { a -> () -> Void in { model.openArtifact = ArtifactRef(id: a.id, version: version == a.version ? nil : version) } })
-    }
-
-    @ViewBuilder func content(_ d: SessionDetail) -> some View {
-        let s = model.state
-        let results = s.results
-        VStack(spacing: 0) {
-            if let p = s.plan, !p.steps.isEmpty {
-                PlanBar(plan: p, children: model.children)
-            }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    if let p = d.parent {
-                        NavigationLink(value: Route.session(p.id)) {
-                            Banner(icon: "arrow.triangle.branch", text: t("chat.subagentOf", ["agent": p.agent, "title": p.title.isEmpty ? t("chat.new") : p.title]),
-                                   trailing: p.limits.map { "\($0.tools.joined(separator: " · ")) · \($0.max_turns < 0 ? t("chat.unlimitedTurns") : t("chat.maxTurns", ["n": $0.max_turns]))" })
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    if let f = d.forked_from {
-                        let banner = Banner(icon: "arrow.triangle.branch", text: "\(t("chat.forkedFrom")) \(f.title ?? t("chat.new")) · \(Fmt.clock(d.created_at))",
-                                            trailing: f.id == nil ? nil : t("chat.openOriginal"))
-                        if let fid = f.id {
-                            NavigationLink(value: Route.session(fid)) { banner }.buttonStyle(.plain)
-                        } else {
-                            banner
-                        }
-                    }
-                    if s.messages.isEmpty {
-                        Text(t("chat.sendToStart", ["name": d.agent.name])).font(.gx(14)).foregroundStyle(GX.text3)
-                            .frame(maxWidth: .infinity).padding(.vertical, 40)
-                    }
-                    let items = s.transcript(actions: d.parent == nil)
-                    ForEach(items) { item in
-                        switch item {
-                        case .compaction(let c):
-                            CompactionMark(c: c)
-                        case .user(let m):
-                            UserBubble(message: m)
-                        case .actions(let i, let m):
-                            TurnActions(text: s.turnText(i)) {
-                                do { opened = try await model.fork(at: m.id) } catch { self.error = error.localizedDescription }
-                            }
-                        case .text(_, let text):
-                            MarkdownText(text: text)
-                        case .delegate(let id, let input):
-                            DelegateCard(input: input, result: results[id], child: model.children[id])
-                        case .artifact(let id, let input):
-                            artifactCard(id: id, input: input, done: results[id] != nil || s.live[id]?.result != nil)
-                        case .sentFiles(let id, let input):
-                            SentFilesView(input: input, files: results[id].map { $0.content.compactMap(\.file) } ?? s.live[id]?.result?.files, vm: s.live[id]?.vm)
-                        case .steps(_, let steps, let active):
-                            StepsView(steps: steps, active: active, results: results, model: model)
-                        }
-                    }
-                    ForEach(s.inbox) { QueuedView(item: $0, model: model) }
-                    if s.status == "waiting" { Text(t("chat.waiting")).font(.mono(12)).foregroundStyle(GX.warn) }
-                    if let f = s.fallback, s.busy { Text(t("chat.fallback", ["model": f])).font(.mono(12)).foregroundStyle(GX.warn) }
-                    // An open group says it is working in its own header.
-                    if s.busy && s.streaming.isEmpty && !items.contains(where: { if case .steps(_, _, true) = $0 { return true } else { return false } }) {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.mini).tint(GX.text3)
-                            Text(s.compacting ? t("chat.compacting") : s.status == "queued" ? t("chat.queued") : t("chat.working"))
-                                .font(.mono(12)).foregroundStyle(GX.text3)
-                        }
-                    }
-                    if let e = s.error, !s.busy { ErrorText(e) }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-                .frame(maxWidth: 780)
-                .frame(maxWidth: .infinity)
-            }
-            .defaultScrollAnchor(.bottom)
-            .scrollDismissesKeyboard(.interactively)
-
-            if d.parent != nil {
-                Footnote(text: t("chat.subagentNoReply"))
-            } else if let c = d.channel {
-                Footnote(text: t("chat.channelNoReply", ["kind": c.service ?? (c.kind == "slack" ? "Slack" : "Telegram"), "name": c.name]))
-            } else {
-                Composer(model: model, agentName: d.agent.name)
-            }
-        }
     }
 }
 
@@ -228,13 +449,16 @@ private struct UserBubble: View {
     let message: ChatMessage
 
     var body: some View {
-        let texts = message.content.compactMap(\.text)
+        // Reply quotes and forwarded messages show as quotes, not as their tags.
+        let framing = message.framing
+        let texts = message.ownTexts
         let images: [PlatformImage] = message.content.compactMap { if case .image(_, let d) = $0 { return decodeImage(d) } else { return nil } }
         let files = message.content.compactMap(\.file)
-        if !texts.isEmpty || !images.isEmpty || !files.isEmpty {
+        if !texts.isEmpty || !images.isEmpty || !files.isEmpty || !framing.isEmpty {
             HStack {
                 Spacer(minLength: 48)
                 VStack(alignment: .leading, spacing: 8) {
+                    FramingViews(framing: framing, onInk: true)
                     ForEach(images.indices, id: \.self) { Image(platformImage: images[$0]).resizable().scaledToFit().frame(maxHeight: 200).clipShape(RoundedRectangle(cornerRadius: 6)) }
                     ForEach(files) { FileChip(file: $0) }
                     let text = Self.taskOnly(texts.joined(separator: "\n"))
@@ -353,12 +577,37 @@ private struct ThinkingView: View {
 /// Copy the turn's answer, or start a new conversation from it.
 private struct TurnActions: View {
     let text: String
+    var reply: (() -> Void)?
+    var forward: (() -> Void)?
     let fork: () async -> Void
     @State private var forking = false
 
     var body: some View {
+        // Words where they fit; on a narrow phone Reply and Forward keep only their icons.
+        ViewThatFits(in: .horizontal) {
+            row(compact: false)
+            row(compact: true)
+        }
+        .font(.gx(12.5))
+        .foregroundStyle(GX.text3)
+        .buttonStyle(.plain)
+    }
+
+    func row(compact: Bool) -> some View {
         HStack(spacing: 16) {
             if !text.isEmpty { CopyButton(text: text) }
+            if let reply {
+                Button(action: reply) {
+                    if compact { Image(systemName: "arrowshape.turn.up.left") } else { Label(t("chat.reply"), systemImage: "arrowshape.turn.up.left") }
+                }
+                .accessibilityLabel(t("chat.reply"))
+            }
+            if let forward {
+                Button(action: forward) {
+                    if compact { Image(systemName: "arrowshape.turn.up.right") } else { Label(t("chat.forward"), systemImage: "arrowshape.turn.up.right") }
+                }
+                .accessibilityLabel(t("chat.forward"))
+            }
             Button {
                 forking = true
                 Task {
@@ -370,11 +619,10 @@ private struct TurnActions: View {
             }
             .disabled(forking)
         }
-        .font(.gx(12.5))
-        .foregroundStyle(GX.text3)
-        .buttonStyle(.plain)
+        .fixedSize()
     }
 }
+
 
 func toolIcon(_ name: String) -> String {
     switch name {
@@ -735,6 +983,10 @@ private struct PendingFile: Identifiable {
 private struct Composer: View {
     let model: ConversationModel
     let agentName: String
+    /// The message the next one replies to.
+    @Binding var reply: ReplyTarget?
+    /// `/new` started the next session of the conversation: open it.
+    var onNew: (String) -> Void = { _ in }
     @Environment(AppModel.self) private var app
     @State private var text = ""
     @State private var images: [ImageData] = []
@@ -778,6 +1030,16 @@ private struct Composer: View {
                     }
                     .padding(.top, 6)
                     .padding(.trailing, 6)
+                }
+            }
+            if let r = reply {
+                ReplyBar(target: r) { reply = nil }
+            }
+            let commands = images.isEmpty && files.isEmpty && reply == nil ? ChatCommand.matching(text) : []
+            if !commands.isEmpty {
+                ChatCommandMenu(commands: commands) { c in
+                    text = c.rawValue
+                    send(interrupt: false)
                 }
             }
             HStack(alignment: .bottom, spacing: 8) {
@@ -860,6 +1122,7 @@ private struct Composer: View {
         .background(GX.bg)
         .overlay(alignment: .top) { Rectangle().fill(GX.border).frame(height: 1) }
         .photosPicker(isPresented: $showPhotos, selection: $picks, maxSelectionCount: 4, matching: .images)
+        .onChange(of: reply) { _, r in if r != nil { focused = true } }
         .task {
             if let l = try? await app.api.fileLimits() { maxFile = Int(clamping: l.max_attachment_bytes) }
         }
@@ -991,11 +1254,14 @@ private struct Composer: View {
         let body = text
         let imgs = images
         let sentFiles = files.filter { $0.uploaded != nil }
+        let replyTo = reply?.id
         Task {
             defer { sending = false }
             do {
-                try await model.send(body, images: imgs, attachments: sentFiles.compactMap(\.uploaded?.id), interrupt: interrupt && model.state.busy)
+                let next = try await model.send(body, images: imgs, attachments: sentFiles.compactMap(\.uploaded?.id), interrupt: interrupt && model.state.busy, replyTo: replyTo)
                 text = ""
+                reply = nil
+                if let next, next != model.id { onNew(next) }
                 images = []
                 files.removeAll { f in sentFiles.contains { $0.id == f.id } }
             } catch {
@@ -1197,63 +1463,6 @@ struct CameraPicker: UIViewControllerRepresentable {
     }
 }
 #endif
-
-/// Earlier conversations with the agent, and a new one.
-private struct AgentHistoryView: View {
-    let agentId: ID
-    let agentName: String
-    let current: ID
-    let open: (ID) -> Void
-    @Environment(AppModel.self) private var app
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        SheetStack {
-            Remote(load: { try await app.api.get("/api/orgs/\(app.org!.id)/sessions", query: ["agent": agentId, "limit": "30"]) as [SessionListItem] }) { past, _ in
-                List {
-                    Section {
-                        ActionButton(action: {
-                            let s: Created = try await app.api.post("/api/agents/\(agentId)/sessions")
-                            dismiss()
-                            open(s.id)
-                        }) {
-                            Label(t("chat.newWithAgent"), systemImage: "square.and.pencil").font(.gx(15)).foregroundStyle(GX.text1)
-                        }
-                    }
-                    .listRowBackground(GX.surface)
-                    Section {
-                        if past.filter({ $0.id != current }).isEmpty { Text(t("chat.noEarlier")).font(.gx(14)).foregroundStyle(GX.text2) }
-                        ForEach(past) { s in
-                            Button {
-                                dismiss()
-                                if s.id != current { open(s.id) }
-                            } label: {
-                                HStack(spacing: 10) {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(s.title.isEmpty ? t("chat.new") : s.title).font(.gx(15)).foregroundStyle(GX.text1).lineLimit(1)
-                                        Text([Fmt.clock(s.updated_at), L.tr("trigger", s.kind), s.mine == false ? s.created_by : nil].compactMap { $0 }.joined(separator: " · "))
-                                            .font(.mono(11.5)).foregroundStyle(GX.text3).lineLimit(1)
-                                    }
-                                    Spacer()
-                                    if s.id == current { Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(GX.text1) }
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    } header: { SectionLabel(t("chat.earlier")) }
-                    .listRowBackground(GX.surface)
-                }
-                .groupedList()
-            }
-            .gxBackground()
-            .navigationTitle(agentName)
-            .inlineTitle()
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(t("common.done")) { dismiss() } } }
-        }
-        .presentationDetents([.medium, .large])
-    }
-}
 
 extension ImageData {
     /// A picked photo as JPEG, at most 1568 pixels on its long side (what models read).

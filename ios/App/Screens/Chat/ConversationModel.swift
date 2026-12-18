@@ -25,8 +25,18 @@ final class ConversationModel {
     }
 
     func start(_ app: AppModel) async {
+        await prepare(app)
+        await listen()
+    }
+
+    /// Loads the session without following it: for an earlier session of the conversation.
+    func prepare(_ app: AppModel) async {
         self.app = app
         await reload()
+    }
+
+    /// Follows the session's events until cancelled.
+    func follow() async {
         await listen()
     }
 
@@ -80,9 +90,13 @@ final class ConversationModel {
         artifacts = Dictionary(list.map { ($0.slug, $0) }, uniquingKeysWith: { _, b in b })
     }
 
-    func send(_ text: String, images: [ImageData], attachments: [String] = [], interrupt: Bool) async throws {
-        struct Body: Encodable { let text: String; let images: [ImageData]; let attachments: [String]; let interrupt: Bool }
-        let _: JSONValue = try await app!.api.post("/api/sessions/\(id)/messages", Body(text: text, images: images, attachments: attachments, interrupt: interrupt))
+    /// Sends a message. `/new` starts the next session instead of a run; its id comes back.
+    @discardableResult
+    func send(_ text: String, images: [ImageData], attachments: [String] = [], interrupt: Bool, replyTo: Int? = nil) async throws -> String? {
+        struct Body: Encodable { let text: String; let images: [ImageData]; let attachments: [String]; let interrupt: Bool; let reply_to: Int? }
+        struct Sent: Decodable { let status: String?; let session: String? }
+        let r: Sent = try await app!.api.post("/api/sessions/\(id)/messages", Body(text: text, images: images, attachments: attachments, interrupt: interrupt, reply_to: replyTo))
+        return r.status == "new" ? r.session : nil
     }
 
     /// Uploads a file for the next message; sending it places it on the agent's computer.
