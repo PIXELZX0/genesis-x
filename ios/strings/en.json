@@ -135,10 +135,5 @@
   "channelsPage.pluginOnly": "Only agents with the {plugin} plugin installed can take this channel.",
   "channelsPage.search": "Search channels or agents",
   "channelsPage.subtitle": "The Telegram, Slack and plugin channels of every agent. Choose the agent that answers on each.",
-  "nav.channels": "Channels",
-  "chat.history": "History",
-  "chat.newShort": "New",
-  "chat.newWithAgent": "Start a new conversation with this agent",
-  "chat.earlier": "Conversations with this agent",
-  "chat.noEarlier": "No other conversations yet."
+  "nav.channels": "Channels"
 }

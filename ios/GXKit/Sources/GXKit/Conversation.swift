@@ -216,7 +216,8 @@ public struct ConversationState: Sendable {
         name == "artifact" && input?["action"]?.string != "view"
     }
 
-    public func transcript(actions: Bool) -> [TranscriptItem] {
+    /// `after`: leave out messages up to this id (what a fork copied, shown where it was first said).
+    public func transcript(actions: Bool, after: Int? = nil) -> [TranscriptItem] {
         enum Node {
             case step(Step)
             case text(String, String)
@@ -226,6 +227,7 @@ public struct ConversationState: Sendable {
         let blank = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         var nodes: [Node] = []
         for (i, m) in messages.enumerated() {
+            if let after, m.id <= after { continue }
             for c in compactions where c.through_message_id == m.id { nodes.append(.other(.compaction(c))) }
             if m.isUser {
                 if m.hasWords { nodes.append(.other(.user(m))) }

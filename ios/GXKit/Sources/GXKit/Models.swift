@@ -508,6 +508,8 @@ public struct SessionDetail: Codable, Hashable, Sendable, Identifiable {
         public let id: ID?
         public let title: String?
         public let message_id: Int
+        /// The last message copied from the original; the fork's own start after it.
+        public let copied_through: Int?
     }
 
     public struct Channel: Codable, Hashable, Sendable {
@@ -540,6 +542,11 @@ public struct SessionDetail: Codable, Hashable, Sendable, Identifiable {
     public let channel: Channel?
     /// The goal and steps the agent set with update_plan (servers from 0.9.0).
     public let plan: Plan?
+    /// Whether the caller started it: then it is part of their conversation with the agent.
+    public let mine: Bool?
+
+    /// A person's chat with the agent that reads as one conversation with the others.
+    public var threaded: Bool { mine == true && kind == "chat" && parent == nil }
 }
 
 /// The goal of a session and the steps to reach it, as the agent keeps them current.

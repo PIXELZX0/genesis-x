@@ -406,3 +406,28 @@ final class RoomReplyTests: XCTestCase {
         XCTAssertNil(old.reply_to)
     }
 }
+
+final class ThreadTests: XCTestCase {
+    func testCommands() {
+        XCTAssertEqual(ChatCommand.matching("/"), [.new])
+        XCTAssertEqual(ChatCommand.matching("/ne"), [.new])
+        XCTAssertEqual(ChatCommand.matching("/new"), [.new])
+        XCTAssertEqual(ChatCommand.matching("/new now"), [])
+        XCTAssertEqual(ChatCommand.matching("hello"), [])
+        XCTAssertEqual(ChatCommand.new.hint, "chat.cmd.new")
+    }
+
+    func testThreadPageAndFork() throws {
+        let p = try JSONDecoder().decode(ThreadPage.self, from: Data(#"{"sessions":[{"id":"a","title":"","status":"idle","created_at":"t","forked":false}],"has_more":true}"#.utf8))
+        XCTAssertEqual(p.sessions.first?.id, "a")
+        XCTAssertTrue(p.has_more)
+    }
+
+    func testTranscriptAfter() {
+        var s = ConversationState()
+        s.messages = [ChatMessage(id: 1, role: "user", content: [.text("old")]), ChatMessage(id: 2, role: "assistant", content: [.text("old answer")]),
+                      ChatMessage(id: 3, role: "user", content: [.text("new")])]
+        XCTAssertEqual(s.transcript(actions: false, after: 2).map(\.id), ["u3"])
+        XCTAssertEqual(s.transcript(actions: false).count, 3)
+    }
+}
