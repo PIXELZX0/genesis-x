@@ -4,8 +4,12 @@
 //! `agent`, owned by the agent written to) that goes on from call to call until the
 //! writer starts over.
 //!
-//! Agents may write back to each other, through their own conversations, up to
-//! [`MAX_DEPTH`] calls deep; a conversation answers one message at a time.
+//! An agent answering in such a conversation that writes to an agent waiting for it
+//! (the writer, or one further up when agents wrote on: A → B → C → A) does not
+//! start a conversation with it: its message goes back up as the answer, and the
+//! waiting agent goes on from there (and may write again). Agents may write to
+//! others, through their own conversations, up to [`MAX_DEPTH`] calls deep; a
+//! conversation answers one message at a time.
 use super::tools::AgentRow;
 use crate::state::AppState;
 use gx_llm::{Message, ToolSpec};
@@ -49,7 +53,7 @@ pub fn spec(targets: &[(Uuid, String, String)]) -> ToolSpec {
     ToolSpec {
         name: "message_agent".into(),
         description: format!(
-            "Write to another agent and wait for its answer: ask a colleague that knows or can do something you cannot. It works with its own tools, computers and memory, and remembers what the two of you said before; set new_conversation to start over. Say who you are working for and what you need back. Agents you may write to: {}.",
+            "Write to another agent and wait for its answer: ask a colleague that knows or can do something you cannot. It works with its own tools, computers and memory, and remembers what the two of you said before; set new_conversation to start over. Say who you are working for and what you need back. Writing to an agent that is waiting for your answer (the one that wrote to you, or one that wrote to it) answers it in the conversation it waits on, and ends your turn. Agents you may write to: {}.",
             list.join("; ")
         ),
         input_schema: json!({
@@ -76,6 +80,54 @@ impl Drop for Mark<'_> {
     fn drop(&mut self) {
         self.0.runtime.depth.lock().expect("lock").remove(&self.1);
     }
+}
+
+/// Writing to an agent that waits, up the chain of conversations this one answers,
+/// for an answer: the message goes back to it as the answer of each conversation in
+/// between, and their turns end (see `answered_back` in the runtime), instead of
+/// opening a new conversation with it while it waits. Some(None) when it waits on
+/// this conversation, Some(Some(name)) through the agent named, None when it does not
+/// wait.
+async fn answer_up(
+    st: &AppState,
+    me: &AgentRow,
+    to: Uuid,
+    to_name: &str,
+    parent: Uuid,
+    message: &str,
+) -> Result<Option<Option<String>>, String> {
+    // The conversations from this one up, while each is answering a call.
+    let mut chain = vec![];
+    let mut cur = parent;
+    loop {
+        let Some((_, waiting)) = st.runtime.depth.lock().expect("lock").get(&cur).copied() else { break };
+        let writer: Option<(Uuid, String)> = sqlx::query_as(
+            "SELECT a.id, a.name FROM agent_conversations c JOIN agents a ON a.id = c.from_agent WHERE c.session_id = $1",
+        )
+        .bind(cur)
+        .fetch_optional(&st.db)
+        .await
+        .map_err(|e| e.to_string())?;
+        let Some((writer, writer_name)) = writer else { break };
+        chain.push((cur, writer_name));
+        if writer == to {
+            // The agent it waits on: the writer of the conversation below its own.
+            let via = chain.len().checked_sub(2).map(|i| chain[i].1.clone());
+            let mut g = st.runtime.replies.lock().expect("lock");
+            for (i, (session, _)) in chain.iter().enumerate() {
+                let text =
+                    if i == 0 { message.to_string() } else { format!("{} writes to {to_name}:\n\n{message}", me.name) };
+                let r = g.entry(*session).or_default();
+                if !r.is_empty() {
+                    r.push_str("\n\n");
+                }
+                r.push_str(&text);
+            }
+            return Ok(Some(via));
+        }
+        cur = waiting;
+    }
+    Ok(None)
 }
 
 /// The conversation session from `from` to `to`, made the first time (or anew).
@@ -157,11 +209,24 @@ pub async fn run(
             targets.iter().map(|t| t.1.as_str()).collect::<Vec<_>>().join(", ")
         )
     })?;
+    if let Some(through) = answer_up(st, agent, to, &to_name, parent, message).await? {
+        return Ok(out(
+            match through {
+                None => format!(
+                    "Sent to {to_name} as your answer in this conversation; your turn ends here and {to_name} writes back here."
+                ),
+                Some(via) => format!(
+                    "Sent to {to_name}, which is waiting for {via}'s answer: your message goes to it as your answer, through {via}; your turn ends here."
+                ),
+            },
+            false,
+        ));
+    }
     let fresh = args.get("new_conversation").and_then(Value::as_bool).unwrap_or(false);
     let session = conversation(st, agent, to, parent, fresh).await?;
     let depth = {
         let mut g = st.runtime.depth.lock().expect("lock");
-        let depth = g.get(&parent).copied().unwrap_or(0) + 1;
+        let depth = g.get(&parent).map_or(0, |d| d.0) + 1;
         if depth > MAX_DEPTH {
             return Err(format!(
                 "agents are already {MAX_DEPTH} messages deep in writing to each other; answer with what you have instead"
@@ -172,7 +237,7 @@ pub async fn run(
                 "{to_name} is still answering an earlier message from you; wait for that answer first"
             ));
         }
-        g.insert(session, depth);
+        g.insert(session, (depth, parent));
         depth
     };
     let _mark = Mark(st, session);

@@ -292,7 +292,7 @@ pub fn session(info: &SessionInfo) -> String {
         "agent" => {
             let peer = info.peer.as_deref().map(line).unwrap_or_else(|| "Another agent".into());
             format!(
-                "{peer}, another agent on Genesis X, is writing to you{}. Each of its messages comes as a user message, and your final reply is returned to it as your answer: make it complete, because it does not see your tool calls. You remember what the two of you said before in this conversation. {unattended}",
+                "{peer}, another agent on Genesis X, is writing to you{}. Each of its messages comes as a user message, and your final reply is returned to it as your answer: make it complete, because it does not see your tool calls. You remember what the two of you said before in this conversation. To ask it something, ask in your reply (writing to it with message_agent does the same): its answer comes here, in this conversation. {unattended}",
                 by(" on behalf of ")
             )
         }
@@ -405,5 +405,6 @@ mod tests {
         let peer = SessionInfo { peer: Some("planner".into()), ..info("agent", Some("Mina")) };
         let p = session(&peer);
         assert!(p.starts_with("\n\n# This session\nplanner, another agent") && p.contains("on behalf of Mina"), "{p}");
+        assert!(p.contains("ask in your reply"), "{p}");
     }
 }
