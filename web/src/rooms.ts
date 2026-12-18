@@ -32,6 +32,10 @@ export interface RoomMessage {
   kind: 'text' | 'notice'
   body: string
   created_at: string
+  /** The message in this chat it answers, and how that one starts. */
+  reply_to?: { id: number; who: string | null; body: string | null } | null
+  /** A copy of a message forwarded from elsewhere; the body is the forwarder's own note. */
+  forwarded?: { from: string; text: string; at: string } | null
 }
 
 export interface Room {

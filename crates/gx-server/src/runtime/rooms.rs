@@ -160,9 +160,13 @@ async fn deliver(st: &AppState, room: &Room, agent: Uuid) -> anyhow::Result<()> 
             sid
         }
     };
-    let mut rows: Vec<(i64, Option<String>, Option<String>, String)> = sqlx::query_as(
-        "SELECT m.id, u.name, COALESCE(a.name, m.agent_name), m.body FROM room_messages m
+    // Each message with what it forwards and the start of the message it answers.
+    let mut rows: Vec<(i64, Option<String>, Option<String>, String, Option<serde_json::Value>, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT m.id, u.name, COALESCE(a.name, m.agent_name), m.body, m.forwarded,
+                COALESCE(ru.name, ra.name || ' (agent)', r.agent_name), left(CASE WHEN r.body = '' THEN r.forwarded->>'text' ELSE r.body END, 200)
+           FROM room_messages m
            LEFT JOIN users u ON u.id = m.user_id LEFT JOIN agents a ON a.id = m.agent_id
+           LEFT JOIN room_messages r ON r.id = m.reply_to LEFT JOIN users ru ON ru.id = r.user_id LEFT JOIN agents ra ON ra.id = r.agent_id
           WHERE m.room_id = $1 AND m.id > $2 AND m.kind = 'text' AND m.agent_id IS DISTINCT FROM $3
           ORDER BY m.id DESC LIMIT $4",
     )
@@ -195,13 +199,31 @@ async fn deliver(st: &AppState, room: &Room, agent: Uuid) -> anyhow::Result<()> 
             "(Earlier messages you have not seen are left out; read them with session_history if you need them.)\n",
         );
     }
-    for (_, person, agent_name, body) in &rows {
+    for (_, person, agent_name, body, forwarded, reply_who, reply_body) in &rows {
         let who = match (person, agent_name) {
             (Some(p), _) => p.clone(),
             (None, Some(a)) => format!("{a} (agent)"),
             _ => "someone".into(),
         };
-        text.push_str(&format!("[{who}] {body}\n"));
+        let mut line = format!("[{who}]");
+        if let Some(r) = reply_body {
+            let r = r.split_whitespace().collect::<Vec<_>>().join(" ");
+            line.push_str(&format!(" (replying to {}: \"{r}\")", reply_who.as_deref().unwrap_or("someone")));
+        }
+        if let Some(f) = forwarded {
+            let from = f.get("from").and_then(|v| v.as_str()).unwrap_or("someone");
+            let fwd = f.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            line.push_str(&format!(" (forwarded a message from {from}:)\n<forwarded>\n{fwd}\n</forwarded>"));
+            if !body.is_empty() {
+                line.push('\n');
+            }
+        }
+        if !body.is_empty() {
+            line.push(' ');
+            line.push_str(body);
+        }
+        text.push_str(line.trim_end());
+        text.push('\n');
     }
     let content = vec![ContentBlock::Text { text: text.trim_end().to_string() }];
     let status: String =

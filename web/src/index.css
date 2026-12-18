@@ -88,3 +88,11 @@ input, textarea, select, button { font: inherit; color: inherit; }
 .character-working { animation: character-bob 0.9s ease-in-out infinite alternate; transform-origin: 50% 100%; }
 @keyframes character-bob { from { transform: translateY(4%) scale(1.04, 0.95); } to { transform: translateY(-6%) scale(0.98, 1.03); } }
 @media (prefers-reduced-motion: reduce) { .character-blink, .character-working { animation: none; } }
+
+/* A message scrolled to from a quote of it. */
+@keyframes msg-flash { from { box-shadow: 0 0 0 3px rgb(250 250 250 / 0.35); } to { box-shadow: 0 0 0 3px rgb(250 250 250 / 0); } }
+.msg-flash { animation: msg-flash 1.2s ease-out; }
+
+/* The sidebar's list, when it scrolls: a thin bar that shows only on the rail. */
+.nav-scroll { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+.nav-scroll:hover { scrollbar-color: #404040 transparent; }

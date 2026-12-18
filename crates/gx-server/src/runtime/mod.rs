@@ -146,7 +146,8 @@ pub async fn submit(st: &AppState, session: Uuid, content: Vec<ContentBlock>) ->
     let text: String = content
         .iter()
         .filter_map(|c| match c {
-            ContentBlock::Text { text } => Some(text.as_str()),
+            // A reply's quote or a forwarded message does not name the session.
+            ContentBlock::Text { text } if !crate::api::chat::is_framing(text) => Some(text.as_str()),
             _ => None,
         })
         .collect();
@@ -158,6 +159,14 @@ pub async fn submit(st: &AppState, session: Uuid, content: Vec<ContentBlock>) ->
             .fetch_one(&mut *tx)
             .await?;
     let mut title: String = text.lines().next().unwrap_or("").chars().take(80).collect();
+    if title.trim().is_empty() {
+        if let Some(f) = content.iter().find_map(|c| match c {
+            ContentBlock::Text { text } if text.starts_with("<forwarded ") => Some(text),
+            _ => None,
+        }) {
+            title = f.lines().nth(1).unwrap_or("").chars().take(80).collect();
+        }
+    }
     if title.trim().is_empty() {
         // A message with only files is named after the first.
         if let Some(ContentBlock::File { name, .. }) = content.iter().find(|c| matches!(c, ContentBlock::File { .. })) {

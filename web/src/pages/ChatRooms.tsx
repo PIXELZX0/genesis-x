@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, ArrowUpRight, Bot, Hash, LogOut, Pencil, UserPlus, Users, X } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, Bot, Check, Copy, Forward as ForwardIcon, Hash, LogOut, Pencil, Reply, UserPlus, Users, X } from 'lucide-react'
 import { AgentCharacter, Character } from '../components/Character'
 import { DictationStatus, MicButton, joinText, useDictation } from '../components/Dictation'
+import { ForwardModal, ForwardedBlock, QuoteCard, showMessage } from '../components/Forward'
 import { Markdown } from '../components/LazyMarkdown'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api, del, patch, post, type Agent, type Member, type SessionListItem } from '../api'
+import { api, del, patch, post, type Agent, type Member } from '../api'
 import { Button, Checkbox, cx, Dot, ErrorText, Field, Input, Modal, SearchBox, Segmented, Tag } from '../components/ui'
 import { useOrg } from '../ctx'
 import { clock } from '../format'
@@ -91,7 +92,7 @@ function AgentChoices({ agents, picked, toggle, have = [] }: { agents: Agent[]; 
 }
 
 /** Start a chat: with an agent (its conversation), or with one or more people. */
-export function NewChat({ onClose, sessions }: { onClose: () => void; sessions: SessionListItem[] }) {
+export function NewChat({ onClose }: { onClose: () => void }) {
   const { org, me } = useOrg()
   const nav = useNavigate()
   const qc = useQueryClient()
@@ -103,11 +104,8 @@ export function NewChat({ onClose, sessions }: { onClose: () => void; sessions: 
   const agents = useQuery({ queryKey: ['agents', org.id], queryFn: () => api<Agent[]>(`/api/orgs/${org.id}/agents`) })
   const members = useQuery({ queryKey: ['members', org.id], queryFn: () => api<Member[]>(`/api/orgs/${org.id}/members`), enabled: mode === 'people' })
   const startAgent = useMutation({
-    mutationFn: async (agent: string) => {
-      // One conversation per agent: reopen yours when there is one.
-      const mine = sessions.find((s) => s.agent_id === agent && s.kind === 'chat' && s.mine)
-      return mine ? { id: mine.id } : post<{ id: string }>(`/api/agents/${agent}/sessions`)
-    },
+    // One conversation per agent: yours, made the first time.
+    mutationFn: (agent: string) => post<{ id: string }>(`/api/agents/${agent}/chat`),
     onSuccess: (s) => {
       onClose()
       nav(`/chat/${s.id}`)
@@ -298,6 +296,10 @@ function AddAgents({ room, onClose }: { room: RoomDetail; onClose: () => void })
   )
 }
 
+/** A message's words, or what it forwards when it adds none. */
+const said = (m: RoomMessage) => m.body || m.forwarded?.text || ''
+const who = (m: RoomMessage) => m.agent ?? m.user ?? t('rooms.formerMember')
+
 /** Who wrote a message, so consecutive ones by the same author group under one header. */
 const author = (m: RoomMessage) => (m.kind === 'notice' ? 'notice' : m.agent_id ? `a:${m.agent_id}` : `u:${m.user_id}`)
 const working = (a: RoomAgent) => a.status === 'running' || a.status === 'queued'
@@ -324,6 +326,9 @@ export function RoomView({ id }: { id: string }) {
   const [moreOlder, setMoreOlder] = useState<boolean | null>(null)
   const [adding, setAdding] = useState(false)
   const [addingAgents, setAddingAgents] = useState(false)
+  const [reply, setReply] = useState<RoomMessage | null>(null)
+  const [forwarding, setForwarding] = useState<RoomMessage | null>(null)
+  const [copied, setCopied] = useState<number | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const read = useRef(0)
@@ -457,7 +462,22 @@ export function RoomView({ id }: { id: string }) {
                       <span className="h-px flex-1 bg-line" />
                     </div>
                   )}
-                  <div className={cx('group flex gap-3', head ? 'mt-4 first:mt-0' : 'mt-1')}>
+                  <div id={`msg-${m.id}`} className={cx('group relative -mx-2 flex gap-3 rounded-ui px-2 py-0.5 hover:bg-[#121212]', head ? 'mt-3 first:mt-0' : 'mt-0.5')}>
+                    <div className="absolute -top-3 right-2 z-10 hidden gap-0.5 rounded-ui border border-line-strong bg-surface p-0.5 shadow-xl group-hover:flex">
+                      {[
+                        { icon: <Reply size={14} />, label: t('chat.reply'), run: () => setReply(m) },
+                        { icon: <ForwardIcon size={14} />, label: t('chat.forward'), run: () => setForwarding(m) },
+                        {
+                          icon: copied === m.id ? <Check size={14} /> : <Copy size={14} />,
+                          label: t('common.copy'),
+                          run: () => navigator.clipboard?.writeText(said(m)).then(() => (setCopied(m.id), setTimeout(() => setCopied(null), 1500))),
+                        },
+                      ].map((b) => (
+                        <button key={b.label} type="button" title={b.label} aria-label={b.label} onClick={b.run} className="flex h-[26px] w-7 cursor-pointer items-center justify-center rounded-[4px] text-fg-2 hover:bg-raised hover:text-fg">
+                          {b.icon}
+                        </button>
+                      ))}
+                    </div>
                     {head ? m.agent_id ? <AgentCharacter id={m.agent_id} size={30} /> : <Initial name={m.user ?? '?'} size={30} /> : <span className="w-[30px] shrink-0 pt-0.5 text-right font-mono text-[10px] text-fg-3 opacity-0 group-hover:opacity-100">{time(m.created_at)}</span>}
                     <div className="min-w-0 flex-1">
                       {head && (
@@ -468,7 +488,13 @@ export function RoomView({ id }: { id: string }) {
                           <span className="font-mono text-[11px] text-fg-3">{time(m.created_at)}</span>
                         </div>
                       )}
-                      {m.agent_id ? <Markdown text={m.body} /> : <p className="text-[14px] leading-relaxed break-words whitespace-pre-wrap">{m.body}</p>}
+                      {m.reply_to && <QuoteCard who={m.reply_to.who ?? t('rooms.formerMember')} text={m.reply_to.body ?? t('chat.replyGone')} onClick={() => showMessage(m.reply_to!.id)} className="my-1 max-w-[460px]" />}
+                      {m.forwarded && (
+                        <div className="my-1 max-w-[560px]">
+                          <ForwardedBlock from={m.forwarded.from} text={m.forwarded.text} />
+                        </div>
+                      )}
+                      {m.body && (m.agent_id ? <Markdown text={m.body} /> : <p className="text-[14px] leading-relaxed break-words whitespace-pre-wrap">{m.body}</p>)}
                     </div>
                   </div>
                 </Fragment>
@@ -482,7 +508,7 @@ export function RoomView({ id }: { id: string }) {
             )}
           </div>
         </div>
-        {d && <RoomComposer room={d} onSent={() => (stick.current = true)} />}
+        {d && <RoomComposer room={d} reply={reply} onReplyDone={() => setReply(null)} onSent={() => (stick.current = true)} />}
       </div>
       <aside className="flex w-[270px] shrink-0 flex-col">
         <div className="flex h-[60px] shrink-0 items-center justify-between border-b border-line px-4">
@@ -554,26 +580,28 @@ export function RoomView({ id }: { id: string }) {
       </aside>
       {adding && d && <AddPeople room={d} onClose={() => setAdding(false)} />}
       {addingAgents && d && <AddAgents room={d} onClose={() => setAddingAgents(false)} />}
+      {forwarding && <ForwardModal source={{ room_message: forwarding.id }} preview={{ who: forwarding.forwarded && !forwarding.body ? forwarding.forwarded.from : who(forwarding), text: said(forwarding) }} onClose={() => setForwarding(null)} />}
     </>
   )
 }
 
-function RoomComposer({ room, onSent }: { room: RoomDetail; onSent: () => void }) {
+function RoomComposer({ room, reply, onReplyDone, onSent }: { room: RoomDetail; reply: RoomMessage | null; onReplyDone: () => void; onSent: () => void }) {
   const qc = useQueryClient()
   const { org } = useOrg()
   const [text, setText] = useState('')
   const dictation = useDictation(org.id, (said) => setText((cur) => joinText(cur, said)))
   const ta = useRef<HTMLTextAreaElement>(null)
   const send = useMutation({
-    mutationFn: (body: string) => post<RoomMessage>(`/api/rooms/${room.id}/messages`, { body }),
+    mutationFn: (body: string) => post<RoomMessage>(`/api/rooms/${room.id}/messages`, { body, reply_to: reply?.id }),
     onSuccess: (m) => {
       setText('')
+      onReplyDone()
       onSent()
       qc.setQueryData<RoomDetail>(['room', room.id], (d) => (d && !d.messages.some((x) => x.id === m.id) ? { ...d, messages: [...d.messages, m] } : d))
       qc.invalidateQueries({ queryKey: ['rooms', org.id] })
     },
   })
-  useEffect(() => ta.current?.focus(), [room.id])
+  useEffect(() => ta.current?.focus(), [room.id, reply])
   const submit = () => {
     if (text.trim() && !send.isPending) send.mutate(text)
   }
@@ -581,12 +609,25 @@ function RoomComposer({ room, onSent }: { room: RoomDetail; onSent: () => void }
   return (
     <div className="px-6 pt-3 pb-6">
       <div className="mx-auto max-w-[760px] rounded-ui border border-line-strong bg-surface p-3">
+        {reply && (
+          <div className="mb-2.5 flex items-center gap-2.5 rounded-[4px] border-l-2 border-line-strong bg-[#141414] px-2.5 py-1.5">
+            <Reply size={14} className="shrink-0 text-fg-2" />
+            <button type="button" className="min-w-0 flex-1 cursor-pointer text-left" onClick={() => showMessage(reply.id)}>
+              <span className="block truncate text-[12px] font-semibold text-fg-2">{t('chat.replyingTo', { name: who(reply) })}</span>
+              <span className="block truncate text-[12px] text-fg-3">{said(reply)}</span>
+            </button>
+            <button type="button" title={t('common.cancel')} aria-label={t('common.cancel')} className="cursor-pointer text-fg-3 hover:text-fg" onClick={onReplyDone}>
+              <X size={14} />
+            </button>
+          </div>
+        )}
         <textarea
           ref={ta}
           rows={Math.min(8, Math.max(1, text.split('\n').length))}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
+            if (e.key === 'Escape' && reply) onReplyDone()
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
               submit()

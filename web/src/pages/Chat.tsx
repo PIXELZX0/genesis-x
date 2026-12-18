@@ -1,11 +1,12 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, ArrowUpRight, Brain, Circle, CircleAlert, CircleCheck, LoaderCircle, MessagesSquare, Copy, Download, GitBranch, GitFork, Hand, Hourglass, KeyRound, Layers, Check, History, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench } from 'lucide-react'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowUp, ArrowUpRight, Brain, Circle, CircleAlert, CircleCheck, LoaderCircle, MessagesSquare, Copy, Download, Forward as ForwardIcon, GitBranch, GitFork, Hand, History, Hourglass, KeyRound, Layers, Check, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Reply, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type ArtifactInfo, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type Plan, type PlanStatus, type SteerItem, type SubagentRun, type ToolResultPart } from '../api'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type ArtifactInfo, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type Plan, type PlanStatus, type SteerItem, type SubagentRun, type ThreadPage, type ToolResultPart } from '../api'
 import { ArtifactCard, ArtifactView } from '../components/Artifact'
 import { AgentCharacter } from '../components/Character'
 import { DictationStatus, MicButton, joinText, useDictation } from '../components/Dictation'
+import { ForwardModal, ForwardedBlock, QuoteCard, parseFraming, showMessage, type ForwardSource } from '../components/Forward'
 import { Markdown } from '../components/LazyMarkdown'
 import { HumanRequest, isHumanRequest, requestOutcome } from '../components/HumanRequest'
 import { TerminalView } from '../components/TerminalView'
@@ -29,6 +30,7 @@ export default function Chat() {
   const artifactOpen = !!sessionId && params.has('artifact')
   const [q, setQ] = useState('')
   const [picking, setPicking] = useState(false)
+  const [folded, fold] = useFoldedChats()
   const list = useQuery({ queryKey: ['sessions-org', org.id, 'per-agent'], queryFn: () => api<SessionListItem[]>(`/api/orgs/${org.id}/sessions?per_agent=true`), refetchInterval: 5000 })
   const rooms = useRooms()
   // The open session may be an earlier one with its agent: its agent's row stays selected.
@@ -53,8 +55,8 @@ export default function Chat() {
         <SearchBox value={q} onChange={setQ} placeholder={t('common.search')} className="mx-4 mb-3" />
         <div className="flex-1 overflow-y-auto border-t border-line">
           {nothing && <p className="px-4 py-6 text-[13px] text-fg-3">{q ? t('common.tryOtherSearch') : t('chat.none')}</p>}
-          {agents.length > 0 && <Section label={t('rooms.agents')} />}
-          {agents.map((s) => (
+          {agents.length > 0 && <Section label={t('rooms.agents')} count={agents.length} open={!folded.includes('agents')} onToggle={() => fold('agents')} />}
+          {(!q && folded.includes('agents') ? agents.filter((s) => !!sessionId && (s.id === sessionId || s.agent_id === openAgent)) : agents).map((s) => (
             <ListRow
               key={s.id}
               active={!!sessionId && (s.id === sessionId || s.agent_id === openAgent)}
@@ -66,12 +68,12 @@ export default function Chat() {
               sub={s.title || t('chat.new')}
             />
           ))}
-          {teams.length > 0 && <Section label={t('rooms.teams')} />}
-          {teams.map((r) => (
+          {teams.length > 0 && <Section label={t('rooms.teams')} count={teams.length} open={!folded.includes('teams')} onToggle={() => fold('teams')} />}
+          {(!q && folded.includes('teams') ? teams.filter((r) => r.id === roomId) : teams).map((r) => (
             <ListRow key={r.id} active={r.id === roomId} onClick={() => nav(`/chat/room/${r.id}`)} avatar={<RoomAvatar room={r} />} title={r.title} time={r.last ? clock(r.last.created_at) : ''} sub={roomPreview(r, me.id)} unread={r.id === roomId ? 0 : r.unread} />
           ))}
-          {direct.length > 0 && <Section label={t('rooms.direct')} />}
-          {direct.map((r) => (
+          {direct.length > 0 && <Section label={t('rooms.direct')} count={direct.length} open={!folded.includes('direct')} onToggle={() => fold('direct')} />}
+          {(!q && folded.includes('direct') ? direct.filter((r) => r.id === roomId) : direct).map((r) => (
             <ListRow key={r.id} active={r.id === roomId} onClick={() => nav(`/chat/room/${r.id}`)} avatar={<RoomAvatar room={r} />} title={r.title} time={r.last ? clock(r.last.created_at) : ''} sub={roomPreview(r, me.id)} unread={r.id === roomId ? 0 : r.unread} />
           ))}
         </div>
@@ -89,63 +91,40 @@ export default function Chat() {
           </Empty>
         </div>
       )}
-      {picking && <NewChat sessions={list.data ?? []} onClose={() => setPicking(false)} />}
+      {picking && <NewChat onClose={() => setPicking(false)} />}
     </div>
   )
 }
 
-function Section({ label }: { label: string }) {
-  return <p className="label-caps border-b border-line px-4 pt-3 pb-1.5 !text-[10.5px]">{label}</p>
-}
-
-/** Earlier conversations with the agent, and a fresh one. */
-function AgentHistory({ agentId, current }: { agentId: string; current: string }) {
-  const { org } = useOrg()
-  const nav = useNavigate()
-  const [open, setOpen] = useState(false)
-  const box = useRef<HTMLDivElement>(null)
-  const past = useQuery({ queryKey: ['sessions-org', org.id, 'agent', agentId], queryFn: () => api<SessionListItem[]>(`/api/orgs/${org.id}/sessions?agent=${agentId}&limit=30`), enabled: open })
-  const fresh = useMutation({
-    mutationFn: () => post<{ id: string }>(`/api/agents/${agentId}/sessions`),
-    onSuccess: (s) => nav(`/chat/${s.id}`),
-  })
-  useEffect(() => {
-    if (!open) return
-    const close = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false)
-    document.addEventListener('mousedown', close)
-    return () => document.removeEventListener('mousedown', close)
-  }, [open])
+/** A category of the chat list; it folds away, except the chat that is open. */
+function Section({ label, count, open, onToggle }: { label: string; count: number; open: boolean; onToggle: () => void }) {
   return (
-    <div ref={box} className="relative flex items-center gap-2">
-      <Button icon={<History size={14} />} onClick={() => setOpen(!open)}>
-        {t('chat.history')}
-      </Button>
-      <Button icon={<SquarePen size={14} />} disabled={fresh.isPending} onClick={() => fresh.mutate()} title={t('chat.newWithAgent')}>
-        {t('chat.newShort')}
-      </Button>
-      {open && (
-        <div className="absolute top-[42px] right-0 z-30 w-[320px] rounded-ui border border-line-strong bg-surface p-1 shadow-xl">
-          <p className="label-caps px-3 pt-2 pb-1 !text-[10.5px]">{t('chat.earlier')}</p>
-          <div className="max-h-[360px] overflow-y-auto">
-            {past.data?.length === 0 && <p className="px-3 py-2 text-[13px] text-fg-3">{t('chat.noEarlier')}</p>}
-            {past.data?.map((s) => (
-              <button key={s.id} onClick={() => (setOpen(false), nav(`/chat/${s.id}`))} className={cx('flex w-full cursor-pointer items-center gap-3 rounded-[4px] px-3 py-1.5 text-left', s.id === current ? 'bg-raised' : 'hover:bg-raised')}>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px]">{s.title || t('chat.new')}</span>
-                  <span className="block truncate font-mono text-[11px] text-fg-3">
-                    {clock(s.updated_at)} · {tr('trigger', s.kind)}
-                    {!s.mine && s.created_by ? ` · ${s.created_by}` : ''}
-                  </span>
-                </span>
-                {s.id === current && <Check size={14} />}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-      <ErrorText error={fresh.error} />
-    </div>
+    <button type="button" onClick={onToggle} aria-expanded={open} className="group flex w-full cursor-pointer items-center gap-1.5 border-b border-line px-4 pt-3 pb-1.5 text-left">
+      <span className="label-caps !text-[10.5px] group-hover:!text-fg-2">{label}</span>
+      {!open && <span className="font-mono text-[10.5px] text-fg-3/60">{count}</span>}
+      <span className="ml-auto text-fg-3 group-hover:text-fg-2">{open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</span>
+    </button>
   )
+}
+
+/** Chat list categories folded away, kept in this browser. */
+function useFoldedChats() {
+  const key = 'gx.chat.folded'
+  const [folded, setFolded] = useState<string[]>(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(key) ?? '[]')
+      return Array.isArray(v) ? v : []
+    } catch {
+      return []
+    }
+  })
+  const fold = (id: string) =>
+    setFolded((f) => {
+      const next = f.includes(id) ? f.filter((x) => x !== id) : [...f, id]
+      localStorage.setItem(key, JSON.stringify(next))
+      return next
+    })
+  return [folded, fold] as const
 }
 
 interface LiveTool {
@@ -153,6 +132,72 @@ interface LiveTool {
   input?: Record<string, unknown>
   vm?: string | null
   result?: { text: string; images: { media_type: string; data: string }[]; files?: SentPart[]; is_error: boolean; duration_ms: number }
+}
+
+/** A message picked to reply to or forward: its id, who wrote it, and what it says. */
+export interface Quoted {
+  id: number
+  who: string
+  text: string
+}
+
+/** The sessions of the caller's conversation with an agent, a page of 10 at a time from the latest back. */
+function useThread(agentId: string | undefined, enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: ['thread', agentId],
+    queryFn: ({ pageParam }) => api<ThreadPage>(`/api/agents/${agentId}/thread?limit=10${pageParam ? `&before=${pageParam}` : ''}`),
+    initialPageParam: '',
+    getNextPageParam: (last) => (last.has_more ? last.sessions[0]?.id : undefined),
+    enabled: enabled && !!agentId,
+  })
+}
+
+/** Where one session of the conversation begins: nothing for the first, a fork's origin, or the /new that started it. */
+function SessionStart({ first, forked, at }: { first: boolean; forked: SessionDetail['forked_from'] | undefined; at: string }) {
+  if (forked) return <ForkBanner from={forked} at={at} />
+  if (first) return null
+  return (
+    <div className="flex justify-end">
+      <div className="max-w-[80%] rounded-[8px] bg-ink px-4 py-2.5 text-[14px] leading-relaxed text-on-ink">/new</div>
+    </div>
+  )
+}
+
+/** Messages a fork copied from its origin: shown where they were first said, not again. */
+const ownMessages = (d: SessionDetail, threaded: boolean) => (threaded && d.forked_from?.copied_through ? d.messages.filter((m) => m.id > d.forked_from!.copied_through!) : d.messages)
+
+/** An earlier session of the conversation, as it ended (or as it goes, while it still runs). */
+function EarlierSession({ id, first, agentName, onReply, onForward, openArtifact, onArtifact }: { id: string; first: boolean; agentName: string; onReply: (q: Quoted) => void; onForward: (f: { source: ForwardSource } & Omit<Quoted, 'id'>) => void; openArtifact: string | null; onArtifact: Ctx['onArtifact'] }) {
+  const s = useQuery({
+    queryKey: ['session', id],
+    queryFn: () => api<SessionDetail>(`/api/sessions/${id}`),
+    refetchInterval: (q) => (['running', 'queued', 'waiting'].includes(q.state.data?.status ?? '') ? 3000 : false),
+  })
+  const d = s.data
+  const arts = useQuery({ queryKey: ['session-artifacts', id], queryFn: () => api<ArtifactInfo[]>(`/api/sessions/${id}/artifacts`) })
+  const ctx = useMemo((): Ctx => {
+    const results: Ctx['results'] = {}
+    for (const msg of d?.messages ?? []) for (const b of msg.content) if (b.type === 'tool_result') results[b.tool_use_id] = b
+    return {
+      results,
+      live: {},
+      approvals: Object.fromEntries((d?.approvals ?? []).map((a) => [a.tool_call_id, a])),
+      children: Object.fromEntries((d?.children ?? []).map((c) => [c.tool_call_id ?? c.id, c])),
+      messaged: Object.fromEntries((d?.agent_messages ?? []).map((m) => [m.tool_call_id, m])),
+      durations: Object.fromEntries((d?.tool_calls ?? []).map((c) => [c.id, c.duration_ms ?? 0])),
+      artifacts: Object.fromEntries((arts.data ?? []).map((a) => [a.slug, a])),
+      openArtifact,
+      onArtifact,
+    }
+  }, [d, arts.data, openArtifact, onArtifact])
+  if (!d) return <div id={`session-${id}`} className="h-10" />
+  const busy = d.status === 'running' || d.status === 'queued'
+  return (
+    <div id={`session-${id}`} className="flex flex-col gap-4">
+      <SessionStart first={first} forked={d.forked_from} at={d.created_at} />
+      <Transcript sessionId={id} messages={ownMessages(d, true)} compactions={d.compactions ?? []} streaming="" thinking="" live={{}} busy={busy} actions ctx={ctx} agentName={agentName} onReply={onReply} onForward={onForward} working={busy && <p className="animate-pulse font-mono text-[12px] text-fg-3">{t('chat.working')}</p>} />
+    </div>
+  )
 }
 
 function Conversation({ id }: { id: string }) {
@@ -327,6 +372,43 @@ function Conversation({ id }: { id: string }) {
   const cancel = useMutation({ mutationFn: () => post(`/api/sessions/${id}/cancel`) })
   const d = s.data
   const a = agent.data
+  const nav = useNavigate()
+  const loc = useLocation()
+  const [reply, setReply] = useState<Quoted | null>(null)
+  const [forwarding, setForwarding] = useState<({ source: ForwardSource } & Omit<Quoted, 'id'>) | null>(null)
+  // A chat of yours reads as one conversation with the agent, written to in its latest session.
+  const threaded = !!d && d.mine && d.kind === 'chat' && !d.parent
+  const thread = useThread(d?.agent.id, threaded)
+  const sessions = useMemo(() => [...(thread.data?.pages ?? [])].reverse().flatMap((p) => p.sessions), [thread.data])
+  const latest = thread.data?.pages[0]?.sessions.at(-1)?.id
+  const earlier = threaded ? sessions.filter((x) => x.id !== id) : []
+  const anchor = (loc.state as { anchor?: string } | null)?.anchor
+  useEffect(() => {
+    // An earlier session opens where it is in the conversation.
+    if (threaded && latest && latest !== id && !thread.isFetching) nav(`/chat/${latest}`, { replace: true, state: { anchor: id } })
+  }, [threaded, latest, id, thread.isFetching, nav])
+  useEffect(() => {
+    if (!anchor || !thread.data || anchor === id) return
+    if (sessions.some((x) => x.id === anchor)) {
+      stick.current = false
+      const tm = setTimeout(() => document.getElementById(`session-${anchor}`)?.scrollIntoView({ block: 'start' }), 400)
+      return () => clearTimeout(tm)
+    }
+    if (thread.hasNextPage && !thread.isFetchingNextPage) thread.fetchNextPage()
+  }, [anchor, id, sessions, thread])
+  const inner = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    // Earlier sessions load above: stay at the bottom while it is followed.
+    const el = inner.current
+    if (!el) return
+    const ro = new ResizeObserver(() => {
+      const sc = scroller.current
+      if (sc && stick.current) sc.scrollTop = sc.scrollHeight
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  const shown = d ? ownMessages({ ...d, messages }, threaded) : messages
   // Sessions nobody writes in from here: a subagent's, a channel's, a chat room's, or one with another agent.
   const elsewhere = !!(d?.parent || d?.channel || d?.room || d?.peer)
   const vmCalls = Object.values(live).map((t) => t.vm).filter(Boolean) as string[]
@@ -353,7 +435,6 @@ function Conversation({ id }: { id: string }) {
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            {d && !d.parent && <AgentHistory agentId={d.agent.id} current={id} />}
             {/* Chats you can write in stop from the message box; these have none. */}
             {busy && elsewhere && (
               <Button icon={<Square size={14} />} onClick={() => cancel.mutate()} disabled={cancel.isPending}>
@@ -370,7 +451,16 @@ function Conversation({ id }: { id: string }) {
           }}
           className="flex-1 overflow-y-auto px-6 py-6"
         >
-          <div className="mx-auto flex max-w-[760px] flex-col gap-4">
+          <div ref={inner} className="mx-auto flex max-w-[760px] flex-col gap-4">
+            {thread.hasNextPage && (
+              <button className="cursor-pointer self-center font-mono text-[12px] text-fg-3 hover:text-fg disabled:opacity-50" disabled={thread.isFetchingNextPage} onClick={() => ((stick.current = false), thread.fetchNextPage())}>
+                {t('rooms.older')}
+              </button>
+            )}
+            {earlier.map((x, i) => (
+              <EarlierSession key={x.id} id={x.id} first={i === 0 && !thread.hasNextPage} agentName={d?.agent.name ?? ''} onReply={setReply} onForward={setForwarding} openArtifact={openArtifact} onArtifact={showArtifact} />
+            ))}
+            {threaded && d && (earlier.length > 0 || d.forked_from) && <SessionStart first={earlier.length === 0} forked={d.forked_from} at={d.created_at} />}
             {d?.parent && (
               <Link to={`/chat/${d.parent.id}`} className="flex items-center gap-2 rounded-ui border border-line px-3 py-2 text-[12.5px] text-fg-2 hover:text-fg">
                 <GitFork size={13} className="text-fg-3" />
@@ -391,8 +481,8 @@ function Conversation({ id }: { id: string }) {
                 {t('chat.peerSession', { peer: d.peer.name, agent: d.agent.name })}
               </Link>
             )}
-            {d?.forked_from && <ForkBanner from={d.forked_from} at={d.created_at} />}
-            {messages.length === 0 && d && (
+            {d?.forked_from && !threaded && <ForkBanner from={d.forked_from} at={d.created_at} />}
+            {shown.length === 0 && d && earlier.length === 0 && !thread.hasNextPage && (
               <div className="flex flex-col items-center gap-4 py-10">
                 <AgentCharacter id={d.agent.id} size={112} />
                 <p className="text-center text-[14px] text-fg-3">{t('chat.sendToStart', { name: d.agent.name })}</p>
@@ -400,7 +490,10 @@ function Conversation({ id }: { id: string }) {
             )}
             <Transcript
               sessionId={id}
-              messages={messages}
+              messages={shown}
+              agentName={d?.agent.name ?? ''}
+              onReply={setReply}
+              onForward={setForwarding}
               compactions={compactions}
               streaming={streaming}
               thinking={thinking}
@@ -427,9 +520,21 @@ function Conversation({ id }: { id: string }) {
         ) : d?.channel ? (
           <p className="border-t border-line px-6 py-4 text-center text-[12.5px] text-fg-3">{t('chat.channelNoReply', { kind: d.channel.service ?? (d.channel.kind === 'slack' ? 'Slack' : 'Telegram'), name: d.channel.name })}</p>
         ) : (
-          <Composer sessionId={id} agentName={d?.agent.name ?? ''} busy={busy} queued={inbox.length} onStop={() => cancel.mutate()} stopping={cancel.isPending} />
+          <Composer
+            sessionId={id}
+            agentId={d?.agent.id}
+            agentName={d?.agent.name ?? ''}
+            busy={busy}
+            queued={inbox.length}
+            onStop={() => cancel.mutate()}
+            stopping={cancel.isPending}
+            reply={reply}
+            onReplyDone={() => setReply(null)}
+            onSent={() => (stick.current = true)}
+          />
         )}
       </div>
+      {forwarding && <ForwardModal source={forwarding.source} preview={forwarding} onClose={() => setForwarding(null)} />}
       {openArtifact ? (
         <ArtifactView key={openArtifact} id={openArtifact} version={openVersion} onVersion={(v) => showArtifact(openArtifact, v)} onClose={() => showArtifact(null)} className="w-[52%] max-w-[1100px] min-w-[420px] shrink-0" />
       ) : (
@@ -450,7 +555,7 @@ function turnEnd(messages: ChatMessage[], i: number) {
   return !next || (next.role === 'user' && hasWords(next))
 }
 
-function TurnActions({ sessionId, messages, index }: { sessionId: string; messages: ChatMessage[]; index: number }) {
+function TurnActions({ sessionId, messages, index, agentName, onReply, onForward }: { sessionId: string; messages: ChatMessage[]; index: number; agentName: string; onReply?: (q: Quoted) => void; onForward?: (f: { source: ForwardSource } & Omit<Quoted, 'id'>) => void }) {
   const nav = useNavigate()
   const qc = useQueryClient()
   const [copied, setCopied] = useState(false)
@@ -470,7 +575,7 @@ function TurnActions({ sessionId, messages, index }: { sessionId: string; messag
     .filter(Boolean)
     .join('\n\n')
   return (
-    <div className="-mt-1 flex items-center gap-3 text-[12px] text-fg-3">
+    <div id={`msg-${messages[index].id}`} className="-mt-1 flex items-center gap-3 text-[12px] text-fg-3">
       {text && (
         <button
           type="button"
@@ -478,6 +583,16 @@ function TurnActions({ sessionId, messages, index }: { sessionId: string; messag
           onClick={() => navigator.clipboard?.writeText(text).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)))}
         >
           {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? t('common.copied') : t('common.copy')}
+        </button>
+      )}
+      {text && onReply && (
+        <button type="button" className="flex cursor-pointer items-center gap-1.5 hover:text-fg" onClick={() => onReply({ id: messages[index].id, who: agentName, text })}>
+          <Reply size={13} /> {t('chat.reply')}
+        </button>
+      )}
+      {text && onForward && (
+        <button type="button" className="flex cursor-pointer items-center gap-1.5 hover:text-fg" onClick={() => onForward({ source: { message: messages[index].id }, who: agentName, text })}>
+          <ForwardIcon size={13} /> {t('chat.forward')}
         </button>
       )}
       <button type="button" title={t('chat.forkHint')} disabled={fork.isPending} className="flex cursor-pointer items-center gap-1.5 hover:text-fg disabled:opacity-50" onClick={() => fork.mutate()}>
@@ -526,29 +641,62 @@ function CompactionMark({ c }: { c: Compaction }) {
   )
 }
 
-function UserMessage({ m }: { m: ChatMessage }) {
-  const texts = m.content.filter((b) => b.type === 'text') as { text: string }[]
+function UserMessage({ m, onReply, onForward }: { m: ChatMessage; onReply?: (q: Quoted) => void; onForward?: (f: { source: ForwardSource } & Omit<Quoted, 'id'>) => void }) {
+  const { me } = useOrg()
+  const [copied, setCopied] = useState(false)
+  const all = m.content.filter((b) => b.type === 'text') as { text: string }[]
+  const framing = all.map((b) => parseFraming(b.text)).filter((f) => f !== null)
+  const texts = all.filter((b) => !parseFraming(b.text))
   const imgs = m.content.filter((b) => b.type === 'image') as { media_type: string; data: string }[]
   const files = m.content.filter((b) => b.type === 'file') as FileBlock[]
-  if (!texts.length && !imgs.length && !files.length) return null
+  if (!texts.length && !imgs.length && !files.length && !framing.length) return null
+  const said = texts
+    .map((t) => t.text)
+    .join('\n')
+    // A subagent's instructions: show the task, not the framing around it.
+    .replace(/^[\s\S]*?<task>\n([\s\S]*?)\n<\/task>\s*$/, '$1')
+  const fwd = framing.find((f) => f.kind === 'forwarded')
+  // What a reply to it or a forward of it quotes: its words, else what it forwarded.
+  const quoted = said.trim() || fwd?.text || files.map((f) => `[${f.name}]`).join(' ')
+  const tool = 'flex size-7 cursor-pointer items-center justify-center rounded-[4px] text-fg-3 hover:bg-raised hover:text-fg'
   return (
-    <div className="flex justify-end">
-      <div className="max-w-[80%] rounded-[8px] bg-ink px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap text-on-ink">
+    <div id={`msg-${m.id}`} className="group flex items-start justify-end gap-2 rounded-[8px]">
+      {quoted && (onReply || onForward) && (
+        <div className="mt-1 flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+          {onReply && (
+            <button type="button" title={t('chat.reply')} aria-label={t('chat.reply')} className={tool} onClick={() => onReply({ id: m.id, who: me.name, text: quoted })}>
+              <Reply size={14} />
+            </button>
+          )}
+          {onForward && (
+            <button type="button" title={t('chat.forward')} aria-label={t('chat.forward')} className={tool} onClick={() => onForward({ source: { message: m.id }, who: fwd && !said.trim() ? fwd.from : me.name, text: quoted })}>
+              <ForwardIcon size={14} />
+            </button>
+          )}
+          <button type="button" title={t('common.copy')} aria-label={t('common.copy')} className={tool} onClick={() => navigator.clipboard?.writeText(quoted).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)))}>
+            {copied ? <Check size={14} /> : <Copy size={14} />}
+          </button>
+        </div>
+      )}
+      <div className="flex max-w-[80%] flex-col gap-2 rounded-[8px] bg-ink px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap text-on-ink">
+        {framing.map((f, k) =>
+          f.kind === 'reply' ? (
+            <QuoteCard key={`f${k}`} onInk who={f.from} text={f.text} onClick={() => showMessage(f.message)} className="min-w-[200px]" />
+          ) : (
+            <ForwardedBlock key={`f${k}`} onInk from={f.from} text={f.text} />
+          ),
+        )}
         {imgs.map((i, k) => (
-          <img key={k} src={`data:${i.media_type};base64,${i.data}`} className="mb-2 max-h-48 rounded" />
+          <img key={k} src={`data:${i.media_type};base64,${i.data}`} className="max-h-48 rounded" />
         ))}
         {files.length > 0 && (
-          <div className={cx('flex min-w-[260px] flex-col gap-1.5', texts.length > 0 && 'mb-2')}>
+          <div className="flex min-w-[260px] flex-col gap-1.5">
             {files.map((f) => (
               <FileChip key={f.id} file={f} />
             ))}
           </div>
         )}
-        {texts
-          .map((t) => t.text)
-          .join('\n')
-          // A subagent's instructions: show the task, not the framing around it.
-          .replace(/^[\s\S]*?<task>\n([\s\S]*?)\n<\/task>\s*$/, '$1')}
+        {said && <div>{said}</div>}
       </div>
     </div>
   )
@@ -591,12 +739,12 @@ function thought(b: Block): string | null {
  * The conversation, with the agent's thinking and tool calls folded into one line per run
  * of steps (text between two steps goes inside; the answer after the last one stays out).
  */
-function Transcript({ sessionId, messages, compactions, streaming, thinking, live, busy, actions, ctx, working }: { sessionId: string; messages: ChatMessage[]; compactions: Compaction[]; streaming: string; thinking: string; live: Record<string, LiveTool>; busy: boolean; actions: boolean; ctx: Ctx; working: ReactNode }) {
+function Transcript({ sessionId, messages, compactions, streaming, thinking, live, busy, actions, ctx, working, agentName, onReply, onForward }: { sessionId: string; messages: ChatMessage[]; compactions: Compaction[]; streaming: string; thinking: string; live: Record<string, LiveTool>; busy: boolean; actions: boolean; ctx: Ctx; working: ReactNode; agentName: string; onReply?: (q: Quoted) => void; onForward?: (f: { source: ForwardSource } & Omit<Quoted, 'id'>) => void }) {
   const nodes: Item[] = []
   messages.forEach((m, i) => {
     for (const c of compactions.filter((c) => c.through_message_id === m.id)) nodes.push({ key: `c${c.id}`, kind: 'other', el: <CompactionMark c={c} /> })
     if (m.role === 'user') {
-      if (hasWords(m)) nodes.push({ key: `u${m.id}`, kind: 'other', el: <UserMessage m={m} />, user: true })
+      if (hasWords(m)) nodes.push({ key: `u${m.id}`, kind: 'other', el: <UserMessage m={m} onReply={actions ? onReply : undefined} onForward={actions ? onForward : undefined} />, user: true })
     } else {
       m.content.forEach((b, k) => {
         const key = `m${m.id}.${k}`
@@ -618,7 +766,7 @@ function Transcript({ sessionId, messages, compactions, streaming, thinking, liv
         }
       })
     }
-    if (actions && turnEnd(messages, i) && !(busy && i === messages.length - 1)) nodes.push({ key: `a${m.id}`, kind: 'other', el: <TurnActions sessionId={sessionId} messages={messages} index={i} /> })
+    if (actions && turnEnd(messages, i) && !(busy && i === messages.length - 1)) nodes.push({ key: `a${m.id}`, kind: 'other', el: <TurnActions sessionId={sessionId} messages={messages} index={i} agentName={agentName} onReply={onReply} onForward={onForward} /> })
   })
   // What the model is producing right now.
   if (thinking.trim()) nodes.push({ key: 'live-thinking', kind: 'step', step: { key: 'live-thinking', kind: 'thinking', text: thinking } })
@@ -1043,10 +1191,21 @@ const MAX_FILES = 10
 const VISION = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
 let pendingKey = 0
 
-function Composer({ sessionId, agentName, busy, queued, onStop, stopping }: { sessionId: string; agentName: string; busy: boolean; queued: number; onStop: () => void; stopping: boolean }) {
+/** Commands the message box runs instead of sending them. */
+const COMMANDS = [{ name: '/new', hint: 'chat.cmd.new' }] as const
+
+function Composer({ sessionId, agentId, agentName, busy, queued, onStop, stopping, reply, onReplyDone, onSent }: { sessionId: string; agentId?: string; agentName: string; busy: boolean; queued: number; onStop: () => void; stopping: boolean; reply: Quoted | null; onReplyDone: () => void; onSent: () => void }) {
   const qc = useQueryClient()
+  const nav = useNavigate()
   const { org } = useOrg()
   const [text, setText] = useState('')
+  const ta = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (reply) ta.current?.focus()
+  }, [reply])
+  // "/", "/n", … offer the commands they start.
+  const typed = text.trim()
+  const commands = /^\/[a-z]*$/.test(typed) ? COMMANDS.filter((c) => c.name.startsWith(typed)) : []
   const dictation = useDictation(org.id, (said) => setText((cur) => joinText(cur, said)))
   const [images, setImages] = useState<{ media_type: string; data: string; name: string }[]>([])
   const [files, setFiles] = useState<Pending[]>([])
@@ -1057,22 +1216,33 @@ function Composer({ sessionId, agentName, busy, queued, onStop, stopping }: { se
   // The server's limit (Admin › Settings › Files); it checks again on upload.
   const maxFile = useFileLimits().data?.max_attachment_bytes ?? 500 << 20
   const send = useMutation({
-    mutationFn: (interrupt: boolean) =>
-      post(`/api/sessions/${sessionId}/messages`, {
-        text,
-        images: images.map(({ media_type, data }) => ({ media_type, data })),
-        attachments: files.filter((f) => f.id).map((f) => f.id),
+    mutationFn: ({ interrupt, command }: { interrupt: boolean; command?: string }) =>
+      post<{ status: string; session?: string }>(`/api/sessions/${sessionId}/messages`, {
+        text: command ?? text,
+        images: command ? [] : images.map(({ media_type, data }) => ({ media_type, data })),
+        attachments: command ? [] : files.filter((f) => f.id).map((f) => f.id),
         interrupt,
+        reply_to: command ? undefined : reply?.id,
       }),
-    onSuccess: () => {
+    onSuccess: async (r, v) => {
       setText('')
-      setImages([])
-      setFiles([])
       setProblem(undefined)
+      onSent()
+      if (!v.command) {
+        setImages([])
+        setFiles([])
+        onReplyDone()
+      }
       qc.invalidateQueries({ queryKey: ['sessions-org'] })
+      if (r.status === 'new' && r.session && r.session !== sessionId) {
+        // The conversation goes on in the new session; the list has to know it first.
+        await qc.resetQueries({ queryKey: ['thread', agentId] })
+        nav(`/chat/${r.session}`)
+      }
     },
   })
   const ready = files.filter((f) => f.id).length
+  const runCommand = (name: string) => !send.isPending && send.mutate({ interrupt: false, command: name })
   const canSend = (text.trim() || images.length || ready) && !uploading && !send.isPending
   // While the agent works, the send button stops it until something is written.
   const stopMode = busy && !text.trim() && !images.length && !files.length
@@ -1153,7 +1323,31 @@ function Composer({ sessionId, agentName, busy, queued, onStop, stopping }: { se
   const chip = 'flex h-[26px] items-center gap-1.5 rounded border border-line-strong px-2 font-mono text-[11.5px] text-fg-2'
   return (
     <div className="px-6 pb-4">
+      {commands.length > 0 && (
+        <div className="mx-auto mb-2 max-w-[760px] rounded-ui border border-line-strong bg-surface p-1 shadow-xl" role="listbox">
+          <p className="label-caps px-2.5 pt-1.5 pb-1 !text-[10.5px]">{t('chat.commands')}</p>
+          {commands.map((c) => (
+            <button key={c.name} type="button" role="option" aria-selected onMouseDown={(e) => (e.preventDefault(), runCommand(c.name))} className="flex w-full cursor-pointer items-start gap-3 rounded-[4px] bg-raised px-2.5 py-2 text-left">
+              <span className="w-12 shrink-0 font-mono text-[12.5px] text-fg">{c.name}</span>
+              <span className="text-[12.5px] leading-snug text-fg-2">{t(c.hint)}</span>
+            </button>
+          ))}
+          <p className="px-2.5 pt-1 pb-1.5 font-mono text-[10.5px] text-fg-3">{t('chat.cmdHint')}</p>
+        </div>
+      )}
       <div className={cx('mx-auto max-w-[760px] rounded-[8px] border bg-[#0e0e0e] transition-colors', dragging ? 'border-fg-2 border-dashed' : 'border-line-strong')}>
+        {reply && (
+          <div className="mx-3 mt-3 flex items-center gap-2.5 rounded-[4px] border-l-2 border-line-strong bg-[#141414] px-2.5 py-1.5">
+            <Reply size={14} className="shrink-0 text-fg-2" />
+            <button type="button" className="min-w-0 flex-1 cursor-pointer text-left" onClick={() => showMessage(reply.id)}>
+              <span className="block truncate text-[12px] font-semibold text-fg-2">{t('chat.replyingTo', { name: reply.who })}</span>
+              <span className="block truncate text-[12px] text-fg-3">{reply.text}</span>
+            </button>
+            <button type="button" title={t('common.cancel')} aria-label={t('common.cancel')} className="cursor-pointer text-fg-3 hover:text-fg" onClick={onReplyDone}>
+              <X size={14} />
+            </button>
+          </div>
+        )}
         {(images.length > 0 || files.length > 0) && (
           <div className="flex flex-wrap gap-2 px-3 pt-3">
             {images.map((i, k) => (
@@ -1177,6 +1371,7 @@ function Composer({ sessionId, agentName, busy, queued, onStop, stopping }: { se
           </div>
         )}
         <textarea
+          ref={ta}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onPaste={(e) => {
@@ -1186,10 +1381,16 @@ function Composer({ sessionId, agentName, busy, queued, onStop, stopping }: { se
             }
           }}
           onKeyDown={(e) => {
+            if (e.key === 'Escape' && reply) onReplyDone()
+            if (e.key === 'Tab' && commands.length && typed !== commands[0].name) {
+              e.preventDefault()
+              setText(commands[0].name)
+            }
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
+              if (commands.length && !images.length && !files.length) runCommand(commands[0].name)
               // While the agent works, Enter queues for its next step; Ctrl/⌘+Enter interrupts.
-              if (canSend) send.mutate(busy && (e.metaKey || e.ctrlKey))
+              else if (canSend) send.mutate({ interrupt: busy && (e.metaKey || e.ctrlKey) })
             }
           }}
           rows={2}
@@ -1217,7 +1418,7 @@ function Composer({ sessionId, agentName, busy, queued, onStop, stopping }: { se
               <Square size={12} fill="currentColor" />
             </button>
           ) : (
-            <button disabled={!canSend} onClick={() => send.mutate(false)} title={uploading ? t('chat.uploading') : busy ? t('chat.queueTitle') : undefined} aria-label={t('chat.send')} data-testid="send" className="ml-auto flex size-[30px] cursor-pointer items-center justify-center rounded-ui bg-ink text-on-ink disabled:opacity-40">
+            <button disabled={!canSend} onClick={() => (commands.length && !images.length && !files.length ? runCommand(commands[0].name) : send.mutate({ interrupt: false }))} title={uploading ? t('chat.uploading') : busy ? t('chat.queueTitle') : undefined} aria-label={t('chat.send')} data-testid="send" className="ml-auto flex size-[30px] cursor-pointer items-center justify-center rounded-ui bg-ink text-on-ink disabled:opacity-40">
               <ArrowUp size={16} />
             </button>
           )}

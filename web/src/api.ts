@@ -475,6 +475,8 @@ export interface SessionDetail {
   id: string
   agent: { id: string; name: string; model: string }
   kind: string
+  /** Started by the caller: a chat of theirs reads as one conversation with the agent. */
+  mine: boolean
   title: string
   status: string
   error: string | null
@@ -495,7 +497,7 @@ export interface SessionDetail {
   parent: { id: string; agent: string; title: string; limits: { tools: string[]; max_turns: number; session_tokens?: number } | null } | null
   tool_calls: { id: string; vm: string | null; duration_ms: number | null; started_at: string }[]
   /** Set on a fork: the session it was copied from (id null once that is deleted). */
-  forked_from: { id: string | null; title: string | null; message_id: number } | null
+  forked_from: { id: string | null; title: string | null; message_id: number; /** The last message it copied; its own start after it. */ copied_through?: number | null } | null
   /** Set when people talk to the agent in this session from Telegram, Slack or a plugin's channel. */
   channel: { kind: 'telegram' | 'slack' | 'plugin'; name: string; service?: string } | null
   /** message_agent calls in this session, and the conversations they went to. */
@@ -881,4 +883,19 @@ export interface AgentBuckets {
   all_agents: { id: string; name: string; bucket: string; access: 'read' | 'write'; team_id: string | null }[]
   available: { id: string; name: string; bucket: string; prefix: string; team_id: string | null }[]
   can_manage: boolean
+}
+
+/** One session of a person's conversation with an agent (`GET /api/agents/{id}/thread`). */
+export interface ThreadSession {
+  id: string
+  title: string
+  status: string
+  created_at: string
+  /** A fork: it starts with a copy of messages from another session. */
+  forked: boolean
+}
+
+export interface ThreadPage {
+  sessions: ThreadSession[]
+  has_more: boolean
 }
