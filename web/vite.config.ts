@@ -13,6 +13,8 @@ export default defineConfig({
     proxy: {
       '/api': { target: api, ws: true, changeOrigin: false },
       '/hooks': { target: api },
+      // Public artifact links; a plain '/s' would also catch /settings.
+      '^/s/[A-Za-z0-9_-]{32}': { target: api },
     },
   },
 })

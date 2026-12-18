@@ -70,7 +70,20 @@ struct ConversationView: View {
             }
         }
         .navigationDestination(item: $opened) { ConversationView(id: $0) }
+        .sheet(item: $model.openArtifact) { ref in
+            SheetStack { ArtifactSheet(ref: ref) }
+        }
         .errorAlert($error)
+    }
+
+    /// An artifact call: the card that opens the version it made.
+    func artifactCard(id: String, input: [String: JSONValue], done: Bool) -> some View {
+        let a = model.artifacts[(input["id"]?.string ?? "").lowercased()]
+        let version = a?.calls?[id]
+        let kind = a?.kind ?? input["type"]?.string ?? "html"
+        let meta = [a.map(\.kindLabel) ?? Artifact.label(kind, nil), version.map { "v\($0)" }].compactMap { $0 }.joined(separator: " · ")
+        return ArtifactCardView(title: a?.title ?? input["title"]?.string ?? input["id"]?.string ?? "", kind: kind, meta: meta, running: !done,
+                                open: a.map { a -> () -> Void in { model.openArtifact = ArtifactRef(id: a.id, version: version == a.version ? nil : version) } })
     }
 
     @ViewBuilder func content(_ d: SessionDetail) -> some View {
@@ -117,6 +130,8 @@ struct ConversationView: View {
                             MarkdownText(text: text)
                         case .delegate(let id, let input):
                             DelegateCard(input: input, result: results[id], child: model.children[id])
+                        case .artifact(let id, let input):
+                            artifactCard(id: id, input: input, done: results[id] != nil || s.live[id]?.result != nil)
                         case .sentFiles(let id, let input):
                             SentFilesView(input: input, files: results[id].map { $0.content.compactMap(\.file) } ?? s.live[id]?.result?.files, vm: s.live[id]?.vm)
                         case .steps(_, let steps, let active):
@@ -372,6 +387,7 @@ func toolIcon(_ name: String) -> String {
     case "send_email": return "envelope"
     case "read_email": return "tray"
     case "skill": return "book"
+    case "artifact": return "square.on.circle"
     default:
         if name == "mcp" || name.hasPrefix("mcp__") { return "powerplug" }
         if name.contains("computer") || name.contains("vm") { return "server.rack" }

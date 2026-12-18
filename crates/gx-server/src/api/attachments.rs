@@ -357,7 +357,7 @@ pub async fn download(State(st): State<AppState>, actor: Actor, Path(id): Path<U
 }
 
 /// `attachment; filename="…"; filename*=UTF-8''…`, with an ASCII fallback.
-fn disposition(name: &str) -> HeaderValue {
+pub(crate) fn disposition(name: &str) -> HeaderValue {
     let ascii: String =
         name.chars().map(|c| if c.is_ascii_graphic() && c != '"' && c != '\\' || c == ' ' { c } else { '_' }).collect();
     let mut enc = String::new();

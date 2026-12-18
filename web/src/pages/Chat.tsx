@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUp, ArrowUpRight, Brain, Circle, CircleAlert, CircleCheck, LoaderCircle, MessagesSquare, Copy, Download, GitBranch, GitFork, Hand, Hourglass, KeyRound, Layers, Check, History, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type Plan, type PlanStatus, type SteerItem, type SubagentRun, type ToolResultPart } from '../api'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type ArtifactInfo, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type Plan, type PlanStatus, type SteerItem, type SubagentRun, type ToolResultPart } from '../api'
+import { ArtifactCard, ArtifactView } from '../components/Artifact'
 import { AgentCharacter } from '../components/Character'
 import { DictationStatus, MicButton, joinText, useDictation } from '../components/Dictation'
 import { Markdown } from '../components/LazyMarkdown'
@@ -23,6 +24,9 @@ export default function Chat() {
   const { sessionId, roomId } = useParams()
   const { org, me } = useOrg()
   const nav = useNavigate()
+  const [params] = useSearchParams()
+  // An open artifact needs the room: the list steps aside unless the screen is wide.
+  const artifactOpen = !!sessionId && params.has('artifact')
   const [q, setQ] = useState('')
   const [picking, setPicking] = useState(false)
   const list = useQuery({ queryKey: ['sessions-org', org.id, 'per-agent'], queryFn: () => api<SessionListItem[]>(`/api/orgs/${org.id}/sessions?per_agent=true`), refetchInterval: 5000 })
@@ -39,7 +43,7 @@ export default function Chat() {
 
   return (
     <div className="flex h-full">
-      <div className="flex w-[250px] shrink-0 flex-col border-r border-line">
+      <div className={cx('flex w-[250px] shrink-0 flex-col border-r border-line', artifactOpen && 'max-[1599px]:hidden')}>
         <div className="flex items-center justify-between px-4 pt-6 pb-3">
           <h2 className="text-[17px] font-semibold">{t('nav.chat')}</h2>
           <button title={t('rooms.newTitle')} className="cursor-pointer text-fg-2 hover:text-fg" onClick={() => setPicking(true)}>
@@ -173,6 +177,26 @@ function Conversation({ id }: { id: string }) {
   const messaged = useMemo(() => Object.fromEntries((s.data?.agent_messages ?? []).map((m) => [m.tool_call_id, m])), [s.data])
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
+  // The artifact open beside the chat, in the URL so a link opens it too.
+  const [params, setParams] = useSearchParams()
+  const openArtifact = params.get('artifact')
+  const openVersion = Number(params.get('v')) || null
+  const arts = useQuery({ queryKey: ['session-artifacts', id], queryFn: () => api<ArtifactInfo[]>(`/api/sessions/${id}/artifacts`) })
+  const artifacts = useMemo(() => Object.fromEntries((arts.data ?? []).map((a) => [a.slug, a])), [arts.data])
+  const showArtifact = (aid: string | null, v?: number | null) =>
+    setParams(
+      (p) => {
+        const n = new URLSearchParams(p)
+        n.delete('v')
+        if (aid) n.set('artifact', aid)
+        else n.delete('artifact')
+        if (aid && v) n.set('v', String(v))
+        return n
+      },
+      { replace: true },
+    )
+  const show = useRef(showArtifact)
+  show.current = showArtifact
 
   useEffect(() => {
     if (!s.data) return
@@ -224,6 +248,13 @@ function Conversation({ id }: { id: string }) {
             break
           case 'plan':
             setPlan(ev.plan)
+            break
+          case 'artifact':
+            // The agent made or changed one: open it at its latest version.
+            qc.invalidateQueries({ queryKey: ['session-artifacts', id] })
+            qc.invalidateQueries({ queryKey: ['artifact', ev.artifact.id] })
+            qc.invalidateQueries({ queryKey: ['artifacts'] })
+            show.current(ev.artifact.id)
             break
           case 'steer':
             setInbox((q) => (q.some((x) => x.id === ev.item.id) ? q : [...q, ev.item]))
@@ -376,7 +407,7 @@ function Conversation({ id }: { id: string }) {
               live={live}
               busy={busy}
               actions={!elsewhere || !!d?.channel}
-              ctx={{ results, live, approvals, children, messaged, durations }}
+              ctx={{ results, live, approvals, children, messaged, durations, artifacts, openArtifact, onArtifact: showArtifact }}
               working={busy && !streaming && <p className="animate-pulse font-mono text-[12px] text-fg-3">{compacting ? t('chat.compacting') : status === 'queued' ? t('chat.queued') : t('chat.working')}</p>}
             />
             {inbox.map((q) => (
@@ -399,7 +430,11 @@ function Conversation({ id }: { id: string }) {
           <Composer sessionId={id} agentName={d?.agent.name ?? ''} busy={busy} queued={inbox.length} onStop={() => cancel.mutate()} stopping={cancel.isPending} />
         )}
       </div>
-      <RunContext detail={d} agent={a} status={status} usedVms={usedVms} lastVm={lastVm} toolCount={Object.keys(live).length} plan={plan} subagents={children} />
+      {openArtifact ? (
+        <ArtifactView key={openArtifact} id={openArtifact} version={openVersion} onVersion={(v) => showArtifact(openArtifact, v)} onClose={() => showArtifact(null)} className="w-[52%] max-w-[1100px] min-w-[420px] shrink-0" />
+      ) : (
+        <RunContext detail={d} agent={a} status={status} usedVms={usedVms} lastVm={lastVm} toolCount={Object.keys(live).length} plan={plan} subagents={children} />
+      )}
     </>
   )
 }
@@ -527,6 +562,10 @@ interface Ctx {
   children: Record<string, SubagentRun>
   messaged: Record<string, { session: string; agent: string }>
   durations: Record<string, number>
+  /** The session's artifacts by the agent's name for them. */
+  artifacts: Record<string, ArtifactInfo>
+  openArtifact: string | null
+  onArtifact: (id: string, version?: number | null) => void
 }
 /** One step of the agent's work: folded together with its neighbours, like Claude does. */
 type Step = { key: string; kind: 'thinking'; text: string } | { key: string; kind: 'tool'; tool: ToolUse; live?: LiveTool }
@@ -570,6 +609,8 @@ function Transcript({ sessionId, messages, compactions, streaming, thinking, liv
           nodes.push({ key: b.id, kind: 'other', el: <DelegateCard input={b.input} result={ctx.results[b.id]} child={ctx.children[b.id]} /> })
         } else if (b.type === 'tool_use' && b.name === 'message_agent') {
           nodes.push({ key: b.id, kind: 'other', el: <MessageAgentCard input={b.input} result={ctx.results[b.id]} to={ctx.messaged[b.id]} /> })
+        } else if (b.type === 'tool_use' && isArtifactCall(b.name, b.input) && !(ctx.results[b.id]?.is_error ?? ctx.live[b.id]?.result?.is_error)) {
+          nodes.push({ key: b.id, kind: 'other', el: <ArtifactCall tool={b} ctx={ctx} /> })
         } else if (b.type === 'tool_use' && b.name === 'send_file' && !(ctx.results[b.id]?.is_error ?? ctx.live[b.id]?.result?.is_error)) {
           nodes.push({ key: b.id, kind: 'other', el: <SentFiles input={b.input} result={ctx.results[b.id]} live={ctx.live[b.id]} /> })
         } else if (b.type === 'tool_use') {
@@ -584,6 +625,10 @@ function Transcript({ sessionId, messages, compactions, streaming, thinking, liv
   if (streaming) nodes.push({ key: 'live-text', kind: 'text', text: streaming })
   for (const [tid, l] of Object.entries(live)) {
     if (!l.name || messages.some((m) => m.content.some((b) => b.type === 'tool_use' && b.id === tid))) continue
+    if (isArtifactCall(l.name, l.input) && !l.result?.is_error) {
+      nodes.push({ key: tid, kind: 'other', el: <ArtifactCall tool={{ type: 'tool_use', id: tid, name: l.name, input: l.input ?? {} }} ctx={ctx} /> })
+      continue
+    }
     nodes.push({ key: tid, kind: 'step', step: { key: tid, kind: 'tool', tool: { type: 'tool_use', id: tid, name: l.name, input: l.input ?? {} }, live: l } })
   }
 
@@ -629,6 +674,26 @@ function Transcript({ sessionId, messages, compactions, streaming, thinking, liv
       )}
       {!activeGroup && working}
     </>
+  )
+}
+
+/** An artifact call that makes a version (not one that only reads it); while its input streams, it is one too. */
+const isArtifactCall = (name: string, input?: Record<string, unknown>) => name === 'artifact' && input?.action !== 'view'
+
+function ArtifactCall({ tool, ctx }: { tool: ToolUse; ctx: Ctx }) {
+  const a = ctx.artifacts[String(tool.input.id ?? '').trim().toLowerCase()]
+  const done = !!(ctx.results[tool.id] || ctx.live[tool.id]?.result)
+  const version = a?.calls?.[tool.id]
+  return (
+    <ArtifactCard
+      title={a?.title ?? String(tool.input.title ?? tool.input.id ?? '')}
+      kind={a?.kind ?? String(tool.input.type ?? 'html')}
+      language={a?.language}
+      version={version}
+      running={!done}
+      selected={!!a && ctx.openArtifact === a.id}
+      onOpen={a ? () => ctx.onArtifact(a.id, version && version !== a.version ? version : null) : undefined}
+    />
   )
 }
 

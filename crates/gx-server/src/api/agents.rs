@@ -338,7 +338,7 @@ pub async fn create(
         return Err(bad("an agent needs at least one computer: attach an existing computer or create a new one"));
     }
     check_vms(&st, &acc, team, &vm_ids).await?;
-    let mut tools = b.tools.clone().unwrap_or_else(|| vec!["shell".into(), "files".into()]);
+    let mut tools = b.tools.clone().unwrap_or_else(|| vec!["shell".into(), "files".into(), "artifacts".into()]);
     // Buckets shared with every agent reach new agents too.
     if !tools.iter().any(|t| t == "storage") && super::buckets::shared_with_all(&st, org, team).await {
         tools.push("storage".into());

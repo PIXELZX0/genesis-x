@@ -1,4 +1,4 @@
-import { Brain, Database, Globe, FileText, Lock, Mail, Monitor, Plug, Smartphone, SquareTerminal } from 'lucide-react'
+import { Brain, Database, Globe, FileText, Lock, Mail, Monitor, Plug, Shapes, Smartphone, SquareTerminal } from 'lucide-react'
 import { t } from '../i18n'
 
 const meta = (label: () => string, icon: React.ReactNode, sub: () => string) => ({
@@ -22,6 +22,7 @@ export const TOOL_META: Record<string, { label: string; icon: React.ReactNode; s
   vault: meta(() => t('tools.vault'), <Lock size={15} />, () => t('tools.vault.sub')),
   storage: meta(() => t('tools.storage'), <Database size={15} />, () => 's3'),
   device: meta(() => t('tools.device'), <Smartphone size={15} />, () => t('tools.device.sub')),
+  artifacts: meta(() => t('tools.artifacts'), <Shapes size={15} />, () => t('tools.artifacts.sub')),
 }
 
 export function ToolIcons({ tools }: { tools: string[] }) {

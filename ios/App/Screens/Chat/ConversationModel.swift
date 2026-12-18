@@ -14,6 +14,10 @@ final class ConversationModel {
     /// Subagent runs by the delegate_task call that started them.
     private(set) var children: [String: SubagentRun] = [:]
     private(set) var connected = false
+    /// The session's artifacts by the agent's name for them.
+    private(set) var artifacts: [String: Artifact] = [:]
+    /// The artifact shown full screen; set when the agent makes or changes one.
+    var openArtifact: ArtifactRef?
     private weak var app: AppModel?
 
     init(id: String) {
@@ -36,6 +40,7 @@ final class ConversationModel {
             children = Dictionary((d.children ?? []).map { ($0.tool_call_id ?? $0.id, $0) }, uniquingKeysWith: { _, b in b })
             loadError = nil
             if agent?.id != d.agent.id { agent = try? await api.get("/api/agents/\(d.agent.id)") }
+            await loadArtifacts()
         } catch is CancellationError {
         } catch {
             app?.check(error)
@@ -52,7 +57,13 @@ final class ConversationModel {
                 for try await msg in socket.messages() {
                     connected = true
                     guard case .text(let s) = msg, let ev = try? JSONDecoder().decode(JSONValue.self, from: Data(s.utf8)) else { continue }
-                    if state.apply(ev) == .reload { await reload() }
+                    switch state.apply(ev) {
+                    case .reload: await reload()
+                    case .artifact(let aid):
+                        await loadArtifacts()
+                        openArtifact = ArtifactRef(id: aid, version: nil)
+                    case .none: break
+                    }
                 }
             } catch {}
             socket.close()
@@ -62,6 +73,11 @@ final class ConversationModel {
             // Catch up on anything missed while disconnected.
             await reload()
         }
+    }
+
+    func loadArtifacts() async {
+        guard let api = app?.client, let list = try? await api.artifacts(session: id) else { return }
+        artifacts = Dictionary(list.map { ($0.slug, $0) }, uniquingKeysWith: { _, b in b })
     }
 
     func send(_ text: String, images: [ImageData], attachments: [String] = [], interrupt: Bool) async throws {

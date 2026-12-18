@@ -11,6 +11,7 @@ import Skills, { SkillPage } from './pages/Skills'
 import AuditLog from './pages/AuditLog'
 import Automation from './pages/Automation'
 import Chat from './pages/Chat'
+import Artifacts, { ArtifactPage } from './pages/Artifacts'
 import Login from './pages/Login'
 import AppAuth from './pages/AppAuth'
 import Members from './pages/Members'
@@ -66,6 +67,8 @@ export default function App() {
         <Route path="chat" element={<Chat />} />
         <Route path="chat/:sessionId" element={<Chat />} />
         <Route path="chat/room/:roomId" element={<Chat />} />
+        <Route path="artifacts" element={<Artifacts />} />
+        <Route path="artifacts/:id" element={<ArtifactPage />} />
         <Route path="accounts" element={<Accounts />} />
         <Route path="channels" element={<Navigate to="/accounts" replace />} />
         <Route path="computers" element={<Vms />} />

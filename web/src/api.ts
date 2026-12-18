@@ -514,6 +514,47 @@ export interface Plan {
   steps: { title: string; status: PlanStatus; note?: string; /** The delegate_task call working on it. */ call?: string }[]
 }
 
+export type ArtifactKind = 'html' | 'markdown' | 'svg' | 'mermaid' | 'react' | 'code'
+export type ArtifactShare = 'private' | 'org' | 'public'
+
+/** An artifact as lists show it (`GET /api/orgs/{org}/artifacts`, `/api/sessions/{id}/artifacts`). */
+export interface ArtifactInfo {
+  id: string
+  /** The agent's name for it in its conversation. */
+  slug: string
+  title: string
+  kind: ArtifactKind
+  language: string | null
+  version: number
+  agent: { id: string | null; name: string }
+  session_id: string | null
+  owner: { id: string; name: string | null } | null
+  share: ArtifactShare
+  /** Set while anyone with the link may open it. */
+  share_url: string | null
+  created_at: string
+  updated_at: string
+  /** For a session's artifacts: the version each tool call made. */
+  calls?: Record<string, number>
+}
+
+export interface ArtifactDetail extends ArtifactInfo {
+  can_manage: boolean
+  can_open_session: boolean
+  session_title: string | null
+  versions: { version: number; action: 'create' | 'update' | 'rewrite'; title: string; tool_call_id: string | null; created_at: string }[]
+}
+
+export interface ArtifactVersion {
+  version: number
+  title: string
+  kind: ArtifactKind
+  language: string | null
+  content: string
+  action: string
+  created_at: string
+}
+
 export interface SteerItem {
   id: number
   content: Block[]

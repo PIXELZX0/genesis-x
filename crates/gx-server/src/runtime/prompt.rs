@@ -122,6 +122,8 @@ pub struct Caps {
     pub send_file: bool,
     /// It uses logins and keys from the vault (`credentials`).
     pub vault: bool,
+    /// It makes artifacts (`artifact`).
+    pub artifacts: bool,
 }
 
 impl Caps {
@@ -140,6 +142,7 @@ impl Caps {
             approvals,
             send_file: false,
             vault: false,
+            artifacts: false,
         }
     }
 }
@@ -195,6 +198,9 @@ pub fn guidance(c: Caps) -> String {
     }
     if c.send_file {
         s.push_str("\n- When the person should get a file you made (a report, a spreadsheet, an image, an archive), send it with send_file rather than pasting its contents. Files they attach to their messages are saved under ~/uploads.");
+    }
+    if c.artifacts {
+        s.push_str("\n- Put substantial work the person will look at, reuse or share (a page or small app, a report or plan of more than a few paragraphs, a diagram, a whole program) in an artifact with the artifact tool, and change that artifact when they ask for changes. Answers, explanations and short snippets stay in your reply.");
     }
     if c.browser {
         s.push_str("\n- In the browser, read pages with get_text rather than screenshots when the text is what you need; take a screenshot to check layout or when a selector does not work.");
@@ -355,8 +361,10 @@ mod tests {
             delegate: true,
             approvals: true,
             send_file: true,
+            artifacts: true,
             ..Default::default()
         });
+        assert!(all.contains("artifact tool") && !none.contains("artifact"));
         assert!(all.contains("read_file") && all.contains("bash call") && all.contains("delegate_task"));
         assert!(all.contains("send_file") && all.contains("~/uploads"));
         assert!(all.contains("approval"));

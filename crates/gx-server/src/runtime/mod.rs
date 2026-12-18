@@ -4,6 +4,7 @@
 //! message to a session and enqueues a task; workers claim tasks with
 //! `FOR UPDATE SKIP LOCKED` and run the session until the model stops calling tools.
 pub mod approvals;
+pub mod artifacts;
 pub mod compact;
 pub mod converse;
 pub mod delegate;

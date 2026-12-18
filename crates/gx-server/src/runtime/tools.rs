@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 /// Tool groups an agent can enable.
 pub const TOOL_GROUPS: &[&str] =
-    &["shell", "files", "browser", "desktop", "mcp", "memory", "email", "vault", "storage", "device"];
+    &["shell", "files", "browser", "desktop", "mcp", "memory", "email", "vault", "storage", "device", "artifacts"];
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 pub struct AgentRow {
@@ -316,6 +316,9 @@ impl AgentCtx {
             v.push(spec(name, desc, s));
         }
         v.push(super::plan::spec());
+        if self.makes_artifacts() {
+            v.push(super::artifacts::spec());
+        }
         v.push(ToolSpec {
             name: "list_computers".into(),
             description: "List the computers attached to you, their status and which is the default.".into(),
@@ -407,6 +410,7 @@ impl AgentCtx {
         let mut caps = super::prompt::Caps::of(&self.agent, !self.delegates.is_empty());
         caps.send_file = self.sends_files();
         caps.vault = self.agent.has("vault");
+        caps.artifacts = self.makes_artifacts();
         s.push_str(&super::prompt::guidance(caps));
         s.push_str(&super::prompt::instructions(&self.agent.name, &self.agent.system_prompt));
         s.push_str(if self.device_owner.is_some() {
@@ -536,8 +540,8 @@ impl AgentCtx {
 
     pub async fn verdict(&self, name: &str, input: &Value) -> Verdict {
         let tool = computer_tool(name).unwrap_or(name);
-        // Planning touches nothing outside the session, so no rule holds it up.
-        if tool == super::plan::TOOL {
+        // Planning and artifacts touch nothing outside the session, so no rule holds them up.
+        if tool == super::plan::TOOL || tool == super::artifacts::TOOL && self.makes_artifacts() {
             return Verdict::Allow;
         }
         if tool == "bash" {
@@ -569,6 +573,7 @@ impl AgentCtx {
             "delegate_task",
             "message_agent",
             super::plan::TOOL,
+            super::artifacts::TOOL,
             super::human::SECRET,
         ]
         .contains(&name.as_str())
@@ -767,6 +772,10 @@ impl AgentCtx {
             }
             "skill" => return super::skills::run(&self.st, &self.agent, &args).await,
             super::plan::TOOL => return super::plan::run(&self.st, self.session, &args).await,
+            super::artifacts::TOOL if self.makes_artifacts() => {
+                let who = (self.agent.org_id, self.agent.id, self.agent.name.as_str());
+                return super::artifacts::run(&self.st, who, self.session, id, &args).await;
+            }
             "delegate_task" if !self.delegates.is_empty() => {
                 return super::delegate::run(&self.st, &self.agent, self.session, id, &args).await
             }
@@ -865,6 +874,12 @@ impl AgentCtx {
 
     /// Whether the agent gets `send_file`: it works on a computer, and someone reads
     /// its session as a chat.
+    /// Artifacts go beside a conversation someone reads: not a subagent's, a chat
+    /// room's or one between agents.
+    fn makes_artifacts(&self) -> bool {
+        self.agent.has("artifacts") && self.chat
+    }
+
     fn sends_files(&self) -> bool {
         (self.agent.has("files") || self.agent.has("shell")) && self.chat
     }

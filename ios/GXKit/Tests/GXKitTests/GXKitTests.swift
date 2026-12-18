@@ -70,6 +70,22 @@ final class GXKitTests: XCTestCase {
         XCTAssertEqual(p, Perms(vm_create: true))
     }
 
+    func testArtifactCallsAndEvents() throws {
+        var s = ConversationState()
+        let ev = { (j: String) in try JSONDecoder().decode(JSONValue.self, from: Data(j.utf8)) }
+        XCTAssertEqual(s.apply(try ev(#"{"type":"artifact","artifact":{"id":"a1","slug":"q3","title":"Q3","kind":"html","version":2}}"#)), .artifact("a1"))
+        // A call whose input is still streaming shows as a card; one that only reads it is a step.
+        _ = s.apply(try ev(#"{"type":"tool_start","id":"t1","name":"artifact"}"#))
+        _ = s.apply(try ev(#"{"type":"tool_call","id":"t2","name":"artifact","input":{"action":"view","id":"q3"}}"#))
+        let items = s.transcript(actions: false)
+        XCTAssertTrue(items.contains(.artifact(id: "t1", input: [:])))
+        XCTAssertFalse(items.contains(.artifact(id: "t2", input: ["action": "view", "id": "q3"])))
+        let list = #"[{"id":"a1","slug":"q3","title":"Q3","kind":"code","language":"python","version":2,"agent":{"id":"g","name":"bot"},"session_id":"s","owner":null,"share":"public","share_url":"https://h/s/x","created_at":"2026-12-18T00:00:00Z","updated_at":"2026-12-18T00:00:00Z","calls":{"t1":1}}]"#
+        let a = try JSONDecoder().decode([Artifact].self, from: Data(list.utf8))
+        XCTAssertEqual(a[0].calls?["t1"], 1)
+        XCTAssertEqual(a[0].kindLabel, "Python")
+    }
+
     func testRoomsDecodeAndEvents() throws {
         let list = #"""
         [{"id":"r1","kind":"team","name":"platform","title":"platform","team_id":"t1","created_at":"2026-12-10T00:00:00Z",

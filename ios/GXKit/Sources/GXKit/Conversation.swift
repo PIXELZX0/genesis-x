@@ -50,6 +50,8 @@ public struct ConversationState: Sendable {
         case none
         /// Fetch the session again (approvals, subagents, end of a run, missed events).
         case reload
+        /// The agent made or changed this artifact: fetch the session's artifacts and show it.
+        case artifact(ID)
     }
 
     /// Takes in a freshly fetched session.
@@ -120,6 +122,8 @@ public struct ConversationState: Sendable {
             inbox.removeAll { ids.contains($0.id) }
         case "plan":
             if let p = try? ev["plan"]?.decode(Plan.self) { plan = p }
+        case "artifact":
+            if let id = ev["artifact"]?["id"]?.string { return .artifact(id) }
         case "delegate", "approval", "approval_decided":
             return .reload
         case "retry":
@@ -206,6 +210,12 @@ public struct ConversationState: Sendable {
     /// group per run of steps, like Claude does. Text between two steps goes inside the
     /// group; the answer after the last step stays out. A port of `Transcript` in
     /// web/src/pages/Chat.tsx. `actions` places the per-turn copy and fork row.
+    /// An artifact call that makes a version (not one that only reads it); while its
+    /// input streams, it is one too.
+    public static func isArtifactCall(_ name: String, _ input: [String: JSONValue]?) -> Bool {
+        name == "artifact" && input?["action"]?.string != "view"
+    }
+
     public func transcript(actions: Bool) -> [TranscriptItem] {
         enum Node {
             case step(Step)
@@ -231,6 +241,8 @@ public struct ConversationState: Sendable {
                         nodes.append(.text(key, s))
                     case .toolUse(let id, let name, let input) where name == "delegate_task":
                         nodes.append(.other(.delegate(id: id, input: input)))
+                    case .toolUse(let id, let name, let input) where Self.isArtifactCall(name, input) && !(results[id]?.isError ?? live[id]?.result?.isError ?? false):
+                        nodes.append(.other(.artifact(id: id, input: input)))
                     case .toolUse(let id, let name, let input) where name == "send_file" && !(results[id]?.isError ?? live[id]?.result?.isError ?? false):
                         nodes.append(.other(.sentFiles(id: id, input: input)))
                     case .toolUse(let id, let name, let input):
@@ -245,7 +257,13 @@ public struct ConversationState: Sendable {
         // What the model is producing right now.
         if !blank(thinking) { nodes.append(.step(.thinking(id: "live-thinking", text: thinking))) }
         if !streaming.isEmpty { nodes.append(.text("live-text", streaming)) }
-        for p in pendingTools { nodes.append(.step(.tool(id: p.id, name: p.tool.name, input: p.tool.input ?? [:]))) }
+        for p in pendingTools {
+            if Self.isArtifactCall(p.tool.name, p.tool.input), !(p.tool.result?.isError ?? false) {
+                nodes.append(.other(.artifact(id: p.id, input: p.tool.input ?? [:])))
+            } else {
+                nodes.append(.step(.tool(id: p.id, name: p.tool.name, input: p.tool.input ?? [:])))
+            }
+        }
 
         var out: [TranscriptItem] = []
         var group: [Step] = []
@@ -302,6 +320,8 @@ public enum TranscriptItem: Identifiable, Hashable, Sendable {
     case text(id: String, text: String)
     case delegate(id: String, input: [String: JSONValue])
     case sentFiles(id: String, input: [String: JSONValue])
+    /// An `artifact` call: the card that opens what it made.
+    case artifact(id: String, input: [String: JSONValue])
     /// A run of thinking and tool calls; `active` while the agent is still on it.
     case steps(id: String, steps: [Step], active: Bool)
 
@@ -310,7 +330,7 @@ public enum TranscriptItem: Identifiable, Hashable, Sendable {
         case .compaction(let c): return "c\(c.id)"
         case .user(let m): return "u\(m.id)"
         case .actions(_, let m): return "a\(m.id)"
-        case .text(let id, _), .delegate(let id, _), .sentFiles(let id, _), .steps(let id, _, _): return id
+        case .text(let id, _), .delegate(let id, _), .sentFiles(let id, _), .artifact(let id, _), .steps(let id, _, _): return id
         }
     }
 }

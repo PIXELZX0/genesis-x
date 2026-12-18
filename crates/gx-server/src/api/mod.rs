@@ -1,5 +1,6 @@
 pub mod agents;
 pub mod approvals;
+pub mod artifacts;
 pub mod attachments;
 pub mod auth;
 pub mod automation;
@@ -201,6 +202,17 @@ pub fn router() -> Router<AppState> {
         .route("/api/vms/{id}/snapshots/{sid}", axum::routing::delete(vms::delete_snapshot))
         .route("/api/vms/{id}/snapshots/{sid}/restore", post(vms::restore_snapshot))
         .route("/api/sessions/{id}/events", get(sessions::events))
+        // Artifacts agents make, and their public links
+        .route("/api/orgs/{org}/artifacts", get(artifacts::list))
+        .route("/api/sessions/{id}/artifacts", get(artifacts::for_session))
+        .route("/api/artifacts/{id}", get(artifacts::get).delete(artifacts::delete))
+        .route("/api/artifacts/{id}/versions/{v}", get(artifacts::get_version))
+        .route("/api/artifacts/{id}/document", get(artifacts::document))
+        .route("/api/artifacts/{id}/download", get(artifacts::download))
+        .route("/api/artifacts/{id}/share", put(artifacts::set_share))
+        .route("/s/{token}", get(artifacts::public_page))
+        .route("/s/{token}/document", get(artifacts::public_document))
+        .route("/s/{token}/download", get(artifacts::public_download))
         // Approvals
         .route("/api/orgs/{org}/approvals", get(approvals::list))
         .route("/api/approvals/{id}", post(approvals::decide))
