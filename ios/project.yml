@@ -1,6 +1,6 @@
 # XcodeGen spec for the Genesis X app: iOS and iPadOS (GenesisX) and macOS (GenesisXMac),
-# both built from the same sources in App/, and the Apple Watch app (GenesisXWatch, in
-# Watch/), which ships inside the iOS app.
+# both built from the same sources in App/, the Apple Watch app (GenesisXWatch, in
+# Watch/), which ships inside the iOS app, and the widgets (Widgets/) each app carries.
 # Generate the Xcode project with `xcodegen generate` in this folder (brew install xcodegen).
 name: GenesisX
 options:
@@ -46,6 +46,7 @@ targets:
       - package: GXKit
       - package: SwiftTerm
       - target: GenesisXAutoFill
+      - target: GenesisXWidgets
       # The watch app, embedded under Watch/ in the iOS app.
       - target: GenesisXWatch
     info:
@@ -56,6 +57,10 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleLocalizations: [en, ko]
         LSRequiresIPhoneOS: true
+        # genesisx:// links from the widgets (Shared/Widgets/DeepLink.swift).
+        CFBundleURLTypes:
+          - CFBundleURLName: io.genesisx.app
+            CFBundleURLSchemes: [genesisx]
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen:
           UIColorName: LaunchBackground
@@ -95,7 +100,7 @@ targets:
         NSAppleMusicUsageDescription: Agents you chat with search Apple Music, play music and change your library when you turn on Apple Music under Account › Agent access.
         NSHealthShareUsageDescription: Agents you chat with read your Health data when you turn on Health under Account › Agent access.
         NSHealthUpdateUsageDescription: Agents you chat with log values you ask them to, such as your weight or water, in Health.
-        # The keychain group the app shares with AutoFill (AutoFillAccount.swift).
+        # The keychain group the app shares with AutoFill and the widgets (SharedAccount.swift).
         GXKeychainGroup: $(AppIdentifierPrefix)io.genesisx.shared
         # Servers the app uses passkeys for with the system's sheet (GX_PASSKEY_DOMAINS).
         GXPasskeyDomains: ""
@@ -139,6 +144,7 @@ targets:
     dependencies:
       - package: GXKit
       - package: SwiftTerm
+      - target: GenesisXMacWidgets
     info:
       path: Mac/Info.plist
       properties:
@@ -158,6 +164,10 @@ targets:
         NSLocalNetworkUsageDescription: Genesis X connects to control planes on your local network.
         NSMicrophoneUsageDescription: Dictate messages to agents and people with the microphone.
         GXPasskeyDomains: ""
+        GXKeychainGroup: $(AppIdentifierPrefix)io.genesisx.shared
+        CFBundleURLTypes:
+          - CFBundleURLName: io.genesisx.app
+            CFBundleURLSchemes: [genesisx]
     entitlements:
       path: Mac/GenesisX.entitlements
       properties:
@@ -169,6 +179,9 @@ targets:
         com.apple.security.files.user-selected.read-write: true
         # Dictation.
         com.apple.security.device.audio-input: true
+        # The sign-in the widgets use (SharedAccount.swift).
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)io.genesisx.shared
     settings:
       base:
         # The same identifier as the iOS app, so App Store Connect can sell both as one.
@@ -188,6 +201,9 @@ targets:
     sources:
       - path: AutoFill
       - path: Shared
+        excludes:
+          - Widgets
+          - Characters.swift
     dependencies:
       - package: GXKit
     info:
@@ -221,6 +237,86 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.genesisx.app.autofill
         TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+  # The widgets (WidgetKit): Approvals, Agents, Ask an agent and the custom widgets agents
+  # make. They sign in with the account the app shares in the keychain group.
+  GenesisXWidgets:
+    type: app-extension
+    platform: iOS
+    sources: &widgetSources
+      - path: Widgets
+      - path: Shared
+      # The characters' paint maps.
+      - path: App/Resources/Assets.xcassets
+      - path: App/Resources/Fonts
+        buildPhase: resources
+    dependencies:
+      - package: GXKit
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    info:
+      path: Generated/Widgets-Info.plist
+      properties:
+        CFBundleDisplayName: Genesis X
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleLocalizations: [en, ko]
+        GXKeychainGroup: $(AppIdentifierPrefix)io.genesisx.shared
+        UIAppFonts:
+          - Geist-Regular.ttf
+          - Geist-Medium.ttf
+          - Geist-SemiBold.ttf
+          - GeistMono-Regular.ttf
+          - GeistMono-Medium.ttf
+          - GeistMono-SemiBold.ttf
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Generated/Widgets.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)io.genesisx.shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.genesisx.app.widgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+  GenesisXMacWidgets:
+    type: app-extension
+    platform: macOS
+    sources: *widgetSources
+    dependencies:
+      - package: GXKit
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    info:
+      path: Generated/MacWidgets-Info.plist
+      properties:
+        CFBundleDisplayName: Genesis X
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleLocalizations: [en, ko]
+        GXKeychainGroup: $(AppIdentifierPrefix)io.genesisx.shared
+        ATSApplicationFontsPath: "."
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Generated/MacWidgets.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)io.genesisx.shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.genesisx.app.widgets
+        PRODUCT_NAME: GenesisXWidgets
         CODE_SIGN_STYLE: Automatic
   # The Apple Watch app (watchOS 10): agents, chats by voice or dictation, approvals.
   # It gets its server and a sign-in of its own from the iPhone app (WatchConnectivity).

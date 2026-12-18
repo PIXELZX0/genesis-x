@@ -32,6 +32,7 @@ pub mod steer;
 pub mod storage;
 pub mod tools;
 pub mod vault;
+pub mod widgets;
 
 use crate::{error::ApiResult, state::AppState};
 use futures::StreamExt;

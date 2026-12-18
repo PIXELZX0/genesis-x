@@ -133,6 +133,9 @@ pub struct AgentCtx {
     /// With the `device` group, whose iPhone its device tools reach: the person who
     /// started the session, when they did (see `device::owner`).
     device_owner: Option<(Uuid, String)>,
+    /// Who the widgets it makes are for: the person who started the session, when they
+    /// did (as for `device_owner`, without the tool group).
+    widget_owner: Option<(Uuid, String)>,
 }
 
 fn schema(props: Value, required: &[&str]) -> Value {
@@ -204,7 +207,8 @@ impl AgentCtx {
         let vault = if agent.has("vault") { super::vault::Vault::load(st, agent_id).await } else { Default::default() };
         let buckets = if agent.has("storage") { super::storage::grants(st, agent_id).await } else { Vec::new() };
         let peers = super::converse::targets(st, &agent).await;
-        let device_owner = if agent.has("device") { super::device::owner(st, session).await? } else { None };
+        let owner = super::device::owner(st, session).await?;
+        let device_owner = owner.clone().filter(|_| agent.has("device"));
         let kind: String = sqlx::query_scalar("SELECT kind FROM sessions WHERE id = $1")
             .bind(session)
             .fetch_optional(&st.db)
@@ -214,6 +218,7 @@ impl AgentCtx {
         Ok(Self {
             buckets,
             device_owner,
+            widget_owner: owner,
             peers,
             chat: limits.is_none() && !matches!(kind.as_str(), "room" | "agent"),
             st: st.clone(),
@@ -352,6 +357,9 @@ impl AgentCtx {
         if self.device_owner.is_some() {
             v.extend(super::device::specs());
         }
+        if self.widget_owner.is_some() {
+            v.push(super::widgets::spec());
+        }
         if self.agent.has("memory") {
             v.push(super::memory::long_term_spec());
             v.push(super::memory::spec());
@@ -466,6 +474,9 @@ impl AgentCtx {
                 "You may attach MCP servers to yourself with mcp_servers when a task needs a service one provides.\n",
             );
         }
+        if self.widget_owner.is_some() {
+            s.push_str(super::widgets::prompt());
+        }
         if self.perms.schedules {
             s.push_str("You may make cron schedules that run you, with the schedules tool, when someone asks for recurring work.\n");
         }
@@ -575,6 +586,7 @@ impl AgentCtx {
             super::plan::TOOL,
             super::artifacts::TOOL,
             super::human::SECRET,
+            super::widgets::TOOL,
         ]
         .contains(&name.as_str())
             && !plugin_skill
@@ -800,6 +812,21 @@ impl AgentCtx {
             }
             "schedules" if self.perms.schedules => {
                 return super::schedules::run(&self.st, &self.agent, self.session, &args).await;
+            }
+            super::widgets::TOOL if self.widget_owner.is_some() => {
+                let (user, who) = self.widget_owner.as_ref().expect("checked");
+                let vm = match super::widgets::refresh_computer(&args) {
+                    Some(name) => Some(self.pick_vm(&json!({ COMPUTER_ARG: name })).await?),
+                    None => None,
+                };
+                let ctx = super::widgets::Ctx {
+                    st: &self.st,
+                    agent: &self.agent,
+                    session: self.session,
+                    owner: (*user, who),
+                    vm,
+                };
+                return super::widgets::run(ctx, &args).await;
             }
             crate::transfer::TOOL if self.agent.has("files") => return self.transfer(input).await,
             "s3" if !self.buckets.is_empty() => {

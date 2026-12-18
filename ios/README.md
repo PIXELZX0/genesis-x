@@ -16,12 +16,13 @@ The Mac app is the same code built natively for macOS 14 or later (not Mac Catal
 
 | Path | What |
 | --- | --- |
-| `project.yml` | XcodeGen spec: the iOS app (`GenesisX`), its AutoFill extension (`GenesisXAutoFill`) and watch app (`GenesisXWatch`), the Mac app (`GenesisXMac`), the UI tests and the packages |
+| `project.yml` | XcodeGen spec: the iOS app (`GenesisX`), its AutoFill extension (`GenesisXAutoFill`), widgets (`GenesisXWidgets`) and watch app (`GenesisXWatch`), the Mac app (`GenesisXMac`) and its widgets (`GenesisXMacWidgets`), the UI tests and the packages |
 | `App/` | The app, for both platforms: `Root/` (connect, sign-in, navigation), `Core/` (theme, state, shared views; `Platform.swift` holds what differs between iOS and macOS), `Screens/` |
 | `GXKit/` | Swift package with the client, models, formatting and translations. Foundation only, so it builds and tests on Linux too |
 | `AutoFill/` | The AutoFill credential provider: vault passwords and passkeys in Safari and other apps (iOS 17) |
 | `Watch/` | The Apple Watch app (`GenesisXWatch`, watchOS 10): agents, chats by voice, approvals |
-| `Shared/` | Code the app and the extension share: the account AutoFill uses, the identities iOS suggests, Face ID |
+| `Widgets/` | The widgets (WidgetKit), for iOS and macOS: Custom widget, Approvals, Agents, Ask an agent |
+| `Shared/` | Code the app and its extensions share: the account AutoFill and the widgets use, the identities iOS suggests, Face ID, the characters, and in `Widgets/` the widget renderer, its icons and `genesisx://` links |
 | `UITests/` | UI tests that run on a simulator |
 | `strings/` | Strings only the app uses; the rest come from the web panel |
 | `scripts/gen-strings.mjs` | Builds GXKit's translation tables from `web/src/i18n` and `strings/` |
@@ -56,6 +57,19 @@ Self-hosted servers often run on a LAN address or plain HTTP, so the app allows 
 **Vault** (in the workspace list) holds the organization's logins, passkeys and API keys that agents use without seeing them. It opens with your password or a passkey and locks again after 15 minutes unused (the server keeps the lock, per sign-in). Add or change items there; a password or the current one-time code shows after Face ID, and each time goes to the server's audit log.
 
 To fill vault passwords and use vault passkeys on the iPhone, turn on **Genesis X** in Settings › General › AutoFill & Passwords. The extension uses the server and organization the app is signed in to (shared through the keychain group `io.genesisx.shared`) and asks for Face ID every time. Passkeys never reach the phone: the server signs each sign-in, so a passkey you create on the iPhone is also there for the agents you give its login to. The app and the extension need the **AutoFill Credential Provider** capability and the keychain group on your App ID; automatic signing adds them, and `GX_BUNDLE_ID` gives the extension `<your id>.autofill`.
+
+### Widgets
+
+The app adds four widgets to the Home Screen (iPhone and iPad), the Lock Screen and the Mac desktop:
+
+- **Custom widget**: one of the widgets agents made for you (see Widgets in the main README). Pick which in Edit Widget; until you do, it shows your newest. Small, medium, large and extra large, and on the Lock Screen circular, rectangular and inline, each drawn from the widget's layout by `Shared/Widgets/WidgetRenderer.swift`.
+- **Approvals**: how many tool calls wait for you and the first of them (small, medium, Lock Screen circular and inline).
+- **Agents**: your agents and which are working (medium, large).
+- **Ask an agent**: one tap starts a chat with an agent you pick (small).
+
+More › Widgets in the app (and Widgets in the iPad and Mac sidebar) lists your custom widgets with their sizes, data and refresh, and **Make a widget** starts a chat that asks an agent for one. Tapping a widget opens the app on its page, chat or approvals with a `genesisx://` link.
+
+The widgets sign in with the server and organization the app is on, which the app keeps in the keychain group `io.genesisx.shared` (as for AutoFill; on the Mac too now). They ask the server again every 15 minutes, and a custom widget soon after its refresh command runs; WidgetKit may wait longer. Signing needs the keychain group on the widget extensions' App IDs as well, `<your id>.widgets`, which automatic signing adds.
 
 ### Passkeys
 

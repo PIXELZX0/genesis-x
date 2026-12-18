@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { BookOpen, Bot, Database, Lock, ChevronsUpDown, FileClock, HardDrive, KeyRound, LayoutGrid, LogOut, Mail, MessageCircle, Plus, Shapes, Puzzle, AtSign, Server, Settings, ShieldCheck, Timer, Users, Wrench, Check, Languages, KeyRound as PasskeyIcon } from 'lucide-react'
+import { AtSign, BookOpen, Bot, Check, ChevronsUpDown, Database, FileClock, HardDrive, KeyRound, KeyRound as PasskeyIcon, Languages, LayoutDashboard, LayoutGrid, Lock, LogOut, Mail, MessageCircle, Plus, Puzzle, Server, Settings, Shapes, ShieldCheck, Timer, Users, Wrench } from 'lucide-react'
 import { useState } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import { post } from '../api'
@@ -75,6 +75,7 @@ export function Sidebar() {
         <Item to="/skills" icon={<BookOpen size={I} />} label={t('nav.skills')} />
         <Item to="/chat" icon={<MessageCircle size={I} />} label={t('nav.chat')} badge={unread} tone="ink" />
         <Item to="/artifacts" icon={<Shapes size={I} />} label={t('nav.artifacts')} />
+        <Item to="/widgets" icon={<LayoutDashboard size={I} />} label={t('nav.widgets')} />
         <Item to="/accounts" icon={<AtSign size={I} />} label={t('nav.accounts')} />
         <Item to="/computers" icon={<Server size={I} />} label={t('nav.vms')} />
         <Item to="/automation" icon={<Timer size={I} />} label={t('nav.automation')} />

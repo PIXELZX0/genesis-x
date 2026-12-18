@@ -5,6 +5,8 @@ import SwiftUI
 struct MainView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.isWide) private var wide
+    @Environment(\.openURL) private var openURL
+    @State private var linked: Linked?
 
     var body: some View {
         Group {
@@ -16,6 +18,39 @@ struct MainView: View {
         }
         .task(id: app.orgId) { await app.pollApprovals() }
         .task(id: app.orgId) { await app.followRooms() }
+        .onOpenURL { url in Task { await open(url) } }
+        .sheet(item: $linked) { l in
+            NavigationStack {
+                RouteView(route: l.route)
+                    .withRoutes()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button(t("common.close")) { linked = nil } }
+                    }
+            }
+        }
+    }
+
+    /// What a widget opened, shown over whatever was on screen.
+    struct Linked: Identifiable {
+        let id = UUID()
+        let route: Route
+    }
+
+    /// Opens a genesisx:// link from a widget (Shared/Widgets/DeepLink.swift).
+    @MainActor private func open(_ url: URL) async {
+        guard let link = DeepLink(url) else { return }
+        switch link {
+        case .web(let u): openURL(u)
+        case .approvals: linked = Linked(route: .section(.approvals))
+        case .widgets: linked = Linked(route: .section(.widgets))
+        case .widget(let id): linked = Linked(route: .widget(id))
+        case .chat(let id): linked = Linked(route: .session(id))
+        case .ask(let agent):
+            // A new chat with the agent.
+            if let s: Created = try? await app.api.post("/api/agents/\(agent)/sessions") {
+                linked = Linked(route: .session(s.id))
+            }
+        }
     }
 }
 
@@ -82,6 +117,7 @@ struct RouteView: View {
         case .room(let id): RoomView(id: id)
         case .computer(let id): ComputerDetailView(id: id)
         case .skill(let id): SkillDetailView(id: id)
+        case .widget(let id): WidgetDetailView(id: id)
         case .section(let s): SectionView(section: s)
         }
     }
@@ -99,6 +135,7 @@ struct SectionView: View {
         case .automation: AutomationView()
         case .approvals: ApprovalsView()
         case .skills: SkillsView()
+        case .widgets: WidgetsView()
         case .members: MembersView()
         case .providers: ProvidersView()
         case .plugins: PluginsView()
@@ -231,6 +268,7 @@ struct MoreView: View {
                 row(.automation)
                 row(.approvals)
                 row(.skills)
+                row(.widgets)
             }
             Section { ForEach(AppSection.workspace, id: \.self) { row($0) } } header: { SectionLabel(t("nav.workspace")) }
             let admin = AppSection.admin.filter(app.visible)

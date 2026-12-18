@@ -94,7 +94,7 @@ final class AutoFillModel {
     }
 
     var mode: Mode?
-    var account: AutoFillAccount? = AutoFillAccount.load()
+    var account: SharedAccount? = SharedAccount.load()
     var items: [VaultItem] = []
     var loading = true
     var working = false
@@ -138,7 +138,7 @@ final class AutoFillModel {
     }
 
     /// Face ID, then `work`; errors stay on screen.
-    func run(_ reason: String, _ work: @escaping (AutoFillAccount) async throws -> Result) async {
+    func run(_ reason: String, _ work: @escaping (SharedAccount) async throws -> Result) async {
         guard let account, !working else { return }
         working = true
         defer { working = false }

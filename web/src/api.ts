@@ -882,3 +882,21 @@ export interface AgentBuckets {
   available: { id: string; name: string; bucket: string; prefix: string; team_id: string | null }[]
   can_manage: boolean
 }
+
+/** A custom widget an agent made for the signed-in person (widgets.rs). */
+export interface CustomWidget {
+  id: string
+  org_id: string
+  name: string
+  description: string
+  layout: import('./components/widget/Widget').WidgetLayout
+  data: Record<string, unknown>
+  agent: { id: string; name: string | null; character: string | null; character_color: string | null } | null
+  session_id: string | null
+  /** A command on the agent's computer whose JSON output becomes `data`. */
+  refresh: { command: string; every_minutes: number | null; next_at: string | null; computer: { id: string; name: string | null } | null } | null
+  data_updated_at: string
+  last_error: string | null
+  created_at: string
+  updated_at: string
+}

@@ -23,6 +23,7 @@ mod vault;
 mod vmops;
 mod web;
 mod webauthn;
+mod widgets;
 
 use clap::Parser;
 use state::{AppState, Config, Inner};

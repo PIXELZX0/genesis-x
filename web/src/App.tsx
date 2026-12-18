@@ -27,6 +27,7 @@ import VmDetail from './pages/VmDetail'
 import Vms from './pages/Vms'
 import Vault from './pages/Vault'
 import Storage from './pages/Storage'
+import Widgets from './pages/Widgets'
 import { t } from './i18n'
 
 function Shell() {
@@ -69,6 +70,7 @@ export default function App() {
         <Route path="chat/room/:roomId" element={<Chat />} />
         <Route path="artifacts" element={<Artifacts />} />
         <Route path="artifacts/:id" element={<ArtifactPage />} />
+        <Route path="widgets" element={<Widgets />} />
         <Route path="accounts" element={<Accounts />} />
         <Route path="channels" element={<Navigate to="/accounts" replace />} />
         <Route path="computers" element={<Vms />} />

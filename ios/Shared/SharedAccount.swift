@@ -1,15 +1,16 @@
-// Shared by the app and its AutoFill extension (iOS): the account AutoFill signs in
-// with, kept in a keychain group both can read, and the identities iOS suggests above
-// the keyboard.
+// Shared by the app and its extensions: the account AutoFill (iOS) and the widgets (iOS
+// and macOS) sign in with, kept in a keychain group they all can read, and the identities
+// iOS suggests above the keyboard.
 import Foundation
 import GXKit
 import LocalAuthentication
+import Security
 #if os(iOS)
 import AuthenticationServices
-import Security
+#endif
 
-/// The server and sign-in the AutoFill extension uses: the one the app is on.
-struct AutoFillAccount: Codable, Equatable {
+/// The server and sign-in the extensions use: the one the app is on.
+struct SharedAccount: Codable, Equatable {
     var url: URL
     var auth: GXAuth
     var orgId: String
@@ -18,6 +19,7 @@ struct AutoFillAccount: Codable, Equatable {
 
     var client: GXClient { GXClient(baseURL: url, auth: auth) }
 
+    // The names it has been stored under since AutoFill was the only extension.
     private static let account = "autofill"
     /// "TEAMID.io.genesisx.shared", from Info.plist (GXKeychainGroup), which expands the
     /// team prefix at build time.
@@ -25,17 +27,18 @@ struct AutoFillAccount: Codable, Equatable {
 
     private static func query() -> [String: Any]? {
         guard let group, !group.hasPrefix("$(") else { return nil }
+        // The data protection keychain, the only one with access groups on macOS (iOS has only it).
         return [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "io.genesisx.autofill",
-                kSecAttrAccount as String: account, kSecAttrAccessGroup as String: group]
+                kSecAttrAccount as String: account, kSecAttrAccessGroup as String: group, kSecUseDataProtectionKeychain as String: true]
     }
 
-    static func load() -> AutoFillAccount? {
+    static func load() -> SharedAccount? {
         guard var q = query() else { return nil }
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: AnyObject?
         guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
-        return try? JSONDecoder().decode(AutoFillAccount.self, from: d)
+        return try? JSONDecoder().decode(SharedAccount.self, from: d)
     }
 
     func save() {
@@ -51,9 +54,13 @@ struct AutoFillAccount: Codable, Equatable {
     static func clear() {
         guard let q = query() else { return }
         SecItemDelete(q as CFDictionary)
+        #if os(iOS)
         Task { try? await ASCredentialIdentityStore.shared.removeAllCredentialIdentities() }
+        #endif
     }
 }
+
+#if os(iOS)
 
 /// What iOS suggests above the keyboard: the vault's logins and passkeys, without
 /// their secrets. Picking one asks the extension for it.

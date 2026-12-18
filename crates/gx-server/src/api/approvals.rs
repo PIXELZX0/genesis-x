@@ -80,24 +80,28 @@ pub async fn list(
     Path(org): Path<Uuid>,
     Query(q): Query<ListQuery>,
 ) -> ApiResult<Json<Value>> {
-    let acc = org_access(&st.db, &actor, org).await?;
     let pending = q.status.as_deref() != Some("decided");
+    Ok(Json(json!(visible(&st, &actor, org, pending, q.limit.unwrap_or(100)).await?)))
+}
+
+/// The approvals someone sees: those they may decide, and those of sessions they started.
+pub async fn visible(st: &AppState, actor: &Actor, org: Uuid, pending: bool, limit: i64) -> ApiResult<Vec<Value>> {
+    let acc = org_access(&st.db, actor, org).await?;
     let rows: Vec<Row> = sqlx::query_as(&format!(
         "{SELECT} WHERE a.org_id = $1 AND (a.status = 'pending') = $2 ORDER BY a.created_at DESC LIMIT $3"
     ))
     .bind(org)
     .bind(pending)
-    .bind(q.limit.unwrap_or(100).clamp(1, 500))
+    .bind(limit.clamp(1, 500))
     .fetch_all(&st.db)
     .await?;
-    let out: Vec<Value> = rows
+    Ok(rows
         .into_iter()
         .filter_map(|r| {
             let manage = acc.can_view(r.team_id) && acc.can_manage(r.team_id, r.agent_created_by);
             (manage || r.session_created_by == Some(actor.user_id)).then(|| row_json(r, manage))
         })
-        .collect();
-    Ok(Json(json!(out)))
+        .collect())
 }
 
 /// The approvals of one session, for its chat.

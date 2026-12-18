@@ -2,6 +2,9 @@ import Foundation
 import GXKit
 import Security
 import SwiftUI
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
 
 /// Credentials live in the Keychain, one item per saved server.
 enum Keychain {
@@ -255,12 +258,18 @@ final class AppModel {
         #endif
     }
 
-    /// AutoFill (passwords and passkeys from the vault) uses the server and organization
-    /// the app is on.
+    /// AutoFill (passwords and passkeys from the vault) and the widgets use the server and
+    /// organization the app is on.
     private func shareWithAutoFill() {
-        #if os(iOS)
         guard let s = current, let auth = client?.auth, let org = orgId else { return }
-        AutoFillAccount(url: s.url, auth: auth, orgId: org, label: s.label).save()
+        SharedAccount(url: s.url, auth: auth, orgId: org, label: s.label).save()
+        reloadWidgets()
+    }
+
+    /// Asks the Home Screen, Lock Screen and desktop widgets to load again.
+    func reloadWidgets() {
+        #if canImport(WidgetKit)
+        WidgetCenter.shared.reloadAllTimelines()
         #endif
     }
 
@@ -299,9 +308,10 @@ final class AppModel {
         DeviceBridge.shared.stop()
         #endif
         let url = current?.url
-        #if os(iOS)
-        if AutoFillAccount.load()?.url == url { AutoFillAccount.clear() }
-        #endif
+        if SharedAccount.load()?.url == url {
+            SharedAccount.clear()
+            reloadWidgets()
+        }
         client = nil
         me = nil
         current = nil

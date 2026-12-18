@@ -25,6 +25,7 @@ pub mod transfers;
 pub mod unlock;
 pub mod vault;
 pub mod vms;
+pub mod widgets;
 
 use crate::state::AppState;
 use axum::{
@@ -214,6 +215,12 @@ pub fn router() -> Router<AppState> {
         .route("/s/{token}/document", get(artifacts::public_document))
         .route("/s/{token}/download", get(artifacts::public_download))
         // Approvals
+        // Widgets: the custom ones agents made for the signed-in person, and what the
+        // app's built-in widgets show
+        .route("/api/orgs/{org}/widgets", get(widgets::list))
+        .route("/api/orgs/{org}/widgets/home", get(widgets::home))
+        .route("/api/widgets/{id}", get(widgets::get).patch(widgets::update).delete(widgets::delete))
+        .route("/api/widgets/{id}/refresh", post(widgets::refresh))
         .route("/api/orgs/{org}/approvals", get(approvals::list))
         .route("/api/approvals/{id}", post(approvals::decide))
         .route("/api/approvals/{id}/secret", post(approvals::answer_secret))

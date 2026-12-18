@@ -17,6 +17,9 @@ pub fn spawn(st: AppState) {
             if let Err(e) = runtime::approvals::expire_due(&st).await {
                 tracing::error!("expiring approvals: {e:#}");
             }
+            if let Err(e) = crate::widgets::run_due(&st).await {
+                tracing::error!("widget refreshes: {e:#}");
+            }
         }
     });
 }
