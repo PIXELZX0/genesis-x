@@ -1037,7 +1037,7 @@ private struct Composer: View {
             }
             let commands = images.isEmpty && files.isEmpty && reply == nil ? ChatCommand.matching(text) : []
             if !commands.isEmpty {
-                CommandMenu(commands: commands) { c in
+                ChatCommandMenu(commands: commands) { c in
                     text = c.rawValue
                     send(interrupt: false)
                 }

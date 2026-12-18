@@ -87,7 +87,7 @@ struct ReplyBar: View {
 }
 
 /// Typing / lists the commands above the message box (design: iOS 47).
-struct CommandMenu: View {
+struct ChatCommandMenu: View {
     let commands: [ChatCommand]
     let run: (ChatCommand) -> Void
 
