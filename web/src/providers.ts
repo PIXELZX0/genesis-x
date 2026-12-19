@@ -36,6 +36,8 @@ export interface KindInfo {
   effortHint?: string
   /** Set for providers agents cannot chat with: what they are for instead. */
   only?: 'embeddings' | 'speech'
+  /** Not offered under Add provider; still shown for ones that exist (tests). */
+  hidden?: boolean
 }
 
 const gatewayModels = (extra: string) => ({
@@ -155,7 +157,7 @@ export const kinds = (): KindInfo[] => [
   {
     id: 'echo', label: 'Echo', sub: t('prov.sub.echo'), name: 'Echo', base: null, secret: null,
     models: { placeholder: '', hint: '' },
-    effort: 'none',
+    effort: 'none', hidden: true,
   },
 ]
 

@@ -594,7 +594,7 @@ Pick one under **Providers › Add provider**; keys and credentials are stored e
 | OpenAI-compatible | `openai_compat` | API key (optional) | Base URL required (vLLM, Ollama, …) |
 | Voyage AI | `voyage` | API key | Embeddings only; agents cannot chat with it |
 | ElevenLabs | `elevenlabs` | API key with Speech to Text access | Speech to text only (Scribe, live and recorded); agents cannot chat with it |
-| Echo | `echo` | none | Offline testing |
+| Echo | `echo` | none | Offline testing only: not offered under Add provider; create it through the API (`POST /api/orgs/{org}/providers` with `"kind": "echo"`) |
 
 Gateways and Anthropic can point at another address with **Custom endpoint** (for example a self-hosted OrcaRouter Lite).
 

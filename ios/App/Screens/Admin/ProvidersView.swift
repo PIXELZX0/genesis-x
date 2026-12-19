@@ -21,6 +21,8 @@ struct ProviderKind: Identifiable {
     let models: (placeholder: String, hint: String)
     /// Set for providers agents cannot chat with: "embeddings" or "speech".
     var only: String?
+    /// Not offered under Add provider; still shown for ones that exist (tests).
+    var hidden = false
 
     static func gateway(_ extra: String) -> (placeholder: String, hint: String) { (t("prov.optionalList"), "\(t("prov.gatewayHint")) \(extra)".trimmingCharacters(in: .whitespaces)) }
 
@@ -63,7 +65,7 @@ struct ProviderKind: Identifiable {
                          secret: Secret(label: t("prov.apiKey"), placeholder: "pa-…", hint: t("prov.voyage.secretHint")), models: ("", ""), only: "embeddings"),
             ProviderKind(id: "elevenlabs", label: "ElevenLabs", sub: t("prov.sub.elevenlabs"), name: "ElevenLabs", base: "https://api.elevenlabs.io",
                          secret: Secret(label: t("prov.apiKey"), placeholder: "sk_…", hint: t("prov.elevenlabs.secretHint")), models: ("", ""), only: "speech"),
-            ProviderKind(id: "echo", label: "Echo", sub: t("prov.sub.echo"), name: "Echo", base: nil, secret: nil, models: ("", "")),
+            ProviderKind(id: "echo", label: "Echo", sub: t("prov.sub.echo"), name: "Echo", base: nil, secret: nil, models: ("", ""), hidden: true),
         ]
     }
 
@@ -297,7 +299,7 @@ private struct AddProviderView: View {
     }
 
     var body: some View {
-        let kinds = ProviderKind.all()
+        let kinds = ProviderKind.all().filter { !$0.hidden }
         let info = kinds.first { $0.id == kind } ?? kinds[0]
         let deviceFlow = kind == "chatgpt_codex" && !pasteTokens
         SheetStack {

@@ -328,7 +328,7 @@ function AddProvider({ onClose }: { onClose: () => void }) {
       <div className="flex flex-col gap-2">
         <span className="text-[13px] text-fg-2">{t('common.provider')}</span>
         <div className="grid grid-cols-3 gap-2">
-          {kinds().map((k) => (
+          {kinds().filter((k) => !k.hidden).map((k) => (
             <Choice key={k.id} title={k.label} sub={k.sub} active={kind === k.id} onClick={() => pick(k.id)} />
           ))}
         </div>
