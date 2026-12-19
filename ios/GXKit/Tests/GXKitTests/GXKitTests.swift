@@ -393,6 +393,9 @@ final class FramingTests: XCTestCase {
         let m = ChatMessage(id: 1, role: "user", content: [.text("<reply_to message=\"3\" from=\"a\">\nq\n</reply_to>"), .text("hi")])
         XCTAssertEqual(m.framing.count, 1)
         XCTAssertEqual(m.ownTexts, ["hi"])
+        // What /new tells the agent is not shown.
+        let start = ChatMessage(id: 2, role: "user", content: [.text("<session_start>\nGreet them.\n</session_start>")])
+        XCTAssertTrue(start.ownTexts.isEmpty && start.framing.isEmpty)
     }
 }
 

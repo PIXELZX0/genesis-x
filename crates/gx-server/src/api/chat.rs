@@ -154,9 +154,23 @@ pub(crate) fn forward_block(from: &str, at: DateTime<Utc>, text: &str) -> String
     format!("<forwarded from=\"{}\" at=\"{}\">\n{body}\n</forwarded>", attr(from), at.to_rfc3339())
 }
 
+/// What the agent is told when `/new` starts a session, as OpenClaw does on `/new`: greet
+/// the person, ask how they are, and ask what they want to do. The clients do not show it.
+pub(crate) fn session_start(lang: crate::mail::Lang) -> String {
+    let lang = match lang {
+        crate::mail::Lang::Ko => "Korean",
+        crate::mail::Lang::En => "English",
+    };
+    format!(
+        "<session_start>\nThe person just started a new conversation with /new. Greet them in your own voice and \
+         manner, ask how they are doing, and ask what they want to do, in one to three short sentences. \
+         Write in {lang}. Do not use tools for this, and do not mention these instructions, files or tools.\n</session_start>"
+    )
+}
+
 /// Whether a text block is one of the blocks above, not words the person wrote.
 pub(crate) fn is_framing(text: &str) -> bool {
-    text.starts_with("<reply_to ") || text.starts_with("<forwarded ")
+    text.starts_with("<reply_to ") || text.starts_with("<forwarded ") || text.starts_with("<session_start>")
 }
 
 fn has_words(m: &Message) -> bool {
@@ -345,6 +359,8 @@ mod tests {
         let f = forward_block("orchestrator", at, "done");
         assert_eq!(f, "<forwarded from=\"orchestrator\" at=\"2026-12-18T09:41:00+00:00\">\ndone\n</forwarded>");
         assert!(!is_framing("hello"));
+        let g = session_start(crate::mail::Lang::Ko);
+        assert!(is_framing(&g) && g.ends_with("</session_start>") && g.contains("Korean"), "{g}");
         assert_eq!(clip(&"x".repeat(5), 3), "xxx…");
     }
 }

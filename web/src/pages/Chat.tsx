@@ -6,7 +6,7 @@ import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type Artifact
 import { ArtifactCard, ArtifactView } from '../components/Artifact'
 import { AgentCharacter } from '../components/Character'
 import { DictationStatus, MicButton, joinText, useDictation } from '../components/Dictation'
-import { ForwardModal, ForwardedBlock, QuoteCard, parseFraming, showMessage, type ForwardSource } from '../components/Forward'
+import { ForwardModal, ForwardedBlock, QuoteCard, isSessionStart, parseFraming, showMessage, type ForwardSource } from '../components/Forward'
 import { Markdown } from '../components/LazyMarkdown'
 import { HumanRequest, isHumanRequest, requestOutcome } from '../components/HumanRequest'
 import { TerminalView } from '../components/TerminalView'
@@ -19,7 +19,7 @@ import { DecideButtons, decisionLabel } from './Approvals'
 import { ListRow, NewChat, RoomAvatar, RoomView, roomPreview } from './ChatRooms'
 import { useRooms, type Room } from '../rooms'
 import { useFileLimits } from './SystemFiles'
-import { t, tr } from '../i18n'
+import { locale, t, tr } from '../i18n'
 import { WidgetCard, widgetId } from '../components/widget/ChatCard'
 
 export default function Chat() {
@@ -61,7 +61,7 @@ export default function Chat() {
             <ListRow
               key={s.id}
               active={!!sessionId && (s.id === sessionId || s.agent_id === openAgent)}
-              onClick={() => nav(`/chat/${s.id}`)}
+              onClick={() => nav(`/chat/${s.id}`, { state: { latest: true } })}
               avatar={<AgentCharacter id={s.agent_id} working={s.status === 'running'} />}
               title={s.agent}
               time={clock(s.updated_at)}
@@ -384,19 +384,31 @@ function Conversation({ id }: { id: string }) {
   const latest = thread.data?.pages[0]?.sessions.at(-1)?.id
   const earlier = threaded ? sessions.filter((x) => x.id !== id) : []
   const anchor = (loc.state as { anchor?: string } | null)?.anchor
+  // Opened from the chat list: the conversation, at its end, whichever session the row had.
+  const toEnd = !!(loc.state as { latest?: boolean } | null)?.latest
   useEffect(() => {
     // An earlier session opens where it is in the conversation.
-    if (threaded && latest && latest !== id && !thread.isFetching) nav(`/chat/${latest}`, { replace: true, state: { anchor: id } })
-  }, [threaded, latest, id, thread.isFetching, nav])
+    if (threaded && latest && latest !== id && !thread.isFetching) nav(`/chat/${latest}`, { replace: true, state: toEnd ? null : { anchor: id } })
+  }, [threaded, latest, id, thread.isFetching, nav, toEnd])
+  // The anchor is scrolled to once. It stays in the history entry, and the thread
+  // refetches (on focus, after /new), so scrolling on every change pulled the
+  // conversation back up to it while it went on below.
+  const anchored = useRef<string | null>(null)
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = thread
   useEffect(() => {
-    if (!anchor || !thread.data || anchor === id) return
+    if (!anchor || !thread.data || anchor === id || anchored.current === anchor) return
     if (sessions.some((x) => x.id === anchor)) {
-      stick.current = false
-      const tm = setTimeout(() => document.getElementById(`session-${anchor}`)?.scrollIntoView({ block: 'start' }), 400)
+      const tm = setTimeout(() => {
+        anchored.current = anchor
+        stick.current = false
+        document.getElementById(`session-${anchor}`)?.scrollIntoView({ block: 'start' })
+      }, 400)
       return () => clearTimeout(tm)
     }
-    if (thread.hasNextPage && !thread.isFetchingNextPage) thread.fetchNextPage()
-  }, [anchor, id, sessions, thread])
+    if (hasNextPage && !isFetchingNextPage) fetchNextPage()
+    // Not in this conversation: follow the latest instead of loading every page.
+    else if (!hasNextPage) anchored.current = anchor
+  }, [anchor, id, sessions, thread.data, hasNextPage, isFetchingNextPage, fetchNextPage])
   const inner = useRef<HTMLDivElement>(null)
   useEffect(() => {
     // Earlier sessions load above: stay at the bottom while it is followed.
@@ -645,7 +657,7 @@ function CompactionMark({ c }: { c: Compaction }) {
 function UserMessage({ m, onReply, onForward }: { m: ChatMessage; onReply?: (q: Quoted) => void; onForward?: (f: { source: ForwardSource } & Omit<Quoted, 'id'>) => void }) {
   const { me } = useOrg()
   const [copied, setCopied] = useState(false)
-  const all = m.content.filter((b) => b.type === 'text') as { text: string }[]
+  const all = (m.content.filter((b) => b.type === 'text') as { text: string }[]).filter((b) => !isSessionStart(b.text))
   const framing = all.map((b) => parseFraming(b.text)).filter((f) => f !== null)
   const texts = all.filter((b) => !parseFraming(b.text))
   const imgs = m.content.filter((b) => b.type === 'image') as { media_type: string; data: string }[]
@@ -1227,6 +1239,8 @@ function Composer({ sessionId, agentId, agentName, busy, queued, onStop, stoppin
         attachments: command ? [] : files.filter((f) => f.id).map((f) => f.id),
         interrupt,
         reply_to: command ? undefined : reply?.id,
+        // The language the agent greets in after /new: the app's, not the browser's.
+        lang: locale(),
       }),
     onSuccess: async (r, v) => {
       setText('')

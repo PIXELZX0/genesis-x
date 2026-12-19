@@ -580,7 +580,10 @@ pub async fn sessions(
             // or with other agents, which nobody writes in directly.
             chats = if q.per_agent { "AND s.kind NOT IN ('room', 'agent')" } else { "" },
             order = if q.per_agent {
-                "a.id, (s.kind = 'chat' AND s.created_by = $5) DESC, s.updated_at DESC"
+                // The caller's conversation is written to in its latest session (by when
+                // it was started, as the thread has it), even when an earlier one changed since.
+                "a.id, (s.kind = 'chat' AND s.created_by = $5) DESC,
+                 CASE WHEN s.kind = 'chat' AND s.created_by = $5 THEN s.created_at END DESC NULLS LAST, s.updated_at DESC"
             } else {
                 "s.updated_at DESC"
             },

@@ -23,6 +23,9 @@ export function parseFraming(text: string): Framing | null {
   return null
 }
 
+/** What the agent is told when /new starts a session (greet the person): never shown. */
+export const isSessionStart = (text: string) => text.startsWith('<session_start>')
+
 /** Scrolls to a message of the conversation on the page, and marks it for a moment. */
 export function showMessage(id: number | string) {
   const el = document.getElementById(`msg-${id}`)

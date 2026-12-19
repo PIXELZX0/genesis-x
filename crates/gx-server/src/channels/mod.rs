@@ -129,6 +129,39 @@ async fn thread_session(st: &AppState, ch: &Channel, key: &str) -> anyhow::Resul
         .await?)
 }
 
+/// Start the conversation's session, unless another message of it got there first.
+async fn open_thread(st: &AppState, ch: &Channel, key: &str, target: &Value) -> anyhow::Result<Uuid> {
+    let sid = Uuid::new_v4();
+    let mut tx = st.db.begin().await?;
+    sqlx::query(
+        "INSERT INTO sessions (id, agent_id, org_id, kind, created_by)
+         SELECT $1, a.id, a.org_id, 'channel', c.created_by FROM agents a JOIN agent_channels c ON c.agent_id = a.id
+         WHERE c.id = $2",
+    )
+    .bind(sid)
+    .bind(ch.id)
+    .execute(&mut *tx)
+    .await?;
+    let n = sqlx::query(
+        "INSERT INTO channel_threads (channel_id, key, session_id, target) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+    )
+    .bind(ch.id)
+    .bind(key)
+    .bind(sid)
+    .bind(target)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    Ok(if n == 0 {
+        // Another message of the same conversation got there first.
+        tx.rollback().await?;
+        thread_session(st, ch, key).await?.ok_or_else(|| anyhow::anyhow!("lost the conversation"))?
+    } else {
+        tx.commit().await?;
+        sid
+    })
+}
+
 /// Handle a message: commands, or hand it to the conversation's session.
 pub async fn inbound(st: &AppState, ch: &Channel, m: Inbound) -> anyhow::Result<()> {
     if !allowed(ch, &m) {
@@ -161,12 +194,32 @@ pub async fn inbound(st: &AppState, ch: &Channel, m: Inbound) -> anyhow::Result<
             return Ok(());
         }
         "/new" => {
+            // The greeting is in the language the person wrote in last.
+            let last: Option<String> = sqlx::query_scalar(
+                "SELECT m.content::text FROM channel_threads t JOIN messages m ON m.session_id = t.session_id
+                 WHERE t.channel_id = $1 AND t.key = $2 AND m.role = 'user' ORDER BY m.id DESC LIMIT 1",
+            )
+            .bind(ch.id)
+            .bind(&m.key)
+            .fetch_optional(&st.db)
+            .await?;
+            let lang = if last.is_some_and(|t| t.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c))) {
+                crate::mail::Lang::Ko
+            } else {
+                crate::mail::Lang::En
+            };
             sqlx::query("DELETE FROM channel_threads WHERE channel_id = $1 AND key = $2")
                 .bind(ch.id)
                 .bind(&m.key)
                 .execute(&st.db)
                 .await?;
-            reply(st, ch, &m.target, "Started over: your next message starts a new conversation.").await;
+            // The new conversation opens with the agent greeting the person; it is posted
+            // here when the run ends.
+            let session = open_thread(st, ch, &m.key, &m.target).await?;
+            let greet = crate::api::chat::session_start(lang);
+            runtime::submit(st, session, vec![ContentBlock::Text { text: greet }])
+                .await
+                .map_err(|e| anyhow::anyhow!("{e:?}"))?;
             return Ok(());
         }
         "/stop" => {
@@ -184,37 +237,7 @@ pub async fn inbound(st: &AppState, ch: &Channel, m: Inbound) -> anyhow::Result<
     }
     let session = match thread_session(st, ch, &m.key).await? {
         Some(s) => s,
-        None => {
-            let sid = Uuid::new_v4();
-            let mut tx = st.db.begin().await?;
-            sqlx::query(
-                "INSERT INTO sessions (id, agent_id, org_id, kind, created_by)
-                 SELECT $1, a.id, a.org_id, 'channel', c.created_by FROM agents a JOIN agent_channels c ON c.agent_id = a.id
-                 WHERE c.id = $2",
-            )
-            .bind(sid)
-            .bind(ch.id)
-            .execute(&mut *tx)
-            .await?;
-            let n = sqlx::query(
-                "INSERT INTO channel_threads (channel_id, key, session_id, target) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING",
-            )
-            .bind(ch.id)
-            .bind(&m.key)
-            .bind(sid)
-            .bind(&m.target)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
-            if n == 0 {
-                // Another message of the same conversation got there first.
-                tx.rollback().await?;
-                thread_session(st, ch, &m.key).await?.ok_or_else(|| anyhow::anyhow!("lost the conversation"))?
-            } else {
-                tx.commit().await?;
-                sid
-            }
-        }
+        None => open_thread(st, ch, &m.key, &m.target).await?,
     };
     let body = if m.group { format!("{}: {text}", m.display) } else { text };
     let content = vec![ContentBlock::Text { text: body }];

@@ -200,6 +200,10 @@ pub struct SendBody {
     /// conversation with the agent.
     #[serde(default)]
     reply_to: Option<i64>,
+    /// The language of the app the person writes in (`ko-KR`, `en-US`): what the agent
+    /// greets them in after `/new`. Else the request's Accept-Language.
+    #[serde(default)]
+    lang: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -212,6 +216,7 @@ pub async fn send(
     State(st): State<AppState>,
     actor: Actor,
     Path(id): Path<Uuid>,
+    headers: axum::http::HeaderMap,
     Json(b): Json<SendBody>,
 ) -> ApiResult<Json<Value>> {
     let (s, agent, _) = load(&st, &actor, id).await?;
@@ -233,6 +238,14 @@ pub async fn send(
         } else {
             super::chat::new_session(&st, &actor, &agent).await?
         };
+        // The agent opens the new session by greeting the person.
+        let lang = match b.lang.as_deref() {
+            Some(l) if l.to_lowercase().starts_with("ko") => crate::mail::Lang::Ko,
+            Some(l) if !l.trim().is_empty() => crate::mail::Lang::En,
+            _ => crate::mail::lang(&headers),
+        };
+        let greet = super::chat::session_start(lang);
+        runtime::submit(&st, next, vec![ContentBlock::Text { text: greet }]).await?;
         return Ok(Json(json!({ "ok": true, "status": "new", "session": next })));
     }
     let files = super::attachments::blocks(&st, id, agent.id, &b.attachments).await?;

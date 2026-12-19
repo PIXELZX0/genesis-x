@@ -31,6 +31,10 @@ public enum Framing: Hashable, Sendable {
         }
     }
 
+    /// What the agent is told when `/new` starts a session (greet the person): the app
+    /// never shows it.
+    public static func isSessionStart(_ text: String) -> Bool { text.hasPrefix("<session_start>") }
+
     /// `<tag a="…" b="…">\n body \n</tag>`, the whole text and nothing else.
     private static func block(_ s: String, tag: String) -> ([String: String], String)? {
         let s = s.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -59,5 +63,7 @@ extension ChatMessage {
     public var framing: [Framing] { content.compactMap { $0.text.flatMap(Framing.parse) } }
 
     /// The words someone wrote, without the framing blocks.
-    public var ownTexts: [String] { content.compactMap(\.text).filter { Framing.parse($0) == nil } }
+    public var ownTexts: [String] {
+        content.compactMap(\.text).filter { Framing.parse($0) == nil && !Framing.isSessionStart($0) }
+    }
 }

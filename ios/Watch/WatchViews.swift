@@ -116,6 +116,7 @@ struct Line: Identifiable, Hashable {
         let words = m.content.compactMap { b -> String? in
             switch b {
             case .text(let s):
+                if Framing.isSessionStart(s) { return nil }
                 // A reply's quote and a forwarded message, without their tags.
                 switch Framing.parse(s) {
                 case .reply(_, let from, let text)?: return "↩ \(from): \(text.split(separator: "\n").first.map(String.init) ?? "")"
