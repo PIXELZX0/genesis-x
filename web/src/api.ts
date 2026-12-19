@@ -301,6 +301,32 @@ export interface Provider {
   transcribes_live: boolean
 }
 
+export interface UsageTally {
+  requests: number
+  input_tokens: number
+  output_tokens: number
+  cache_read_tokens: number
+}
+
+export type QuotaWindowKind = 'five_hour' | 'daily' | 'weekly' | 'monthly' | 'other'
+
+/** What a provider says is left (ChatGPT/Codex, OpenCode Go, Venice). */
+export interface ProviderQuota {
+  windows: { kind: QuotaWindowKind; minutes?: number; used_percent: number; resets_at?: string; limited: boolean }[]
+  balances: { currency: string; amount: number; resets_at?: string }[]
+  plan?: string
+}
+
+/** A provider's use counted from Genesis X's own calls, and its own limits when it reports them. */
+export interface ProviderUsage {
+  id: string
+  kind: ProviderKind
+  usage: { five_hours: UsageTally; week: UsageTally; month: UsageTally }
+  quota: ProviderQuota | null
+  quota_error: string | null
+  checked_at: string | null
+}
+
 /** The providers agents can run on (react-query `select`). */
 export const chatProviders = (ps: Provider[]) => ps.filter((p) => p.chats !== false)
 
@@ -516,6 +542,30 @@ export interface SessionDetail {
   room?: { id: string; name: string } | null
   /** The goal and steps the agent set with update_plan. */
   plan?: Plan | null
+  /** What filled the model's context on the latest request. */
+  context?: ContextBreakdown | null
+}
+
+export type ContextPartId = 'system' | 'instructions' | 'skills' | 'memory' | 'tools' | 'summary' | 'messages' | 'tool_results'
+
+/** What filled the model's context window on a request (server: runtime/context.rs).
+ *  Token counts are the runtime's estimate, about four characters a token. */
+export interface ContextBreakdown {
+  model: string
+  window: number
+  /** Share of the window at which the conversation is compacted. */
+  compact_at: number
+  parts: { id: ContextPartId; tokens: number }[]
+  /** The largest tool definitions. */
+  tools: { name: string; tokens: number }[]
+  tool_count: number
+  used: number
+  /** Kept free so compaction can run before the window is full. */
+  buffer: number
+  free: number
+  /** Prompt tokens the provider counted for that request. */
+  reported_input_tokens?: number
+  at: string
 }
 
 export type PlanStatus = 'pending' | 'in_progress' | 'done' | 'blocked'

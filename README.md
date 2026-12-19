@@ -80,6 +80,8 @@ Before each model request the runtime estimates its size (about four characters 
 - Nothing is deleted: the chat shows every message with a marker where the model's view starts, the marker opens the summary, and the agent can still read the original messages with `session_history`.
 - When the provider rejects a request as too long anyway, the runtime compacts and retries once. When summarizing fails, the model gets the user's messages from that part instead, and the run goes on.
 
+**Context** in a chat's run context (the web panel's right column; on the iPhone, iPad and Mac the info button) shows what filled the window on the latest request: the system prompt Genesis X writes, the agent's instructions, its skills, its memory (with recalled memories), the tool definitions (and the largest of them), the compaction summary, messages, and tool calls with their results, then the free room and the **compaction buffer**, the part above **Compact at** kept free so compaction can run before the window is full. The counts use the same estimate as compaction, and it names the prompt tokens the provider counted. The runtime saves it on the session (`context` in `GET /api/sessions/{id}`) and sends it as a `context` event after each model call.
+
 The context window is guessed from the model id (Claude 200k, GPT-5 400k, GPT-4.1 and Gemini 1M, others 128k); set it for models the panel does not know.
 
 ### Tool policy and approvals
@@ -604,6 +606,14 @@ Pick one under **Providers › Add provider**; keys and credentials are stored e
 | Voyage AI | `voyage` | API key | Embeddings only; agents cannot chat with it |
 | ElevenLabs | `elevenlabs` | API key with Speech to Text access | Speech to text only (Scribe, live and recorded); agents cannot chat with it |
 | Echo | `echo` | none | Offline testing only: not offered under Add provider; create it through the API (`POST /api/orgs/{org}/providers` with `"kind": "echo"`) |
+
+**Usage and limits** on the Providers page shows each provider's use, counted from the calls Genesis X made (requests and tokens in the last 5 hours, 7 days and 30 days, kept 35 days), and, where the provider reports it, what is left:
+
+- **ChatGPT (Codex)**: the plan's 5-hour and weekly windows, as a percent used with the reset time (`backend-api/wham/usage`, what the Codex CLI reads; not a published API, so it may change).
+- **OpenCode Go**: the rolling 5-hour, weekly (Monday 00:00 UTC) and monthly limits, from `/v1/usage` under the Go endpoint.
+- **Venice**: the key's USD balance, DIEM (resets each epoch) and bundled credits, from `/api/v1/api_keys/rate_limits`.
+
+Other providers have no such endpoint. The server asks at most once a minute per provider (**Refresh** asks again after 10 seconds). `GET /api/orgs/{org}/providers/usage[?refresh=true]` gives the same.
 
 Gateways and Anthropic can point at another address with **Custom endpoint** (for example a self-hosted OrcaRouter Lite).
 

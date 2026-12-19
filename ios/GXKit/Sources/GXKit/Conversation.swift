@@ -39,6 +39,8 @@ public struct ConversationState: Sendable {
     public var inbox: [SteerItem] = []
     /// The agent's plan, kept current by `plan` events.
     public var plan: Plan?
+    /// What filled the model's context on the latest request, kept current by `context` events.
+    public var context: ContextBreakdown?
     private var seq = 0
 
     public init() {}
@@ -62,6 +64,7 @@ public struct ConversationState: Sendable {
         error = s.error
         inbox = s.inbox ?? []
         plan = s.plan
+        context = s.context
         for c in s.tool_calls ?? [] {
             var l = live[c.id] ?? newTool()
             l.vm = c.vm ?? l.vm
@@ -135,6 +138,8 @@ public struct ConversationState: Sendable {
             fallback = ev["to"]?.string
         case "compacting":
             compacting = true
+        case "context":
+            if let c = try? ev["context"]?.decode(ContextBreakdown.self) { context = c }
         case "compaction":
             compacting = false
             if let c = try? ev["compaction"]?.decode(Compaction.self), !compactions.contains(where: { $0.id == c.id }) { compactions.append(c) }

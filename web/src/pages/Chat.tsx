@@ -2,9 +2,10 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { ArrowUp, ArrowUpRight, Brain, CornerDownRight, Send, Circle, CircleAlert, CircleCheck, LoaderCircle, MessagesSquare, Copy, Download, Forward as ForwardIcon, GitBranch, GitFork, Hand, History, Hourglass, KeyRound, Layers, Check, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Reply, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench, LayoutDashboard } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type AgentMessageCall, type ArtifactInfo, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type Plan, type PlanStatus, type SteerItem, type SubagentRun, type ThreadPage, type ToolResultPart } from '../api'
+import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type AgentMessageCall, type ArtifactInfo, type Block, type Approval, type ChatMessage, type Compaction, type ContextBreakdown as ContextBreakdownData, type SessionDetail, type SessionListItem, type Plan, type PlanStatus, type SteerItem, type SubagentRun, type ThreadPage, type ToolResultPart } from '../api'
 import { ArtifactCard, ArtifactView } from '../components/Artifact'
 import { AgentCharacter } from '../components/Character'
+import { ContextBreakdown } from '../components/ContextBreakdown'
 import { DictationStatus, MicButton, joinText, useDictation } from '../components/Dictation'
 import { ForwardModal, ForwardedBlock, QuoteCard, isSessionStart, parseFraming, parseSender, showMessage, type ForwardSource } from '../components/Forward'
 import { Markdown } from '../components/LazyMarkdown'
@@ -213,6 +214,7 @@ function Conversation({ id }: { id: string }) {
   const [error, setError] = useState<string | null>(null)
   const [compactions, setCompactions] = useState<Compaction[]>([])
   const [compacting, setCompacting] = useState(false)
+  const [context, setContext] = useState<ContextBreakdownData | null>(null)
   const [fallback, setFallback] = useState<string | null>(null)
   const [inbox, setInbox] = useState<SteerItem[]>([])
   useEffect(() => setInbox(s.data?.inbox ?? []), [s.data])
@@ -248,6 +250,7 @@ function Conversation({ id }: { id: string }) {
     if (!s.data) return
     setMessages(s.data.messages)
     setCompactions(s.data.compactions ?? [])
+    setContext(s.data.context ?? null)
     setStatus(s.data.status)
     setError(s.data.error)
     setLive((prev) => {
@@ -326,6 +329,9 @@ function Conversation({ id }: { id: string }) {
             break
           case 'compacting':
             setCompacting(true)
+            break
+          case 'context':
+            setContext(ev.context)
             break
           case 'compaction':
             setCompacting(false)
@@ -551,7 +557,7 @@ function Conversation({ id }: { id: string }) {
       {openArtifact ? (
         <ArtifactView key={openArtifact} id={openArtifact} version={openVersion} onVersion={(v) => showArtifact(openArtifact, v)} onClose={() => showArtifact(null)} className="w-[52%] max-w-[1100px] min-w-[420px] shrink-0" />
       ) : (
-        <RunContext detail={d} agent={a} status={status} usedVms={usedVms} lastVm={lastVm} toolCount={Object.keys(live).length} plan={plan} subagents={children} />
+        <RunContext detail={d} context={context} agent={a} status={status} usedVms={usedVms} lastVm={lastVm} toolCount={Object.keys(live).length} plan={plan} subagents={children} />
       )}
     </>
   )
@@ -1576,7 +1582,7 @@ function Composer({ sessionId, agentId, agentName, busy, queued, onStop, stoppin
   )
 }
 
-function RunContext({ detail, agent, status, usedVms, lastVm, toolCount, plan, subagents }: { detail?: SessionDetail; agent?: Agent; status: string; usedVms: string[]; lastVm?: string; toolCount: number; plan: Plan | null; subagents: Record<string, SubagentRun> }) {
+function RunContext({ detail, context, agent, status, usedVms, lastVm, toolCount, plan, subagents }: { detail?: SessionDetail; context: ContextBreakdownData | null; agent?: Agent; status: string; usedVms: string[]; lastVm?: string; toolCount: number; plan: Plan | null; subagents: Record<string, SubagentRun> }) {
   const [view, setView] = useState<'desktop' | 'terminal'>('desktop')
   // The computer the agent used last, so a run that switches back to one shows it.
   const vm = agent?.vms.find((v) => v.name === lastVm) ?? agent?.vms.find((v) => v.is_default) ?? agent?.vms[0]
@@ -1614,6 +1620,7 @@ function RunContext({ detail, agent, status, usedVms, lastVm, toolCount, plan, s
         {row(t('chat.elapsed'), detail ? duration(elapsed) : '—')}
         {row(t('col.trigger'), detail ? tr('trigger', detail.kind) : '—')}
       </div>
+      {context && <ContextBreakdown context={context} />}
     </div>
   )
 }

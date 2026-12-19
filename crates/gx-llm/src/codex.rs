@@ -193,6 +193,15 @@ fn endpoint(p: &Provider, path: &str, session: Option<&str>) -> Result<Endpoint,
     Ok(ep)
 }
 
+/// The plan's usage windows: `backend-api/wham/usage`, next to the Codex root.
+pub(crate) fn usage_endpoint(p: &Provider) -> Result<Endpoint, LlmError> {
+    let base = p.base_url.as_deref().map(str::trim).filter(|b| !b.is_empty()).unwrap_or(BASE);
+    let root = base.trim_end_matches('/').trim_end_matches("/codex");
+    let mut ep = endpoint(p, "", None)?;
+    ep.url = format!("{root}/wham/usage");
+    Ok(ep)
+}
+
 pub(crate) async fn stream(http: &reqwest::Client, p: &Provider, req: ChatRequest) -> Result<EventStream, LlmError> {
     let ep = endpoint(p, "/responses", req.session_id.as_deref())?;
     let body = responses::request_body(&req, responses::Flavor::Codex);

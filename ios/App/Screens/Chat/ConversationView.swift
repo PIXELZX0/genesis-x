@@ -1606,6 +1606,7 @@ private struct RunContextView: View {
                 }
             }
             .listRowBackground(GX.surface)
+            if let c = s.context { ContextSection(context: c) }
             if let a = model.agent {
                 Section {
                     NavigationLink(value: Route.agent(a.id)) {

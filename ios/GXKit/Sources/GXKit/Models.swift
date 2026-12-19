@@ -555,9 +555,45 @@ public struct SessionDetail: Codable, Hashable, Sendable, Identifiable {
     public let mine: Bool?
     /// Where its `message` calls to other agents and sessions went.
     public let agent_messages: [AgentMessageCall]?
+    /// What filled the model's context on the latest request (servers from 0.9.3).
+    public let context: ContextBreakdown?
 
     /// A person's chat with the agent that reads as one conversation with the others.
     public var threaded: Bool { mine == true && kind == "chat" && parent == nil }
+}
+
+/// What filled the model's context window on a request (server: runtime/context.rs).
+/// Token counts are the runtime's estimate, about four characters a token.
+public struct ContextBreakdown: Codable, Hashable, Sendable {
+    public struct Part: Codable, Hashable, Sendable {
+        /// system, instructions, skills, memory, tools, summary, messages or tool_results.
+        public let id: String
+        public let tokens: Int
+    }
+
+    public struct Tool: Codable, Hashable, Sendable {
+        public let name: String
+        public let tokens: Int
+    }
+
+    public let model: String
+    public let window: Int
+    /// Share of the window at which the conversation is compacted.
+    public let compact_at: Double
+    public let parts: [Part]
+    /// The largest tool definitions.
+    public let tools: [Tool]
+    public let tool_count: Int
+    public let used: Int
+    /// Kept free so compaction can run before the window is full.
+    public let buffer: Int
+    public let free: Int
+    /// Prompt tokens the provider counted for that request.
+    public let reported_input_tokens: Int?
+
+    public var usedShare: Double { window > 0 ? Double(used) / Double(window) : 0 }
+    /// The parts that take any room, in the order the model reads them.
+    public var filled: [Part] { parts.filter { $0.tokens > 0 } }
 }
 
 /// The goal of a session and the steps to reach it, as the agent keeps them current.
