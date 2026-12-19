@@ -49,7 +49,7 @@
   "ios.approvals.deniedIn": "denied {when}",
   "ios.approvals.openChat": "Open chat",
   "ios.human.inPanel": "Answer in the web panel, which has the form and the screen.",
-  "ios.newAgent.addProvider": "Add one under More › Providers.",
+  "ios.newAgent.addProvider": "Add one in the web panel under Providers.",
   "ios.evals.check": "Check",
   "ios.vm.power": "Power",
   "ios.vnc.type": "Type text…",
@@ -160,5 +160,8 @@
   "ios.widgets.refreshFooter": "The agent's command runs on its computer and prints the data. No model is called.",
   "ios.widgets.delete": "Delete widget",
   "ios.widgets.rename": "Rename",
-  "ios.widgets.start": "Start"
+  "ios.widgets.start": "Start",
+  "ios.web.title": "Web panel",
+  "ios.web.open": "Open web panel",
+  "ios.web.note": "Members, providers, plugins, email, API keys, nodes and the audit log are managed in the web panel."
 }

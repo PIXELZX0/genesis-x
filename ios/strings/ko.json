@@ -49,7 +49,7 @@
   "ios.approvals.deniedIn": "{when} 자동 거부",
   "ios.approvals.openChat": "대화 열기",
   "ios.human.inPanel": "웹 패널에서 응답하세요. 입력 양식과 화면이 거기 있어요.",
-  "ios.newAgent.addProvider": "더 보기 › 프로바이더에서 추가하세요.",
+  "ios.newAgent.addProvider": "웹 패널의 프로바이더에서 추가하세요.",
   "ios.evals.check": "검사",
   "ios.vm.power": "전원",
   "ios.vnc.type": "텍스트 입력…",
@@ -160,5 +160,8 @@
   "ios.widgets.refreshFooter": "에이전트의 명령이 자기 컴퓨터에서 실행되어 데이터를 출력해요. 모델은 호출하지 않아요.",
   "ios.widgets.delete": "위젯 삭제",
   "ios.widgets.rename": "이름 바꾸기",
-  "ios.widgets.start": "시작"
+  "ios.widgets.start": "시작",
+  "ios.web.title": "웹 패널",
+  "ios.web.open": "웹 패널 열기",
+  "ios.web.note": "멤버, 프로바이더, 플러그인, 이메일, API 키, 노드, 감사 로그는 웹 패널에서 관리해요."
 }

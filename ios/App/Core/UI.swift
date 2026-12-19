@@ -421,9 +421,7 @@ enum Route: Hashable {
 
 /// The app's areas, as the panel's sidebar.
 enum AppSection: String, Hashable, CaseIterable, Identifiable {
-    case overview, agents, chat, computers, automation, approvals, skills, widgets
-    case members, providers, plugins, email, vault, keys
-    case nodes, audit, updates, systemEmail
+    case overview, agents, chat, computers, automation, approvals, skills, widgets, vault
     case account
 
     var id: String { rawValue }
@@ -438,16 +436,7 @@ enum AppSection: String, Hashable, CaseIterable, Identifiable {
         case .approvals: return t("nav.approvals")
         case .skills: return t("nav.skills")
         case .widgets: return t("nav.widgets")
-        case .members: return t("nav.members")
-        case .providers: return t("nav.providers")
-        case .plugins: return t("nav.plugins")
-        case .email: return t("nav.email")
         case .vault: return t("nav.vault")
-        case .keys: return t("nav.keys")
-        case .nodes: return t("nav.nodes")
-        case .audit: return t("nav.audit")
-        case .updates: return t("nav.updates")
-        case .systemEmail: return t("nav.systemEmail")
         case .account: return t("ios.account")
         }
     }
@@ -462,21 +451,14 @@ enum AppSection: String, Hashable, CaseIterable, Identifiable {
         case .approvals: return "checkmark.shield"
         case .skills: return "book"
         case .widgets: return "rectangle.grid.2x2"
-        case .members: return "person.2"
-        case .providers: return "key.horizontal"
-        case .plugins: return "puzzlepiece.extension"
-        case .email: return "envelope"
         case .vault: return "lock"
-        case .keys: return "key"
-        case .nodes: return "externaldrive"
-        case .audit: return "list.bullet.rectangle"
-        case .updates: return "arrow.up.circle"
-        case .systemEmail: return "envelope.badge"
         case .account: return "person.crop.circle"
         }
     }
 
-    static let main: [AppSection] = [.overview, .agents, .chat, .computers, .automation, .approvals, .skills, .widgets]
-    static let workspace: [AppSection] = [.members, .providers, .plugins, .email, .vault, .keys]
-    static let admin: [AppSection] = [.nodes, .audit, .updates, .systemEmail]
+    /// The iPad and Mac sidebar, top to bottom. Organization and server settings
+    /// (members, providers, plugins, email, API keys, nodes, audit log) are only in the web panel.
+    static let main: [AppSection] = [.overview, .agents, .chat, .computers, .automation, .approvals, .skills, .widgets, .vault]
+    /// The iPhone's More tab: what the tab bar has no room for.
+    static let more: [AppSection] = [.approvals, .automation, .skills, .widgets, .vault]
 }
