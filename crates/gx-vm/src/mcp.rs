@@ -44,6 +44,13 @@ pub struct McpHost {
 }
 
 impl McpHost {
+    /// Stop a server's process (dropping it kills the child). True when one was running.
+    pub async fn stop(&self, name: &str) -> bool {
+        let Some(slot) = self.servers.lock().await.remove(name) else { return false };
+        let running = slot.lock().await.take().is_some();
+        running
+    }
+
     pub async fn call(
         &self,
         name: &str,

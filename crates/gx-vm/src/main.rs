@@ -152,6 +152,9 @@ async fn dispatch(g: &Shared, req: VmRequest) -> anyhow::Result<VmOutput> {
         VmRequest::McpCall { server, command, args, env, message } => {
             g.mcp.call(&server, &command, &args, &env, &g.root, message).await
         }
+        VmRequest::McpStop { server } => {
+            Ok(gx_proto::vm::VmOutput::text(if g.mcp.stop(&server).await { "stopped" } else { "not running" }))
+        }
         VmRequest::Info => Ok(info(g).await),
     }
 }

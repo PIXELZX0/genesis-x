@@ -69,6 +69,10 @@ pub enum VmRequest {
         env: HashMap<String, String>,
         message: serde_json::Value,
     },
+    /// Stop a stdio MCP server started by McpCall (a connection test's), if it runs.
+    McpStop {
+        server: String,
+    },
     Info,
 }
 
