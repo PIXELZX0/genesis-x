@@ -1,3 +1,4 @@
+import GXKit
 import SwiftUI
 
 /// Renders the Markdown agents write: headings, lists, quotes, fenced code, tables and
@@ -5,6 +6,8 @@ import SwiftUI
 struct MarkdownText: View {
     let text: String
     var size: CGFloat = 15
+    /// The width a table has on screen, measured once it is shown: its columns share it.
+    @State private var tableWidth: CGFloat?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -56,34 +59,32 @@ struct MarkdownText: View {
             Rectangle().fill(GX.border).frame(height: 1)
         case .table(let header, let align, let rows):
             ScrollView(.horizontal, showsIndicators: false) {
-                Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
-                    GridRow {
-                        ForEach(Array(header.enumerated()), id: \.offset) { i, cell in
-                            tableCell(cell, align: align[i]).font(.gx(size - 1, .semibold)).background(GX.raised)
-                        }
-                    }
-                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                        Divider().gridCellUnsizedAxes(.horizontal)
-                        GridRow {
-                            ForEach(Array(row.enumerated()), id: \.offset) { i, cell in
-                                tableCell(cell, align: align[i]).font(.gx(size - 1))
-                            }
+                MarkdownTableLayout(columns: header.count, available: tableWidth) {
+                    ForEach(Array(([header] + rows).enumerated()), id: \.offset) { r, row in
+                        ForEach(Array(row.enumerated()), id: \.offset) { i, cell in
+                            tableCell(cell, align: align[i], header: r == 0)
                         }
                     }
                 }
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(GX.border, lineWidth: 1))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tableWidth = $0 }
         }
     }
 
-    func tableCell(_ s: String, align: MarkdownBlock.Align) -> some View {
-        inline(s).foregroundStyle(GX.text1)
+    /// One cell: it fills the width and height the table layout gives it, so the header's
+    /// background and the line above each row span the whole row.
+    func tableCell(_ s: String, align: MarkdownBlock.Align, header: Bool) -> some View {
+        let h: HorizontalAlignment = align == .right ? .trailing : align == .center ? .center : .leading
+        return inline(s).font(.gx(size - 1, header ? .semibold : .regular)).foregroundStyle(GX.text1)
             .multilineTextAlignment(align == .right ? .trailing : align == .center ? .center : .leading)
-            .frame(maxWidth: 260, alignment: align == .right ? .trailing : align == .center ? .center : .leading)
-            .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 10).padding(.vertical, 7)
-            .gridColumnAlignment(align == .right ? .trailing : align == .center ? .center : .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Alignment(horizontal: h, vertical: .top))
+            .background(header ? GX.raised : Color.clear)
+            .overlay(alignment: .top) {
+                if !header { Rectangle().fill(GX.border).frame(height: 1) }
+            }
     }
 
     func inline(_ s: String) -> Text {
@@ -97,6 +98,59 @@ struct MarkdownText: View {
             a[run.range].underlineStyle = .single
         }
         return Text(a)
+    }
+}
+
+/// Lays a table's cells out row by row. Each column is as wide as its widest cell, up to a
+/// cap; when the columns do not fit the width the table has, the wide ones share what is
+/// left (TableColumns). Every row is then measured at those widths, so text that wraps
+/// makes its row taller instead of running into the next one.
+struct MarkdownTableLayout: Layout {
+    let columns: Int
+    /// The width on screen, when known. Inside a horizontal scroll view the proposal has
+    /// no width, so the table is told it, and goes by it alone so that sizing and placing
+    /// always agree.
+    var available: CGFloat?
+
+    struct Measure {
+        var widths: [CGFloat] = []
+        var heights: [CGFloat] = []
+    }
+
+    func measure(_ subviews: Subviews) -> Measure {
+        let n = max(columns, 1)
+        var natural = Array(repeating: 0.0, count: n)
+        for (i, s) in subviews.enumerated() {
+            natural[i % n] = max(natural[i % n], Double(s.sizeThatFits(.unspecified).width))
+        }
+        let widths = TableColumns.widths(natural: natural, available: available.map(Double.init)).map { CGFloat($0) }
+        var heights = Array(repeating: CGFloat(0), count: (subviews.count + n - 1) / n)
+        for (i, s) in subviews.enumerated() {
+            let size = s.sizeThatFits(ProposedViewSize(width: widths[i % n], height: nil))
+            heights[i / n] = max(heights[i / n], size.height)
+        }
+        return Measure(widths: widths, heights: heights)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let m = measure(subviews)
+        return CGSize(width: m.widths.reduce(0, +), height: m.heights.reduce(0, +))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let m = measure(subviews)
+        let n = max(columns, 1)
+        var y = bounds.minY
+        for r in m.heights.indices {
+            var x = bounds.minX
+            for c in 0..<n {
+                let i = r * n + c
+                guard i < subviews.count else { break }
+                subviews[i].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: m.widths[c], height: m.heights[r]))
+                x += m.widths[c]
+            }
+            y += m.heights[r]
+        }
     }
 }
 
