@@ -66,9 +66,10 @@ RUN systemctl enable gx-vm.service \
         sys-kernel-config.mount sys-kernel-debug.mount sys-kernel-tracing.mount \
         dev-hugepages.mount sys-fs-fuse-connections.mount tmp.mount run-rpc_pipefs.mount \
     && : > /etc/machine-id
-# No DISPLAY: gx-vm starts Firefox with --headless. Firefox's sandbox needs user
-# namespaces that containers usually lack; the VM is the isolation boundary.
-ENV GX_VM_LISTEN=0.0.0.0:7070 GX_BROWSER_NO_SANDBOX=1 HOME=/home/agent
+# No DISPLAY: gx-vm starts Firefox with --headless. Firefox keeps its sandbox: without
+# the user namespaces containers lack it still confines its processes with seccomp-bpf
+# (GX_BROWSER_NO_SANDBOX=1 would turn it off).
+ENV GX_VM_LISTEN=0.0.0.0:7070 HOME=/home/agent
 LABEL org.opencontainers.image.source="https://github.com/PIXELZX0/genesis-x" \
       org.opencontainers.image.description="Genesis X VM image (${DISTRO}, server: headless browser)" \
       io.genesis-x.systemd="1"

@@ -396,12 +396,29 @@ pub fn available() -> bool {
     find_browser().is_some()
 }
 
-/// Browser sandboxes need user namespaces, which containers usually lack; the VM is
-/// the isolation boundary, so images opt out with GX_BROWSER_NO_SANDBOX=1.
-fn no_sandbox() -> bool {
-    (unsafe { libc::geteuid() }) == 0
+/// Firefox's sandbox holds without user namespaces (seccomp-bpf, as in containers,
+/// which lack them) and as root, so it stays on unless GX_BROWSER_NO_SANDBOX is set.
+fn firefox_no_sandbox() -> bool {
+    std::env::var_os("GX_BROWSER_NO_SANDBOX").is_some()
+}
+
+/// Chromium will not start its sandbox as root or without user namespaces; then, or
+/// when GX_BROWSER_NO_SANDBOX or GX_CHROMIUM_NO_SANDBOX is set, it runs without one.
+async fn chromium_no_sandbox() -> bool {
+    if (unsafe { libc::geteuid() }) == 0
         || std::env::var_os("GX_BROWSER_NO_SANDBOX").is_some()
         || std::env::var_os("GX_CHROMIUM_NO_SANDBOX").is_some()
+    {
+        return true;
+    }
+    let probe = tokio::process::Command::new("unshare")
+        .args(["--user", "true"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .await;
+    // Without unshare there is no telling; assume they work, as on most hosts.
+    matches!(probe, Ok(s) if !s.success())
 }
 
 /// The browser connection is gone (Chromium's tab closed, or the browser exited or
@@ -562,7 +579,7 @@ impl Session {
         } else {
             cmd.args(["--width", "1280", "--height", "800"]);
         }
-        if no_sandbox() {
+        if firefox_no_sandbox() {
             for var in [
                 "MOZ_DISABLE_CONTENT_SANDBOX",
                 "MOZ_DISABLE_GMP_SANDBOX",
@@ -632,7 +649,7 @@ impl Session {
                 "--disable-dev-shm-usage",
                 "--window-size=1280,800",
             ]);
-            if no_sandbox() {
+            if chromium_no_sandbox().await {
                 cmd.arg("--no-sandbox");
             }
             if std::env::var_os("DISPLAY").is_none() {
