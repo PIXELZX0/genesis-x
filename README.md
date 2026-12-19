@@ -590,6 +590,7 @@ Pick one under **Providers › Add provider**; keys and credentials are stored e
 | OrcaRouter | `orcarouter` | API key | Chat Completions (supports `orcarouter/auto`) |
 | CrowLLM | `crowllm` | API key | `claude-*` → Messages, everything else → Chat Completions |
 | Experiential | `experiential` | API key | `claude-*` → Messages, everything else → Chat Completions |
+| Venice | `venice` | API key | Chat Completions; Venice's own system prompt is turned off (`include_venice_system_prompt: false`). Embeddings: `text-embedding-bge-m3` |
 | OpenAI-compatible | `openai_compat` | API key (optional) | Base URL required (vLLM, Ollama, …) |
 | Voyage AI | `voyage` | API key | Embeddings only; agents cannot chat with it |
 | ElevenLabs | `elevenlabs` | API key with Speech to Text access | Speech to text only (Scribe, live and recorded); agents cannot chat with it |

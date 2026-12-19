@@ -223,8 +223,19 @@ impl Accumulator {
     }
 }
 
-pub(crate) async fn stream(http: &reqwest::Client, ep: &Endpoint, req: ChatRequest) -> Result<EventStream, LlmError> {
-    let resp = crate::send_with_retry(ep.post(http).json(&request_body(&req))).await?;
+/// Stream a Chat Completions request, with `extra`'s fields (an object, or null) added
+/// to the body.
+pub(crate) async fn stream_with(
+    http: &reqwest::Client,
+    ep: &Endpoint,
+    req: ChatRequest,
+    extra: Value,
+) -> Result<EventStream, LlmError> {
+    let mut body = request_body(&req);
+    if let (Value::Object(b), Value::Object(x)) = (&mut body, extra) {
+        b.extend(x);
+    }
+    let resp = crate::send_with_retry(ep.post(http).json(&body)).await?;
     let mut acc = Accumulator::default();
     let events = Box::pin(resp.bytes_stream().eventsource());
     let main = crate::anthropic::async_stream(events, move |data| acc.feed(data));

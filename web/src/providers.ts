@@ -14,6 +14,7 @@ export type ProviderKind =
   | 'orcarouter'
   | 'crowllm'
   | 'experiential'
+  | 'venice'
   | 'openai_compat'
   | 'voyage'
   | 'elevenlabs'
@@ -126,6 +127,12 @@ export const kinds = (): KindInfo[] => [
     secret: { label: t('prov.apiKey'), placeholder: '' },
     models: gatewayModels(t('prov.claudeNative')),
     effort: 'some', effortHint: t('prov.effortClaude'),
+  },
+  {
+    id: 'venice', label: 'Venice', sub: t('prov.sub.venice'), name: 'Venice', base: 'https://api.venice.ai/api',
+    secret: { label: t('prov.apiKey'), placeholder: '', hint: t('prov.venice.secretHint') },
+    models: gatewayModels(t('prov.venice.models')),
+    effort: 'none', effortHint: t('prov.notSentThrough', { name: 'Venice' }),
   },
   {
     id: 'openai_compat', label: 'OpenAI-compatible', sub: t('prov.sub.compat'), name: t('prov.compat.name'), base: null,

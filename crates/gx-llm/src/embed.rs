@@ -28,6 +28,7 @@ impl ProviderKind {
             Self::Voyage => "voyage-4",
             // Multilingual, and served by both.
             Self::OpencodeZen | Self::OpencodeGo => "qwen3-embedding-8b",
+            Self::Venice => "text-embedding-bge-m3",
             Self::Echo => "echo",
             _ => return None,
         })
@@ -112,8 +113,9 @@ impl Provider {
     }
 
     /// The embedding models the provider offers, for the panel's suggestions: Voyage
-    /// AI's known models, and the `"type": "embedding"` entries of OpenCode Zen's and
-    /// Go's model lists. Empty where the provider does not say.
+    /// AI's known models, the `"type": "embedding"` entries of OpenCode Zen's and Go's
+    /// model lists, and Venice's `?type=embedding` list. Empty where the provider does
+    /// not say.
     pub async fn embedding_models(&self) -> Result<Vec<String>, LlmError> {
         let http = Self::http();
         Ok(match self.kind {
@@ -125,6 +127,11 @@ impl Provider {
                 let ep = self.gateway_headers(ep, None);
                 let v = post_json(ep.get(&http)).await?;
                 typed_ids(&v, "embedding")
+            }
+            ProviderKind::Venice => {
+                let g = gateway(self.kind).expect("Venice is a gateway");
+                let ep = Endpoint::new(format!("{}{}?type=embedding", self.root(&g)?, g.models)).bearer(self.key());
+                typed_ids(&post_json(ep.get(&http)).await?, "embedding")
             }
             kind => kind.default_embedding_model().map(|m| vec![m.to_string()]).unwrap_or_default(),
         })
@@ -405,5 +412,28 @@ pub(crate) mod tests {
         assert!(req.starts_with("POST /v1/embeddings"), "{req}");
         assert!(req.to_ascii_lowercase().contains("authorization: bearer pa-test"));
         assert!(req.contains(r#""input_type":"query""#) && req.contains(r#""model":"voyage-4""#));
+    }
+
+    #[tokio::test]
+    async fn venice_chat_turns_off_its_system_prompt() {
+        let (url, req) = serve_once(r#"{}"#).await;
+        let p = Provider { kind: ProviderKind::Venice, base_url: Some(format!("{url}/api")), api_key: Some("vk-test".into()), region: None };
+        let r = crate::ChatRequest {
+            model: "zai-org-glm-5".into(),
+            system: "You are an agent.".into(),
+            messages: vec![],
+            tools: vec![],
+            max_tokens: 100,
+            effort: None,
+            session_id: None,
+            long_cache: false,
+        };
+        let _ = p.complete(r).await;
+        let req = req.await.unwrap();
+        assert!(req.starts_with("POST /api/v1/chat/completions"), "{req}");
+        assert!(req.to_ascii_lowercase().contains("authorization: bearer vk-test"));
+        assert!(req.contains(r#""venice_parameters":{"include_venice_system_prompt":false}"#), "{req}");
+        assert_eq!(super::default_base_url(ProviderKind::Venice), Some("https://api.venice.ai/api"));
+        assert_eq!(ProviderKind::parse("venice"), Some(ProviderKind::Venice));
     }
 }

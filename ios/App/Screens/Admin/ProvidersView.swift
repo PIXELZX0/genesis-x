@@ -55,6 +55,8 @@ struct ProviderKind: Identifiable {
                          secret: key(""), models: gateway(t("prov.claudeNative"))),
             ProviderKind(id: "experiential", label: "Experiential", sub: "experientiallabs.ai", name: "Experiential", base: "https://api.experientiallabs.ai",
                          secret: key(""), models: gateway(t("prov.claudeNative"))),
+            ProviderKind(id: "venice", label: "Venice", sub: t("prov.sub.venice"), name: "Venice", base: "https://api.venice.ai/api",
+                         secret: Secret(label: t("prov.apiKey"), placeholder: "", hint: t("prov.venice.secretHint")), models: gateway(t("prov.venice.models"))),
             ProviderKind(id: "openai_compat", label: "OpenAI-compatible", sub: t("prov.sub.compat"), name: t("prov.compat.name"), base: nil,
                          secret: Secret(label: t("prov.apiKey"), placeholder: "", optional: true), models: ("qwen3-coder, llama-3.3-70b", t("prov.compat.models"))),
             ProviderKind(id: "voyage", label: "Voyage AI", sub: t("prov.sub.voyage"), name: "Voyage AI", base: "https://api.voyageai.com",
