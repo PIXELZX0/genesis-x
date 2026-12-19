@@ -13,6 +13,8 @@ final class ConversationModel {
     private(set) var approvals: [String: Approval] = [:]
     /// Subagent runs by the delegate_task call that started them.
     private(set) var children: [String: SubagentRun] = [:]
+    /// Where its message calls went, by call.
+    private(set) var messaged: [String: AgentMessageCall] = [:]
     private(set) var connected = false
     /// The session's artifacts by the agent's name for them.
     private(set) var artifacts: [String: Artifact] = [:]
@@ -48,6 +50,7 @@ final class ConversationModel {
             state.load(d)
             approvals = Dictionary((d.approvals ?? []).map { ($0.tool_call_id, $0) }, uniquingKeysWith: { _, b in b })
             children = Dictionary((d.children ?? []).map { ($0.tool_call_id ?? $0.id, $0) }, uniquingKeysWith: { _, b in b })
+            messaged = Dictionary((d.agent_messages ?? []).map { ($0.tool_call_id, $0) }, uniquingKeysWith: { _, b in b })
             loadError = nil
             if agent?.id != d.agent.id { agent = try? await api.get("/api/agents/\(d.agent.id)") }
             await loadArtifacts()

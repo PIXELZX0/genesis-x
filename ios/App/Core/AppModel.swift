@@ -71,6 +71,8 @@ final class AppModel {
     private(set) var rooms: [Room] = []
     /// The character of each agent, for lists that know an agent only by its id.
     private(set) var characters: [ID: CharacterLook] = [:]
+    /// The organization's agents by name, for messages that name an agent.
+    private(set) var agentIDs: [String: ID] = [:]
     /// Bumped for a room on each of its events, so an open room fetches what is new.
     private(set) var roomVersions: [ID: Int] = [:]
     /// Unread messages from people, for the Chat badge.
@@ -387,6 +389,7 @@ final class AppModel {
     func reloadCharacters() async {
         guard let c = client, let o = org, let list: [Agent] = try? await c.get("/api/orgs/\(o.id)/agents") else { return }
         characters = Dictionary(list.compactMap { a in a.character.map { (a.id, CharacterLook(id: $0, color: a.character_color)) } }, uniquingKeysWith: { a, _ in a })
+        agentIDs = Dictionary(list.map { ($0.name, $0.id) }, uniquingKeysWith: { a, _ in a })
     }
 
     /// Keeps chats with people current while the app is open: the list, and the

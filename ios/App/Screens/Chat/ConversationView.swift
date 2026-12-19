@@ -334,6 +334,12 @@ private struct TranscriptRows: View {
                 SentFilesView(input: input, files: results[id].map { $0.content.compactMap(\.file) } ?? s.live[id]?.result?.files, vm: s.live[id]?.vm)
             case .steps(_, let steps, let active):
                 StepsView(steps: steps, active: active, results: results, model: model)
+            case .message(let id, let input):
+                MessageCard(input: input, to: model.messaged[id])
+            case .fromAgent(_, let from, let conversation, let text):
+                AgentMessageView(from: from, conversation: conversation == model.id ? nil : conversation, text: text)
+            case .sentFrom(_, let session, let kind, let title, let text):
+                SentFromView(session: session, kind: kind, title: title, text: text)
             }
         }
     }
@@ -860,6 +866,108 @@ private struct PlanBar: View {
 }
 
 /// A delegate_task call: the subagent's task, its progress and its answer.
+/// A message another agent wrote to this one (design: iOS 51).
+private struct AgentMessageView: View {
+    let from: String
+    let conversation: ID?
+    let text: String
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 7) {
+                if let id = app.agentIDs[from] { AgentAvatar(id: id, name: from, size: 20) } else { Avatar(name: from, size: 20) }
+                Text(from).font(.gx(13.5, .semibold)).foregroundStyle(GX.text1)
+                Text(t("chat.agentKind")).font(.mono(11)).foregroundStyle(GX.text3)
+                Spacer(minLength: 4)
+                if let conversation {
+                    NavigationLink(value: Route.session(conversation)) {
+                        Image(systemName: "chevron.right").font(.system(size: 13)).foregroundStyle(GX.text3)
+                    }
+                    .accessibilityLabel(t("chat.openConversation"))
+                }
+            }
+            MarkdownText(text: text)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14).fill(GX.surface))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(GX.borderStrong, lineWidth: 1))
+    }
+}
+
+/// What the agent sent to this conversation from another of its sessions (design: iOS 52).
+private struct SentFromView: View {
+    let session: ID
+    let kind: String
+    let title: String
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            NavigationLink(value: Route.session(session)) {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.turn.down.right").font(.system(size: 11)).foregroundStyle(GX.text3)
+                    Text(t("chat.sentFrom", ["title": title.isEmpty ? t("chat.untitled") : title, "kind": kind])).font(.mono(11)).foregroundStyle(GX.text3).lineLimit(1)
+                }
+            }
+            .buttonStyle(.plain)
+            MarkdownText(text: text)
+                .padding(.leading, 10)
+                .overlay(alignment: .leading) { Rectangle().fill(GX.borderStrong).frame(width: 2) }
+        }
+    }
+}
+
+/// A message call to another agent or another of the agent's sessions (design: iOS 51).
+private struct MessageCard: View {
+    let input: [String: JSONValue]
+    let to: AgentMessageCall?
+    @State private var open = false
+
+    var body: some View {
+        let agent = to?.kind != "session"
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 7) {
+                Image(systemName: "paperplane").font(.system(size: 13)).foregroundStyle(GX.text2)
+                Text("message").font(.mono(12.5)).foregroundStyle(GX.text1)
+                TagView(to?.agent ?? input["to"]?.string ?? "")
+                Spacer()
+                Circle().fill(GX.ok).frame(width: 6, height: 6)
+                Text(t("chat.messageSent")).font(.mono(11)).foregroundStyle(GX.ok)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 38)
+            .background(GX.surface.opacity(0.6))
+
+            Button { open.toggle() } label: {
+                Text(input["text"]?.string ?? "").font(.gx(14)).foregroundStyle(GX.text1).lineLimit(open ? nil : 4).multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+            .padding(12)
+            .overlay(alignment: .top) { Rectangle().fill(GX.border).frame(height: 1) }
+
+            HStack {
+                Text(agent ? t("chat.answerComesHere") : t("chat.noRunThere")).font(.mono(10.5)).foregroundStyle(GX.text3)
+                Spacer()
+                if let s = to?.session {
+                    NavigationLink(value: Route.session(s)) {
+                        Image(systemName: "chevron.right").font(.system(size: 13)).foregroundStyle(GX.text3)
+                    }
+                    .accessibilityLabel(agent ? t("chat.openConversation") : t("chat.openChat"))
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .overlay(alignment: .top) { Rectangle().fill(GX.border).frame(height: 1) }
+        }
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(GX.borderStrong, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
 private struct DelegateCard: View {
     let input: [String: JSONValue]
     let result: (content: [ToolResultPart], isError: Bool)?

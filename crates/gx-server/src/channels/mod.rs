@@ -121,6 +121,22 @@ async fn reply(st: &AppState, ch: &Channel, target: &Value, text: &str) {
     }
 }
 
+/// Posts text to the channel thread a session belongs to, now (the agent's `message`).
+/// False when the session has none.
+pub async fn post_to_session(st: &AppState, session: Uuid, text: &str) -> bool {
+    let row: Option<(Uuid, Value)> =
+        sqlx::query_as("SELECT channel_id, target FROM channel_threads WHERE session_id = $1")
+            .bind(session)
+            .fetch_optional(&st.db)
+            .await
+            .ok()
+            .flatten();
+    let Some((channel, target)) = row else { return false };
+    let Ok(Some(ch)) = load(st, channel).await else { return false };
+    reply(st, &ch, &target, text).await;
+    true
+}
+
 async fn thread_session(st: &AppState, ch: &Channel, key: &str) -> anyhow::Result<Option<Uuid>> {
     Ok(sqlx::query_scalar("SELECT session_id FROM channel_threads WHERE channel_id = $1 AND key = $2")
         .bind(ch.id)
@@ -239,7 +255,7 @@ pub async fn inbound(st: &AppState, ch: &Channel, m: Inbound) -> anyhow::Result<
         Some(s) => s,
         None => open_thread(st, ch, &m.key, &m.target).await?,
     };
-    let body = if m.group { format!("{}: {text}", m.display) } else { text };
+    let body = if m.group { format!("{}: {text}", m.display) } else { crate::api::chat::unframed(text) };
     let content = vec![ContentBlock::Text { text: body }];
     let status: String =
         sqlx::query_scalar("SELECT status FROM sessions WHERE id = $1").bind(session).fetch_one(&st.db).await?;
@@ -331,7 +347,8 @@ async fn reply_text(st: &AppState, session: Uuid) -> String {
         if m.role == Role::User && words {
             break;
         }
-        if m.role == Role::Assistant {
+        // What it sent here from another session was posted when it was sent.
+        if m.role == Role::Assistant && !runtime::message::is_sent(m) {
             let t = m.text();
             if !t.trim().is_empty() {
                 parts.push(t.trim().to_string());

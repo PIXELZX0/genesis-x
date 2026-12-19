@@ -124,6 +124,8 @@ pub struct Caps {
     pub vault: bool,
     /// It makes artifacts (`artifact`).
     pub artifacts: bool,
+    /// It writes to people, chats and agents now (`message`).
+    pub messages: bool,
 }
 
 impl Caps {
@@ -143,6 +145,7 @@ impl Caps {
             send_file: false,
             vault: false,
             artifacts: false,
+            messages: false,
         }
     }
 }
@@ -233,6 +236,9 @@ pub fn guidance(c: Caps) -> String {
 - Always write your replies in Markdown. Use headings, lists, tables, **bold** and fenced code blocks where they make the reply easier to read, and plain paragraphs where they do not.
 - After work with tools, end with what you did, what you found or changed (with paths and links), and anything left to do or decide.",
     );
+    if c.messages {
+        s.push_str("\n- During long work, tell the one you talk with what is going on with the message tool, now and then rather than at every step. A user message starting with <agent_message from=\"…\"> was written by that agent, not by the person: your final reply still goes to whoever you talk with in this session, and to answer the agent, write to it with message. An earlier reply of yours starting with <sent_from …> is one you sent here from another of your sessions.");
+    }
     s
 }
 
@@ -292,7 +298,7 @@ pub fn session(info: &SessionInfo) -> String {
         "agent" => {
             let peer = info.peer.as_deref().map(line).unwrap_or_else(|| "Another agent".into());
             format!(
-                "{peer}, another agent on Genesis X, is writing to you{}. Each of its messages comes as a user message, and your final reply is returned to it as your answer: make it complete, because it does not see your tool calls. You remember what the two of you said before in this conversation. To ask it something, ask in your reply (writing to it with message_agent does the same): its answer comes here, in this conversation. {unattended}",
+                "{peer}, another agent on Genesis X, is writing to you{}. Each of its messages comes as a user message starting with <agent_message from=…>, and your final reply goes back to it as your answer, as a new message in the conversation it wrote from: make it complete, because it does not see your tool calls. It does not wait for you, so take the time the work needs; to tell it something before you finish, use message without `to`. You remember what the two of you said before in this conversation. When you ask it something, its answer comes here as a new message. {unattended}",
                 by(" on behalf of ")
             )
         }
@@ -354,7 +360,7 @@ mod tests {
         assert!(none.contains("# How you work") && none.contains("run in parallel"));
         assert!(none.contains("Always write your replies in Markdown"));
         assert!(!none.contains("read_file") && !none.contains("bash call") && !none.contains("delegate_task"));
-        assert!(!none.contains("send_file"));
+        assert!(!none.contains("send_file") && !none.contains("message tool"));
         let all = guidance(Caps {
             shell: true,
             files: true,
@@ -362,8 +368,10 @@ mod tests {
             approvals: true,
             send_file: true,
             artifacts: true,
+            messages: true,
             ..Default::default()
         });
+        assert!(all.contains("message tool") && all.contains("<agent_message"));
         assert!(all.contains("artifact tool") && !none.contains("artifact"));
         assert!(all.contains("read_file") && all.contains("bash call") && all.contains("delegate_task"));
         assert!(all.contains("send_file") && all.contains("~/uploads"));
@@ -405,6 +413,6 @@ mod tests {
         let peer = SessionInfo { peer: Some("planner".into()), ..info("agent", Some("Mina")) };
         let p = session(&peer);
         assert!(p.starts_with("\n\n# This session\nplanner, another agent") && p.contains("on behalf of Mina"), "{p}");
-        assert!(p.contains("ask in your reply"), "{p}");
+        assert!(p.contains("does not wait for you") && p.contains("<agent_message"), "{p}");
     }
 }

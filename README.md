@@ -99,7 +99,7 @@ The context window is guessed from the model id (Claude 200k, GPT-5 400k, GPT-4.
 | `mcp_servers` | the action, name and URL or command, e.g. `add github https://…` |
 | `schedules` | the action and the schedule's name or id, e.g. `create daily-report` |
 | `s3` | the action, bucket and key or folder, e.g. `upload reports/q3/summary.pdf`, `delete reports/*` |
-| `message_agent` | the name of the agent written to |
+| `message` | where it goes: the agent's name or the session's id. A message to whoever the agent talks with (no `to`) and the session list are allowed whatever the rules say, like a reply |
 | `request_secret` | the kind and the name asked for, e.g. `api_key OpenAI`, `login GitHub` |
 | `request_takeover` | the computer's name (empty for the default computer) |
 
@@ -174,9 +174,15 @@ In the chat a delegated task shows its progress and answer, with a link to the s
 
 `delegate_task` takes the plan step a subagent carries out (`step`, counted from 1). The step is marked in progress when the subagent starts and done when it finishes, or blocked with the reason when it stops early, and the plan links to the subagent's session. A step that is not in the plan is refused before the subagent starts.
 
-### Agents writing to each other
+### Messages: during a turn, to other agents and to other sessions
 
-Turn on **Write to other agents** on the Harness tab and pick the agents it may write to; it gets a `message_agent` tool. A message goes to the other agent and its final reply comes back as the tool's result. Each pair of agents keeps one conversation, so the other agent remembers what they said before (`new_conversation` starts over). The other agent works with its own tools, computers, policy and budgets on behalf of the same person, and refuses calls that would wait for approval. Agents that write on to further agents stop 3 messages deep, and an agent that is still answering an earlier message is not written to again until it is done. The chat shows each call with the message, the answer and a link to the conversation, which people can read but not write in.
+Every agent has a `message` tool (subagents do not). It sends a message now and the turn goes on; the final reply still goes out as usual.
+
+- **Without `to`** it goes to whoever the agent talks with in the session: the person in a chat (the chat shows it as the agent's text), the Telegram, Slack or plugin thread, or the chat room (posted at once, as the agent's message), or the agent that wrote to it. Schedules, webhooks and tasks have nobody to talk with, so there `to` is needed.
+- **To another agent**, by name: turn on **Write to other agents** on the Harness tab and pick the agents it may write to. The writer does not wait. Each pair of agents keeps one conversation (a session of the agent written to, which people can read but not write in), so the other agent remembers what they said before (`new_conversation` starts over). It works with its own tools, computers, policy and budgets on behalf of the same person, and refuses calls that would wait for approval. When its run ends, its final reply comes back to the session the writer wrote from, as a new message from that agent (in front of it, a `<agent_message from=… conversation=… hops=…>` block), and starts the writer's next turn there; what it sends with `message` meanwhile comes the same way. After 12 messages between agents in a row without a person, their messages still arrive but start no more runs. The chat shows the call as a card with a link to the conversation, and the answer as a message from the other agent.
+- **To another of the agent's sessions**, by the id `action: list` shows: its sessions in the organization that someone reads (chats, API sessions, channel threads, chat rooms) written in during the last 24 hours, latest first. The message joins that session as the agent's own (a `<sent_from session=… kind=… title=…>` block in front, which the chat shows as "From …"), is posted to the thread or room the session belongs to, and starts no run there: when the person answers, the agent reads it in that session. Sent while that session runs, it joins the history when the run ends.
+
+What a person sends that looks like one of these blocks gets a space in front, so it never reads as another agent's message.
 
 ### One conversation per agent
 

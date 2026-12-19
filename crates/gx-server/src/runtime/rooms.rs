@@ -249,11 +249,31 @@ async fn deliver(st: &AppState, room: &Room, agent: Uuid) -> anyhow::Result<()> 
 fn said_since(history: &[(i64, Message)], after: i64) -> String {
     let parts: Vec<String> = history
         .iter()
-        .filter(|(id, m)| *id > after && m.role == Role::Assistant)
+        // What it sent here from another session was posted when it was sent.
+        .filter(|(id, m)| *id > after && m.role == Role::Assistant && !super::message::is_sent(m))
         .map(|(_, m)| m.text().trim().to_string())
         .filter(|t| !t.is_empty())
         .collect();
     parts.join("\n\n")
+}
+
+/// Posts text to the room a session belongs to as the agent's message, now (its
+/// `message`). False when the session is no room's.
+pub async fn post_as_agent(st: &AppState, session: Uuid, agent: Uuid, name: &str, text: &str) -> anyhow::Result<bool> {
+    let room: Option<Uuid> = sqlx::query_scalar("SELECT room_id FROM room_agents WHERE session_id = $1")
+        .bind(session)
+        .fetch_optional(&st.db)
+        .await?;
+    let Some(room) = room else { return Ok(false) };
+    let room = rooms::fetch(&st.db, room).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+    for piece in crate::channels::chunks(text, MAX_POST) {
+        if !piece.trim().is_empty() {
+            rooms::post(st, &room, Author::Agent(agent, name.to_string()), piece.trim())
+                .await
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+        }
+    }
+    Ok(true)
 }
 
 /// When a room session's run ends: post what the agent said, and why it stopped if it

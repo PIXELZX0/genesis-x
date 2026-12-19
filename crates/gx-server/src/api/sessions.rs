@@ -121,8 +121,8 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
     .await?;
     // Agents this session wrote to, by tool call, and who writes in it, for a
     // conversation between agents.
-    let messaged: Vec<(String, Option<Uuid>, String)> = sqlx::query_as(
-        "SELECT tool_call_id, conversation_id, to_agent_name FROM agent_message_calls WHERE session_id = $1",
+    let messaged: Vec<(String, Option<Uuid>, String, String)> = sqlx::query_as(
+        "SELECT tool_call_id, conversation_id, to_agent_name, kind FROM agent_message_calls WHERE session_id = $1",
     )
     .bind(id)
     .fetch_all(&st.db)
@@ -170,7 +170,7 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
             "id": cid, "tool_call_id": call, "agent": agent, "status": status, "error": error, "tokens": tokens, "turns": turns,
         })).collect::<Vec<_>>(),
         "channel": channel.map(|(kind, name, service)| json!({ "kind": kind, "name": name, "service": service })),
-        "agent_messages": messaged.into_iter().map(|(call, conv, agent)| json!({ "tool_call_id": call, "session": conv, "agent": agent })).collect::<Vec<_>>(),
+        "agent_messages": messaged.into_iter().map(|(call, conv, agent, kind)| json!({ "tool_call_id": call, "session": conv, "agent": agent, "kind": kind })).collect::<Vec<_>>(),
         "peer": peer.map(|(pid, name)| json!({ "id": pid, "name": name })),
         "room": room.map(|(rid, name)| json!({ "id": rid, "name": name })),
         "forked_from": forked.map(|(fid, title, mid, copied)| json!({ "id": fid, "title": title, "message_id": mid, "copied_through": copied })),
@@ -261,7 +261,7 @@ pub async fn send(
     );
     content.extend(files);
     if !b.text.trim().is_empty() {
-        content.push(ContentBlock::Text { text: b.text });
+        content.push(ContentBlock::Text { text: crate::api::chat::unframed(b.text) });
     }
     let status = deliver(&st, &actor, id, &s.status, content, b.interrupt).await?;
     Ok(Json(json!({ "ok": true, "status": status })))

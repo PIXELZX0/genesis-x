@@ -2,7 +2,8 @@
 //! * user text `run: <command>` -> a `bash` tool call with that command
 //! * user text `mcp: <command>` -> an `mcp` tool call with that command line
 //! * user text `memory: {json}` -> a `memory` tool call with that input
-//! * user text `tool: <name> {json}` -> a call of any offered tool with that input
+//! * user text `tool: <name> {json}` -> a call of any offered tool with that input (in a
+//!   message from another agent, after its `<agent_message …>` header)
 //! * user text `system?` -> the system prompt
 //! * user text holding a `<conversation>…</conversation>` block (a compaction request)
 //!   -> a summary listing the `[user]` lines of that block
@@ -75,11 +76,12 @@ pub(crate) fn stream(req: ChatRequest) -> EventStream {
             // Commands come from the first text block; later blocks (such as recalled
             // memories) only show up in the echo.
             let full = m.text();
+            // A header saying another agent wrote the message is not part of it.
             let text = m
                 .content
                 .iter()
                 .find_map(|b| match b {
-                    ContentBlock::Text { text } => Some(text.clone()),
+                    ContentBlock::Text { text } if !text.starts_with("<agent_message ") => Some(text.clone()),
                     _ => None,
                 })
                 .unwrap_or_default();

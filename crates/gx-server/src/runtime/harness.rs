@@ -71,7 +71,7 @@ pub struct Delegation {
     pub session_tokens: Option<u64>,
 }
 
-/// Whether the agent may write to other agents (`message_agent`), and to which.
+/// Whether the agent may write to other agents (`message` with `to`), and to which.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Messaging {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

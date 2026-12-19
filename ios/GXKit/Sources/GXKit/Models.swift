@@ -477,6 +477,15 @@ public struct SubagentRun: Codable, Hashable, Sendable, Identifiable {
     public let turns: Int
 }
 
+/// Where a `message` call went: an agent's conversation (`kind` agent) or another
+/// session; `agent` names it.
+public struct AgentMessageCall: Codable, Hashable, Sendable {
+    public let tool_call_id: String
+    public let session: ID?
+    public let agent: String
+    public let kind: String?
+}
+
 public struct SessionDetail: Codable, Hashable, Sendable, Identifiable {
     public struct AgentRef: Codable, Hashable, Sendable {
         public let id: ID
@@ -544,6 +553,8 @@ public struct SessionDetail: Codable, Hashable, Sendable, Identifiable {
     public let plan: Plan?
     /// Whether the caller started it: then it is part of their conversation with the agent.
     public let mine: Bool?
+    /// Where its `message` calls to other agents and sessions went.
+    public let agent_messages: [AgentMessageCall]?
 
     /// A person's chat with the agent that reads as one conversation with the others.
     public var threaded: Bool { mine == true && kind == "chat" && parent == nil }

@@ -216,6 +216,14 @@ public struct ConversationState: Sendable {
         name == "artifact" && input?["action"]?.string != "view"
     }
 
+    /// A `message` call to whoever the agent talks with in the session (no `to`) that went
+    /// through: the chat shows it as what the agent says.
+    static func isSaid(_ id: String, _ input: [String: JSONValue], results: [String: (content: [ToolResultPart], isError: Bool)], live: [String: LiveTool]) -> Bool {
+        guard input["to"]?.string == nil, input["action"]?.string != "list", input["text"]?.string != nil else { return false }
+        guard let isError = results[id]?.isError ?? live[id]?.result?.isError else { return false }
+        return !isError
+    }
+
     /// `after`: leave out messages up to this id (what a fork copied, shown where it was first said).
     public func transcript(actions: Bool, after: Int? = nil) -> [TranscriptItem] {
         enum Node {
@@ -230,7 +238,12 @@ public struct ConversationState: Sendable {
             if let after, m.id <= after { continue }
             for c in compactions where c.through_message_id == m.id { nodes.append(.other(.compaction(c))) }
             if m.isUser {
-                if m.hasWords { nodes.append(.other(.user(m))) }
+                // Messages other agents wrote come out of the person's.
+                let (agents, rest) = m.fromAgents
+                for (k, a) in agents.enumerated() { nodes.append(.other(.fromAgent(id: "u\(m.id).a\(k)", from: a.from, conversation: a.conversation, text: a.text))) }
+                if rest.hasWords { nodes.append(.other(.user(rest))) }
+            } else if let s = m.sentFrom {
+                nodes.append(.other(.sentFrom(id: "m\(m.id)", session: s.session, kind: s.kind, title: s.title, text: s.text)))
             } else {
                 for (k, b) in m.content.enumerated() {
                     let key = "m\(m.id).\(k)"
@@ -245,6 +258,12 @@ public struct ConversationState: Sendable {
                         nodes.append(.other(.delegate(id: id, input: input)))
                     case .toolUse(let id, let name, let input) where Self.isArtifactCall(name, input) && !(results[id]?.isError ?? live[id]?.result?.isError ?? false):
                         nodes.append(.other(.artifact(id: id, input: input)))
+                    case .toolUse(let id, let name, let input) where name == "message" && Self.isSaid(id, input, results: results, live: live):
+                        // Written to whoever the agent talks with here: it reads as what the agent says.
+                        nodes.append(.other(.text(id: id, text: input["text"]?.string ?? "")))
+                    case .toolUse(let id, let name, let input) where name == "message" && input["to"]?.string != nil && input["action"]?.string != "list"
+                        && !(results[id]?.isError ?? live[id]?.result?.isError ?? true):
+                        nodes.append(.other(.message(id: id, input: input)))
                     case .toolUse(let id, let name, let input) where name == "send_file" && !(results[id]?.isError ?? live[id]?.result?.isError ?? false):
                         nodes.append(.other(.sentFiles(id: id, input: input)))
                     case .toolUse(let id, let name, let input):
@@ -326,13 +345,20 @@ public enum TranscriptItem: Identifiable, Hashable, Sendable {
     case artifact(id: String, input: [String: JSONValue])
     /// A run of thinking and tool calls; `active` while the agent is still on it.
     case steps(id: String, steps: [Step], active: Bool)
+    /// A `message` call to another agent or another session.
+    case message(id: String, input: [String: JSONValue])
+    /// A message another agent wrote to this one.
+    case fromAgent(id: String, from: String, conversation: String, text: String)
+    /// What the agent sent here from another of its sessions.
+    case sentFrom(id: String, session: String, kind: String, title: String, text: String)
 
     public var id: String {
         switch self {
         case .compaction(let c): return "c\(c.id)"
         case .user(let m): return "u\(m.id)"
         case .actions(_, let m): return "a\(m.id)"
-        case .text(let id, _), .delegate(let id, _), .sentFiles(let id, _), .artifact(let id, _), .steps(let id, _, _): return id
+        case .text(let id, _), .delegate(let id, _), .sentFiles(let id, _), .artifact(let id, _), .steps(let id, _, _), .message(let id, _): return id
+        case .fromAgent(let id, _, _, _), .sentFrom(let id, _, _, _, _): return id
         }
     }
 }

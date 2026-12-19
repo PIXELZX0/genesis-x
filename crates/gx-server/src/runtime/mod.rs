@@ -6,7 +6,6 @@
 pub mod approvals;
 pub mod artifacts;
 pub mod compact;
-pub mod converse;
 pub mod delegate;
 pub mod device;
 pub mod email;
@@ -19,6 +18,7 @@ pub mod inbox;
 pub mod limits;
 pub mod mcp;
 pub mod memory;
+pub mod message;
 pub mod plan;
 pub mod plugins;
 pub mod policy;
@@ -79,12 +79,6 @@ pub struct Runtime {
     cancels: Mutex<HashMap<Uuid, CancellationToken>>,
     /// Subagents running per parent session.
     delegates: Mutex<HashMap<Uuid, usize>>,
-    /// Agent conversations answering a `message_agent` call: how deep in agents
-    /// writing to each other each is, and the session waiting for its answer.
-    depth: Mutex<HashMap<Uuid, (usize, Uuid)>>,
-    /// What an agent wrote back, with `message_agent`, to the agent waiting on its
-    /// conversation: its answer, which ends its turn (see [`converse`]).
-    replies: Mutex<HashMap<Uuid, String>>,
     /// Stops the current step (model response or tool calls) of a running session,
     /// for a message that interrupts it.
     steps: Mutex<HashMap<Uuid, CancellationToken>>,
@@ -220,6 +214,7 @@ pub async fn stop(st: &AppState, session: Uuid, by: Option<Uuid>) -> ApiResult<(
         .await?;
         st.runtime.emit(session, json!({ "type": "status", "status": "idle" }));
         steer::park(st, session).await?;
+        message::flush(st, session).await;
     }
     Ok(())
 }
@@ -382,6 +377,10 @@ async fn finish(st: &AppState, session: Uuid, outcome: &Result<Outcome, RunError
         .bind(&err)
         .execute(&st.db)
         .await;
+    if sess_status != "waiting" {
+        // What the agent sent here from its other sessions while this ran.
+        message::flush(st, session).await;
+    }
     if let Some(e) = &err {
         tracing::warn!(%session, "run failed: {e}");
         st.runtime.emit(session, json!({ "type": "error", "message": e }));
@@ -390,6 +389,7 @@ async fn finish(st: &AppState, session: Uuid, outcome: &Result<Outcome, RunError
     st.runtime.emit(session, json!({ "type": "done" }));
     crate::channels::run_ended(st, session, sess_status, err.clone());
     rooms::run_ended(st, session, sess_status, err.clone());
+    message::run_ended(st, session, sess_status, err.clone());
     hooks::run_end(st, session, sess_status, err);
     sess_status
 }
@@ -405,7 +405,6 @@ pub(crate) fn run_child(
         let outcome = run_session(&st, session, &cancel).await;
         st.runtime.cancels.lock().expect("lock").remove(&session);
         st.runtime.steps.lock().expect("lock").remove(&session);
-        st.runtime.replies.lock().expect("lock").remove(&session);
         finish(&st, session, &outcome).await;
         match outcome {
             Ok(Outcome::Done) => Ok(()),
@@ -1014,24 +1013,12 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
         };
         let id = save_message(st, session, &m).await.map_err(re)?;
         history.push((id, m));
-        if answered_back(st, session).await? {
-            return Ok(Outcome::Done);
-        }
     }
     Err(RunError(match max_turns {
         Some(1) => "stopped after 1 model turn".into(),
         Some(n) => format!("stopped after {n} model turns"),
         None => unreachable!("an unlimited run only ends from inside the loop"),
     }))
-}
-
-/// When the agent wrote back to the agent waiting on this conversation, its message
-/// becomes its reply, the answer the waiting agent gets, and the turn ends.
-async fn answered_back(st: &AppState, session: Uuid) -> Result<bool, RunError> {
-    let Some(text) = st.runtime.replies.lock().expect("lock").remove(&session) else { return Ok(false) };
-    let m = Message { role: Role::Assistant, content: vec![ContentBlock::Text { text }] };
-    save_message(st, session, &m).await.map_err(re)?;
-    Ok(true)
 }
 
 /// Run a turn's tool calls in parallel and return every result in one message; a

@@ -58,12 +58,85 @@ public enum Framing: Hashable, Sendable {
     }
 }
 
+/// Who wrote a message, as the server puts it in front of it (the `message` tool):
+/// another agent, or the agent itself from another of its sessions. The header is a text
+/// block of its own; the message's text is the block after it.
+public enum Sender: Hashable, Sendable {
+    case agent(from: String, conversation: String, hops: Int)
+    case sent(session: String, kind: String, title: String)
+
+    public static func parse(_ text: String) -> Sender? {
+        if let a = head(text, tag: "agent_message"), let from = a["from"], let conv = a["conversation"] {
+            return .agent(from: from, conversation: conv, hops: a["hops"].flatMap(Int.init) ?? 0)
+        }
+        if let a = head(text, tag: "sent_from"), let session = a["session"] {
+            return .sent(session: session, kind: a["kind"] ?? "", title: a["title"] ?? "")
+        }
+        return nil
+    }
+
+    /// `<tag a="…" b="…">`, the whole text and nothing else.
+    private static func head(_ s: String, tag: String) -> [String: String]? {
+        guard s.hasPrefix("<\(tag) "), s.hasSuffix(">"), !s.contains("\n") else { return nil }
+        var attrs: [String: String] = [:]
+        var rest = s.dropFirst(tag.count + 2).dropLast()
+        while let eq = rest.range(of: "=\"") {
+            let key = rest[..<eq.lowerBound].trimmingCharacters(in: .whitespaces)
+            let after = rest[eq.upperBound...]
+            guard let close = after.firstIndex(of: "\"") else { break }
+            attrs[key] = String(after[..<close])
+            rest = after[after.index(after: close)...]
+        }
+        return attrs
+    }
+}
+
+/// A message another agent wrote, inside a user message.
+public struct AgentWrote: Hashable, Sendable {
+    public let from: String
+    public let conversation: String
+    public let text: String
+}
+
 extension ChatMessage {
+    /// The messages other agents wrote in this user message (each a header and the text
+    /// after it), and the rest of it: what a person wrote.
+    public var fromAgents: (agents: [AgentWrote], rest: ChatMessage) {
+        var agents: [AgentWrote] = []
+        var rest: [Block] = []
+        var i = 0
+        while i < content.count {
+            if let t = content[i].text, case .agent(let from, let conv, _) = Sender.parse(t) {
+                var text = ""
+                if i + 1 < content.count, let next = content[i + 1].text, Sender.parse(next) == nil {
+                    text = next
+                    i += 1
+                }
+                agents.append(AgentWrote(from: from, conversation: conv, text: text))
+            } else {
+                rest.append(content[i])
+            }
+            i += 1
+        }
+        return (agents, ChatMessage(id: id, role: role, content: rest))
+    }
+
+    /// What the agent sent here from another of its sessions, when this is that.
+    public var sentFrom: (session: String, kind: String, title: String, text: String)? {
+        for b in content {
+            if let t = b.text, case .sent(let session, let kind, let title) = Sender.parse(t) {
+                let text = content.compactMap(\.text).filter { Sender.parse($0) == nil }.joined(separator: "\n\n")
+                return (session, kind, title, text)
+            }
+        }
+        return nil
+    }
+
     /// The reply quote and forwarded messages in front of this message.
     public var framing: [Framing] { content.compactMap { $0.text.flatMap(Framing.parse) } }
 
     /// The words someone wrote, without the framing blocks.
     public var ownTexts: [String] {
-        content.compactMap(\.text).filter { Framing.parse($0) == nil && !Framing.isSessionStart($0) }
+        content.compactMap(\.text).filter { Framing.parse($0) == nil && Sender.parse($0) == nil && !Framing.isSessionStart($0) }
     }
 }

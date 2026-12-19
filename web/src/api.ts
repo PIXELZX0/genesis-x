@@ -193,7 +193,7 @@ export interface Harness {
   skills?: string[]
   skill_writes?: 'off' | 'draft' | 'publish'
   delegation?: Delegation
-  /** Set when the agent may write to other agents (message_agent). */
+  /** Set when the agent may write to other agents (message). */
   messaging?: { agents?: string[] }
   memory_review?: 'off' | 'suggest' | 'auto'
   /** Turn hard sessions into skills once they go quiet, as skill_writes allows. */
@@ -471,6 +471,14 @@ export interface ChatMessage {
   content: Block[]
 }
 
+/** Where a message call went: an agent's conversation, or another session; `agent` names it. */
+export interface AgentMessageCall {
+  tool_call_id: string
+  session: string | null
+  agent: string
+  kind?: 'agent' | 'session'
+}
+
 export interface SessionDetail {
   id: string
   agent: { id: string; name: string; model: string }
@@ -500,8 +508,8 @@ export interface SessionDetail {
   forked_from: { id: string | null; title: string | null; message_id: number; /** The last message it copied; its own start after it. */ copied_through?: number | null } | null
   /** Set when people talk to the agent in this session from Telegram, Slack or a plugin's channel. */
   channel: { kind: 'telegram' | 'slack' | 'plugin'; name: string; service?: string } | null
-  /** message_agent calls in this session, and the conversations they went to. */
-  agent_messages?: { tool_call_id: string; session: string; agent: string }[]
+  /** message calls to other agents and sessions (and message_agent calls before them), and where they went. */
+  agent_messages?: AgentMessageCall[]
   /** Set on a conversation between two agents: the agent that writes in it. */
   peer?: { id: string; name: string } | null
   /** Set on an agent's session for a chat room. */

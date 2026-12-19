@@ -123,8 +123,12 @@ pub struct AgentCtx {
     /// Someone reads the session as a chat with the agent (not a subagent's, a chat
     /// room's or another agent's), so files it sends reach them.
     chat: bool,
-    /// Agents it may write to (`message_agent`).
+    /// Agents it may write to (`message`).
     peers: Vec<(Uuid, String, String)>,
+    /// The session's kind (chat, channel, schedule, …).
+    kind: String,
+    /// It has the `message` tool: every run but a subagent's.
+    messages: bool,
     /// The vault items it may use, with their secrets, which every tool result is
     /// masked against.
     vault: RwLock<super::vault::Vault>,
@@ -206,7 +210,7 @@ impl AgentCtx {
         let delegates = super::delegate::targets(st, &agent).await;
         let vault = if agent.has("vault") { super::vault::Vault::load(st, agent_id).await } else { Default::default() };
         let buckets = if agent.has("storage") { super::storage::grants(st, agent_id).await } else { Vec::new() };
-        let peers = super::converse::targets(st, &agent).await;
+        let peers = super::message::targets(st, &agent).await;
         let owner = super::device::owner(st, session).await?;
         let device_owner = owner.clone().filter(|_| agent.has("device"));
         let kind: String = sqlx::query_scalar("SELECT kind FROM sessions WHERE id = $1")
@@ -221,6 +225,8 @@ impl AgentCtx {
             widget_owner: owner,
             peers,
             chat: limits.is_none() && !matches!(kind.as_str(), "room" | "agent"),
+            messages: limits.is_none() && kind != "eval",
+            kind,
             st: st.clone(),
             perms,
             agent,
@@ -374,8 +380,8 @@ impl AgentCtx {
         if !self.delegates.is_empty() {
             v.push(super::delegate::spec(&self.delegates));
         }
-        if !self.peers.is_empty() {
-            v.push(super::converse::spec(&self.peers));
+        if self.messages {
+            v.push(super::message::spec(&self.kind, &self.peers));
         }
         // One `skill` tool for the skill library and the skills of installed plugins.
         let writes = super::skills::writes(&self.agent);
@@ -419,6 +425,7 @@ impl AgentCtx {
         caps.send_file = self.sends_files();
         caps.vault = self.agent.has("vault");
         caps.artifacts = self.makes_artifacts();
+        caps.messages = self.messages;
         s.push_str(&super::prompt::guidance(caps));
         s.push_str(&super::prompt::instructions(&self.agent.name, &self.agent.system_prompt));
         s.push_str(if self.device_owner.is_some() {
@@ -555,6 +562,14 @@ impl AgentCtx {
         if tool == super::plan::TOOL || tool == super::artifacts::TOOL && self.makes_artifacts() {
             return Verdict::Allow;
         }
+        // Writing to whoever the agent talks with is a reply sent early, and the list of
+        // its sessions shows nothing new: no rule holds them up either.
+        if tool == super::message::TOOL
+            && (input.get("action").and_then(Value::as_str) == Some("list")
+                || input.get("to").and_then(Value::as_str).is_none_or(|t| t.trim().is_empty()))
+        {
+            return Verdict::Allow;
+        }
         if tool == "bash" {
             if let (Ok(vm), Some(cmd)) = (self.pick_vm(input).await, input.get("command").and_then(Value::as_str)) {
                 if let Some(why) = vm.is_host().then(|| policy::hardline(cmd)).flatten() {
@@ -582,7 +597,7 @@ impl AgentCtx {
             "read_email",
             "skill",
             "delegate_task",
-            "message_agent",
+            super::message::TOOL,
             super::plan::TOOL,
             super::artifacts::TOOL,
             super::human::SECRET,
@@ -791,8 +806,15 @@ impl AgentCtx {
             "delegate_task" if !self.delegates.is_empty() => {
                 return super::delegate::run(&self.st, &self.agent, self.session, id, &args).await
             }
-            "message_agent" if !self.peers.is_empty() => {
-                return super::converse::run(&self.st, &self.agent, &self.peers, self.session, id, &args).await
+            super::message::TOOL if self.messages => {
+                let here = super::message::Here {
+                    st: &self.st,
+                    agent: &self.agent,
+                    session: self.session,
+                    kind: &self.kind,
+                    peers: &self.peers,
+                };
+                return super::message::run(here, id, &args).await;
             }
             "mcp" if self.agent.has("mcp") || self.perms.mcp_add => {
                 // stdio servers always run on the default computer.

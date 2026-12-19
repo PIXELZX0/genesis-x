@@ -399,6 +399,42 @@ final class FramingTests: XCTestCase {
     }
 }
 
+final class MessageToolTests: XCTestCase {
+    let header = "<agent_message from=\"research\" conversation=\"c1\" hops=\"2\">"
+
+    func testSenders() {
+        XCTAssertEqual(Sender.parse(header), .agent(from: "research", conversation: "c1", hops: 2))
+        XCTAssertEqual(Sender.parse("<sent_from session=\"s1\" kind=\"schedule\" title=\"Daily metrics\">"), .sent(session: "s1", kind: "schedule", title: "Daily metrics"))
+        XCTAssertNil(Sender.parse("<agent_message from=\"a\">\nmore"))
+        XCTAssertNil(Sender.parse("hello"))
+        // A person's message steered in with an agent's: each comes out on its own.
+        let m = ChatMessage(id: 5, role: "user", content: [.text(header), .text("Team $18"), .text("thanks")])
+        let (agents, rest) = m.fromAgents
+        XCTAssertEqual(agents, [AgentWrote(from: "research", conversation: "c1", text: "Team $18")])
+        XCTAssertEqual(rest.ownTexts, ["thanks"])
+        XCTAssertFalse(ChatMessage(id: 6, role: "user", content: [.text(header), .text("x")]).fromAgents.rest.hasWords)
+    }
+
+    func testTranscript() {
+        var s = ConversationState()
+        s.messages = [
+            ChatMessage(id: 1, role: "user", content: [.text("Compare our pricing.")]),
+            ChatMessage(id: 2, role: "assistant", content: [.toolUse(id: "a", name: "message", input: ["text": .string("Looking now.")]),
+                                                            .toolUse(id: "b", name: "message", input: ["to": .string("research"), "text": .string("Prices?")])]),
+            ChatMessage(id: 3, role: "user", content: [.toolResult(toolUseId: "a", content: [], isError: false), .toolResult(toolUseId: "b", content: [], isError: false)]),
+            ChatMessage(id: 4, role: "assistant", content: [.text("Asked research.")]),
+            ChatMessage(id: 5, role: "user", content: [.text(header), .text("Team $18")]),
+            ChatMessage(id: 6, role: "assistant", content: [.text("<sent_from session=\"s1\" kind=\"schedule\" title=\"Daily\">"), .text("Signups fell.")]),
+        ]
+        let items = s.transcript(actions: false)
+        XCTAssertEqual(items.map(\.id), ["u1", "a", "b", "m4.0", "u5.a0", "m6"])
+        guard case .text(_, "Looking now.") = items[1] else { return XCTFail("a message to the person reads as text") }
+        guard case .message(_, let input) = items[2], input["to"]?.string == "research" else { return XCTFail("a message to an agent is a card") }
+        guard case .fromAgent(_, "research", "c1", "Team $18") = items[4] else { return XCTFail("the agent's answer") }
+        guard case .sentFrom(_, "s1", "schedule", "Daily", "Signups fell.") = items[5] else { return XCTFail("sent from a schedule") }
+    }
+}
+
 final class RoomReplyTests: XCTestCase {
     func testDecodesReplyAndForward() throws {
         let json = #"{"id":3,"user_id":"u1","user":"ana","agent_id":null,"agent":null,"kind":"text","body":"","created_at":"2026-12-18T09:00:00Z","reply_to":{"id":1,"who":"minho","body":"On it."},"forwarded":{"from":"orchestrator","text":"Fixed.","at":"2026-12-18T08:00:00Z"}}"#

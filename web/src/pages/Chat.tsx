@@ -1,12 +1,12 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, ArrowUpRight, Brain, Circle, CircleAlert, CircleCheck, LoaderCircle, MessagesSquare, Copy, Download, Forward as ForwardIcon, GitBranch, GitFork, Hand, History, Hourglass, KeyRound, Layers, Check, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Reply, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench, LayoutDashboard } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, Brain, CornerDownRight, Send, Circle, CircleAlert, CircleCheck, LoaderCircle, MessagesSquare, Copy, Download, Forward as ForwardIcon, GitBranch, GitFork, Hand, History, Hourglass, KeyRound, Layers, Check, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Reply, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench, LayoutDashboard } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type ArtifactInfo, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type Plan, type PlanStatus, type SteerItem, type SubagentRun, type ThreadPage, type ToolResultPart } from '../api'
+import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type AgentMessageCall, type ArtifactInfo, type Block, type Approval, type ChatMessage, type Compaction, type SessionDetail, type SessionListItem, type Plan, type PlanStatus, type SteerItem, type SubagentRun, type ThreadPage, type ToolResultPart } from '../api'
 import { ArtifactCard, ArtifactView } from '../components/Artifact'
 import { AgentCharacter } from '../components/Character'
 import { DictationStatus, MicButton, joinText, useDictation } from '../components/Dictation'
-import { ForwardModal, ForwardedBlock, QuoteCard, isSessionStart, parseFraming, showMessage, type ForwardSource } from '../components/Forward'
+import { ForwardModal, ForwardedBlock, QuoteCard, isSessionStart, parseFraming, parseSender, showMessage, type ForwardSource } from '../components/Forward'
 import { Markdown } from '../components/LazyMarkdown'
 import { HumanRequest, isHumanRequest, requestOutcome } from '../components/HumanRequest'
 import { TerminalView } from '../components/TerminalView'
@@ -721,7 +721,7 @@ interface Ctx {
   live: Record<string, LiveTool>
   approvals: Record<string, Approval>
   children: Record<string, SubagentRun>
-  messaged: Record<string, { session: string; agent: string }>
+  messaged: Record<string, AgentMessageCall>
   durations: Record<string, number>
   /** The session's artifacts by the agent's name for them. */
   artifacts: Record<string, ArtifactInfo>
@@ -757,8 +757,18 @@ function Transcript({ sessionId, messages, compactions, streaming, thinking, liv
   messages.forEach((m, i) => {
     for (const c of compactions.filter((c) => c.through_message_id === m.id)) nodes.push({ key: `c${c.id}`, kind: 'other', el: <CompactionMark c={c} /> })
     if (m.role === 'user') {
-      if (hasWords(m)) nodes.push({ key: `u${m.id}`, kind: 'other', el: <UserMessage m={m} onReply={actions ? onReply : undefined} onForward={actions ? onForward : undefined} />, user: true })
+      // Messages other agents wrote, each a header block and its text, come out of the person's.
+      const { agents, rest } = fromAgents(m)
+      agents.forEach((a, k) => nodes.push({ key: `u${m.id}.a${k}`, kind: 'other', el: <AgentMessage from={a.from} conversation={a.conversation === sessionId ? null : a.conversation} text={a.text} id={k === 0 ? m.id : undefined} />, user: true }))
+      if (hasWords(rest)) nodes.push({ key: `u${m.id}`, kind: 'other', el: <UserMessage m={rest} onReply={actions ? onReply : undefined} onForward={actions ? onForward : undefined} />, user: true })
     } else {
+      // What the agent sent here from another of its sessions: the header block, then its text.
+      const sender = m.content.map((b) => (b.type === 'text' ? parseSender(b.text) : null)).find((x) => x?.kind === 'sent')
+      if (sender?.kind === 'sent') {
+        const text = m.content.filter((b) => b.type === 'text' && !parseSender(b.text)).map((b) => (b as { text: string }).text).join('\n\n')
+        nodes.push({ key: `m${m.id}`, kind: 'other', el: <SentFrom session={sender.session} kind={sender.sessionKind} title={sender.title} text={text} /> })
+        return
+      }
       m.content.forEach((b, k) => {
         const key = `m${m.id}.${k}`
         const th = thought(b)
@@ -768,6 +778,11 @@ function Transcript({ sessionId, messages, compactions, streaming, thinking, liv
           if (b.text.trim()) nodes.push({ key, kind: 'text', text: b.text })
         } else if (b.type === 'tool_use' && b.name === 'delegate_task') {
           nodes.push({ key: b.id, kind: 'other', el: <DelegateCard input={b.input} result={ctx.results[b.id]} child={ctx.children[b.id]} /> })
+        } else if (b.type === 'tool_use' && b.name === 'message' && isSaid(b, ctx)) {
+          // Written to whoever the agent talks with here: it reads as what the agent says.
+          nodes.push({ key: b.id, kind: 'other', el: <Markdown text={String(b.input.text ?? '')} /> })
+        } else if (b.type === 'tool_use' && b.name === 'message' && ctx.messaged[b.id]) {
+          nodes.push({ key: b.id, kind: 'other', el: <MessageCard input={b.input} to={ctx.messaged[b.id]} /> })
         } else if (b.type === 'tool_use' && b.name === 'message_agent') {
           nodes.push({ key: b.id, kind: 'other', el: <MessageAgentCard input={b.input} result={ctx.results[b.id]} to={ctx.messaged[b.id]} /> })
         } else if (b.type === 'tool_use' && isArtifactCall(b.name, b.input) && !(ctx.results[b.id]?.is_error ?? ctx.live[b.id]?.result?.is_error)) {
@@ -1044,8 +1059,112 @@ function DelegateCard({ input, result, child }: { input: Record<string, unknown>
   )
 }
 
-/** A message_agent call: what it wrote to the other agent, and the answer. */
-function MessageAgentCard({ input, result, to }: { input: Record<string, unknown>; result?: Extract<Block, { type: 'tool_result' }>; to?: { session: string; agent: string } }) {
+/** A message call to whoever the agent talks with in the session (no `to`, or the agent that wrote to it), that went through. */
+function isSaid(b: ToolUse, ctx: Ctx) {
+  if (b.input.action === 'list' || ctx.messaged[b.id]) return false
+  const r = ctx.results[b.id] ?? (ctx.live[b.id]?.result ? { is_error: ctx.live[b.id].result!.is_error } : undefined)
+  return !!r && !r.is_error && typeof b.input.text === 'string'
+}
+
+/** The messages other agents wrote in a user message (`<agent_message …>` and the text after it), and the rest. */
+function fromAgents(m: ChatMessage): { agents: { from: string; conversation: string; text: string }[]; rest: ChatMessage } {
+  const agents: { from: string; conversation: string; text: string }[] = []
+  const rest: Block[] = []
+  for (let i = 0; i < m.content.length; i++) {
+    const b = m.content[i]
+    const s = b.type === 'text' ? parseSender(b.text) : null
+    if (s?.kind === 'agent') {
+      const next = m.content[i + 1]
+      const text = next?.type === 'text' && !parseSender(next.text) ? next.text : ''
+      if (text) i++
+      agents.push({ from: s.from, conversation: s.conversation, text })
+    } else rest.push(b)
+  }
+  return { agents, rest: { ...m, content: rest } }
+}
+
+/** The id of the org's agent with this name, for its character. */
+function useAgentId(name: string) {
+  const { org } = useOrg()
+  const agents = useQuery({ queryKey: ['agents', org.id], queryFn: () => api<Agent[]>(`/api/orgs/${org.id}/agents`), staleTime: 30000 })
+  return agents.data?.find((a) => a.name === name)?.id
+}
+
+/** A message another agent wrote to this one (its answer, or something it had to say). */
+function AgentMessage({ from, conversation, text, id }: { from: string; conversation: string | null; text: string; id?: number }) {
+  const aid = useAgentId(from)
+  return (
+    <div id={id ? `msg-${id}` : undefined} className="flex flex-col gap-2 rounded-[8px] border border-line-strong bg-surface px-3.5 py-2.5">
+      <div className="flex items-center gap-2">
+        <AgentCharacter id={aid} size={20} />
+        <span className="text-[13px] font-semibold">{from}</span>
+        <span className="font-mono text-[11px] text-fg-3">{t('chat.agentKind')}</span>
+        {conversation && (
+          <Link to={`/chat/${conversation}`} className="ml-auto flex items-center gap-1 text-[12px] text-fg-2 hover:text-fg">
+            {t('chat.openConversation')} <ArrowUpRight size={12} />
+          </Link>
+        )}
+      </div>
+      <Markdown text={text} />
+    </div>
+  )
+}
+
+/** What the agent sent to this conversation from another of its sessions. */
+function SentFrom({ session, kind, title, text }: { session: string; kind: string; title: string; text: string }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center gap-1.5 font-mono text-[11px] text-fg-3">
+        <CornerDownRight size={12} />
+        <span className="min-w-0 truncate">{t('chat.sentFrom', { title: title || t('chat.untitled'), kind })}</span>
+        <Link to={`/chat/${session}`} className="flex shrink-0 items-center gap-0.5 font-sans text-[11.5px] text-fg-2 hover:text-fg">
+          {t('chat.open')} <ArrowUpRight size={11} />
+        </Link>
+      </div>
+      <div className="border-l-2 border-line-strong pl-2.5">
+        <Markdown text={text} />
+      </div>
+    </div>
+  )
+}
+
+/** A message call to another agent or to another of the agent's sessions: where it went and what it said. */
+function MessageCard({ input, to }: { input: Record<string, unknown>; to: AgentMessageCall }) {
+  const [open, setOpen] = useState(false)
+  const agent = to.kind !== 'session'
+  const aid = useAgentId(agent ? to.agent : '')
+  return (
+    <div className="overflow-hidden rounded-ui border border-line-strong">
+      <div className="flex h-[38px] items-center gap-2.5 bg-surface/60 px-3">
+        <Send size={14} className="text-fg-2" />
+        <span className="font-mono text-[13px]">message</span>
+        <span className="flex h-[20px] min-w-0 items-center gap-1.5 rounded-[4px] border border-line-strong px-2 font-mono text-[11px] text-fg-2">
+          {agent ? <AgentCharacter id={aid} size={14} /> : <MessagesSquare size={12} />}
+          <span className="truncate">{to.agent}</span>
+        </span>
+        {input.new_conversation === true && <span className="font-mono text-[11.5px] text-fg-3">{t('chat.newConversation')}</span>}
+        <span className="ml-auto flex items-center gap-1.5 font-mono text-[11.5px] text-ok">
+          <span className="size-[6px] rounded-full bg-current" />
+          {t('chat.messageSent')}
+        </span>
+      </div>
+      <button type="button" onClick={() => setOpen(!open)} className={cx('block w-full cursor-pointer border-t border-line px-3 py-3 text-left text-[13px] leading-relaxed whitespace-pre-wrap text-fg', !open && 'line-clamp-4')}>
+        {String(input.text ?? '')}
+      </button>
+      <div className="flex items-center gap-3 border-t border-line px-3 py-2">
+        <span className="font-mono text-[11px] text-fg-3">{agent ? t('chat.answerComesHere') : t('chat.noRunThere')}</span>
+        {to.session && (
+          <Link to={`/chat/${to.session}`} className="ml-auto flex items-center gap-1 text-[12.5px] text-fg-2 hover:text-fg">
+            {agent ? t('chat.openConversation') : t('chat.openChat')} <ArrowUpRight size={13} />
+          </Link>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** A message_agent call (before the message tool): what it wrote to the other agent, and the answer. */
+function MessageAgentCard({ input, result, to }: { input: Record<string, unknown>; result?: Extract<Block, { type: 'tool_result' }>; to?: AgentMessageCall }) {
   const [open, setOpen] = useState(false)
   const text = result?.content.filter((p) => p.type === 'text').map((p) => (p as { text: string }).text).join('\n') ?? ''
   // The result starts "<name> answered:" before the answer itself.
@@ -1072,7 +1191,7 @@ function MessageAgentCard({ input, result, to }: { input: Record<string, unknown
           </button>
         )}
       </div>
-      {to && (
+      {to?.session && (
         <div className="flex items-center border-t border-line px-3 py-2">
           <Link to={`/chat/${to.session}`} className="ml-auto flex items-center gap-1 text-[12.5px] text-fg-2 hover:text-fg">
             {t('chat.openConversation')} <ArrowUpRight size={13} />
