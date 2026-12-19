@@ -417,7 +417,11 @@ impl AgentCtx {
         v
     }
 
-    pub async fn system_prompt(&self) -> String {
+    /// The system prompt in the order the model reads it, each part labelled with
+    /// what it is for the context breakdown (`context.rs`): `system`, `instructions`,
+    /// `skills` or `memory`. Joined, the parts are the system prompt.
+    pub async fn system_parts(&self) -> Vec<(&'static str, String)> {
+        let mut parts = Vec::new();
         let vms = self.vms.read().await;
         let info = super::prompt::SessionInfo::load(&self.st, self.session).await;
         let mut s = super::prompt::identity(&self.agent.name, &self.agent.description, &info.org);
@@ -427,7 +431,8 @@ impl AgentCtx {
         caps.artifacts = self.makes_artifacts();
         caps.messages = self.messages;
         s.push_str(&super::prompt::guidance(caps));
-        s.push_str(&super::prompt::instructions(&self.agent.name, &self.agent.system_prompt));
+        parts.push(("system", std::mem::take(&mut s)));
+        parts.push(("instructions", super::prompt::instructions(&self.agent.name, &self.agent.system_prompt)));
         s.push_str(if self.device_owner.is_some() {
             "\n\n# Environment\nYour tools run on Linux computers, not on the user's own device, except the iPhone tools described below. Attached computers:\n"
         } else {
@@ -497,14 +502,16 @@ impl AgentCtx {
             "Files persist on each computer between tool calls. Today is {}.",
             chrono::Utc::now().format("%Y-%m-%d")
         ));
+        parts.push(("system", std::mem::take(&mut s)));
         let mut listed = self.skills.clone();
         listed.extend(self.plugins.listing());
-        s.push_str(&super::skills::prompt(&listed, super::skills::writes(&self.agent)));
-        s.push_str(&super::prompt::session(&info));
+        parts.push(("skills", super::skills::prompt(&listed, super::skills::writes(&self.agent))));
+        parts.push(("system", super::prompt::session(&info)));
         if self.agent.has("memory") {
-            s.push_str(&super::memory::session_prompt(&self.st, &self.agent, self.session).await);
+            parts.push(("memory", super::memory::session_prompt(&self.st, &self.agent, self.session).await));
         }
-        s
+        parts.retain(|(_, s)| !s.is_empty());
+        parts
     }
 
     async fn pick_vm(&self, input: &Value) -> Result<vmops::Vm, String> {

@@ -190,7 +190,7 @@ pub async fn create(
                 ProviderKind::Vertex => "service-account key JSON or an API key is required",
                 ProviderKind::Bedrock => "a Bedrock API key or AWS access keys are required",
                 _ => "an API key is required",
-            }))
+            }));
         }
         None => None,
     };
@@ -436,4 +436,141 @@ pub async fn set_embedding(
         .await?;
     audit::record(&st.db, Some(org), By::User(&actor), "org.embedding.set", &format!("{name} · {model}")).await;
     Ok(Json(json!({ "ok": true, "model": model, "dimensions": v.first().map(Vec::len).unwrap_or(0) })))
+}
+
+// ---- Usage and limits
+
+/// How long a provider's own account of its limits is reused before asking again.
+const QUOTA_TTL: Duration = Duration::from_secs(60);
+/// The least time between two asks, also when someone presses refresh.
+const QUOTA_MIN: Duration = Duration::from_secs(10);
+
+type QuotaResult = Result<Option<gx_llm::Quota>, String>;
+
+fn quota_cache() -> &'static std::sync::Mutex<
+    std::collections::HashMap<Uuid, (std::time::Instant, chrono::DateTime<chrono::Utc>, QuotaResult)>,
+> {
+    static C: std::sync::OnceLock<
+        std::sync::Mutex<
+            std::collections::HashMap<Uuid, (std::time::Instant, chrono::DateTime<chrono::Utc>, QuotaResult)>,
+        >,
+    > = std::sync::OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+/// What the provider says is left, from the cache when it is fresh enough.
+async fn quota(st: &AppState, id: Uuid, refresh: bool) -> (chrono::DateTime<chrono::Utc>, QuotaResult) {
+    let fresh = if refresh { QUOTA_MIN } else { QUOTA_TTL };
+    if let Some((at, when, q)) = quota_cache().lock().unwrap().get(&id) {
+        if at.elapsed() < fresh {
+            return (*when, q.clone());
+        }
+    }
+    let q = match crate::runtime::provider_for(st, Some(id)).await {
+        Ok(p) => p.quota().await.map_err(|e| e.to_string()),
+        Err(e) => Err(e.to_string()),
+    };
+    let now = chrono::Utc::now();
+    quota_cache().lock().unwrap().insert(id, (std::time::Instant::now(), now, q.clone()));
+    (now, q)
+}
+
+#[derive(Deserialize)]
+pub struct UsageQuery {
+    #[serde(default)]
+    refresh: bool,
+}
+
+type UsageRow = (Uuid, String, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64);
+
+/// Each provider's use over the last 5 hours, 7 days and 30 days, counted from the
+/// calls Genesis X made, and for ChatGPT (Codex), OpenCode Go and Venice what the
+/// provider itself reports: its 5-hour, weekly and monthly windows, or the balance.
+pub async fn usage(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(org): Path<Uuid>,
+    axum::extract::Query(q): axum::extract::Query<UsageQuery>,
+) -> ApiResult<Json<Value>> {
+    org_access(&st.db, &actor, org).await?;
+    let tally = |w: &str| {
+        format!(
+            "COUNT(u.id) FILTER (WHERE u.at > now() - interval '{w}'),
+             COALESCE(SUM(u.input_tokens) FILTER (WHERE u.at > now() - interval '{w}'), 0)::BIGINT,
+             COALESCE(SUM(u.output_tokens) FILTER (WHERE u.at > now() - interval '{w}'), 0)::BIGINT,
+             COALESCE(SUM(u.cache_read_tokens) FILTER (WHERE u.at > now() - interval '{w}'), 0)::BIGINT"
+        )
+    };
+    let rows: Vec<UsageRow> = sqlx::query_as(&format!(
+        "SELECT p.id, p.kind, {}, {}, {}
+         FROM provider_credentials p
+         LEFT JOIN provider_usage u ON u.credential_id = p.id AND u.at > now() - interval '30 days'
+         WHERE p.org_id = $1
+         GROUP BY p.id, p.kind, p.created_at ORDER BY p.created_at",
+        tally("5 hours"),
+        tally("7 days"),
+        tally("30 days")
+    ))
+    .bind(org)
+    .fetch_all(&st.db)
+    .await?;
+    let quotas = futures::future::join_all(rows.iter().map(|r| {
+        let st = st.clone();
+        let reports = ProviderKind::parse(&r.1).is_some_and(|k| k.reports_quota());
+        async move {
+            if reports {
+                Some(quota(&st, r.0, q.refresh).await)
+            } else {
+                None
+            }
+        }
+    }))
+    .await;
+    let t = |r: i64, i: i64, o: i64, c: i64| json!({ "requests": r, "input_tokens": i, "output_tokens": o, "cache_read_tokens": c });
+    Ok(Json(json!(rows
+        .iter()
+        .zip(quotas)
+        .map(|(r, q)| {
+            let (checked, quota, error) = match q {
+                Some((at, Ok(v))) => (Some(at), v, None),
+                Some((at, Err(e))) => (Some(at), None, Some(e)),
+                None => (None, None, None),
+            };
+            json!({
+                "id": r.0,
+                "kind": r.1,
+                "usage": {
+                    "five_hours": t(r.2, r.3, r.4, r.5),
+                    "week": t(r.6, r.7, r.8, r.9),
+                    "month": t(r.10, r.11, r.12, r.13),
+                },
+                "quota": quota,
+                "quota_error": error,
+                "checked_at": checked,
+            })
+        })
+        .collect::<Vec<_>>())))
+}
+
+#[cfg(test)]
+mod kind_tests {
+    /// The database refuses a provider kind its check constraint does not list: the
+    /// newest migration that sets the constraint must name every kind the code knows.
+    #[test]
+    fn database_allows_every_kind() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../migrations");
+        let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().filter_map(|e| e.ok().map(|e| e.path())).collect();
+        files.sort();
+        let sql = files
+            .iter()
+            .rev()
+            .map(|f| std::fs::read_to_string(f).unwrap())
+            .find(|s| s.contains("ADD CONSTRAINT provider_credentials_kind_check"))
+            .unwrap();
+        let check = &sql[sql.rfind("ADD CONSTRAINT provider_credentials_kind_check").unwrap()..];
+        let check = &check[..check.find(";").unwrap()];
+        for k in gx_llm::ProviderKind::all() {
+            assert!(check.contains(&format!("'{k}'")), "{k} is missing from provider_credentials_kind_check");
+        }
+    }
 }

@@ -14,6 +14,7 @@ mod gemini;
 mod google_auth;
 mod models;
 mod openai;
+mod quota;
 mod responses;
 mod speech;
 mod types;
@@ -21,6 +22,7 @@ mod vertex;
 
 pub use embed::{echo_embedding, EmbedTask, ECHO_DIMS};
 pub use models::ModelInfo;
+pub use quota::{Balance, Quota, QuotaWindow, WindowKind};
 pub use speech::{
     Audio, LiveEvent, LiveInput, LiveOptions, LiveTranscriber, Transcript, LIVE_SAMPLE_RATES, MAX_AUDIO_BYTES,
 };

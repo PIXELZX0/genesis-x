@@ -69,8 +69,8 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
     .bind(id)
     .fetch_all(&st.db)
     .await?;
-    let extra: (Option<String>, i64, i64, chrono::DateTime<chrono::Utc>, i64, i64) = sqlx::query_as(
-        "SELECT error, input_tokens, output_tokens, created_at, cache_read_tokens, cache_write_tokens FROM sessions WHERE id = $1",
+    let extra: (Option<String>, i64, i64, chrono::DateTime<chrono::Utc>, i64, i64, Option<Value>) = sqlx::query_as(
+        "SELECT error, input_tokens, output_tokens, created_at, cache_read_tokens, cache_write_tokens, context FROM sessions WHERE id = $1",
     )
             .bind(id)
             .fetch_one(&st.db)
@@ -161,6 +161,8 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
         "mine": created_by == Some(actor.user_id),
         "input_tokens": extra.1, "output_tokens": extra.2, "created_at": extra.3,
         "cache_read_tokens": extra.4, "cache_write_tokens": extra.5,
+        // What filled the model's context on the latest request (runtime/context.rs).
+        "context": extra.6,
         "result": result,
         "messages": history.into_iter().map(|(mid, m)| json!({ "id": mid, "role": m.role, "content": m.content })).collect::<Vec<_>>(),
         "approvals": approvals,

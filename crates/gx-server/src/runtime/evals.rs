@@ -325,7 +325,7 @@ async fn judge(
     };
     match provider.complete(req).await {
         Ok((content, _, usage)) => {
-            super::add_agent_usage(st, agent.id, &usage).await;
+            super::add_agent_usage(st, agent.id, (agent.credential_id, &agent.model), &usage).await;
             let text = Message { role: Role::Assistant, content }.text();
             let first = text.trim().lines().next().unwrap_or("").to_uppercase();
             let why = text.trim().lines().skip(1).collect::<Vec<_>>().join(" ").trim().to_string();

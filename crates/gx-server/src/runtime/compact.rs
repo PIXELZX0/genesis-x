@@ -29,7 +29,7 @@ pub struct Compaction {
 
 /// Roughly four characters per token: errs high for English and code, which is the
 /// safe side for deciding when to compact.
-fn text_tokens(s: &str) -> u64 {
+pub fn text_tokens(s: &str) -> u64 {
     (s.len() as u64).div_ceil(4)
 }
 

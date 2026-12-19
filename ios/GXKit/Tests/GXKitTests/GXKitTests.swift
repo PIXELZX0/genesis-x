@@ -213,6 +213,16 @@ final class GXKitTests: XCTestCase {
         c.apply(["type": "compaction", "compaction": ["id": 1, "through_message_id": 1, "summary": "s", "tokens_before": 10, "tokens_after": 2, "fallback": false]])
         XCTAssertFalse(c.compacting)
         XCTAssertEqual(c.compactions.count, 1)
+        XCTAssertNil(c.context)
+        c.apply(["type": "context", "context": [
+            "model": "m", "window": 1000, "compact_at": 0.8, "tool_count": 2, "used": 300, "buffer": 200, "free": 500,
+            "reported_input_tokens": 280, "at": "2026-12-19T10:00:00Z",
+            "parts": [["id": "system", "tokens": 100], ["id": "summary", "tokens": 0], ["id": "messages", "tokens": 200]],
+            "tools": [["name": "bash", "tokens": 40]],
+        ]])
+        XCTAssertEqual(c.context?.filled.map(\.id), ["system", "messages"])
+        XCTAssertEqual(c.context?.usedShare, 0.3)
+        XCTAssertEqual(c.context?.reported_input_tokens, 280)
         XCTAssertEqual(c.apply(["type": "approval"]), .reload)
         XCTAssertNil(c.plan)
         c.apply(["type": "plan", "plan": ["goal": "Ship", "steps": [

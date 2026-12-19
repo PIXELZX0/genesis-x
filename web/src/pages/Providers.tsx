@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, del, post, put, type EmbeddingConfig, type Provider, type SpeechConfig } from '../api'
 import { Choice } from '../components/Choice'
 import { Page } from '../components/Page'
+import { ProviderUsage } from '../components/ProviderUsage'
 import { Button, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Select, Tag, Td, Textarea, Th, CopyButton } from '../components/ui'
 import { useOrg } from '../ctx'
 import { kindInfo, kindLabel, kinds, type ProviderKind } from '../providers'
@@ -104,6 +105,7 @@ export default function Providers() {
           </table>
         )}
       </Panel>
+      {list.data && list.data.length > 0 && <ProviderUsage providers={list.data} />}
       {list.data && list.data.length > 0 && <Embeddings providers={list.data} isAdmin={isAdmin} />}
       {list.data && list.data.length > 0 && <Speech providers={list.data} isAdmin={isAdmin} />}
       {adding && <AddProvider onClose={() => setAdding(false)} />}

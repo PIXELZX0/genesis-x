@@ -6,6 +6,7 @@
 pub mod approvals;
 pub mod artifacts;
 pub mod compact;
+pub mod context;
 pub mod delegate;
 pub mod device;
 pub mod email;
@@ -620,7 +621,7 @@ fn normalize(history: Vec<Message>) -> Vec<Message> {
     out
 }
 
-async fn add_usage(st: &AppState, session: Uuid, agent: Uuid, usage: &gx_llm::Usage) {
+async fn add_usage(st: &AppState, session: Uuid, agent: Uuid, by: (Option<Uuid>, &str), usage: &gx_llm::Usage) {
     let _ = sqlx::query(
         "UPDATE sessions SET input_tokens = input_tokens + $2, output_tokens = output_tokens + $3,
                 cache_read_tokens = cache_read_tokens + $4, cache_write_tokens = cache_write_tokens + $5 WHERE id = $1",
@@ -632,11 +633,27 @@ async fn add_usage(st: &AppState, session: Uuid, agent: Uuid, usage: &gx_llm::Us
     .bind(usage.cache_write_tokens as i64)
     .execute(&st.db)
     .await;
-    add_agent_usage(st, agent, usage).await;
+    add_agent_usage(st, agent, by, usage).await;
 }
 
-/// Count tokens toward the agent's daily budget.
-pub(crate) async fn add_agent_usage(st: &AppState, agent: Uuid, usage: &gx_llm::Usage) {
+/// Count tokens toward the agent's daily budget, and log the call against the provider
+/// credential and model that served it (`by`), for the provider's usage windows.
+pub(crate) async fn add_agent_usage(st: &AppState, agent: Uuid, by: (Option<Uuid>, &str), usage: &gx_llm::Usage) {
+    if let (Some(credential), model) = by {
+        let _ = sqlx::query(
+            "INSERT INTO provider_usage (credential_id, agent_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        )
+        .bind(credential)
+        .bind(agent)
+        .bind(model)
+        .bind(usage.input_tokens as i64)
+        .bind(usage.output_tokens as i64)
+        .bind(usage.cache_read_tokens as i64)
+        .bind(usage.cache_write_tokens as i64)
+        .execute(&st.db)
+        .await;
+    }
     let _ = sqlx::query(
         "INSERT INTO agent_usage_daily (agent_id, day, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
          VALUES ($1, (now() AT TIME ZONE 'UTC')::date, $2, $3, $4, $5)
@@ -688,7 +705,7 @@ async fn compact_now(
     session: Uuid,
     agent: Uuid,
     provider: &Provider,
-    model: &str,
+    (credential, model): (Option<Uuid>, &str),
     harness: &harness::Harness,
     window: u64,
     previous: &Option<compact::Compaction>,
@@ -709,7 +726,7 @@ async fn compact_now(
     st.runtime.emit(session, json!({ "type": "compacting" }));
     let (summary, fallback) = match compact::summarize(provider, model, prev, older, window).await {
         Ok((s, usage)) => {
-            add_usage(st, session, agent, &usage).await;
+            add_usage(st, session, agent, (credential, model), &usage).await;
             (s, false)
         }
         Err(e) => {
@@ -848,7 +865,8 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
         return Ok(Outcome::Done);
     }
     let specs = ctx.specs().await;
-    let system = ctx.system_prompt().await;
+    let system_parts = ctx.system_parts().await;
+    let system: String = system_parts.iter().map(|(_, s)| s.as_str()).collect();
     let mut recall = recalls(st, session).await;
     if ctx.agent.has("memory") {
         recall_for(st, session, &ctx.agent, &history, &mut recall).await;
@@ -875,7 +893,7 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
         if force_compact || est as f64 > lim.context_window as f64 * harness.compact_at() {
             force_compact = false;
             let done = tokio::select! {
-                r = compact_now(st, session, sess.agent_id, &provider, &chain[active].1, &harness, lim.context_window, &compaction, &history, est) => r?,
+                r = compact_now(st, session, sess.agent_id, &provider, (chain[active].0, &chain[active].1), &harness, lim.context_window, &compaction, &history, est) => r?,
                 _ = cancel.cancelled() => return Ok(Outcome::Cancelled),
             };
             if let Some(c) = done {
@@ -936,7 +954,25 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
             }
         };
         overflow_retried = false;
-        add_usage(st, session, sess.agent_id, &usage).await;
+        add_usage(st, session, sess.agent_id, (chain[active].0, &chain[active].1), &usage).await;
+        // What filled the context on this request, for the chat's context meter.
+        let mut used = context::breakdown(&context::Inputs {
+            model: &chain[active].1,
+            window: lim.context_window,
+            compact_at: harness.compact_at(),
+            system: &system_parts,
+            tools: &specs,
+            summary: compaction.as_ref().map(|c| c.summary.as_str()),
+            history: &history,
+            recalls: &recall,
+        });
+        used["reported_input_tokens"] = json!(usage.input_tokens);
+        let _ = sqlx::query("UPDATE sessions SET context = $2 WHERE id = $1")
+            .bind(session)
+            .bind(&used)
+            .execute(&st.db)
+            .await;
+        st.runtime.emit(session, json!({ "type": "context", "context": used }));
         let assistant = Message { role: Role::Assistant, content };
         let assistant_id = save_message(st, session, &assistant).await.map_err(re)?;
         let calls: Vec<(String, String, Value)> = assistant

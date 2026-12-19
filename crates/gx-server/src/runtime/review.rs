@@ -167,7 +167,7 @@ async fn review(st: &AppState, session: Uuid, agent_id: Uuid, after: i64) -> Res
         long_cache: false,
     };
     let (content, _, usage) = provider.complete(req).await.map_err(|e| e.to_string())?;
-    super::add_agent_usage(st, agent.id, &usage).await;
+    super::add_agent_usage(st, agent.id, (agent.credential_id, &agent.model), &usage).await;
     let answer = Message { role: Role::Assistant, content }.text();
     let changes = parse(&answer)?;
     for (kind, change, reason) in changes {
