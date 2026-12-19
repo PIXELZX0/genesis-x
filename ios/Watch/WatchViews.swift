@@ -117,6 +117,12 @@ struct Line: Identifiable, Hashable {
             switch b {
             case .text(let s):
                 if Framing.isSessionStart(s) { return nil }
+                // Who wrote it (another agent, or the agent from another session), without the tag.
+                switch Sender.parse(s) {
+                case .agent(let from, _, _)?: return "\(from):"
+                case .sent(_, _, let title)?: return "↳ \(title)"
+                case nil: break
+                }
                 // A reply's quote and a forwarded message, without their tags.
                 switch Framing.parse(s) {
                 case .reply(_, let from, let text)?: return "↩ \(from): \(text.split(separator: "\n").first.map(String.init) ?? "")"
