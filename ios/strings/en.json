@@ -163,5 +163,6 @@
   "ios.widgets.start": "Start",
   "ios.web.title": "Web panel",
   "ios.web.open": "Open web panel",
-  "ios.web.note": "Members, providers, plugins, email, API keys, nodes and the audit log are managed in the web panel."
+  "ios.web.note": "Members, providers, plugins, email, API keys, nodes and the audit log are managed in the web panel.",
+  "ios.mcp.signIn.open": "Opens {issuer} to sign in. {name} is added when you finish."
 }

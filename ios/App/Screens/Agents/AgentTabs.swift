@@ -451,9 +451,20 @@ private struct AddMcpView: View {
     @State private var scope = ""
     @State private var clientId = ""
     @State private var clientSecret = ""
+    /// Asks to sign in once Connect found that the server uses OAuth.
+    @State private var askSignIn = false
+    @State private var signInError: String?
 
     private var oauth: McpProbe.OAuth? { probe.flatMap { !$0.ok && $0.auth == "oauth" ? $0.oauth : nil } }
     private var manual: Bool { oauth?.registration == "manual" }
+    private var token: Bool { probe.map { !$0.ok && ($0.auth == "bearer" || $0.auth == "basic") } ?? false }
+    private var failed: Bool { probe.map { !$0.ok } == true && oauth == nil && !token }
+    private var ready: Bool {
+        !name.trimmingCharacters(in: .whitespaces).isEmpty
+            && !(transport == "http" ? url : command).trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    private func host(_ u: String) -> String { URL(string: u)?.host ?? u }
 
     var body: some View {
         SheetStack {
@@ -473,45 +484,40 @@ private struct AddMcpView: View {
                     } else {
                         TextField(t("col.url"), text: $url, prompt: Text("https://mcp.example.com/mcp")).font(.mono(14)).plainInput().keyboard(.url)
                     }
+                } footer: {
+                    if probe == nil { Text(t("mcp.connectHint")) }
                 }
-                Section(t("mcp.test")) {
-                    ActionButton(action: test) {
-                        Label(probe == nil ? t("mcp.testConnection") : t("mcp.testAgain"), systemImage: "bolt.horizontal")
-                    }
-                    .disabled(transport == "http" ? url.trimmingCharacters(in: .whitespaces).isEmpty : command.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-                if let probe {
+                if let probe, token || failed || manual {
                     Section(t("ios.mcp.result")) { McpResultView(p: probe) }
                 }
-                if let oauth {
-                    if manual {
-                        Section {
-                            Button { Clipboard.copy(probe?.redirect_uri) } label: {
-                                HStack {
-                                    Text(probe?.redirect_uri ?? "").font(.mono(12.5)).foregroundStyle(GX.text1)
-                                    Spacer()
-                                    Image(systemName: "doc.on.doc").foregroundStyle(GX.text2)
-                                }
+                if manual {
+                    Section {
+                        Button { Clipboard.copy(probe?.redirect_uri) } label: {
+                            HStack {
+                                Text(probe?.redirect_uri ?? "").font(.mono(12.5)).foregroundStyle(GX.text1)
+                                Spacer()
+                                Image(systemName: "doc.on.doc").foregroundStyle(GX.text2)
                             }
-                            TextField(t("mcp.clientId"), text: $clientId).font(.mono(14)).plainInput()
-                            SecureField(t("mcp.clientSecret"), text: $clientSecret).font(.mono(14))
-                        } footer: { Text(t("mcp.clientSecretHint")) }
-                    } else {
-                        Section {
-                            TextField(t("mcp.scopes"), text: $scope).font(.mono(14)).plainInput()
-                        } header: { Text(t("mcp.scopes")) } footer: { Text(t("mcp.scopesHint")) }
-                    }
-                    Section {
-                        ActionButton(action: connect) {
-                            Label(t("mcp.connect"), systemImage: "arrow.up.forward.square").bold().frame(maxWidth: .infinity)
                         }
-                        .disabled(name.isEmpty || (manual && clientId.trimmingCharacters(in: .whitespaces).isEmpty))
-                    } footer: { Text(t("mcp.connectHint", ["issuer": URL(string: oauth.server.issuer)?.host ?? oauth.server.issuer])) }
-                } else {
+                        TextField(t("mcp.clientId"), text: $clientId).font(.mono(14)).plainInput()
+                        SecureField(t("mcp.clientSecret"), text: $clientSecret).font(.mono(14))
+                    } footer: { Text(t("mcp.clientSecretHint")) }
                     Section {
-                        TextField(transport == "stdio" ? "KEY=value" : "Authorization: Bearer …", text: $env, axis: .vertical).font(.mono(13)).lineLimit(2...8).plainInput()
-                    } header: { Text(transport == "stdio" ? t("mcp.env") : t("mcp.headers")) } footer: { Text(t("mcp.encrypted")) }
+                        ActionButton(action: signIn) {
+                            Label(t("mcp.signIn.button"), systemImage: "arrow.up.forward.square").bold().frame(maxWidth: .infinity)
+                        }
+                        .disabled(name.isEmpty || clientId.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
                 }
+                if failed {
+                    Section {
+                        ActionButton(action: add) { Text(t("mcp.addAnyway")).frame(maxWidth: .infinity) }
+                            .disabled(!ready)
+                    } footer: { Text(t("mcp.addAnywayHint")) }
+                }
+                Section {
+                    TextField(transport == "stdio" ? "KEY=value" : "Authorization: Bearer …", text: $env, axis: .vertical).font(.mono(13)).lineLimit(2...8).plainInput()
+                } header: { Text(transport == "stdio" ? t("mcp.env") : t("mcp.headers")) } footer: { Text(t("mcp.encrypted")) }
             }
             .scrollContentBackground(.hidden)
             .background(GX.bg)
@@ -520,10 +526,21 @@ private struct AddMcpView: View {
             .onChange(of: transport) { probe = nil }
             .onChange(of: url) { probe = nil }
             .onChange(of: command) { probe = nil }
+            .alert(t("mcp.signIn.title", ["name": name]), isPresented: $askSignIn, presenting: oauth) { _ in
+                Button(t("common.cancel"), role: .cancel) { probe = nil }
+                Button(t("mcp.signIn.button")) {
+                    Task {
+                        do { try await signIn() } catch { signInError = error.localizedDescription }
+                    }
+                }
+            } message: { o in
+                Text(t("mcp.signIn.sub") + "\n\n" + t("ios.mcp.signIn.open", ["issuer": host(o.server.issuer), "name": name]))
+            }
+            .errorAlert($signInError)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(t("common.cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    ActionButton(action: add) { Text(t("mcp.addServer")).bold() }.disabled(name.isEmpty || oauth != nil)
+                    ActionButton(action: connect) { Text(t("mcp.connect")).bold() }.disabled(!ready)
                 }
             }
         }
@@ -549,10 +566,14 @@ private struct AddMcpView: View {
         ]
     }
 
-    func test() async throws {
+    /// Checks the server, then adds it, or asks for the sign-in or token it needs.
+    func connect() async throws {
+        if manual, !clientId.trimmingCharacters(in: .whitespaces).isEmpty { return try await signIn() }
         let p: McpProbe = try await app.api.post("/api/agents/\(agent.id)/mcp/test", payload())
         probe = p
         scope = p.oauth?.scopes.joined(separator: " ") ?? ""
+        if p.ok { return try await add() }
+        if oauth != nil, !manual { askSignIn = true }
     }
 
     func add() async throws {
@@ -560,7 +581,7 @@ private struct AddMcpView: View {
         dismiss()
     }
 
-    func connect() async throws {
+    func signIn() async throws {
         var b: [String: JSONValue] = ["name": .string(name), "url": .string(url.trimmingCharacters(in: .whitespaces)), "env": .object(pairs()), "scope": .string(scope)]
         if manual {
             b["client_id"] = .string(clientId)
