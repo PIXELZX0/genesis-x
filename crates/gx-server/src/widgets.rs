@@ -88,8 +88,8 @@ fn keys_for(ty: &str) -> &'static [&'static str] {
     }
 }
 
-/// The format, as the `widget` tool's `guide` gives it to agents. The README's
-/// "Widgets" section says the same for people.
+/// The format, as the `widget` tool's `guide` gives it to agents. The "Widgets"
+/// section of docs/agents.md says the same for people.
 pub const GUIDE: &str = r##"# Widget layout
 
 A widget is JSON, not code: the Home Screen runs none. Write a layout and the data it shows; the panel, the app and the widget on the person's iPhone, iPad or Mac draw it the same way.
@@ -629,7 +629,7 @@ mod tests {
         assert!(parse_output("hello").unwrap_err().contains("not JSON"));
     }
 
-    /// The samples the designs, the README and the clients' tests use are valid, and
+    /// The samples the designs, the docs and the clients' tests use are valid, and
     /// have data for every binding.
     #[test]
     fn samples_are_valid() {

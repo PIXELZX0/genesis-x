@@ -15,10 +15,11 @@ impl Crypto {
         Self { cipher: Aes256Gcm::new(key.into()) }
     }
 
-    /// Load the master key from base64 text, or from a file it creates on first run.
+    /// Load the master key from base64 text, or from a file it creates on first run. An
+    /// empty text counts as none: compose passes `GX_MASTER_KEY=` when `.env` has no key.
     pub fn load(b64: Option<&str>, file: &std::path::Path) -> anyhow::Result<Self> {
-        let raw = match b64 {
-            Some(k) => base64::engine::general_purpose::STANDARD.decode(k.trim())?,
+        let raw = match b64.map(str::trim).filter(|k| !k.is_empty()) {
+            Some(k) => base64::engine::general_purpose::STANDARD.decode(k)?,
             None => match std::fs::read_to_string(file) {
                 Ok(s) => base64::engine::general_purpose::STANDARD.decode(s.trim())?,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -44,6 +45,25 @@ impl Crypto {
         };
         let key: [u8; 32] = raw.try_into().map_err(|_| anyhow::anyhow!("master key must be 32 bytes (base64)"))?;
         Ok(Self::new(&key))
+    }
+
+    /// Checks this key against the secrets already stored, one sampled from each table
+    /// that keeps them under the master key, and names them when it opens none: then it is
+    /// not the key they were sealed with. Starting anyway would leave them unreadable and
+    /// seal new ones under another key.
+    pub async fn unreadable_stored(&self, db: &sqlx::PgPool) -> anyhow::Result<Option<String>> {
+        let samples: Vec<(String, Vec<u8>)> = sqlx::query_as(
+            "(SELECT 'provider keys', api_key_enc FROM provider_credentials WHERE api_key_enc IS NOT NULL LIMIT 1)
+             UNION ALL (SELECT 'MCP server settings', env_enc FROM mcp_servers WHERE env_enc IS NOT NULL LIMIT 1)
+             UNION ALL (SELECT 'hook secrets', secret_enc FROM agent_hooks LIMIT 1)
+             UNION ALL (SELECT 'bucket secrets', secret_enc FROM buckets LIMIT 1)",
+        )
+        .fetch_all(db)
+        .await?;
+        if samples.iter().any(|(_, s)| self.open(s).is_ok()) {
+            return Ok(None);
+        }
+        Ok((!samples.is_empty()).then(|| samples.into_iter().map(|(what, _)| what).collect::<Vec<_>>().join(", ")))
     }
 
     pub fn seal(&self, plain: &[u8]) -> Vec<u8> {
@@ -104,6 +124,23 @@ mod tests {
         *bad.last_mut().unwrap() ^= 1;
         assert!(c.open(&bad).is_err());
         assert!(Crypto::new(&[8u8; 32]).open(&s).is_err());
+    }
+
+    /// An empty GX_MASTER_KEY (compose's `${GX_MASTER_KEY:-}`) falls back to the key file.
+    #[test]
+    fn empty_key_uses_the_file() {
+        let dir = std::env::temp_dir().join(format!("gx-key-{}", token("")));
+        let file = dir.join("master.key");
+        let a = Crypto::load(Some(""), &file).unwrap();
+        assert!(file.exists());
+        let sealed = a.seal(b"x");
+        for empty in [None, Some(""), Some("  \n")] {
+            assert_eq!(Crypto::load(empty, &file).unwrap().open(&sealed).unwrap(), b"x");
+        }
+        let key = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(Crypto::load(Some(&format!("{key}\n")), &dir.join("other")).unwrap().open(&sealed).unwrap(), b"x");
+        assert!(Crypto::load(Some("c2hvcnQ="), &file).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

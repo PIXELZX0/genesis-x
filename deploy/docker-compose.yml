@@ -18,10 +18,10 @@ services:
       POSTGRES_DB: genesis_x
     # From 18 on, the image keeps its data in /var/lib/postgresql/<major>/docker.
     # pg19 is a new volume: data in the old PostgreSQL 17 volume (pg) is not
-    # read by 19; see "Upgrading PostgreSQL" in the README.
+    # read by 19; see "Upgrading PostgreSQL" in docs/install.md.
     volumes: [pg19:/var/lib/postgresql]
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "genesis"]
+      test: ["CMD", "pg_isready", "-U", "genesis", "-d", "genesis_x"]
       interval: 2s
       retries: 30
     restart: unless-stopped
@@ -35,6 +35,8 @@ services:
       GX_PUBLIC_URL: ${GX_PUBLIC_URL:-http://localhost:8080}
       # Set a fixed key in production (32 random bytes, base64): openssl rand -base64 32
       GX_MASTER_KEY: ${GX_MASTER_KEY:-}
+      # true starts the server even when that key opens none of the stored secrets.
+      GX_ALLOW_UNREADABLE_SECRETS: ${GX_ALLOW_UNREADABLE_SECRETS:-false}
       # The release; the panel's "Add node" commands install nodes of the same one.
       GX_VERSION: ${GX_VERSION:-}
       GX_NODE_IMAGE: ghcr.io/pixelzx0/genesis-x:${GX_VERSION:-latest}

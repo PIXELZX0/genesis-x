@@ -45,6 +45,9 @@ struct Args {
     /// 32-byte base64 key encrypting stored secrets. If unset, a key file in the data dir is used.
     #[arg(long, env = "GX_MASTER_KEY", hide_env_values = true)]
     master_key: Option<String>,
+    /// Start even when the master key opens none of the stored secrets (the key is lost).
+    #[arg(long, env = "GX_ALLOW_UNREADABLE_SECRETS", default_value_t = false, action = clap::ArgAction::Set)]
+    allow_unreadable_secrets: bool,
     #[arg(long, env = "GX_DATA_DIR", default_value = "./data")]
     data_dir: PathBuf,
     /// Allow anyone to create an account (the first account always can, and becomes admin).
@@ -101,9 +104,27 @@ async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
 
     std::fs::create_dir_all(&args.data_dir)?;
-    let crypto = crypto::Crypto::load(args.master_key.as_deref(), &args.data_dir.join("master.key"))?;
+    let key_file = args.data_dir.join("master.key");
+    let had_key_file = key_file.exists();
+    let crypto = crypto::Crypto::load(args.master_key.as_deref(), &key_file)?;
     let db = sqlx::postgres::PgPoolOptions::new().max_connections(32).connect(&args.database_url).await?;
     sqlx::migrate!("../../migrations").run(&db).await?;
+    if let Some(what) = crypto.unreadable_stored(&db).await? {
+        let msg = format!(
+            "the master key does not open the stored {what}: they were sealed with another key. Start with the \
+             GX_MASTER_KEY (or {}) used before; if that key is lost, set GX_ALLOW_UNREADABLE_SECRETS=true to start \
+             anyway and enter those secrets again",
+            key_file.display()
+        );
+        if !args.allow_unreadable_secrets {
+            // A key file made just now is not the key: leave no file behind to be taken for it.
+            if !had_key_file {
+                let _ = std::fs::remove_file(&key_file);
+            }
+            anyhow::bail!(msg);
+        }
+        tracing::warn!("{msg}");
+    }
     // Nothing is connected yet.
     sqlx::query("UPDATE nodes SET status = 'offline' WHERE status = 'online'").execute(&db).await?;
     // Sessions left running by a previous process are re-queued through their task leases.

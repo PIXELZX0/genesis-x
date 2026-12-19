@@ -62,7 +62,7 @@ To fill vault passwords and use vault passkeys on the iPhone, turn on **Genesis 
 
 The app adds four widgets to the Home Screen (iPhone and iPad), the Lock Screen and the Mac desktop:
 
-- **Custom widget**: one of the widgets agents made for you (see Widgets in the main README). Pick which in Edit Widget; until you do, it shows your newest. Small, medium, large and extra large, and on the Lock Screen circular, rectangular and inline, each drawn from the widget's layout by `Shared/Widgets/WidgetRenderer.swift`.
+- **Custom widget**: one of the widgets agents made for you (see [Widgets](../docs/agents.md#widgets)). Pick which in Edit Widget; until you do, it shows your newest. Small, medium, large and extra large, and on the Lock Screen circular, rectangular and inline, each drawn from the widget's layout by `Shared/Widgets/WidgetRenderer.swift`.
 - **Approvals**: how many tool calls wait for you and the first of them (small, medium, Lock Screen circular and inline).
 - **Agents**: your agents and which are working (medium, large).
 - **Ask an agent**: one tap starts a chat with an agent you pick (small).
@@ -119,7 +119,7 @@ Building it needs two things on the app's identifier, besides the usage descript
 cd ios/GXKit && swift test
 
 # Also against a real server: a fresh database, a local node and the echo provider
-# (see "Development" in the main README). The tests sign up their own users.
+# (see docs/development.md). The tests sign up their own users.
 GX_LIVE_URL=http://127.0.0.1:18090 swift test
 
 # The Mac app (it shares the iOS app's sources)

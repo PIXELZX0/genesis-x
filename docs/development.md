@@ -1,0 +1,28 @@
+# Development
+
+```bash
+# Needs PostgreSQL 19 with pgvector; 17 or later works (default: local socket postgres:///genesis_x)
+cargo run -p gx-server                       # :8080, runs migrations on start
+cd web && npm install && npm run dev         # :5173, proxies /api to :8080
+# Machines without Docker: run computers as unisolated local processes (development only)
+cargo build -p gx-vm
+cargo run -p gx-node -- --server http://127.0.0.1:8080 --token gxn_… --provider local --data-dir ./data/node
+```
+
+The `Echo` provider exercises the whole path without a model: a message like `run: uname -a` becomes a bash tool call that runs on the computer, and `mcp: list` becomes an `mcp` tool call. `memory: {"action":"search","query":"…"}` calls the memory tool, `tool: <name> {json}` calls any tool (`tool: update_plan {…}` makes a plan, `tool: artifact {…}` an artifact), `system?` returns the system prompt, a `skill: <name> | <description> | <body>` line in a hard session is what the skill review writes, and the `echo` embedding model is a deterministic bag-of-words vector.
+
+Tests and lints:
+```bash
+cargo test --workspace && cargo clippy --workspace --all-targets && (cd web && npm run build)
+```
+
+An iPhone, iPad and Mac app lives in `ios/`: a native SwiftUI client for the same API, with an Apple Watch app inside the iPhone app. See [ios/README.md](../ios/README.md) to build it and install it on your devices.
+
+The panel is available in English and Korean. It follows the browser language, and the account menu at the bottom of the sidebar switches it. Strings live in `web/src/i18n/`.
+
+## Current limitations
+
+- The control plane assumes a **single instance**. The task queue is in Postgres and could scale out, but node connections and the event bus live in process memory.
+- Computers are containers (docker/podman) or whole nodes. Firecracker/QEMU can be added through the `VmProvider` trait.
+- The `local` provider has no isolation; use it for development only.
+- `chatgpt_codex` uses the backend of the Codex clients, not a public API. It can change without notice, and its use is subject to OpenAI's terms.
