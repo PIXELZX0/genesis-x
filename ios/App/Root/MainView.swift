@@ -54,15 +54,10 @@ struct MainView: View {
     }
 }
 
-/// Which sections the signed-in person sees, as in the panel's sidebar.
+/// The web panel of the server the app is signed in to: organization and server
+/// settings live there, not in the app.
 extension AppModel {
-    func visible(_ s: AppSection) -> Bool {
-        switch s {
-        case .nodes, .updates, .systemEmail: return isSuperadmin
-        case .audit: return isAdmin
-        default: return true
-        }
-    }
+    var webPanel: URL? { current?.url }
 }
 
 private struct TabMain: View {
@@ -136,16 +131,7 @@ struct SectionView: View {
         case .approvals: ApprovalsView()
         case .skills: SkillsView()
         case .widgets: WidgetsView()
-        case .members: MembersView()
-        case .providers: ProvidersView()
-        case .plugins: PluginsView()
-        case .email: EmailView()
         case .vault: VaultView()
-        case .keys: ApiKeysView()
-        case .nodes: NodesView()
-        case .audit: AuditLogView()
-        case .updates: UpdatesView()
-        case .systemEmail: SystemEmailView()
         case .account: AccountView()
         }
     }
@@ -194,19 +180,6 @@ private struct Sidebar: View {
                 }
                 .textCase(nil)
                 .padding(.bottom, 8)
-            }
-            Section {
-                ForEach(AppSection.workspace, id: \.self) { item($0) }
-            } header: {
-                SectionLabel(t("nav.workspace"))
-            }
-            let admin = AppSection.admin.filter(app.visible)
-            if !admin.isEmpty {
-                Section {
-                    ForEach(admin, id: \.self) { item($0) }
-                } header: {
-                    SectionLabel(t("nav.admin"))
-                }
             }
         }
         .listStyle(.sidebar)
@@ -265,16 +238,9 @@ struct MoreView: View {
             }
             .gxRow()
             Section {
-                row(.automation)
-                row(.approvals)
-                row(.skills)
-                row(.widgets)
+                ForEach(AppSection.more, id: \.self) { row($0) }
             }
-            Section { ForEach(AppSection.workspace, id: \.self) { row($0) } } header: { SectionLabel(t("nav.workspace")) }
-            let admin = AppSection.admin.filter(app.visible)
-            if !admin.isEmpty {
-                Section { ForEach(admin, id: \.self) { row($0) } } header: { SectionLabel(t("nav.admin")) }
-            }
+            WebPanelSection()
         }
         .groupedList()
         .gxBackground()
@@ -287,6 +253,31 @@ struct MoreView: View {
                 .badge(s == .approvals ? app.pendingApprovals : 0)
         }
         .listRowBackground(GX.surface)
+    }
+}
+
+/// A link to the web panel, and what is only there (design: 09-iphone-more).
+private struct WebPanelSection: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if let url = app.webPanel {
+            Section {
+                Link(destination: url) {
+                    HStack(spacing: 12) {
+                        Label(t("ios.web.open"), systemImage: "globe").font(.gx(15.5)).foregroundStyle(GX.text1)
+                        Spacer()
+                        Text(app.current?.host ?? "").font(.mono(13)).foregroundStyle(GX.text3).lineLimit(1)
+                        Image(systemName: "arrow.up.right").font(.system(size: 13)).foregroundStyle(GX.text3)
+                    }
+                }
+                .listRowBackground(GX.surface)
+            } header: {
+                SectionLabel(t("ios.web.title"))
+            } footer: {
+                Text(t("ios.web.note")).font(.gx(13)).foregroundStyle(GX.text3)
+            }
+        }
     }
 }
 
@@ -364,6 +355,15 @@ struct AccountView: View {
             Section {
                 KeyValueRow(key: t("ios.account.server"), value: app.current?.host ?? "")
                 KeyValueRow(key: t("ios.account.signedInWith"), value: app.usesAPIKey ? t("ios.signIn.apiKey") : t("login.password"), mono: false)
+                if let url = app.webPanel {
+                    Link(destination: url) {
+                        HStack {
+                            Text(t("ios.web.open")).font(.gx(15)).foregroundStyle(GX.text1)
+                            Spacer()
+                            Image(systemName: "arrow.up.right").font(.system(size: 13)).foregroundStyle(GX.text3)
+                        }
+                    }
+                }
                 Button(t("ios.account.switch")) { app.switchServer() }.foregroundStyle(GX.text1)
                 Button(t("ios.account.signOut"), role: .destructive) { confirmSignOut = true }
             }

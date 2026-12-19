@@ -103,7 +103,6 @@ struct AgentDetailView: View {
 
             Section {
                 link("book", t("agent.tab.skills"), a.harness?.skills == nil ? t("ios.agent.allSkills") : "\(a.harness?.skills?.count ?? 0)") { AgentSkillsView(store: store) }
-                link("puzzlepiece.extension", t("agent.tab.plugins"), "") { AgentPluginsView(agent: a) }
                 link("powerplug", t("agent.tab.mcp"), "") { AgentMcpView(agent: a) }
                 link("arrow.left.arrow.right", t("ios.agent.hooks"), "") { AgentHooksView(agent: a) }
                 link("bubble.left.and.text.bubble.right", t("agent.tab.channels"), "") { AgentChannelsView(agent: a) }
