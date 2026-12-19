@@ -9,7 +9,7 @@
 use crate::{
     api::agents::load,
     audit::{self, By},
-    auth::Actor,
+    auth::{own_origin, Actor},
     error::{bad, ApiResult, AppError},
     mcp_oauth::{self as oauth, AuthServer, Client, Grant, Net, Probe},
     runtime::mcp::{McpRow, McpSet, ROW_COLS},
@@ -18,7 +18,7 @@ use crate::{
 };
 use axum::{
     extract::{Path, Query, State},
-    http::{header, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{Html, IntoResponse, Response},
     Json,
 };
@@ -49,9 +49,18 @@ async fn default_vm(st: &AppState, agent: Uuid) -> ApiResult<Option<vmops::Vm>> 
     })
 }
 
-fn probe_json(st: &AppState, p: &Probe) -> Value {
+/// The panel's address as this request reached it (see [`oauth::panel_base`]).
+fn base(st: &AppState, headers: &HeaderMap) -> String {
+    let get = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    let first = |name: &str| get(name).and_then(|v| v.split(',').next()).map(str::trim);
+    let origin = own_origin(st, headers).ok().flatten();
+    let host = first("x-forwarded-host").or_else(|| get(header::HOST.as_str()));
+    oauth::panel_base(&st.cfg.public_url, origin, host, first("x-forwarded-proto"))
+}
+
+fn probe_json(base: &str, p: &Probe) -> Value {
     let mut v = serde_json::to_value(p).unwrap_or_default();
-    v["redirect_uri"] = json!(oauth::redirect_uri(&st.cfg.public_url));
+    v["redirect_uri"] = json!(oauth::redirect_uri(base));
     v
 }
 
@@ -73,6 +82,7 @@ pub async fn test(
     State(st): State<AppState>,
     actor: Actor,
     Path(id): Path<Uuid>,
+    req: HeaderMap,
     Json(b): Json<TestBody>,
 ) -> ApiResult<Json<Value>> {
     let (a, acc) = load(&st, &actor, id).await?;
@@ -82,8 +92,9 @@ pub async fn test(
             let url = b.url.as_deref().map(str::trim).filter(|u| u.starts_with("http://") || u.starts_with("https://"));
             let url = url.ok_or_else(|| bad("http servers need an http(s) URL"))?;
             let net = Net::for_server(url, false).await.map_err(bad)?;
-            let p = oauth::probe(&net, url, &b.env, None, &st.cfg.public_url).await;
-            Ok(Json(probe_json(&st, &p)))
+            let base = base(&st, &req);
+            let p = oauth::probe(&net, url, &b.env, None, &base).await;
+            Ok(Json(probe_json(&base, &p)))
         }
         "stdio" => {
             let command = b
@@ -128,6 +139,7 @@ pub async fn test_saved(
     State(st): State<AppState>,
     actor: Actor,
     Path((id, mid)): Path<(Uuid, Uuid)>,
+    req: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let (a, acc) = load(&st, &actor, id).await?;
     acc.require_manage(a.team_id, a.created_by)?;
@@ -158,8 +170,9 @@ pub async fn test_saved(
             // An HTTP server that refuses: say how it wants to be signed in to.
             if let (true, false, Some(url)) = (http, oauth_on, url) {
                 if let Ok(net) = Net::for_server(&url, false).await {
-                    let p = oauth::probe(&net, &url, &headers, None, &st.cfg.public_url).await;
-                    let mut v = probe_json(&st, &p);
+                    let base = base(&st, &req);
+                    let p = oauth::probe(&net, &url, &headers, None, &base).await;
+                    let mut v = probe_json(&base, &p);
                     v["error"] = json!(e);
                     return Ok(Json(v));
                 }
@@ -181,6 +194,10 @@ struct Flow {
     server: AuthServer,
     resource: String,
     scope: Option<String>,
+    /// The callback the authorization server was told; the code is traded with it.
+    /// Flows started before it was kept used the public URL's.
+    #[serde(default)]
+    redirect_uri: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -205,6 +222,7 @@ pub async fn oauth_start(
     State(st): State<AppState>,
     actor: Actor,
     Path(id): Path<Uuid>,
+    req: HeaderMap,
     Json(b): Json<OAuthBody>,
 ) -> ApiResult<Json<Value>> {
     let (a, acc) = load(&st, &actor, id).await?;
@@ -262,7 +280,9 @@ pub async fn oauth_start(
         }
     };
     let net = Net::for_server(&url, false).await.map_err(bad)?;
-    let p = oauth::probe(&net, &url, &headers, None, &st.cfg.public_url).await;
+    let public = &base(&st, &req);
+    let redirect = oauth::redirect_uri(public);
+    let p = oauth::probe(&net, &url, &headers, None, public).await;
     if p.ok {
         return Err(bad("the server answers without signing in; add it as it is"));
     }
@@ -272,9 +292,12 @@ pub async fn oauth_start(
             p.error.unwrap_or_else(|| "it gave no sign-in details".into())
         ))
     })?;
-    let public = &st.cfg.public_url;
     let manual = b.client_id.as_deref().map(str::trim).filter(|c| !c.is_empty());
-    let client = match (manual, old.filter(|g| g.issuer == found.server.issuer)) {
+    // A client from before is reused at the same issuer, for the same callback.
+    let legacy = oauth::redirect_uri(&st.cfg.public_url);
+    let old =
+        old.filter(|g| g.issuer == found.server.issuer && g.redirect_uri.as_deref().unwrap_or(&legacy) == redirect);
+    let client = match (manual, old) {
         (Some(cid), _) => oauth::manual_client(&found.server, cid, b.client_secret.as_deref()),
         (None, Some(g)) => Client { client_id: g.client_id, client_secret: g.client_secret, auth_method: g.auth_method },
         (None, None) => match found.registration.as_str() {
@@ -283,8 +306,7 @@ pub async fn oauth_start(
             _ => {
                 return Err(bad(format!(
                     "{} does not register clients by itself: make an OAuth app there with the redirect URL {} and give its client ID",
-                    found.server.issuer,
-                    oauth::redirect_uri(public)
+                    found.server.issuer, redirect
                 )))
             }
         },
@@ -296,7 +318,7 @@ pub async fn oauth_start(
     let auth_url = oauth::authorize_url(
         &found.server,
         &client.client_id,
-        &oauth::redirect_uri(public),
+        &redirect,
         &verifier,
         &state,
         &found.resource,
@@ -312,6 +334,7 @@ pub async fn oauth_start(
         server: found.server.clone(),
         resource: found.resource,
         scope,
+        redirect_uri: Some(redirect),
     };
     sqlx::query("DELETE FROM mcp_oauth_flows WHERE expires_at < now()").execute(&st.db).await?;
     sqlx::query(
@@ -486,6 +509,8 @@ async fn finish(
     let (a, acc) = load(st, actor, agent).await.map_err(|e| e.to_string())?;
     acc.require_manage(a.team_id, a.created_by).map_err(|e| e.to_string())?;
     let net = Net::for_server(&flow.url, false).await?;
+    let redirect = flow.redirect_uri.clone().unwrap_or_else(|| oauth::redirect_uri(&st.cfg.public_url));
+    let public = redirect.strip_suffix("/api/mcp/oauth/callback").unwrap_or(&st.cfg.public_url).to_string();
     let base = Grant {
         issuer: flow.server.issuer.clone(),
         token_endpoint: flow.server.token_endpoint.clone(),
@@ -498,8 +523,9 @@ async fn finish(
         refresh_token: None,
         expires_at: None,
         issued_at: None,
+        redirect_uri: Some(redirect.clone()),
     };
-    let grant = oauth::exchange(&net, &base, code, &flow.verifier, &oauth::redirect_uri(&st.cfg.public_url)).await?;
+    let grant = oauth::exchange(&net, &base, code, &flow.verifier, &redirect).await?;
     let sealed = st.crypto.seal(&serde_json::to_vec(&grant).unwrap_or_default());
     let issuer_host = oauth::host(&grant.issuer);
     let db = |e: sqlx::Error| format!("saving the sign-in failed: {e}");
@@ -555,13 +581,13 @@ async fn finish(
         &format!("{} · {} · OAuth {issuer_host}", a.name, flow.name),
     )
     .await;
-    let p = oauth::probe(&net, &flow.url, &flow.headers, Some(&grant.access_token), &st.cfg.public_url).await;
+    let p = oauth::probe(&net, &flow.url, &flow.headers, Some(&grant.access_token), &public).await;
     Ok(Done { id, name: flow.name, agent: a.name, tools: p.ok.then_some(p.tools).flatten() })
 }
 
 /// The client ID metadata document that authorization servers fetch.
-pub async fn client_document(State(st): State<AppState>) -> Json<Value> {
-    Json(oauth::client_document(&st.cfg.public_url))
+pub async fn client_document(State(st): State<AppState>, req: HeaderMap) -> Json<Value> {
+    Json(oauth::client_document(&base(&st, &req)))
 }
 
 fn esc(s: &str) -> String {

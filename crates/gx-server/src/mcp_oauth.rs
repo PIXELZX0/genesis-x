@@ -20,6 +20,56 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, time::Duration};
 
+/// The panel's address as the person reached it, which the sign-in must come back to:
+/// `GX_PUBLIC_URL` is often left at its default (`http://localhost:8080`), and even when
+/// it is set, the session cookie lives only on the address the browser is on.
+///
+/// `origin` is a browser request's Origin, already checked to be this panel; without
+/// one (the iOS app, an authorization server fetching the client document) it is the
+/// forwarded or plain Host with the forwarded scheme. The public URL is kept when the
+/// request shows nothing usable, or only a loopback host while the public URL names a
+/// real one (a proxy that rewrote Host).
+pub fn panel_base(public_url: &str, origin: Option<&str>, host: Option<&str>, proto: Option<&str>) -> String {
+    let public = public_url.trim_end_matches('/');
+    let proto = proto.map(|p| p.trim().to_ascii_lowercase()).filter(|p| p == "http" || p == "https");
+    let seen = match origin.filter(|o| *o != "null") {
+        Some(o) => Some(o.trim_end_matches('/').to_string()),
+        None => host.map(str::trim).filter(|h| !h.is_empty()).map(|h| {
+            let public_scheme = public.split_once("://").map_or("http", |(s, _)| s);
+            let same_host = host_of(public).is_some_and(|p| p.eq_ignore_ascii_case(h));
+            let scheme = proto.as_deref().unwrap_or(if same_host { public_scheme } else { "http" });
+            format!("{scheme}://{h}")
+        }),
+    };
+    // Only a bare scheme://host[:port], so nothing a header says ends up in a path or query.
+    let seen = seen.filter(|s| {
+        let bare = s
+            .split_once("://")
+            .is_some_and(|(_, rest)| !rest.is_empty() && !rest.contains(['/', '?', '#', '@', '\\', ' ']));
+        bare && reqwest::Url::parse(s).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some())
+    });
+    match seen {
+        Some(s) if !(loopback(&s) && !loopback(public)) => s,
+        _ => public.to_string(),
+    }
+}
+
+/// `host[:port]` of a URL, as written.
+fn host_of(url: &str) -> Option<&str> {
+    let rest = url.split_once("://")?.1;
+    rest.split(['/', '?', '#']).next().filter(|h| !h.is_empty())
+}
+
+fn loopback(url: &str) -> bool {
+    let Some(h) = reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase)) else {
+        return true;
+    };
+    match h.trim_start_matches('[').trim_end_matches(']').parse::<std::net::IpAddr>() {
+        Ok(ip) => ip.is_loopback() || ip.is_unspecified(),
+        Err(_) => h == "localhost" || h.ends_with(".localhost"),
+    }
+}
+
 /// The redirect URI registered for every client: the callback route.
 pub fn redirect_uri(public_url: &str) -> String {
     format!("{}/api/mcp/oauth/callback", public_url.trim_end_matches('/'))
@@ -509,6 +559,10 @@ pub struct Grant {
     /// When the access token was issued (unix seconds).
     #[serde(default)]
     pub issued_at: Option<i64>,
+    /// The redirect URI the client was used with; a client registered for another
+    /// address of the panel is not reused. `None` in grants from before it was kept.
+    #[serde(default)]
+    pub redirect_uri: Option<String>,
 }
 
 impl Grant {
@@ -806,6 +860,7 @@ mod tests {
             refresh_token: None,
             expires_at: Some(exp),
             issued_at: Some(issued),
+            redirect_uri: None,
         };
         // An hour-long token is renewed in its last minute.
         assert!(g(0, 3600).fresh_at(3500));
@@ -814,6 +869,41 @@ mod tests {
         assert!(g(0, 4).fresh_at(2));
         assert!(!g(0, 4).fresh_at(3));
         assert!(Grant { expires_at: None, ..g(0, 0) }.fresh_at(1 << 40));
+    }
+
+    #[test]
+    fn panel_addresses() {
+        let default = "http://localhost:8080";
+        // The browser's own address, whatever the public URL says.
+        assert_eq!(
+            panel_base(default, Some("https://gx.example.com"), Some("gx.example.com"), None),
+            "https://gx.example.com"
+        );
+        assert_eq!(panel_base(default, Some("http://192.168.0.10:8080"), None, None), "http://192.168.0.10:8080");
+        assert_eq!(
+            panel_base(default, Some("http://localhost:5199"), Some("localhost:5199"), None),
+            "http://localhost:5199"
+        );
+        // The app: Host, with the proxy's scheme.
+        assert_eq!(panel_base(default, None, Some("gx.example.com"), Some("https")), "https://gx.example.com");
+        assert_eq!(panel_base(default, None, Some("10.0.0.5:8080"), None), "http://10.0.0.5:8080");
+        assert_eq!(panel_base("https://gx.example.com/", None, Some("gx.example.com"), None), "https://gx.example.com");
+        // A proxy that rewrote Host to the upstream keeps a real public URL.
+        assert_eq!(
+            panel_base("https://gx.example.com", None, Some("127.0.0.1:8080"), Some("http")),
+            "https://gx.example.com"
+        );
+        assert_eq!(panel_base("https://gx.example.com", None, Some("[::1]:8080"), None), "https://gx.example.com");
+        // Nothing usable.
+        assert_eq!(panel_base("https://gx.example.com/", None, None, None), "https://gx.example.com");
+        assert_eq!(panel_base(default, Some("null"), None, None), default);
+        assert_eq!(panel_base(default, None, Some("evil.com/x?y"), None), default);
+        assert_eq!(panel_base(default, None, Some("a@evil.com"), None), default);
+        assert_eq!(panel_base(default, None, Some("gx.example.com"), Some("javascript")), "http://gx.example.com");
+        assert_eq!(
+            redirect_uri(&panel_base(default, None, Some("gx.example.com"), Some("https"))),
+            "https://gx.example.com/api/mcp/oauth/callback"
+        );
     }
 
     #[test]
