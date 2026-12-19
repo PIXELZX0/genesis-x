@@ -532,15 +532,35 @@ pub async fn set_vms(
 
 pub async fn list_mcp(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     load(&st, &actor, id).await?;
-    type Row = (Uuid, String, String, Option<String>, Vec<String>, Option<String>, bool, Option<Uuid>);
-    let rows: Vec<Row> =
-        sqlx::query_as("SELECT id, name, transport, command, args, url, env_enc IS NOT NULL, created_by_agent FROM mcp_servers WHERE agent_id = $1 ORDER BY name")
-            .bind(id)
-            .fetch_all(&st.db)
-            .await?;
+    type Row = (
+        Uuid,
+        String,
+        String,
+        Option<String>,
+        Vec<String>,
+        Option<String>,
+        bool,
+        Option<Uuid>,
+        bool,
+        Option<String>,
+        Option<String>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT id, name, transport, command, args, url, env_enc IS NOT NULL, created_by_agent, oauth_enc IS NOT NULL, oauth_issuer, oauth_error
+         FROM mcp_servers WHERE agent_id = $1 ORDER BY name",
+    )
+    .bind(id)
+    .fetch_all(&st.db)
+    .await?;
     Ok(Json(json!(rows
         .into_iter()
-        .map(|(id, name, tr, cmd, args, url, has_env, by_agent)| json!({ "id": id, "name": name, "transport": tr, "command": cmd, "args": args, "url": url, "has_env": has_env, "added_by_agent": by_agent.is_some() }))
+        .map(|(id, name, tr, cmd, args, url, has_env, by_agent, oauth, issuer, oauth_error)| json!({
+            "id": id, "name": name, "transport": tr, "command": cmd, "args": args, "url": url, "has_env": has_env,
+            "added_by_agent": by_agent.is_some(),
+            // How it signs in: `oauth`, `headers` (or `env` for stdio) or `none`.
+            "auth": if oauth { "oauth" } else if has_env { if tr == "http" { "headers" } else { "env" } } else { "none" },
+            "oauth_issuer": issuer, "oauth_error": oauth_error,
+        }))
         .collect::<Vec<_>>())))
 }
 

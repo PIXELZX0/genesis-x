@@ -10,7 +10,7 @@
 //! Servers from the agent's plugins are named `<plugin>:<server>`. A plugin's stdio server
 //! may run files of the plugin, so the plugin is unpacked on the VM before it starts.
 use super::plugins::PluginSet;
-use crate::{plugins, state::AppState, vmops};
+use crate::{mcp_oauth, plugins, state::AppState, vmops};
 use gx_proto::vm::{Image, VmOutput, VmRequest};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -29,7 +29,12 @@ pub struct McpRow {
     pub env_enc: Option<Vec<u8>>,
     /// Set when the agent added the server itself.
     pub created_by_agent: Option<Uuid>,
+    /// An OAuth grant, sealed (see `mcp_oauth`).
+    pub oauth_enc: Option<Vec<u8>>,
 }
+
+/// The columns of an `McpRow`.
+pub const ROW_COLS: &str = "id, name, transport, command, args, url, env_enc, created_by_agent, oauth_enc";
 
 struct Server {
     row: McpRow,
@@ -37,6 +42,26 @@ struct Server {
     env: HashMap<String, String>,
     /// Index of the plugin that declares this server.
     plugin: Option<usize>,
+    /// The OAuth grant of a server signed in to with OAuth, refreshed as it expires.
+    oauth: Option<Mutex<mcp_oauth::Grant>>,
+}
+
+impl Server {
+    fn open(st: &AppState, row: McpRow) -> Self {
+        let env = row
+            .env_enc
+            .as_ref()
+            .and_then(|e| st.crypto.open(e).ok())
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let oauth = row
+            .oauth_enc
+            .as_ref()
+            .and_then(|e| st.crypto.open(e).ok())
+            .and_then(|b| serde_json::from_slice::<mcp_oauth::Grant>(&b).ok())
+            .map(Mutex::new);
+        Server { row, env, plugin: None, oauth }
+    }
 }
 
 #[derive(Default)]
@@ -144,26 +169,28 @@ impl McpSet {
     /// Load the agent's server configurations, and those of its plugins. No server is
     /// contacted here.
     pub async fn load(st: &AppState, agent: &crate::runtime::tools::AgentRow, plugins: Arc<PluginSet>) -> Self {
-        let rows: Vec<McpRow> = sqlx::query_as("SELECT id, name, transport, command, args, url, env_enc, created_by_agent FROM mcp_servers WHERE agent_id = $1 ORDER BY name")
-            .bind(agent.id)
-            .fetch_all(&st.db)
-            .await
-            .unwrap_or_default();
-        let servers = rows
-            .into_iter()
-            .map(|row| {
-                let env = row
-                    .env_enc
-                    .as_ref()
-                    .and_then(|e| st.crypto.open(e).ok())
-                    .and_then(|b| serde_json::from_slice(&b).ok())
-                    .unwrap_or_default();
-                Server { row, env, plugin: None }
-            })
-            .collect::<Vec<_>>();
-        let mut servers = servers;
+        let rows: Vec<McpRow> =
+            sqlx::query_as(&format!("SELECT {ROW_COLS} FROM mcp_servers WHERE agent_id = $1 ORDER BY name"))
+                .bind(agent.id)
+                .fetch_all(&st.db)
+                .await
+                .unwrap_or_default();
+        let mut servers = rows.into_iter().map(|row| Server::open(st, row)).collect::<Vec<_>>();
         servers.extend(plugin_servers(&plugins));
         McpSet { servers, plugins, ..Default::default() }
+    }
+
+    /// One server the agent has, by row: for testing it.
+    pub fn one(st: &AppState, row: McpRow) -> Self {
+        McpSet { servers: vec![Server::open(st, row)], ..Default::default() }
+    }
+
+    /// Test the first server: list its tools. `vm` is needed for a stdio server.
+    pub async fn check(&self, st: &AppState, vm: Option<&vmops::Vm>) -> Result<usize, String> {
+        if self.servers.is_empty() {
+            return Err("no server".into());
+        }
+        Ok(self.tools(st, vm, 0).await?.len())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -186,7 +213,7 @@ impl McpSet {
             return Err("no server".into());
         }
         let resp = self
-            .rpc(st, vm, 0, json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": tool, "arguments": args } }))
+            .rpc(st, Some(vm), 0, json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": tool, "arguments": args } }))
             .await?;
         let r = &resp["result"];
         let text: Vec<&str> = r["content"]
@@ -218,7 +245,7 @@ impl McpSet {
     }
 
     /// A server's tools, fetched with `tools/list` (following pagination) on first use.
-    async fn tools(&self, st: &AppState, vm: &vmops::Vm, i: usize) -> Result<Vec<Value>, String> {
+    async fn tools(&self, st: &AppState, vm: Option<&vmops::Vm>, i: usize) -> Result<Vec<Value>, String> {
         if let Some(t) = self.tools.lock().await.get(&i) {
             return Ok(t.clone());
         }
@@ -258,7 +285,7 @@ impl McpSet {
             }
             Cmd::List(Some(name)) => {
                 let i = self.server(&name)?;
-                let tools = self.tools(st, vm, i).await?;
+                let tools = self.tools(st, Some(vm), i).await?;
                 let mut s = format!("{name}: {} tools\n", tools.len());
                 for t in &tools {
                     let d = short(t["description"].as_str().unwrap_or(""));
@@ -277,7 +304,7 @@ impl McpSet {
                 let mut hits = Vec::new();
                 let mut failed = Vec::new();
                 for (i, srv) in self.servers.iter().enumerate() {
-                    match self.tools(st, vm, i).await {
+                    match self.tools(st, Some(vm), i).await {
                         Ok(tools) => {
                             for t in tools {
                                 let name = t["name"].as_str().unwrap_or("");
@@ -303,7 +330,7 @@ impl McpSet {
             }
             Cmd::Info(server, tool) => {
                 let i = self.server(&server)?;
-                let tools = self.tools(st, vm, i).await?;
+                let tools = self.tools(st, Some(vm), i).await?;
                 let t = tools
                     .iter()
                     .find(|t| t["name"].as_str() == Some(tool.as_str()))
@@ -329,10 +356,11 @@ impl McpSet {
         }
     }
 
-    async fn rpc(&self, st: &AppState, vm: &vmops::Vm, i: usize, msg: Value) -> Result<Value, String> {
+    async fn rpc(&self, st: &AppState, vm: Option<&vmops::Vm>, i: usize, msg: Value) -> Result<Value, String> {
         let s = &self.servers[i];
         let resp = match s.row.transport.as_str() {
             "stdio" => {
+                let vm = vm.ok_or("stdio MCP servers run on the agent's default computer, and it has none")?;
                 let (mut command, mut args, mut env) =
                     (s.row.command.clone().unwrap_or_default(), s.row.args.clone(), s.env.clone());
                 if let Some(p) = s.plugin {
@@ -351,7 +379,7 @@ impl McpSet {
                 }
                 out.data.unwrap_or(Value::Null)
             }
-            _ => self.http_rpc(s, msg).await?,
+            _ => self.http_rpc(st, s, msg).await?,
         };
         if let Some(err) = resp.get("error") {
             return Err(format!("MCP error: {}", err["message"].as_str().unwrap_or("unknown")));
@@ -361,6 +389,7 @@ impl McpSet {
 
     async fn http_post(
         &self,
+        st: &AppState,
         s: &Server,
         session: Option<&str>,
         msg: &Value,
@@ -374,61 +403,130 @@ impl McpSet {
         } else {
             reqwest::Client::new()
         };
-        let mut b = client
-            .post(url)
-            .timeout(Duration::from_secs(120))
-            .header("accept", "application/json, text/event-stream")
-            .json(msg);
-        for (k, v) in &s.env {
-            b = b.header(k, v);
+        let mut retried = false;
+        loop {
+            let mut b = client
+                .post(&url)
+                .timeout(Duration::from_secs(120))
+                .header("accept", "application/json, text/event-stream")
+                .json(msg);
+            for (k, v) in &s.env {
+                b = b.header(k, v);
+            }
+            if s.oauth.is_some() {
+                b = b.bearer_auth(self.access_token(st, s, retried).await?);
+            }
+            if let Some(sid) = session {
+                b = b.header("mcp-session-id", sid);
+            }
+            let resp = b.send().await.map_err(|e| format!("MCP server unreachable: {e}"))?;
+            // A token the server no longer takes: refresh it once and send again.
+            if resp.status() == reqwest::StatusCode::UNAUTHORIZED && s.oauth.is_some() && !retried {
+                retried = true;
+                continue;
+            }
+            if !resp.status().is_success() {
+                return Err(match resp.status().as_u16() {
+                    401 if s.oauth.is_some() => self.signed_out(st, s, "the server refused the new token").await,
+                    401 | 403 => format!(
+                        "MCP server returned HTTP {}: it wants to be signed in to. Test it in the agent's MCP servers tab to see how.",
+                        resp.status()
+                    ),
+                    _ => format!("MCP server returned HTTP {}", resp.status()),
+                });
+            }
+            let sid = resp.headers().get("mcp-session-id").and_then(|v| v.to_str().ok()).map(String::from);
+            if msg.get("id").is_none() {
+                return Ok((sid, Value::Null));
+            }
+            let id = msg["id"].clone();
+            let v = mcp_oauth::read_rpc(resp, &id).await?;
+            return Ok((sid, v));
         }
-        if let Some(sid) = session {
-            b = b.header("mcp-session-id", sid);
-        }
-        let resp = b.send().await.map_err(|e| format!("MCP server unreachable: {e}"))?;
-        if !resp.status().is_success() {
-            return Err(format!("MCP server returned HTTP {}", resp.status()));
-        }
-        let sid = resp.headers().get("mcp-session-id").and_then(|v| v.to_str().ok()).map(String::from);
-        let is_sse = resp
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|c| c.starts_with("text/event-stream"));
-        let body = resp.text().await.map_err(|e| e.to_string())?;
-        if msg.get("id").is_none() || body.trim().is_empty() {
-            return Ok((sid, Value::Null));
-        }
-        let v = if is_sse {
-            body.lines()
-                .filter_map(|l| l.strip_prefix("data:"))
-                .filter_map(|d| serde_json::from_str::<Value>(d.trim()).ok())
-                .find(|v| v.get("id") == msg.get("id"))
-                .ok_or("no response in MCP event stream")?
-        } else {
-            serde_json::from_str(&body).map_err(|e| format!("bad MCP response: {e}"))?
-        };
-        Ok((sid, v))
     }
 
-    async fn http_rpc(&self, s: &Server, msg: Value) -> Result<Value, String> {
+    /// The access token of an OAuth server, refreshed when it is about to expire (or
+    /// `force`d after a refusal). The refresh happens under a row lock, and the stored
+    /// grant is read first: another run may have refreshed it already, and refresh
+    /// tokens are often good for one use only.
+    async fn access_token(&self, st: &AppState, s: &Server, force: bool) -> Result<String, String> {
+        let Some(m) = &s.oauth else { return Err("no OAuth grant".into()) };
+        let mut g = m.lock().await;
+        if g.fresh() && !force {
+            return Ok(g.access_token.clone());
+        }
+        let db = |e: sqlx::Error| format!("MCP sign-in: {e}");
+        let mut tx = st.db.begin().await.map_err(db)?;
+        let stored: Option<(Option<Vec<u8>>,)> =
+            sqlx::query_as("SELECT oauth_enc FROM mcp_servers WHERE id = $1 FOR UPDATE")
+                .bind(s.row.id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(db)?;
+        let stored = stored
+            .and_then(|(e,)| e)
+            .and_then(|e| st.crypto.open(&e).ok())
+            .and_then(|b| serde_json::from_slice::<mcp_oauth::Grant>(&b).ok());
+        if let Some(cur) = stored {
+            if cur.access_token != g.access_token && cur.fresh() {
+                *g = cur;
+                return Ok(g.access_token.clone());
+            }
+            *g = cur;
+        }
+        let url = s.row.url.clone().unwrap_or_default();
+        let net = mcp_oauth::Net::for_server(&url, s.row.created_by_agent.is_some()).await?;
+        match mcp_oauth::refresh(&net, &g).await {
+            Ok(new) => {
+                let sealed = st.crypto.seal(&serde_json::to_vec(&new).unwrap_or_default());
+                sqlx::query("UPDATE mcp_servers SET oauth_enc = $2, oauth_error = NULL WHERE id = $1")
+                    .bind(s.row.id)
+                    .bind(sealed)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db)?;
+                tx.commit().await.map_err(db)?;
+                *g = new;
+                Ok(g.access_token.clone())
+            }
+            Err(e) => {
+                drop(tx);
+                Err(self.signed_out(st, s, &e).await)
+            }
+        }
+    }
+
+    /// Mark an OAuth server as needing a new sign-in, and say so.
+    async fn signed_out(&self, st: &AppState, s: &Server, why: &str) -> String {
+        let _ = sqlx::query("UPDATE mcp_servers SET oauth_error = $2 WHERE id = $1")
+            .bind(s.row.id)
+            .bind(why)
+            .execute(&st.db)
+            .await;
+        format!(
+            "the OAuth sign-in for MCP server {} has expired or was revoked ({why}). A person must reconnect it in the agent's MCP servers tab.",
+            s.row.name
+        )
+    }
+
+    async fn http_rpc(&self, st: &AppState, s: &Server, msg: Value) -> Result<Value, String> {
         let mut sessions = self.sessions.lock().await;
         if let std::collections::hash_map::Entry::Vacant(slot) = sessions.entry(s.row.id) {
             let init = json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
                 "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "genesis-x", "version": env!("CARGO_PKG_VERSION") } } });
-            let (sid, _) = self.http_post(s, None, &init).await?;
-            self.http_post(s, sid.as_deref(), &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
+            let (sid, _) = self.http_post(st, s, None, &init).await?;
+            self.http_post(st, s, sid.as_deref(), &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
                 .await?;
             slot.insert(sid);
         }
         let sid = sessions.get(&s.row.id).cloned().flatten();
         drop(sessions);
-        Ok(self.http_post(s, sid.as_deref(), &msg).await?.1)
+        Ok(self.http_post(st, s, sid.as_deref(), &msg).await?.1)
     }
 
     async fn call(&self, st: &AppState, vm: &vmops::Vm, i: usize, tool: &str, args: Value) -> Result<VmOutput, String> {
         let resp = self
-            .rpc(st, vm, i, json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": tool, "arguments": args } }))
+            .rpc(st, Some(vm), i, json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": tool, "arguments": args } }))
             .await?;
         let r = &resp["result"];
         let mut out = VmOutput { is_error: r["isError"].as_bool().unwrap_or(false), ..Default::default() };
@@ -519,7 +617,8 @@ pub fn manage_spec() -> gx_llm::ToolSpec {
         name: "mcp_servers".into(),
         description: format!(
             "Manage the MCP servers attached to you. list shows them; add attaches one (usable through the `mcp` tool right away); remove detaches one you added. \
-             An http server takes `url` and optional `headers` (e.g. an Authorization header) and must be on the public internet. \
+             An http server takes `url` and optional `headers` (e.g. an Authorization header) and must be on the public internet; it is tested before it is added, \
+             and one that signs in with OAuth needs a person to connect it in your MCP servers tab. \
              A stdio server takes `command`, `args` and `env` and runs on your default computer, so install what it needs there first. \
              Header and env values are stored encrypted. You may add up to {MAX_OWN}; servers a person added are left alone."
         ),
@@ -589,10 +688,18 @@ pub async fn manage(
                 return Err("MCP server names use letters, digits, '-' or '_' (at most 64)".into());
             }
             let (url, command) = (s("url"), s("command"));
+            let mut found: Option<mcp_oauth::Probe> = None;
             let (transport, env) = match (url, command) {
                 (Some(u), None) => {
                     public_url(u).await?;
-                    ("http", strings("headers")?)
+                    let headers = strings("headers")?;
+                    let net = mcp_oauth::Net::for_server(u, true).await?;
+                    let p = mcp_oauth::probe(&net, u, &headers, None, &st.cfg.public_url).await;
+                    if !p.ok {
+                        return Err(refusal(&p));
+                    }
+                    found = Some(p);
+                    ("http", headers)
                 }
                 (None, Some(_)) => ("stdio", strings("env")?),
                 _ => return Err("give either url (http) or command (stdio)".into()),
@@ -642,9 +749,13 @@ pub async fn manage(
             .map_err(db)?;
             crate::audit::record(&st.db, Some(agent.org_id), by, "agent.mcp.add", &format!("{} · {name}", agent.name))
                 .await;
+            let tested = match found.and_then(|p| p.tools) {
+                Some(n) => format!(" It answered with {n} tools."),
+                None => String::new(),
+            };
             Ok((
                 VmOutput::text(format!(
-                    "Added MCP server {name} ({transport}). Use it with the `mcp` tool, e.g. `list {name}`."
+                    "Added MCP server {name} ({transport}).{tested} Use it with the `mcp` tool, e.g. `list {name}`."
                 )),
                 true,
             ))
@@ -674,6 +785,21 @@ pub async fn manage(
             Ok((VmOutput::text(format!("Removed MCP server {name}.")), true))
         }
         other => Err(format!("unknown action {other:?}: use list, add or remove")),
+    }
+}
+
+/// Why an agent cannot add an HTTP server the test refused, and what to do instead.
+fn refusal(p: &mcp_oauth::Probe) -> String {
+    let err = p.error.clone().unwrap_or_default();
+    match p.auth.as_str() {
+        "oauth" => format!(
+            "the server refused without a sign-in ({err}): it signs in with OAuth at {}. You cannot sign in yourself; ask a person to add it in your MCP servers tab, where Test connection, then Connect with OAuth, signs in.",
+            p.oauth.as_ref().map(|o| o.server.issuer.as_str()).unwrap_or("its authorization server")
+        ),
+        "bearer" | "basic" if p.headers_refused => format!("the server refused the headers you gave ({err}); check the token"),
+        "bearer" => format!("the server wants a token ({err}): pass it in headers, e.g. {{\"Authorization\": \"Bearer …\"}}"),
+        "basic" => format!("the server wants a user name and password ({err}): pass an Authorization: Basic header"),
+        _ => format!("the server did not answer as an MCP server: {err}"),
     }
 }
 
@@ -721,6 +847,7 @@ fn plugin_server(idx: usize, p: &super::plugins::Installed, name: &str, c: &Valu
         url: c.get("url").and_then(Value::as_str).map(x),
         env_enc: None,
         created_by_agent: None,
+        oauth_enc: None,
     };
     let env = if transport == "stdio" {
         strings("env")
@@ -728,7 +855,7 @@ fn plugin_server(idx: usize, p: &super::plugins::Installed, name: &str, c: &Valu
         // A header whose placeholder was left empty is not sent.
         strings("headers").into_iter().map(|(k, v)| (k, x(&v))).filter(|(_, v)| !v.trim().is_empty()).collect()
     };
-    Some(Server { row, env, plugin: (transport == "stdio").then_some(idx) })
+    Some(Server { row, env, plugin: (transport == "stdio").then_some(idx), oauth: None })
 }
 
 #[cfg(test)]

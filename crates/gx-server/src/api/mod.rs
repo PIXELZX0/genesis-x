@@ -12,6 +12,7 @@ pub mod evals;
 pub mod keys;
 pub mod mail;
 pub mod mail_hosts;
+pub mod mcp;
 pub mod nodes;
 pub mod orgs;
 pub mod passkeys;
@@ -154,6 +155,14 @@ pub fn router() -> Router<AppState> {
         .route("/api/agents/{id}", get(agents::get).patch(agents::update).delete(agents::delete))
         .route("/api/agents/{id}/vms", put(agents::set_vms))
         .route("/api/agents/{id}/mcp", get(agents::list_mcp).post(agents::add_mcp))
+        .route("/api/agents/{id}/mcp/test", post(mcp::test))
+        .route("/api/agents/{id}/mcp/oauth", post(mcp::oauth_start))
+        .route("/api/agents/{id}/mcp/{mid}/test", post(mcp::test_saved))
+        // The OAuth sign-in's way back, its finish for the iOS app, and the client
+        // ID metadata document authorization servers fetch
+        .route("/api/mcp/oauth/callback", get(mcp::oauth_callback))
+        .route("/api/mcp/oauth/finish", post(mcp::oauth_finish))
+        .route("/api/mcp/oauth/client", get(mcp::client_document))
         .route("/api/agents/{id}/hooks", get(agents::list_hooks).post(agents::add_hook))
         .route("/api/agents/{id}/channels", get(channels::list).post(channels::create))
         .route("/api/agents/{id}/memory-suggestions", get(agents::memory_suggestions))

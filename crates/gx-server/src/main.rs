@@ -12,6 +12,7 @@ mod hub;
 mod imap;
 mod mail;
 mod mailhost;
+mod mcp_oauth;
 mod plugins;
 mod rbac;
 mod runtime;
