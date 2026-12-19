@@ -10,8 +10,9 @@
 #     --build-arg EXTRA_PACKAGES="kali-linux-core kali-tools-top10" .
 #   (--target desktop, tagged kali-desktop, for the desktop variant)
 #
-# server:  shell, dev tools and Firefox running headless (no display). Supports the
-#          bash, file and browser tools.
+# server:  shell, dev tools and Firefox on a virtual screen (Xvfb, no desktop), so
+#          sites see a browser with a window and WebGL, not a headless one. Supports
+#          the bash, file and browser tools.
 # desktop: server + an X desktop (Xvfb + Xfce), x11vnc and xdotool. Adds the computer
 #          tool and the panel's live Desktop view; Firefox runs visibly on the desktop.
 #
@@ -50,6 +51,7 @@ RUN apt-get update \
         bash curl wget git openssh-client jq less nano procps \
         build-essential python3 python3-pip python3-venv nodejs npm unzip zip \
         firefox-esr fonts-liberation fonts-noto-cjk fonts-noto-color-emoji tini sudo \
+        xvfb libgl1 libegl1 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 \
         systemd systemd-sysv dbus ${EXTRA_PACKAGES} \
     && rm -rf /var/lib/apt/lists/*
 # Kali's nmap carries cap_net_admin, which containers lack, so it would not run at all.
@@ -66,11 +68,12 @@ RUN systemctl enable gx-vm.service \
         sys-kernel-config.mount sys-kernel-debug.mount sys-kernel-tracing.mount \
         dev-hugepages.mount sys-fs-fuse-connections.mount tmp.mount run-rpc_pipefs.mount \
     && : > /etc/machine-id
-# No DISPLAY: gx-vm starts Firefox with --headless. Firefox's sandbox needs user
-# namespaces that containers usually lack; the VM is the isolation boundary.
-ENV GX_VM_LISTEN=0.0.0.0:7070 GX_BROWSER_NO_SANDBOX=1 HOME=/home/agent
+# No DISPLAY: gx-vm gives Firefox its own Xvfb screen. Firefox keeps its sandbox:
+# without the user namespaces containers lack it still confines its processes with
+# seccomp-bpf (GX_BROWSER_NO_SANDBOX=1 would turn it off).
+ENV GX_VM_LISTEN=0.0.0.0:7070 HOME=/home/agent
 LABEL org.opencontainers.image.source="https://github.com/PIXELZX0/genesis-x" \
-      org.opencontainers.image.description="Genesis X VM image (${DISTRO}, server: headless browser)" \
+      org.opencontainers.image.description="Genesis X VM image (${DISTRO}, server: browser on a virtual screen)" \
       io.genesis-x.systemd="1"
 WORKDIR /home/agent
 EXPOSE 7070
