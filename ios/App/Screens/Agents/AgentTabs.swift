@@ -1,3 +1,4 @@
+import AuthenticationServices
 import GXKit
 import SwiftUI
 
@@ -333,7 +334,7 @@ private struct McpAuthLine: View {
     }
 }
 
-private struct StatusDot: View {
+private struct McpStatusDot: View {
     let color: Color
     let text: String
 
@@ -371,13 +372,13 @@ struct AgentMcpView: View {
                         HStack(spacing: 10) {
                             McpAuthLine(m: m)
                             if m.signInExpired {
-                                StatusDot(color: GX.warn, text: t("mcp.signInExpired"))
+                                McpStatusDot(color: GX.warn, text: t("mcp.signInExpired"))
                             } else if testing.contains(m.id) {
                                 Text(t("mcp.testing")).font(.gx(12)).foregroundStyle(GX.text3)
                             } else if let p = tested[m.id] {
-                                StatusDot(color: p.ok ? GX.ok : GX.err, text: p.ok ? t("mcp.tools", ["n": "\(p.tools ?? 0)"]) : p.error ?? t("mcp.test.failed"))
+                                McpStatusDot(color: p.ok ? GX.ok : GX.err, text: p.ok ? t("mcp.tools", ["n": "\(p.tools ?? 0)"]) : p.error ?? t("mcp.test.failed"))
                             } else if m.auth == "oauth" {
-                                StatusDot(color: GX.ok, text: t("mcp.signedIn"))
+                                McpStatusDot(color: GX.ok, text: t("mcp.signedIn"))
                             }
                         }
                         if m.signInExpired, agent.can_manage != false {
