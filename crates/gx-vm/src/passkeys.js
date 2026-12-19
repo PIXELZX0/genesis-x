@@ -2,11 +2,14 @@
 // it in the page only, passing topOnly). It stands in
 // for the browser's passkey authenticator: navigator.credentials.create() and .get()
 // with publicKey options wait here until the control plane answers through
-// window.__gxPasskeys. The vault keeps the private keys; this page never sees them.
-// The origin the vault signs for comes from the browser, not from this script, so a
-// page that tampers with it only gets signatures for its own site.
-(topOnly) => {
-  if ((topOnly && window.top !== window) || window.__gxPasskeys) return;
+// window[Symbol.for('gx.passkeys')]. The vault keeps the private keys; this page never
+// sees them. The origin the vault signs for comes from the browser, not from this
+// script, so a page that tampers with it only gets signatures for its own site.
+// hide (from stealth.js) makes the replaced methods print as native code; they sit
+// where the browser's own do (CredentialsContainer.prototype), with the same length.
+(topOnly, hide = (fn) => fn) => {
+  const KEY = Symbol.for('gx.passkeys');
+  if ((topOnly && window.top !== window) || window[KEY]) return;
   const creds = navigator.credentials;
   if (!creds || typeof PublicKeyCredential === 'undefined') return;
 
@@ -142,34 +145,51 @@
     });
   }
 
-  const origGet = creds.get;
-  const origCreate = creds.create;
-  const method = (name, fn) => Object.defineProperty(creds, name, { configurable: true, writable: true, value: fn });
-  method('get', function get(o) {
-    return o && o.publicKey ? ask('get', o) : origGet.call(creds, o);
-  });
-  method('create', function create(o) {
-    return o && o.publicKey ? ask('create', o) : origCreate.call(creds, o);
-  });
+  const box = Object.getPrototypeOf(creds);
+  const origGet = box.get;
+  const origCreate = box.create;
+  const replace = (o, name, fn) => {
+    const d = Object.getOwnPropertyDescriptor(o, name) || { configurable: true, writable: true };
+    Object.defineProperty(o, name, { ...d, value: hide(fn, name) });
+  };
+  // Methods without parameters, as the browser's (length 0): the options are arguments[0].
+  const methods = {
+    get() {
+      const o = arguments[0];
+      return o && o.publicKey ? ask('get', o) : Reflect.apply(origGet, this, arguments);
+    },
+    create() {
+      const o = arguments[0];
+      return o && o.publicKey ? ask('create', o) : Reflect.apply(origCreate, this, arguments);
+    },
+  };
+  replace(box, 'get', methods.get);
+  replace(box, 'create', methods.create);
+  // Methods, so each has its own source text (stealth.js tells them apart by it).
   const statics = {
-    isUserVerifyingPlatformAuthenticatorAvailable: () => Promise.resolve(true),
-    isConditionalMediationAvailable: () => Promise.resolve(true),
-    getClientCapabilities: () =>
-      Promise.resolve({
+    isUserVerifyingPlatformAuthenticatorAvailable() {
+      return Promise.resolve(true);
+    },
+    isConditionalMediationAvailable() {
+      return Promise.resolve(true);
+    },
+    getClientCapabilities() {
+      return Promise.resolve({
         conditionalGet: true,
         conditionalCreate: false,
         hybridTransport: false,
         passkeyPlatformAuthenticator: true,
         userVerifyingPlatformAuthenticator: true,
         relatedOrigins: false,
-      }),
+      });
+    },
   };
   for (const [k, v] of Object.entries(statics)) {
     try {
-      Object.defineProperty(PublicKeyCredential, k, { configurable: true, writable: true, value: v });
+      replace(PublicKeyCredential, k, v);
     } catch (e) {}
   }
-  Object.defineProperty(window, '__gxPasskeys', {
+  Object.defineProperty(window, KEY, {
     value: Object.freeze({
       pending: () => (pending ? JSON.stringify(pending.req) : null),
       respond: (r) => (pending ? (pending.finish(r), 'ok') : 'none'),

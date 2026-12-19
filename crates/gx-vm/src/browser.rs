@@ -16,16 +16,23 @@ use tokio_tungstenite::{
 const DEBUG_PORT: u16 = 9222;
 const MAX_TEXT: usize = 20_000;
 
-/// The passkey authenticator pages get (see passkeys.js), without its leading comment so
-/// it reads as one function expression. Called with `true` it stays out of frames.
-fn passkey_shim() -> &'static str {
-    let src = include_str!("passkeys.js");
-    let start = src.find("(topOnly) =>").unwrap_or(0);
-    src[start..].trim_end()
+/// What pages get before their own scripts, as one function expression: stealth.js
+/// (navigator.webdriver false, replacements that print as native code), then the
+/// passkey authenticator (passkeys.js), each without its leading comment. With
+/// `top_only` (Chromium) the authenticator stays out of frames.
+fn preload(top_only: bool) -> String {
+    let body = |src: &'static str, start: &str| src[src.find(start).unwrap_or(0)..].trim_end();
+    let stealth = body(include_str!("stealth.js"), "() => {");
+    let passkeys = body(include_str!("passkeys.js"), "(topOnly, hide");
+    format!("() => {{ let hide; try {{ hide = ({stealth})(); }} catch (e) {{}} ({passkeys})({top_only}, hide); }}")
 }
 
 /// Profile prefs that keep a fresh Firefox from opening welcome, privacy-notice or
 /// what's-new tabs and from asking to be the default browser.
+///
+/// The remote agent would also set the prefs it recommends for test runs, which pages
+/// can notice (popups open without a click, focus test mode) and which turn off Safe
+/// Browsing; it keeps Firefox's own instead. Crashes never lead to the safe-mode dialog.
 const FIREFOX_PREFS: &str = r#"user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("browser.startup.homepage_override.mstone", "ignore");
 user_pref("browser.startup.page", 0);
@@ -40,7 +47,82 @@ user_pref("browser.sessionstore.resume_from_crash", false);
 user_pref("browser.tabs.warnOnClose", false);
 user_pref("browser.translations.automaticallyPopup", false);
 user_pref("app.update.auto", false);
+user_pref("remote.prefs.recommended", false);
+user_pref("toolkit.startup.max_resumed_crashes", -1);
 "#;
+
+/// The X display a browser gets on a computer without one (the server images): with a
+/// window on a virtual screen it has WebGL and a real screen size, where a headless one
+/// is easy for sites to tell from a person's. gx-vm starts its own Xvfb on the first
+/// free display from :99 (never one another program serves) and keeps it while it runs.
+const VIRTUAL_SCREEN: &str = "1920x1080x24";
+static XVFB: Mutex<Option<(String, tokio::process::Child)>> = Mutex::const_new(None);
+
+/// The display for the browser: the computer's own (DISPLAY), else a virtual one when
+/// Xvfb is installed; `None` runs it headless.
+async fn browser_display() -> Option<String> {
+    if let Some(d) = std::env::var("DISPLAY").ok().filter(|d| !d.is_empty()) {
+        return Some(d);
+    }
+    let xvfb = on_path("Xvfb")?;
+    let mut held = XVFB.lock().await;
+    if let Some((d, c)) = held.as_mut() {
+        if matches!(c.try_wait(), Ok(None)) {
+            return Some(d.clone());
+        }
+    }
+    let name = (99..200).map(|n| format!(":{n}")).find(|d| !x_server_up(d) && !x_lock_held(d))?;
+    let child = tokio::process::Command::new(xvfb)
+        .args([name.as_str(), "-screen", "0", VIRTUAL_SCREEN, "-nolisten", "tcp"])
+        .kill_on_drop(true)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let mut child = match child {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!("cannot start Xvfb, the browser runs headless: {e}");
+            return None;
+        }
+    };
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if x_server_up(&name) {
+            *held = Some((name.clone(), child));
+            return Some(name);
+        }
+        if !matches!(child.try_wait(), Ok(None)) {
+            break;
+        }
+    }
+    tracing::warn!("Xvfb did not open name {name}, the browser runs headless");
+    None
+}
+
+/// Whether another X server holds `display`'s lock file, with a process still alive.
+fn x_lock_held(display: &str) -> bool {
+    let lock = format!("/tmp/.X{}-lock", display.trim_start_matches(':'));
+    let Ok(pid) = std::fs::read_to_string(lock) else { return false };
+    pid.trim().parse::<i32>().is_ok_and(|p| p > 0 && unsafe { libc::kill(p, 0) } == 0)
+}
+
+/// Whether an X server listens for `display` (":99"): on its socket in /tmp/.X11-unix,
+/// or on Linux's abstract one, the only one an Xvfb that is not root opens when that
+/// directory is missing.
+fn x_server_up(display: &str) -> bool {
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::net::{SocketAddr, UnixStream};
+    let path = format!("/tmp/.X11-unix/X{}", display.trim_start_matches(':'));
+    UnixStream::connect(&path).is_ok()
+        || SocketAddr::from_abstract_name(path.as_bytes()).and_then(|a| UnixStream::connect_addr(&a)).is_ok()
+}
+
+/// A program's path, found on PATH.
+fn on_path(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file())
+}
 
 #[derive(Default)]
 pub struct Browser {
@@ -62,6 +144,8 @@ struct Session {
     context: String,
     /// Where the mouse pointer is in the viewport, so the next move starts there.
     mouse: (f64, f64),
+    /// No display: the page size is set on the tab, not by the window.
+    headless: bool,
 }
 
 /// One step from a document into one of its iframes.
@@ -373,7 +457,6 @@ const WHEEL_NOTCH: f64 = 53.0;
 
 /// The browser to drive: Firefox first, then Chromium.
 fn find_browser() -> Option<(Kind, String)> {
-    let path = std::env::var_os("PATH")?;
     let names = [
         (Kind::Firefox, "firefox"),
         (Kind::Firefox, "firefox-esr"),
@@ -382,14 +465,7 @@ fn find_browser() -> Option<(Kind, String)> {
         (Kind::Chromium, "google-chrome"),
         (Kind::Chromium, "google-chrome-stable"),
     ];
-    for (kind, name) in names {
-        for dir in std::env::split_paths(&path) {
-            if dir.join(name).is_file() {
-                return Some((kind, name.to_string()));
-            }
-        }
-    }
-    None
+    names.into_iter().find(|(_, name)| on_path(name).is_some()).map(|(kind, name)| (kind, name.to_string()))
 }
 
 pub fn available() -> bool {
@@ -552,10 +628,12 @@ impl Session {
 
     async fn start_firefox(bin: String) -> anyhow::Result<Self> {
         let url = format!("ws://127.0.0.1:{DEBUG_PORT}/session");
+        let display = browser_display().await;
+        let headless = display.is_none();
         // A Firefox already listening: one this gx-vm started before its session was
         // dropped, or one left by an earlier gx-vm.
         if let Ok((ws, _)) = tokio_tungstenite::connect_async(url.as_str()).await {
-            match Self::firefox_session(None, ws).await {
+            match Self::firefox_session(None, ws, headless).await {
                 Ok(s) => return Ok(s),
                 // It allows one WebDriver session and an earlier gx-vm still holds it.
                 Err(e) => tracing::warn!("cannot use the running Firefox, restarting it: {e:#}"),
@@ -574,10 +652,14 @@ impl Session {
             .arg("--profile")
             .arg(&profile)
             .args(["--no-remote", "--new-instance"]);
-        if std::env::var_os("DISPLAY").is_none() {
-            cmd.arg("--headless");
-        } else {
-            cmd.args(["--width", "1280", "--height", "800"]);
+        match &display {
+            Some(d) => {
+                cmd.env("DISPLAY", d).args(["--width", "1280", "--height", "800"]);
+            }
+            // A screen larger than the page, as people's are (headless Firefox's is 1366x768).
+            None => {
+                cmd.arg("--headless").env("MOZ_HEADLESS_WIDTH", "1920").env("MOZ_HEADLESS_HEIGHT", "1080");
+            }
         }
         if firefox_no_sandbox() {
             for var in [
@@ -597,7 +679,7 @@ impl Session {
         for _ in 0..100 {
             tokio::time::sleep(Duration::from_millis(200)).await;
             if let Ok((ws, _)) = tokio_tungstenite::connect_async(url.as_str()).await {
-                return Self::firefox_session(Some(child), ws).await;
+                return Self::firefox_session(Some(child), ws, headless).await;
             }
         }
         anyhow::bail!("Firefox did not open WebDriver BiDi on port {DEBUG_PORT}")
@@ -606,12 +688,20 @@ impl Session {
     async fn firefox_session(
         child: Option<tokio::process::Child>,
         ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
+        headless: bool,
     ) -> anyhow::Result<Self> {
-        let mut s =
-            Self { _child: child, ws, next_id: 1, kind: Kind::Firefox, context: String::new(), mouse: start_mouse() };
+        let mut s = Self {
+            _child: child,
+            ws,
+            next_id: 1,
+            kind: Kind::Firefox,
+            context: String::new(),
+            mouse: start_mouse(),
+            headless,
+        };
         s.call("session.new", json!({ "capabilities": {} })).await?;
-        if let Err(e) = s.call("script.addPreloadScript", json!({ "functionDeclaration": passkey_shim() })).await {
-            tracing::warn!("cannot install the passkey script: {e:#}");
+        if let Err(e) = s.call("script.addPreloadScript", json!({ "functionDeclaration": preload(false) })).await {
+            tracing::warn!("cannot install the page script: {e:#}");
         }
         s.context = s.open_tab().await?;
         Ok(s)
@@ -629,7 +719,7 @@ impl Session {
         };
         // Headless Firefox ignores --window-size here, so the page gets the size
         // Chromium's window had; with a display, the window size sets it.
-        if std::env::var_os("DISPLAY").is_none() {
+        if self.headless {
             let viewport = json!({ "context": context, "viewport": { "width": 1280, "height": 800 } });
             self.call("browsingContext.setViewport", viewport).await?;
         }
@@ -639,6 +729,7 @@ impl Session {
     async fn start_chromium(bin: String) -> anyhow::Result<Self> {
         let http = reqwest::Client::builder().timeout(Duration::from_secs(5)).build()?;
         let mut child = None;
+        let display = browser_display().await;
         if !devtools_up(&http).await {
             let mut cmd = tokio::process::Command::new(bin);
             cmd.args([
@@ -648,12 +739,19 @@ impl Session {
                 "--no-default-browser-check",
                 "--disable-dev-shm-usage",
                 "--window-size=1280,800",
+                // Else navigator.webdriver is true.
+                "--disable-blink-features=AutomationControlled",
             ]);
             if chromium_no_sandbox().await {
                 cmd.arg("--no-sandbox");
             }
-            if std::env::var_os("DISPLAY").is_none() {
-                cmd.arg("--headless=new");
+            match &display {
+                Some(d) => {
+                    cmd.env("DISPLAY", d);
+                }
+                None => {
+                    cmd.arg("--headless=new");
+                }
             }
             cmd.arg("about:blank")
                 .kill_on_drop(true)
@@ -685,18 +783,25 @@ impl Session {
             }
         };
         let (ws, _) = tokio_tungstenite::connect_async(ws_url.as_str()).await?;
-        let mut s =
-            Self { _child: child, ws, next_id: 1, kind: Kind::Chromium, context: String::new(), mouse: start_mouse() };
+        let mut s = Self {
+            _child: child,
+            ws,
+            next_id: 1,
+            kind: Kind::Chromium,
+            context: String::new(),
+            mouse: start_mouse(),
+            headless: display.is_none(),
+        };
         // Chromium runs scripts on new documents only for sessions with Page enabled.
         // Its frames on other sites run in other processes, out of this session's reach,
         // so the authenticator stays in the page itself.
-        let source = format!("({})(true);", passkey_shim());
+        let source = format!("({})();", preload(true));
         let installed = match s.call("Page.enable", json!({})).await {
             Ok(_) => s.call("Page.addScriptToEvaluateOnNewDocument", json!({ "source": source })).await,
             Err(e) => Err(e),
         };
         if let Err(e) = installed {
-            tracing::warn!("cannot install the passkey script: {e:#}");
+            tracing::warn!("cannot install the page script: {e:#}");
         }
         Ok(s)
     }
@@ -1299,7 +1404,7 @@ impl Session {
     /// frame's browsing context (`None` for the page); `None` also when the page has no
     /// passkey script (it was loaded before the browser got one).
     async fn passkey_pending(&mut self) -> anyhow::Result<Option<(Option<String>, Value)>> {
-        const JS: &str = "window.__gxPasskeys ? window.__gxPasskeys.pending() : null";
+        const JS: &str = "(b => b ? b.pending() : null)(window[Symbol.for('gx.passkeys')])";
         let parse = |v: Value| v.as_str().and_then(|s| serde_json::from_str::<Value>(s).ok());
         if let Some(r) = parse(self.eval(JS).await?) {
             return Ok(Some((None, r)));
@@ -1564,7 +1669,7 @@ impl Browser {
                     }
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 };
-                let script = s.eval("!!window.__gxPasskeys").await? == true;
+                let script = s.eval("!!window[Symbol.for('gx.passkeys')]").await? == true;
                 let top_url = s.top_url().await?;
                 let (frame, request) = pending.unwrap_or((None, Value::Null));
                 let (url, blocked) = match &frame {
@@ -1585,9 +1690,9 @@ impl Browser {
             }
             BrowserAction::PasskeyRespond { response, error, frame } => {
                 let js = match (response, error) {
-                    (Some(r), _) => format!("window.__gxPasskeys ? window.__gxPasskeys.respond({r}) : 'none'"),
+                    (Some(r), _) => format!("(b => b ? b.respond({r}) : 'none')(window[Symbol.for('gx.passkeys')])"),
                     (None, e) => format!(
-                        "window.__gxPasskeys ? window.__gxPasskeys.fail({}) : 'none'",
+                        "(b => b ? b.fail({}) : 'none')(window[Symbol.for('gx.passkeys')])",
                         serde_json::to_string(e.as_deref().unwrap_or("NotAllowedError"))?
                     ),
                 };
