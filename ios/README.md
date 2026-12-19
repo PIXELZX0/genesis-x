@@ -159,6 +159,10 @@ When you create the workflow, Xcode may warn that the project is not in the repo
 
 Xcode Cloud resolves Swift packages only from a committed `Package.resolved`, so the package versions are pinned in `ios/Package.resolved` and `generate.sh` copies it into the project. After changing a package in `project.yml`, run File › Packages › Update to Latest Package Versions in Xcode and copy `GenesisX.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved` back to `ios/Package.resolved`.
 
+### TestFlight feedback as issues
+
+The `testflight-feedback` workflow (`.github/workflows/testflight-feedback.yml`) opens a GitHub issue for each screenshot or crash that a tester sends from TestFlight, labelled `testflight` (and `crash`). It runs every 30 minutes and can be started by hand, with **dry run** to print the issues instead. It needs the same `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_PRIVATE_KEY` as repository secrets, and a repository variable `GX_BUNDLE_ID` if the app's identifier is not `io.genesisx.app` and the key sees more than one app. The issue has the comment, the build, the device and the screenshots; screenshots and crash logs are kept on the `testflight-feedback` branch, as App Store Connect's links expire. A tester's name and email are never fetched, because issues here are public, but whatever their screenshot shows is. Each submission gets one issue, even after that issue is closed. A run opens at most 30 issues, and the rest wait for the next run.
+
 ## Strings
 
 The app reuses the web panel's strings. After changing `web/src/i18n/*.ts` or `ios/strings/*.json`, regenerate the tables from the repository root (Node 23.6 or later):

@@ -1,0 +1,40 @@
+# Opens a GitHub issue for each new TestFlight feedback (screenshots and crashes), with
+# the screenshots and crash logs on the testflight-feedback branch. Testers' names and
+# emails are never fetched. See ios/scripts/testflight-feedback.py.
+name: testflight-feedback
+
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Print the issues instead of opening them
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: testflight-feedback
+  cancel-in-progress: false
+
+jobs:
+  feedback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: ios/scripts
+      - name: Open issues for new feedback
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GX_BUNDLE_ID: ${{ vars.GX_BUNDLE_ID }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+        run: python3 ios/scripts/testflight-feedback.py
