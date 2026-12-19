@@ -294,25 +294,99 @@ private struct SuggestionRow: View {
 
 // MARK: - MCP
 
+/// An MCP server's OAuth sign-in in the system's browser sheet. The server keeps the
+/// code when the sheet comes back to genesisx://, and the app finishes it with its own
+/// sign-in (api/mcp.rs).
+enum McpSignIn {
+    static let returnTo = "genesisx://mcp-oauth"
+
+    @MainActor
+    static func connect(_ app: AppModel, agent: Agent, body: [String: JSONValue], browser: WebAuthenticationSession) async throws {
+        var body = body
+        body["return_to"] = .string(returnTo)
+        let start: McpOAuthStart = try await app.api.post("/api/agents/\(agent.id)/mcp/oauth", JSONValue.object(body))
+        guard let url = URL(string: start.authorize_url) else { throw GXError(status: -1, message: t("mcp.test.failed")) }
+        let back = try await browser.authenticate(using: url, callbackURLScheme: AccountPasskeys.callbackScheme, preferredBrowserSession: .shared)
+        let items = URLComponents(url: back, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let value = { (k: String) in items.first(where: { $0.name == k })?.value }
+        guard value("state") == start.state else { throw GXError(status: -1, message: t("mcp.test.failed")) }
+        guard value("status") == "ok" else { throw GXError(status: -1, message: value("message") ?? t("mcp.test.failed")) }
+        let _: JSONValue = try await app.api.post("/api/mcp/oauth/finish", JSONValue.object(["state": .string(start.state)]))
+    }
+}
+
+private struct McpAuthLine: View {
+    let m: McpServer
+
+    var body: some View {
+        let auth = m.auth ?? (m.has_env ? (m.transport == "http" ? "headers" : "env") : "none")
+        let label: String = switch auth {
+        case "oauth": t("mcp.auth.oauthAt", ["issuer": m.oauth_issuer ?? ""])
+        case "headers": t("mcp.auth.headers")
+        case "env": t("mcp.auth.env")
+        default: t("mcp.auth.none")
+        }
+        HStack(spacing: 6) {
+            Image(systemName: auth == "oauth" ? "key" : auth == "none" ? "globe" : "key.horizontal").font(.system(size: 11)).foregroundStyle(GX.text3)
+            Text(label).font(.mono(11.5)).foregroundStyle(GX.text2)
+        }
+    }
+}
+
+private struct StatusDot: View {
+    let color: Color
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(text).font(.gx(12)).foregroundStyle(color).lineLimit(2)
+        }
+    }
+}
+
 struct AgentMcpView: View {
     let agent: Agent
     @Environment(AppModel.self) private var app
+    @Environment(\.webAuthenticationSession) private var browser
     @State private var adding = false
     @State private var tick = 0
+    @State private var tested: [ID: McpProbe] = [:]
+    @State private var testing: Set<ID> = []
+    @State private var error: String?
 
     var body: some View {
         Remote(id: tick, load: { try await app.api.get("/api/agents/\(agent.id)/mcp") as [McpServer] }) { list, reload in
             List {
                 if list.isEmpty { EmptyState(title: t("mcp.none"), message: t("mcp.noneBody"), systemImage: "powerplug").gxRow() }
                 ForEach(list) { m in
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 5) {
                         HStack {
-                            Text(m.name).font(.mono(14)).foregroundStyle(GX.text1)
+                            Text(m.name).font(.mono(15)).foregroundStyle(GX.text1)
                             TagView(m.transport)
-                            if m.has_env { Text(t("mcp.secrets")).font(.gx(11.5)).foregroundStyle(GX.text3) }
+                            if m.added_by_agent == true { Text(t("mcp.byAgent")).font(.gx(11.5)).foregroundStyle(GX.text3) }
                         }
                         Text(m.transport == "stdio" ? ([m.command ?? ""] + m.args).joined(separator: " ") : m.url ?? "")
                             .font(.mono(12)).foregroundStyle(GX.text2).lineLimit(2)
+                        HStack(spacing: 10) {
+                            McpAuthLine(m: m)
+                            if m.signInExpired {
+                                StatusDot(color: GX.warn, text: t("mcp.signInExpired"))
+                            } else if testing.contains(m.id) {
+                                Text(t("mcp.testing")).font(.gx(12)).foregroundStyle(GX.text3)
+                            } else if let p = tested[m.id] {
+                                StatusDot(color: p.ok ? GX.ok : GX.err, text: p.ok ? t("mcp.tools", ["n": "\(p.tools ?? 0)"]) : p.error ?? t("mcp.test.failed"))
+                            } else if m.auth == "oauth" {
+                                StatusDot(color: GX.ok, text: t("mcp.signedIn"))
+                            }
+                        }
+                        if m.signInExpired, agent.can_manage != false {
+                            ActionButton(action: { try await reconnect(m); await reload() }) {
+                                Label(t("mcp.reconnect"), systemImage: "arrow.clockwise").font(.gx(14, .medium))
+                            }
+                            .buttonStyle(.bordered)
+                            .padding(.top, 2)
+                        }
                     }
                     .gxRow()
                     .swipeActions {
@@ -321,9 +395,14 @@ struct AgentMcpView: View {
                                 let _: JSONValue = try await app.api.delete("/api/agents/\(agent.id)/mcp/\(m.id)")
                                 await reload()
                             }
+                            ActionButton(t("mcp.test")) { await test(m) }
                         }
                     }
                 }
+                if !list.isEmpty {
+                    Text(t("ios.mcp.swipeHint")).font(.gx(12)).foregroundStyle(GX.text3).gxRow()
+                }
+                if let error { Text(error).font(.gx(13)).foregroundStyle(GX.err).gxRow() }
             }
             .listStyle(.plain)
             .refreshable { await reload() }
@@ -337,18 +416,43 @@ struct AgentMcpView: View {
         }
         .sheet(isPresented: $adding, onDismiss: { tick += 1 }) { AddMcpView(agent: agent) }
     }
+
+    func test(_ m: McpServer) async {
+        testing.insert(m.id)
+        defer { testing.remove(m.id) }
+        do {
+            tested[m.id] = try await app.api.post("/api/agents/\(agent.id)/mcp/\(m.id)/test", JSONValue.object([:]))
+        } catch {
+            tested[m.id] = McpProbe(ok: false, auth: "unknown", error: error.localizedDescription)
+        }
+    }
+
+    func reconnect(_ m: McpServer) async throws {
+        error = nil
+        do {
+            try await McpSignIn.connect(app, agent: agent, body: ["server_id": .string(m.id)], browser: browser)
+        } catch where AccountPasskeys.cancelled(error) {}
+    }
 }
 
 private struct AddMcpView: View {
     let agent: Agent
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.webAuthenticationSession) private var browser
     @State private var name = ""
     @State private var transport = "stdio"
     @State private var command = ""
     @State private var args = ""
     @State private var url = ""
     @State private var env = ""
+    @State private var probe: McpProbe?
+    @State private var scope = ""
+    @State private var clientId = ""
+    @State private var clientSecret = ""
+
+    private var oauth: McpProbe.OAuth? { probe.flatMap { !$0.ok && $0.auth == "oauth" ? $0.oauth : nil } }
+    private var manual: Bool { oauth?.registration == "manual" }
 
     var body: some View {
         SheetStack {
@@ -369,24 +473,62 @@ private struct AddMcpView: View {
                         TextField(t("col.url"), text: $url, prompt: Text("https://mcp.example.com/mcp")).font(.mono(14)).plainInput().keyboard(.url)
                     }
                 }
-                Section {
-                    TextField(transport == "stdio" ? "KEY=value" : "Authorization: Bearer …", text: $env, axis: .vertical).font(.mono(13)).lineLimit(2...8).plainInput()
-                } header: { Text(transport == "stdio" ? t("mcp.env") : t("mcp.headers")) } footer: { Text(t("mcp.encrypted")) }
+                Section(t("mcp.test")) {
+                    ActionButton(action: test) {
+                        Label(probe == nil ? t("mcp.testConnection") : t("mcp.testAgain"), systemImage: "bolt.horizontal")
+                    }
+                    .disabled(transport == "http" ? url.trimmingCharacters(in: .whitespaces).isEmpty : command.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                if let probe {
+                    Section(t("ios.mcp.result")) { McpResultView(p: probe) }
+                }
+                if let oauth {
+                    if manual {
+                        Section {
+                            Button { Clipboard.copy(probe?.redirect_uri) } label: {
+                                HStack {
+                                    Text(probe?.redirect_uri ?? "").font(.mono(12.5)).foregroundStyle(GX.text1)
+                                    Spacer()
+                                    Image(systemName: "doc.on.doc").foregroundStyle(GX.text2)
+                                }
+                            }
+                            TextField(t("mcp.clientId"), text: $clientId).font(.mono(14)).plainInput()
+                            SecureField(t("mcp.clientSecret"), text: $clientSecret).font(.mono(14))
+                        } footer: { Text(t("mcp.clientSecretHint")) }
+                    } else {
+                        Section {
+                            TextField(t("mcp.scopes"), text: $scope).font(.mono(14)).plainInput()
+                        } header: { Text(t("mcp.scopes")) } footer: { Text(t("mcp.scopesHint")) }
+                    }
+                    Section {
+                        ActionButton(action: connect) {
+                            Label(t("mcp.connect"), systemImage: "arrow.up.forward.square").bold().frame(maxWidth: .infinity)
+                        }
+                        .disabled(name.isEmpty || (manual && clientId.trimmingCharacters(in: .whitespaces).isEmpty))
+                    } footer: { Text(t("mcp.connectHint", ["issuer": URL(string: oauth.server.issuer)?.host ?? oauth.server.issuer])) }
+                } else {
+                    Section {
+                        TextField(transport == "stdio" ? "KEY=value" : "Authorization: Bearer …", text: $env, axis: .vertical).font(.mono(13)).lineLimit(2...8).plainInput()
+                    } header: { Text(transport == "stdio" ? t("mcp.env") : t("mcp.headers")) } footer: { Text(t("mcp.encrypted")) }
+                }
             }
             .scrollContentBackground(.hidden)
             .background(GX.bg)
             .navigationTitle(t("mcp.add"))
             .inlineTitle()
+            .onChange(of: transport) { probe = nil }
+            .onChange(of: url) { probe = nil }
+            .onChange(of: command) { probe = nil }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(t("common.cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    ActionButton(action: add) { Text(t("mcp.addServer")).bold() }.disabled(name.isEmpty)
+                    ActionButton(action: add) { Text(t("mcp.addServer")).bold() }.disabled(name.isEmpty || oauth != nil)
                 }
             }
         }
     }
 
-    func add() async throws {
+    private func pairs() -> [String: JSONValue] {
         let sep: Character = transport == "http" ? ":" : "="
         var pairs: [String: JSONValue] = [:]
         for line in env.split(separator: "\n") {
@@ -394,14 +536,87 @@ private struct AddMcpView: View {
             guard !l.isEmpty, let i = l.firstIndex(of: sep) else { continue }
             pairs[l[..<i].trimmingCharacters(in: .whitespaces)] = .string(l[l.index(after: i)...].trimmingCharacters(in: .whitespaces))
         }
-        let body: JSONValue = [
+        return pairs
+    }
+
+    private func payload() -> JSONValue {
+        [
             "name": .string(name), "transport": .string(transport),
             "command": command.isEmpty ? .null : .string(command),
             "args": .array(args.split(whereSeparator: \.isWhitespace).map { .string(String($0)) }),
-            "url": url.isEmpty ? .null : .string(url), "env": .object(pairs),
+            "url": url.isEmpty ? .null : .string(url.trimmingCharacters(in: .whitespaces)), "env": .object(pairs()),
         ]
-        let _: JSONValue = try await app.api.post("/api/agents/\(agent.id)/mcp", body)
+    }
+
+    func test() async throws {
+        let p: McpProbe = try await app.api.post("/api/agents/\(agent.id)/mcp/test", payload())
+        probe = p
+        scope = p.oauth?.scopes.joined(separator: " ") ?? ""
+    }
+
+    func add() async throws {
+        let _: JSONValue = try await app.api.post("/api/agents/\(agent.id)/mcp", payload())
         dismiss()
+    }
+
+    func connect() async throws {
+        var b: [String: JSONValue] = ["name": .string(name), "url": .string(url.trimmingCharacters(in: .whitespaces)), "env": .object(pairs()), "scope": .string(scope)]
+        if manual {
+            b["client_id"] = .string(clientId)
+            b["client_secret"] = clientSecret.isEmpty ? .null : .string(clientSecret)
+        }
+        do {
+            try await McpSignIn.connect(app, agent: agent, body: b, browser: browser)
+            dismiss()
+        } catch where AccountPasskeys.cancelled(error) {}
+    }
+}
+
+/// What a connection test found (web: AgentMcp.tsx `Result`).
+private struct McpResultView: View {
+    let p: McpProbe
+
+    var body: some View {
+        let (icon, color, title, sub, lines) = describe()
+        VStack(alignment: .leading, spacing: 6) {
+            Label { Text(title).font(.gx(15, .semibold)).foregroundStyle(GX.text1) } icon: { Image(systemName: icon).foregroundStyle(color) }
+            if !sub.isEmpty { Text(sub).font(.gx(13)).foregroundStyle(GX.text2) }
+            ForEach(lines, id: \.0) { k, v in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(k).font(.gx(13)).foregroundStyle(GX.text3).frame(width: 84, alignment: .leading)
+                    Text(v).font(.mono(13)).foregroundStyle(GX.text1)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func host(_ u: String) -> String {
+        guard let c = URLComponents(string: u), let h = c.host else { return u }
+        return c.port.map { "\(h):\($0)" } ?? h
+    }
+
+    private func describe() -> (String, Color, String, String, [(String, String)]) {
+        if p.ok {
+            var lines: [(String, String)] = []
+            if let n = p.server_name { lines.append((t("mcp.test.server"), [n, p.server_version ?? ""].joined(separator: " ").trimmingCharacters(in: .whitespaces))) }
+            if let n = p.tools { lines.append((t("mcp.test.tools"), "\(n)")) }
+            if let c = p.computer { lines.append((t("mcp.test.computer"), c)) }
+            return ("checkmark.circle", GX.ok, p.auth == "none" ? t("mcp.test.okOpen") : t("mcp.test.ok"), "", lines)
+        }
+        if p.auth == "oauth", let o = p.oauth {
+            var lines = [(t("mcp.test.server"), host(o.server.issuer)), (t("mcp.test.client"), t("mcp.test.reg.\(o.registration)"))]
+            if o.registration != "manual" { lines.append((t("mcp.test.resource"), host(o.resource))) }
+            let sub = o.registration == "manual" ? t("mcp.test.oauthManual", ["issuer": host(o.server.issuer)]) : t("mcp.test.oauthSub", ["status": "\(p.status ?? 401)"])
+            return ("key", GX.warn, t("mcp.test.oauth"), sub, lines)
+        }
+        if p.auth == "bearer" || p.auth == "basic" {
+            let refused = p.headers_refused == true
+            let sub = refused ? t("mcp.test.refusedSub") : p.auth == "basic" ? t("mcp.test.basicSub") : t("mcp.test.tokenSub")
+            return ("key.horizontal", GX.warn, refused ? t("mcp.test.refused") : t("mcp.test.token"), sub,
+                    [(t("mcp.test.answer"), "HTTP \(p.status ?? 401)"), (t("mcp.test.asksFor"), p.auth == "basic" ? "Basic" : "Bearer token"), ("OAuth", t("mcp.test.notOffered"))])
+        }
+        return ("xmark.circle", GX.err, t("mcp.test.failed"), p.error ?? "", p.computer.map { [(t("mcp.test.computer"), $0)] } ?? [])
     }
 }
 

@@ -1,4 +1,6 @@
 {
+  "ios.mcp.result": "결과",
+  "ios.mcp.swipeHint": "서버를 밀어서 테스트하거나 삭제하세요. OAuth로 로그인한 토큰은 스스로 갱신돼요.",
   "ios.connect.title": "Genesis X에 연결",
   "ios.connect.body": "컨트롤 플레인 주소를 입력하세요. 앱은 웹 패널처럼 HTTPS와 WebSocket으로 서버와 통신합니다.",
   "ios.connect.address": "서버 주소",

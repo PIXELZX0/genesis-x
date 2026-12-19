@@ -923,6 +923,54 @@ public struct McpServer: Codable, Hashable, Sendable, Identifiable {
     public let args: [String]
     public let url: String?
     public let has_env: Bool
+    public let added_by_agent: Bool?
+    /// How it signs in: `oauth`, `headers` (http), `env` (stdio) or `none`.
+    public let auth: String?
+    /// The OAuth authorization server's host.
+    public let oauth_issuer: String?
+    /// Set when renewing the OAuth token failed: someone must sign in again.
+    public let oauth_error: String?
+
+    public var signInExpired: Bool { auth == "oauth" && oauth_error != nil }
+}
+
+/// What a connection test found out about an MCP server (POST .../mcp/test).
+public struct McpProbe: Codable, Hashable, Sendable {
+    public let ok: Bool
+    /// `none`, `headers`, `env`, `oauth`, `bearer`, `basic` or `unknown`.
+    public let auth: String
+    public let status: Int?
+    public let server_name: String?
+    public let server_version: String?
+    public let tools: Int?
+    public let error: String?
+    public let headers_refused: Bool?
+    public let computer: String?
+    public let redirect_uri: String?
+    public let oauth: OAuth?
+
+    public struct OAuth: Codable, Hashable, Sendable {
+        public let server: Server
+        public let resource: String
+        public let scopes: [String]
+        /// `metadata_document`, `dynamic` or `manual`.
+        public let registration: String
+    }
+
+    public struct Server: Codable, Hashable, Sendable {
+        public let issuer: String
+    }
+
+    public init(ok: Bool, auth: String, error: String?) {
+        self.ok = ok; self.auth = auth; self.error = error
+        status = nil; server_name = nil; server_version = nil; tools = nil; headers_refused = nil; computer = nil; redirect_uri = nil; oauth = nil
+    }
+}
+
+/// An OAuth sign-in started for an MCP server: the page to open.
+public struct McpOAuthStart: Codable, Hashable, Sendable {
+    public let authorize_url: String
+    public let state: String
 }
 
 public struct UpdateInfo: Codable, Hashable, Sendable {

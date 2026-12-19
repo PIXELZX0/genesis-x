@@ -1,4 +1,6 @@
 {
+  "ios.mcp.result": "Result",
+  "ios.mcp.swipeHint": "Swipe a server to test or delete it. Tokens from an OAuth sign-in renew themselves.",
   "ios.connect.title": "Connect to Genesis X",
   "ios.connect.body": "Enter the address of your control plane. The app talks to it over HTTPS and WebSocket, like the web panel.",
   "ios.connect.address": "Server address",
