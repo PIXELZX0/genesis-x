@@ -367,7 +367,7 @@ pub async fn create(
     .bind(json!(b.permissions.unwrap_or_default()))
     .bind(actor.user_id)
     .bind(b.mail_server_id.flatten())
-    .bind(json!(b.harness.clone().unwrap_or_default()))
+    .bind(json!(b.harness.clone().unwrap_or_else(Harness::for_new_agent)))
     .bind(character)
     .bind(b.character_color.clone().flatten().map(|c| c.to_lowercase()))
     .execute(&st.db)

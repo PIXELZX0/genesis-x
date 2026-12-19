@@ -297,7 +297,7 @@ pub async fn session_prompt(st: &AppState, agent: &AgentRow, session: Uuid) -> S
 }
 
 const HISTORY_PROMPT: &str = "\n\n# Past sessions\nYour earlier sessions are kept. When the user refers to earlier work, or you need context from before, \
-    find it with `session_history` (keyword search) and read the session.";
+    find it with `session_history` (keyword search) and read the session before you ask them to repeat themselves.";
 
 async fn long_term_prompt(st: &AppState, agent: &AgentRow) -> String {
     let (doc, at): (String, Option<chrono::DateTime<chrono::Utc>>) =
@@ -310,8 +310,9 @@ async fn long_term_prompt(st: &AppState, agent: &AgentRow) -> String {
             .unwrap_or_default();
     let mut s = String::from(
         "\n\n# Long-term memory\nYour long-term memory, loaded when this session started. Keep it short: who the user is, \
-         lasting preferences and corrections, and the facts every session needs. Put details in memos instead. \
-         Edit it with `long_term_memory`; edits apply from the next session, not this one.\n",
+         lasting preferences and corrections, and the facts every session needs. Put details in memos instead, and \
+         leave out what will be stale within a week (that stays in past sessions). Write facts, not commands. When it grows long, \
+         merge or drop old entries rather than skip a save. Edit it with `long_term_memory`; edits apply from the next session, not this one.\n",
     );
     if doc.trim().is_empty() {
         s.push_str("It is empty.");

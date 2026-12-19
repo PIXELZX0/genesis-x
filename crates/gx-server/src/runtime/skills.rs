@@ -145,7 +145,7 @@ pub fn spec(writes: SkillWrites, plugins: bool) -> ToolSpec {
 pub fn prompt(list: &[(String, String)], writes: SkillWrites) -> String {
     let mut s = String::new();
     if !list.is_empty() {
-        s.push_str("\n\n# Skills\nWhen a task matches one of these, load it with the `skill` tool (action view) before you start, and follow it:\n");
+        s.push_str("\n\n# Skills\nBefore you start a task, scan these. When one matches, load it with the `skill` tool (action view) and follow it; go on without one only when none fits:\n");
         for (name, desc) in list {
             s.push_str(&format!("- {name}: {}\n", desc.replace('\n', " ")));
         }
@@ -154,7 +154,7 @@ pub fn prompt(list: &[(String, String)], writes: SkillWrites) -> String {
         SkillWrites::Off => {}
         w => {
             s.push_str(if list.is_empty() { "\n\n# Skills\n" } else { "\n" });
-            s.push_str("After a task that took several attempts, or when the user corrects how you do something, save what worked with `skill` create (or update the skill you used). Skip one-off tasks.");
+            s.push_str("When you work out a workflow that took several attempts, or the user corrects how you do something, save what worked with `skill` create. When a skill you used was wrong, missing a step or out of date, fix it with `skill` update while you still know what changed. Skip one-off tasks.");
             if w == SkillWrites::Draft {
                 s.push_str(" A person reviews what you write before other runs use it.");
             }

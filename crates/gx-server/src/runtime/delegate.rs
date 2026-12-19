@@ -46,8 +46,8 @@ pub async fn targets(st: &AppState, agent: &AgentRow) -> Vec<(Uuid, String, Vec<
 
 pub fn spec(targets: &[(Uuid, String, Vec<String>)]) -> ToolSpec {
     let others: Vec<String> = targets.iter().skip(1).map(|(_, n, t)| format!("{n} ({})", t.join(", "))).collect();
-    let mut desc = String::from(
-        "Hand a self-contained task to a subagent with a fresh context and wait for its answer. Use it to research or work on parts of a task in parallel (call it several times in one turn), or to keep long explorations out of your own context. The subagent sees only `task`: include every path, name and requirement it needs, and say what to return. It cannot ask you questions, delegate again or wait for approvals.",
+    let mut desc = format!(
+        "Hand a self-contained task to a subagent with a fresh context and wait for its answer. Use it to research or work on parts of a task in parallel (call it several times in one turn; at most {MAX_PARALLEL} run at once), or to keep long explorations out of your own context. The subagent sees only `task`: include the goal, every path, name and requirement it needs, and say what to return. It cannot ask you questions, delegate again or wait for approvals.",
     );
     if !others.is_empty() {
         desc.push_str(&format!(" Besides yourself you may delegate to: {}.", others.join("; ")));

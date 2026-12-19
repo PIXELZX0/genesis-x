@@ -152,6 +152,12 @@ pub struct Harness {
 }
 
 impl Harness {
+    /// What a new agent starts with when nobody sends settings: subagents on, with the
+    /// default limits.
+    pub fn for_new_agent() -> Self {
+        Self { delegation: Some(Delegation::default()), ..Self::default() }
+    }
+
     /// Ask for the 1-hour prompt cache.
     pub fn long_cache(&self) -> bool {
         self.cache_ttl == Some(CacheTtl::Hour)
@@ -310,6 +316,13 @@ mod tests {
         assert!(Harness { fallbacks: vec![f("a"); 6], ..Default::default() }.validate().is_err());
         assert!(Harness { max_turns: Some(0), ..Default::default() }.validate().is_err());
         assert!(Harness { session_tokens: Some(0), ..Default::default() }.validate().is_err());
+    }
+
+    #[test]
+    fn new_agents_may_delegate() {
+        let h = Harness::for_new_agent();
+        assert_eq!(h.delegation, Some(Delegation::default()));
+        assert_eq!(serde_json::to_value(&h).unwrap(), serde_json::json!({ "delegation": {} }));
     }
 
     #[test]
