@@ -21,6 +21,8 @@ struct ProviderKind: Identifiable {
     let models: (placeholder: String, hint: String)
     /// Set for providers agents cannot chat with: "embeddings" or "speech".
     var only: String?
+    /// Not offered under Add provider; still shown for ones that exist (tests).
+    var hidden = false
 
     static func gateway(_ extra: String) -> (placeholder: String, hint: String) { (t("prov.optionalList"), "\(t("prov.gatewayHint")) \(extra)".trimmingCharacters(in: .whitespaces)) }
 
@@ -55,13 +57,15 @@ struct ProviderKind: Identifiable {
                          secret: key(""), models: gateway(t("prov.claudeNative"))),
             ProviderKind(id: "experiential", label: "Experiential", sub: "experientiallabs.ai", name: "Experiential", base: "https://api.experientiallabs.ai",
                          secret: key(""), models: gateway(t("prov.claudeNative"))),
+            ProviderKind(id: "venice", label: "Venice", sub: t("prov.sub.venice"), name: "Venice", base: "https://api.venice.ai/api",
+                         secret: Secret(label: t("prov.apiKey"), placeholder: "", hint: t("prov.venice.secretHint")), models: gateway(t("prov.venice.models"))),
             ProviderKind(id: "openai_compat", label: "OpenAI-compatible", sub: t("prov.sub.compat"), name: t("prov.compat.name"), base: nil,
                          secret: Secret(label: t("prov.apiKey"), placeholder: "", optional: true), models: ("qwen3-coder, llama-3.3-70b", t("prov.compat.models"))),
             ProviderKind(id: "voyage", label: "Voyage AI", sub: t("prov.sub.voyage"), name: "Voyage AI", base: "https://api.voyageai.com",
                          secret: Secret(label: t("prov.apiKey"), placeholder: "pa-…", hint: t("prov.voyage.secretHint")), models: ("", ""), only: "embeddings"),
             ProviderKind(id: "elevenlabs", label: "ElevenLabs", sub: t("prov.sub.elevenlabs"), name: "ElevenLabs", base: "https://api.elevenlabs.io",
                          secret: Secret(label: t("prov.apiKey"), placeholder: "sk_…", hint: t("prov.elevenlabs.secretHint")), models: ("", ""), only: "speech"),
-            ProviderKind(id: "echo", label: "Echo", sub: t("prov.sub.echo"), name: "Echo", base: nil, secret: nil, models: ("", "")),
+            ProviderKind(id: "echo", label: "Echo", sub: t("prov.sub.echo"), name: "Echo", base: nil, secret: nil, models: ("", ""), hidden: true),
         ]
     }
 
@@ -295,7 +299,7 @@ private struct AddProviderView: View {
     }
 
     var body: some View {
-        let kinds = ProviderKind.all()
+        let kinds = ProviderKind.all().filter { !$0.hidden }
         let info = kinds.first { $0.id == kind } ?? kinds[0]
         let deviceFlow = kind == "chatgpt_codex" && !pasteTokens
         SheetStack {

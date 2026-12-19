@@ -14,6 +14,7 @@ export type ProviderKind =
   | 'orcarouter'
   | 'crowllm'
   | 'experiential'
+  | 'venice'
   | 'openai_compat'
   | 'voyage'
   | 'elevenlabs'
@@ -35,6 +36,8 @@ export interface KindInfo {
   effortHint?: string
   /** Set for providers agents cannot chat with: what they are for instead. */
   only?: 'embeddings' | 'speech'
+  /** Not offered under Add provider; still shown for ones that exist (tests). */
+  hidden?: boolean
 }
 
 const gatewayModels = (extra: string) => ({
@@ -128,6 +131,12 @@ export const kinds = (): KindInfo[] => [
     effort: 'some', effortHint: t('prov.effortClaude'),
   },
   {
+    id: 'venice', label: 'Venice', sub: t('prov.sub.venice'), name: 'Venice', base: 'https://api.venice.ai/api',
+    secret: { label: t('prov.apiKey'), placeholder: '', hint: t('prov.venice.secretHint') },
+    models: gatewayModels(t('prov.venice.models')),
+    effort: 'none', effortHint: t('prov.notSentThrough', { name: 'Venice' }),
+  },
+  {
     id: 'openai_compat', label: 'OpenAI-compatible', sub: t('prov.sub.compat'), name: t('prov.compat.name'), base: null,
     secret: { label: t('prov.apiKey'), placeholder: '', optional: true },
     models: { placeholder: 'qwen3-coder, llama-3.3-70b', hint: t('prov.compat.models') },
@@ -148,7 +157,7 @@ export const kinds = (): KindInfo[] => [
   {
     id: 'echo', label: 'Echo', sub: t('prov.sub.echo'), name: 'Echo', base: null, secret: null,
     models: { placeholder: '', hint: '' },
-    effort: 'none',
+    effort: 'none', hidden: true,
   },
 ]
 

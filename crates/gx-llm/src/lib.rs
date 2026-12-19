@@ -50,6 +50,8 @@ pub enum ProviderKind {
     Orcarouter,
     Crowllm,
     Experiential,
+    /// Venice AI: private, uncensored open models over an OpenAI-compatible API.
+    Venice,
     OpenaiCompat,
     /// Voyage AI: embeddings only.
     Voyage,
@@ -73,6 +75,7 @@ const KINDS: &[(ProviderKind, &str)] = &[
     (ProviderKind::Orcarouter, "orcarouter"),
     (ProviderKind::Crowllm, "crowllm"),
     (ProviderKind::Experiential, "experiential"),
+    (ProviderKind::Venice, "venice"),
     (ProviderKind::OpenaiCompat, "openai_compat"),
     (ProviderKind::Voyage, "voyage"),
     (ProviderKind::Elevenlabs, "elevenlabs"),
@@ -199,6 +202,8 @@ fn gateway(kind: ProviderKind) -> Option<Gateway> {
         ProviderKind::Openscale => Gateway { anthropic: Some("/anthropic"), ..chat_only("https://api.openscale.so") },
         ProviderKind::Crowllm => Gateway { anthropic: Some(""), ..chat_only("https://crowllm.com") },
         ProviderKind::Experiential => Gateway { anthropic: Some(""), ..chat_only("https://api.experientiallabs.ai") },
+        // Venice serves Chat Completions and its model list under /api/v1.
+        ProviderKind::Venice => chat_only("https://api.venice.ai/api"),
         ProviderKind::OpencodeZen => opencode("https://opencode.ai/inference"),
         ProviderKind::OpencodeGo => opencode("https://opencode.ai/inference/go"),
         // A plain OpenAI-compatible server: the base URL already ends in /v1.
@@ -252,6 +257,15 @@ impl Provider {
         Ok(root.trim_end_matches('/').to_string())
     }
 
+    /// Fields a gateway wants in every Chat Completions body.
+    fn chat_extra(&self) -> serde_json::Value {
+        match self.kind {
+            // Venice adds a system prompt of its own unless told not to; the agent has one.
+            ProviderKind::Venice => serde_json::json!({ "venice_parameters": { "include_venice_system_prompt": false } }),
+            _ => serde_json::Value::Null,
+        }
+    }
+
     /// Headers a gateway wants on every request.
     fn gateway_headers(&self, mut ep: Endpoint, req: Option<&ChatRequest>) -> Endpoint {
         match self.kind {
@@ -280,7 +294,7 @@ impl Provider {
             Wire::Chat => {
                 let ep = Endpoint::new(format!("{root}{}/chat/completions", g.chat)).bearer(key);
                 let ep = self.gateway_headers(ep, Some(&req));
-                openai::stream(http, &ep, req).await
+                openai::stream_with(http, &ep, req, self.chat_extra()).await
             }
             Wire::Anthropic => {
                 let key = key.ok_or_else(|| LlmError::Config("API key missing".into()))?;

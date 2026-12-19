@@ -39,6 +39,7 @@ impl ModelInfo {
     /// - OpenRouter: `context_length`, `top_provider.context_length` / `.max_completion_tokens`
     /// - vLLM: `max_model_len`; LM Studio: `max_context_length`
     /// - OpenCode Zen/Go (models.dev): `limit.input` (else `limit.context`), `limit.output`
+    /// - Venice: `context_length`, `model_spec.availableContextTokens` / `.maxCompletionTokens`
     /// - others: `context_window`, `max_output_tokens`, `max_completion_tokens`
     pub fn from_entry(id: impl Into<String>, m: &Value) -> Self {
         let context_window = first(
@@ -55,6 +56,7 @@ impl ModelInfo {
                 &["limits", "context"],
                 &["limit", "input"],
                 &["limit", "context"],
+                &["model_spec", "availableContextTokens"],
             ],
         );
         let mut max_output = first(
@@ -66,6 +68,7 @@ impl ModelInfo {
                 &["top_provider", "max_completion_tokens"],
                 &["limits", "output"],
                 &["limit", "output"],
+                &["model_spec", "maxCompletionTokens"],
             ],
         );
         // `max_tokens` is the output cap where the list also gives `max_input_tokens`
@@ -81,7 +84,7 @@ impl ModelInfo {
 /// Entries the list marks as another kind of model (`"type": "embedding"`, `"image"`, …)
 /// are left out: agents can only chat with a model.
 pub(crate) fn from_list(v: &Value) -> Vec<ModelInfo> {
-    let chat = |m: &Value| m["type"].as_str().is_none_or(|t| matches!(t, "chat" | "llm" | "language"));
+    let chat = |m: &Value| m["type"].as_str().is_none_or(|t| matches!(t, "chat" | "llm" | "language" | "text"));
     v["data"]
         .as_array()
         .or(v.as_array())
@@ -120,6 +123,11 @@ mod tests {
         let go = json!({ "id": "glm-5.3", "limit": { "context": 1_000_000, "output": 131_072 } });
         let g = ModelInfo::from_entry("glm-5.3", &go);
         assert_eq!((g.context_window, g.max_output), (Some(1_000_000), Some(131_072)));
+        let venice = json!({ "id": "zai-org-glm-5", "type": "text", "model_spec": { "availableContextTokens": 202_752, "maxCompletionTokens": 32_768 } });
+        let v = ModelInfo::from_entry("zai-org-glm-5", &venice);
+        assert_eq!((v.context_window, v.max_output), (Some(202_752), Some(32_768)));
+        let list = json!({ "data": [venice, { "id": "flux", "type": "image" }] });
+        assert_eq!(from_list(&list).iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["zai-org-glm-5"]);
         let zen = json!({ "id": "gpt-5.5", "limit": { "context": 1_050_000, "input": 922_000, "output": 128_000 } });
         assert_eq!(ModelInfo::from_entry("gpt-5.5", &zen).context_window, Some(922_000));
     }
