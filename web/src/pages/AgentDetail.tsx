@@ -2,8 +2,9 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { Brain, Download, ChevronDown, ChevronRight, MessageCircle, MoreHorizontal, Play, Plus, Search, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { api, del, patch, post, put, type Agent, type LongTermMemory, type McpServer, type MemoryList, type Perms, type Provider, type SessionSummary, type Vm, type Automation, type MailServer, chatProviders } from '../api'
+import { api, del, patch, post, put, type Agent, type LongTermMemory, type MemoryList, type Perms, type Provider, type SessionSummary, type Vm, type Automation, type MailServer, chatProviders } from '../api'
 import { AgentPlugins } from '../components/AgentPlugins'
+import { AgentMcp } from '../components/AgentMcp'
 import { Character, CharacterPicker, ColorPicker } from '../components/Character'
 import { ModelSelect } from '../components/NewAgent'
 import { kindInfo } from '../providers'
@@ -89,7 +90,7 @@ export default function AgentDetail() {
       <div className="mt-4">
         {tab === 'settings' && <Settings agent={a} onSaved={() => qc.invalidateQueries({ queryKey: ['agent', id] })} />}
         {tab === 'runs' && <Runs agentId={a.id} agentName={a.name} canExport={a.can_manage} />}
-        {tab === 'mcp' && <Mcp agent={a} />}
+        {tab === 'mcp' && <AgentMcp agent={a} />}
         {tab === 'plugins' && <AgentPlugins agent={a} />}
         {tab === 'memory' && <Memories agent={a} />}
         {tab === 'skills' && <SkillsTab agent={a} />}
@@ -670,114 +671,6 @@ function Memories({ agent }: { agent: Agent }) {
             </Button>
           )}
         </div>
-      )}
-    </div>
-  )
-}
-
-function Mcp({ agent }: { agent: Agent }) {
-  const qc = useQueryClient()
-  const list = useQuery({ queryKey: ['mcp', agent.id], queryFn: () => api<McpServer[]>(`/api/agents/${agent.id}/mcp`) })
-  const [f, setF] = useState({ name: '', transport: 'stdio' as 'stdio' | 'http', command: '', args: '', url: '', env: '' })
-  const add = useMutation({
-    mutationFn: () => {
-      const env = Object.fromEntries(
-        f.env
-          .split('\n')
-          .map((l) => l.trim())
-          .filter(Boolean)
-          .map((l) => {
-            const i = l.indexOf(f.transport === 'http' ? ':' : '=')
-            return [l.slice(0, i).trim(), l.slice(i + 1).trim()]
-          }),
-      )
-      return post(`/api/agents/${agent.id}/mcp`, {
-        name: f.name,
-        transport: f.transport,
-        command: f.command || null,
-        args: f.args.trim() ? f.args.trim().split(/\s+/) : [],
-        url: f.url || null,
-        env,
-      })
-    },
-    onSuccess: () => {
-      setF({ name: '', transport: 'stdio', command: '', args: '', url: '', env: '' })
-      qc.invalidateQueries({ queryKey: ['mcp', agent.id] })
-      qc.invalidateQueries({ queryKey: ['agent', agent.id] })
-    },
-  })
-  const remove = useMutation({ mutationFn: (mid: string) => del(`/api/agents/${agent.id}/mcp/${mid}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['mcp', agent.id] }) })
-
-  return (
-    <div className="grid grid-cols-[1fr_380px] gap-6">
-      <Panel>
-        {list.data?.length === 0 ? (
-          <Empty title={t('mcp.none')}>{t('mcp.noneBody')}</Empty>
-        ) : (
-          <table className="w-full table-fixed">
-            <thead>
-              <tr>
-                <Th className="w-[160px]">{t('col.name')}</Th>
-                <Th className="w-[90px]">{t('col.transport')}</Th>
-                <Th>{t('col.commandUrl')}</Th>
-                <Th className="w-[60px]" />
-              </tr>
-            </thead>
-            <tbody>
-              {list.data?.map((m) => (
-                <tr key={m.id}>
-                  <Td className="font-mono text-[13px]">
-                    {m.name}
-                    {m.added_by_agent && <span className="ml-2 font-sans text-[11.5px] text-fg-3">{t('mcp.byAgent')}</span>}
-                  </Td>
-                  <Td>
-                    <Tag>{m.transport}</Tag>
-                  </Td>
-                  <Td className="truncate font-mono text-[12.5px] text-fg-2">
-                    {m.transport === 'stdio' ? [m.command, ...m.args].join(' ') : m.url}
-                    {m.has_env && <span className="ml-2 text-fg-3">{t('mcp.secrets')}</span>}
-                  </Td>
-                  <Td>
-                    {agent.can_manage && (
-                      <button className="cursor-pointer text-fg-3 hover:text-err" onClick={() => remove.mutate(m.id)}>
-                        <Trash2 size={15} />
-                      </button>
-                    )}
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </Panel>
-      {agent.can_manage && (
-        <Panel title={t('mcp.add')} bodyClass="flex flex-col gap-4 p-4">
-          <Field label={t('common.name')}>
-            <Input mono value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="github" />
-          </Field>
-          <Segmented value={f.transport} onChange={(tp) => setF({ ...f, transport: tp })} options={[{ id: 'stdio', label: t('mcp.stdio') }, { id: 'http', label: 'HTTP' }]} className="self-start" />
-          {f.transport === 'stdio' ? (
-            <>
-              <Field label={t('mcp.command')}>
-                <Input mono value={f.command} onChange={(e) => setF({ ...f, command: e.target.value })} placeholder="npx" />
-              </Field>
-              <Field label={t('mcp.args')}>
-                <Input mono value={f.args} onChange={(e) => setF({ ...f, args: e.target.value })} placeholder="-y @modelcontextprotocol/server-github" />
-              </Field>
-            </>
-          ) : (
-            <Field label={t('col.url')}>
-              <Input mono value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} placeholder="https://mcp.example.com/mcp" />
-            </Field>
-          )}
-          <Field label={f.transport === 'stdio' ? t('mcp.env') : t('mcp.headers')} hint={t('mcp.encrypted')}>
-            <Textarea value={f.env} onChange={(e) => setF({ ...f, env: e.target.value })} className="min-h-[64px] font-mono text-[12.5px]" />
-          </Field>
-          <ErrorText error={add.error} />
-          <Button variant="primary" disabled={!f.name || add.isPending} onClick={() => add.mutate()}>
-            {t('mcp.addServer')}
-          </Button>
-        </Panel>
       )}
     </div>
   )

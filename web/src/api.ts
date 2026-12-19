@@ -675,6 +675,33 @@ export interface McpServer {
   has_env: boolean
   /** Added by the agent itself (with the mcp_add permission). */
   added_by_agent?: boolean
+  /** How it signs in: OAuth, headers (http) or env (stdio), or not at all. */
+  auth?: 'oauth' | 'headers' | 'env' | 'none'
+  /** The OAuth authorization server's host. */
+  oauth_issuer?: string | null
+  /** Set when renewing the OAuth token failed: someone must sign in again. */
+  oauth_error?: string | null
+}
+
+/** What a connection test found out (POST /api/agents/{id}/mcp/test). */
+export interface McpProbe {
+  ok: boolean
+  auth: 'none' | 'headers' | 'env' | 'oauth' | 'bearer' | 'basic' | 'unknown'
+  status?: number | null
+  server_name?: string | null
+  server_version?: string | null
+  tools?: number | null
+  error?: string | null
+  headers_refused?: boolean
+  /** The computer a stdio server was started on. */
+  computer?: string | null
+  redirect_uri?: string
+  oauth?: {
+    server: { issuer: string; authorization_endpoint: string; token_endpoint: string; registration_endpoint?: string | null }
+    resource: string
+    scopes: string[]
+    registration: 'metadata_document' | 'dynamic' | 'manual'
+  } | null
 }
 
 export interface SessionListItem {
