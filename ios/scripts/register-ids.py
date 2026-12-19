@@ -2,7 +2,7 @@
 """Registers the app's bundle identifiers and the capabilities they sign with.
 
 Automatic signing on Xcode Cloud makes certificates and profiles, but it does not
-register a bundle identifier that is new (the AutoFill extension, the watch app) or turn on a
+register a bundle identifier that is new (the AutoFill extension, the widgets, the watch app) or turn on a
 capability that is new on an identifier (AutoFill, associated domains), and the
 archive then fails at "Exporting for App Store Distribution". This script does both
 through the App Store Connect API, so a build signs without anyone visiting the
@@ -156,9 +156,12 @@ def main():
     if os.environ.get("GX_PASSKEY_DOMAINS", "").strip():
         app_caps.append("ASSOCIATED_DOMAINS")
     api = Api()
-    # The iOS and Mac apps share the app's identifier; the extension is iOS only.
+    # The iOS and Mac apps share the app's identifier; AutoFill is iOS only.
     ensure(api, app, "Genesis X", "IOS", app_caps)
     ensure(api, app + ".autofill", "Genesis X AutoFill", "IOS", ["AUTOFILL_CREDENTIAL_PROVIDER"])
+    # The widgets (GenesisXWidgets, and GenesisXMacWidgets in the Mac app) share one
+    # identifier. Their keychain group needs no capability.
+    ensure(api, app + ".widgets", "Genesis X Widgets", "IOS", [])
     # The Apple Watch app ships inside the iOS app; watch identifiers register as IOS.
     ensure(api, app + ".watchkitapp", "Genesis X Watch", "IOS", [])
 
