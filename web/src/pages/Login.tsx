@@ -200,13 +200,15 @@ export default function Login() {
           </>
         )}
         {mode === 'login' ? (
-          canSignUp && (
+          canSignUp ? (
             <p className="text-center text-[13px] text-fg-2">
               {t('login.newHere')}
               <button type="button" className="cursor-pointer text-fg underline-offset-4 hover:underline" onClick={() => setMode('register')}>
                 {t('login.createAnAccount')}
               </button>
             </p>
+          ) : (
+            options.data && <p className="text-center text-[13px] text-fg-2">{t('login.inviteOnly')}</p>
           )
         ) : (
           <p className="text-center text-[13px] text-fg-2">

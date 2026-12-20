@@ -209,6 +209,7 @@ pub fn router() -> Router<AppState> {
             post(attachments::upload).layer(axum::extract::DefaultBodyLimit::disable()),
         )
         .route("/api/system/files", get(attachments::get_limits).put(attachments::put_limits))
+        .route("/api/system/signup", get(auth::get_signup).put(auth::put_signup))
         .route("/api/attachments/{id}", get(attachments::download))
         .route("/api/sessions/{id}/cancel", post(sessions::cancel))
         .route("/api/sessions/{id}/interrupt", post(sessions::interrupt))

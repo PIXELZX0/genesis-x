@@ -8,7 +8,7 @@
 | `GX_MASTER_KEY` | none | 32-byte base64 key that encrypts stored secrets (API keys, MCP env). Without it, or empty, `GX_DATA_DIR/master.key` is used, and created when missing. The server does not start when the key opens none of the secrets already stored |
 | `GX_ALLOW_UNREADABLE_SECRETS` | `false` | `true` starts the server even so, when the old key is lost; the stored secrets then have to be entered again |
 | `GX_DATA_DIR` | `./data` | Where the key file lives |
-| `GX_ALLOW_SIGNUP` | `true` | With `false`, sign-up is closed after the first account |
+| `GX_ALLOW_SIGNUP` | `true` | With `false`, sign-up is closed after the first account. Only the starting choice: once a system administrator picks one under **Admin › Settings › Sign-up**, that applies |
 | `GX_DEFAULT_IMAGE` | `ghcr.io/pixelzx0/genesis-x-vm:server-<GX_VERSION>` (`:server` without `GX_VERSION`) | Default computer image (headless) |
 | `GX_DESKTOP_IMAGE` | `ghcr.io/pixelzx0/genesis-x-vm:desktop-<GX_VERSION>` (`:desktop` without `GX_VERSION`) | Desktop computer image |
 | `GX_KALI_IMAGE` | `ghcr.io/pixelzx0/genesis-x-vm:kali-<GX_VERSION>` (`:kali` without `GX_VERSION`) | Kali Linux computer image (OS choice "Kali Linux") |

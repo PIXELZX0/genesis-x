@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { MailCheck, Plus, Trash2, UserPlus, X } from 'lucide-react'
+import { Link2, MailCheck, Plus, Trash2, UserPlus, X } from 'lucide-react'
 import { useState } from 'react'
 import { api, del, patch, post, put, type Invite, type Member, type Team } from '../api'
 import { Page } from '../components/Page'
-import { Button, ErrorText, Field, Input, Modal, PageHeader, Panel, Select, Tag, Td, Th } from '../components/ui'
+import { Button, Copyable, ErrorText, Field, Input, Modal, PageHeader, Panel, Select, Tag, Td, Th } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago, until } from '../format'
 import { t, tr } from '../i18n'
@@ -231,24 +231,30 @@ function AddMember({ onClose, onDone }: { onClose: () => void; onDone: () => voi
   const { org } = useOrg()
   const [email, setEmail] = useState('')
   const [role, setRole] = useState('member')
-  const [invited, setInvited] = useState<string | null>(null)
+  const [invited, setInvited] = useState<{ email: string; mailed: boolean; link: string } | null>(null)
   const add = useMutation({
-    mutationFn: () => post<{ invited?: boolean; email?: string }>(`/api/orgs/${org.id}/members`, { email, role }),
+    mutationFn: () => post<{ invited?: boolean; email?: string; mailed?: boolean; path?: string }>(`/api/orgs/${org.id}/members`, { email, role }),
     onSuccess: (r) => {
       onDone()
-      if (r.invited) setInvited(r.email ?? email)
+      // The panel's own address: GX_PUBLIC_URL may be unset when nobody mails links.
+      if (r.invited) setInvited({ email: r.email ?? email, mailed: !!r.mailed, link: `${window.location.origin}${r.path ?? ''}` })
       else onClose()
     },
   })
-  if (invited)
+  if (invited) {
+    const Icon = invited.mailed ? MailCheck : Link2
     return (
-      <Modal title={t('members.invited')} onClose={onClose} footer={<Button variant="primary" onClick={onClose}>{t('common.done')}</Button>}>
+      <Modal title={t(invited.mailed ? 'members.invited' : 'members.inviteLink')} onClose={onClose} footer={<Button variant="primary" onClick={onClose}>{t('common.done')}</Button>}>
         <div className="flex gap-3 text-[13.5px] leading-relaxed text-fg-2">
-          <MailCheck size={18} className="mt-0.5 shrink-0 text-ok" />
-          <span>{t('members.invitedBody', { email: invited })}</span>
+          <Icon size={18} className="mt-0.5 shrink-0 text-ok" />
+          <span>{t(invited.mailed ? 'members.invitedBody' : 'members.inviteLinkBody', { email: invited.email, role: tr('role', role) })}</span>
         </div>
+        <Field label={t('members.inviteLinkLabel')} hint={t(invited.mailed ? 'members.inviteLinkHintMailed' : 'members.inviteLinkHint')}>
+          <Copyable value={invited.link} />
+        </Field>
       </Modal>
     )
+  }
   return (
     <Modal
       title={t('members.add')}
