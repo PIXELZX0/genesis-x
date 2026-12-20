@@ -433,9 +433,22 @@ fn gone() -> Response {
 #[derive(Deserialize)]
 pub struct PublicQuery {
     view: Option<String>,
+    /// `?no_header` (or `=1`/`=true`): only the artifact, without the bar above it
+    /// (title, Preview/Code, Download) and the "Made with Genesis X" line below.
+    no_header: Option<String>,
 }
 
+/// Whether a flag given in a query string is on: present, and not `0`, `false`, `no` or `off`.
+fn flag_on(v: Option<&str>) -> bool {
+    v.is_some_and(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off"))
+}
+
+/// The style of a page that shows only the artifact.
+const BARE_STYLE: &str = "*{box-sizing:border-box}html,body{margin:0;height:100%}body{display:flex;flex-direction:column;background:#fff}\
+iframe{flex:1;width:100%;border:0;background:#fff}pre{flex:1;margin:0;overflow:auto;padding:20px;background:#0e0e0e;color:#e5e5e5;font:12.5px/1.6 'Geist Mono',ui-monospace,Menlo,monospace;white-space:pre}";
+
 /// `/s/<token>`: the shared artifact's latest version, for anyone with the link.
+/// `?no_header` shows the artifact alone.
 pub async fn public_page(
     State(st): State<AppState>,
     Path(token): Path<String>,
@@ -449,6 +462,15 @@ pub async fn public_page(
     } else {
         format!("<iframe src=\"/s/{token}/document\" title=\"{}\" sandbox=\"allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads\"></iframe>", escape(&x.title))
     };
+    if flag_on(q.no_header.as_deref()) {
+        let html = format!(
+            "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>{title}</title><link rel=\"icon\" href=\"/favicon.svg\"><style>{BARE_STYLE}</style></head><body>{body}</body></html>",
+            title = escape(&x.title),
+        );
+        let mut res = Html(html).into_response();
+        public_headers(&mut res);
+        return Ok(res);
+    }
     let when = x.created_at.format("%b %-d, %Y");
     let html = format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>{title}</title><link rel=\"icon\" href=\"/favicon.svg\"><style>{PUBLIC_STYLE}</style></head><body>\
@@ -474,4 +496,20 @@ pub async fn public_document(State(st): State<AppState>, Path(token): Path<Strin
 pub async fn public_download(State(st): State<AppState>, Path(token): Path<String>) -> ApiResult<Response> {
     let Some((r, _)) = by_token(&st, &token).await? else { return Ok(gone()) };
     Ok(download_response(&version(&st, r.id, None).await?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_header_is_on_when_given_and_not_turned_off() {
+        assert!(!flag_on(None));
+        for v in ["", "1", "true", "yes", "TRUE"] {
+            assert!(flag_on(Some(v)), "{v:?}");
+        }
+        for v in ["0", "false", "no", "off", " False "] {
+            assert!(!flag_on(Some(v)), "{v:?}");
+        }
+    }
 }
