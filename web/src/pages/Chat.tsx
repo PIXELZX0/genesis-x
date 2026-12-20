@@ -10,9 +10,7 @@ import { DictationStatus, MicButton, joinText, useDictation } from '../component
 import { ForwardModal, ForwardedBlock, QuoteCard, isSessionStart, parseFraming, parseSender, showMessage, type ForwardSource } from '../components/Forward'
 import { Markdown } from '../components/LazyMarkdown'
 import { HumanRequest, isHumanRequest, requestOutcome } from '../components/HumanRequest'
-import { TerminalView } from '../components/TerminalView'
-import { Button, Dot, Empty, ErrorText, SearchBox, Segmented, Tag, cx } from '../components/ui'
-import { VncView } from '../components/VncView'
+import { Button, Dot, Empty, ErrorText, SearchBox, Tag, cx } from '../components/ui'
 import { useOrg } from '../ctx'
 import { clock, compact, duration, until } from '../format'
 import { toolSummary as summary } from '../toolSummary'
@@ -205,7 +203,6 @@ function EarlierSession({ id, first, agentName, onReply, onForward, openArtifact
 function Conversation({ id }: { id: string }) {
   const qc = useQueryClient()
   const s = useQuery({ queryKey: ['session', id], queryFn: () => api<SessionDetail>(`/api/sessions/${id}`) })
-  const agent = useQuery({ queryKey: ['agent', s.data?.agent.id], queryFn: () => api<Agent>(`/api/agents/${s.data!.agent.id}`), enabled: !!s.data })
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [status, setStatus] = useState('idle')
   const [streaming, setStreaming] = useState('')
@@ -378,7 +375,6 @@ function Conversation({ id }: { id: string }) {
   const busy = status === 'running' || status === 'queued'
   const cancel = useMutation({ mutationFn: () => post(`/api/sessions/${id}/cancel`) })
   const d = s.data
-  const a = agent.data
   const nav = useNavigate()
   const loc = useLocation()
   const [reply, setReply] = useState<Quoted | null>(null)
@@ -432,7 +428,6 @@ function Conversation({ id }: { id: string }) {
   const elsewhere = !!(d?.parent || d?.channel || d?.room || d?.peer)
   const vmCalls = Object.values(live).map((t) => t.vm).filter(Boolean) as string[]
   const usedVms = [...new Set(vmCalls)]
-  const lastVm = vmCalls[vmCalls.length - 1]
 
   if (s.error) return <div className="flex-1 p-8"><ErrorText error={s.error} /></div>
 
@@ -557,7 +552,7 @@ function Conversation({ id }: { id: string }) {
       {openArtifact ? (
         <ArtifactView key={openArtifact} id={openArtifact} version={openVersion} onVersion={(v) => showArtifact(openArtifact, v)} onClose={() => showArtifact(null)} className="w-[52%] max-w-[1100px] min-w-[420px] shrink-0" />
       ) : (
-        <RunContext detail={d} context={context} agent={a} status={status} usedVms={usedVms} lastVm={lastVm} toolCount={Object.keys(live).length} plan={plan} subagents={children} />
+        <RunContext detail={d} context={context} status={status} usedVms={usedVms} toolCount={Object.keys(live).length} plan={plan} subagents={children} />
       )}
     </>
   )
@@ -1582,10 +1577,9 @@ function Composer({ sessionId, agentId, agentName, busy, queued, onStop, stoppin
   )
 }
 
-function RunContext({ detail, context, agent, status, usedVms, lastVm, toolCount, plan, subagents }: { detail?: SessionDetail; context: ContextBreakdownData | null; agent?: Agent; status: string; usedVms: string[]; lastVm?: string; toolCount: number; plan: Plan | null; subagents: Record<string, SubagentRun> }) {
-  const [view, setView] = useState<'desktop' | 'terminal'>('desktop')
-  // The computer the agent used last, so a run that switches back to one shows it.
-  const vm = agent?.vms.find((v) => v.name === lastVm) ?? agent?.vms.find((v) => v.is_default) ?? agent?.vms[0]
+function RunContext({ detail, context, status, usedVms, toolCount, plan, subagents }: { detail?: SessionDetail; context: ContextBreakdownData | null; status: string; usedVms: string[]; toolCount: number; plan: Plan | null; subagents: Record<string, SubagentRun> }) {
+  // A plan shows while it has steps left; once every step is done it leaves the panel.
+  const planOpen = !!plan && plan.steps.some((s) => s.status !== 'done')
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000)
@@ -1600,14 +1594,8 @@ function RunContext({ detail, context, agent, status, usedVms, lastVm, toolCount
   )
   return (
     <div className="flex w-[270px] shrink-0 flex-col gap-4 overflow-y-auto px-4 pt-4 pb-4">
-      <div className="flex items-center justify-between">
-        <span className="label-caps whitespace-nowrap">{t('chat.runContext')}</span>
-        <Segmented value={view} onChange={setView} options={[{ id: 'desktop', label: t('vm.tab.desktop') }, { id: 'terminal', label: t('vm.tab.terminal') }]} />
-      </div>
-      {plan && plan.steps.length > 0 && <PlanCard plan={plan} subagents={subagents} />}
-      <div className="aspect-[16/10] overflow-hidden rounded-ui border border-line">
-        {vm && agent?.can_manage !== false ? view === 'desktop' ? <VncView vmId={vm.id} viewOnly label={vm.name} /> : <TerminalView vmId={vm.id} /> : <div className="flex h-full items-center justify-center font-mono text-[12px] text-fg-3">{t('agents.noVm')}</div>}
-      </div>
+      <span className="label-caps whitespace-nowrap">{t('chat.runContext')}</span>
+      {planOpen && <PlanCard plan={plan} subagents={subagents} />}
       <div className="divide-y divide-line/0">
         {row(t('col.status'), <span className="flex items-center gap-1.5"><Dot status={status === 'running' || status === 'queued' ? 'active' : status} />{tr('status', status)}</span>)}
         <div className="flex items-start justify-between gap-3 py-2 text-[13px]">
