@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Genesis X mark (ios/App/Resources/Assets.xcassets/Mark.imageset/mark.svg). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="32dp" android:height="32dp" android:viewportWidth="32" android:viewportHeight="32">
+    <path android:fillColor="#FAFAFA" android:pathData="M10.969,17.933L3,28L10,28L14.469,22.354ZM29,4L22,4L17.531,9.646L21.031,14.067Z" />
+    <path android:fillColor="#F5402C" android:pathData="M3,4L10,4L29,28L22,28Z" />
+</vector>
