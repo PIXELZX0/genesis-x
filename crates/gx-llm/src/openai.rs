@@ -7,7 +7,27 @@ fn data_url(media_type: &str, data: &str) -> String {
     format!("data:{media_type};base64,{data}")
 }
 
-pub(crate) fn request_body(req: &ChatRequest) -> Value {
+/// Opaque-block provider tag for the reasoning of a Chat Completions reply:
+/// `{ "kind": <provider kind>, "type": "thinking", "thinking": … }` (shown in the chat),
+/// or `"type": "encrypted_reasoning", "data": …` where the provider encrypts it.
+pub(crate) const OPAQUE: &str = "chat_reasoning";
+
+/// How one gateway's Chat Completions differ from plain OpenAI.
+#[derive(Debug, Default)]
+pub(crate) struct ChatOpts {
+    /// The provider kind, which tags the reasoning kept for replay.
+    pub kind: &'static str,
+    /// Fields added to every body (an object, or null).
+    pub extra: Value,
+    /// The assistant-message field the provider wants its earlier reasoning back in
+    /// (`reasoning_content`, or `reasoning`). Reasoning goes back only to the kind that
+    /// wrote it; other servers can refuse unknown fields.
+    pub replay: Option<&'static str>,
+    /// The reasoning is encrypted (SubQ): keep it for replay, never show it.
+    pub hidden_reasoning: bool,
+}
+
+pub(crate) fn request_body(req: &ChatRequest, opts: &ChatOpts) -> Value {
     let mut msgs = Vec::new();
     let model = req.model.to_ascii_lowercase();
     if !req.system.is_empty() {
@@ -44,6 +64,21 @@ pub(crate) fn request_body(req: &ChatRequest) -> Value {
                     json!({ "role": "assistant", "content": if text.is_empty() { Value::Null } else { json!(text) } });
                 if !calls.is_empty() {
                     v["tool_calls"] = json!(calls);
+                }
+                if let Some(field) = opts.replay {
+                    let kept = m.content.iter().find_map(|b| match b {
+                        ContentBlock::Opaque { provider, raw } if provider == OPAQUE && raw["kind"] == opts.kind => {
+                            raw["thinking"].as_str().or(raw["data"].as_str())
+                        }
+                        _ => None,
+                    });
+                    match kept {
+                        Some(r) => v[field] = json!(r),
+                        // DeepSeek refuses an assistant message without it once tools are
+                        // sent (replies from before, or from another provider, have none).
+                        None if field == "reasoning_content" => v[field] = json!(""),
+                        None => {}
+                    }
                 }
                 msgs.push(v);
             }
@@ -125,6 +160,10 @@ pub(crate) fn request_body(req: &ChatRequest) -> Value {
 
 #[derive(Default)]
 pub(crate) struct Accumulator {
+    /// Set to keep the reasoning as an [`OPAQUE`] block tagged with this kind.
+    keep_reasoning: Option<&'static str>,
+    hide_reasoning: bool,
+    reasoning: String,
     text: String,
     calls: Vec<(String, String, String)>,
     finish: Option<StopReason>,
@@ -136,6 +175,15 @@ impl Accumulator {
     fn finish_event(&mut self) -> StreamEvent {
         self.done = true;
         let mut content = Vec::new();
+        if let Some(kind) = self.keep_reasoning.filter(|_| !self.reasoning.is_empty()) {
+            let text = std::mem::take(&mut self.reasoning);
+            let raw = if self.hide_reasoning {
+                json!({ "kind": kind, "type": "encrypted_reasoning", "data": text })
+            } else {
+                json!({ "kind": kind, "type": "thinking", "thinking": text })
+            };
+            content.push(ContentBlock::Opaque { provider: OPAQUE.into(), raw });
+        }
         if !self.text.is_empty() {
             content.push(ContentBlock::Text { text: std::mem::take(&mut self.text) });
         }
@@ -179,6 +227,14 @@ impl Accumulator {
         let mut out = Vec::new();
         let Some(choice) = v["choices"].get(0) else { return Ok(out) };
         let d = &choice["delta"];
+        // DeepSeek, Kimi and GLM stream `reasoning_content`; OpenRouter, Cerebras, Groq
+        // and SubQ `reasoning`.
+        if let Some(r) = d["reasoning_content"].as_str().or(d["reasoning"].as_str()).filter(|r| !r.is_empty()) {
+            self.reasoning.push_str(r);
+            if !self.hide_reasoning {
+                out.push(StreamEvent::ThinkingDelta(r.into()));
+            }
+        }
         if let Some(t) = d["content"].as_str() {
             if !t.is_empty() {
                 self.text.push_str(t);
@@ -223,20 +279,23 @@ impl Accumulator {
     }
 }
 
-/// Stream a Chat Completions request, with `extra`'s fields (an object, or null) added
-/// to the body.
+/// Stream a Chat Completions request shaped by `opts`.
 pub(crate) async fn stream_with(
     http: &reqwest::Client,
     ep: &Endpoint,
     req: ChatRequest,
-    extra: Value,
+    opts: ChatOpts,
 ) -> Result<EventStream, LlmError> {
-    let mut body = request_body(&req);
-    if let (Value::Object(b), Value::Object(x)) = (&mut body, extra) {
+    let mut body = request_body(&req, &opts);
+    if let (Value::Object(b), Value::Object(x)) = (&mut body, opts.extra) {
         b.extend(x);
     }
     let resp = crate::send_with_retry(ep.post(http).json(&body)).await?;
-    let mut acc = Accumulator::default();
+    let mut acc = Accumulator {
+        keep_reasoning: opts.replay.map(|_| opts.kind),
+        hide_reasoning: opts.hidden_reasoning,
+        ..Default::default()
+    };
     let events = Box::pin(resp.bytes_stream().eventsource());
     let main = crate::anthropic::async_stream(events, move |data| acc.feed(data));
     Ok(main)
@@ -275,6 +334,88 @@ mod tests {
         );
     }
 
+    fn assistant_with(content: Vec<ContentBlock>) -> ChatRequest {
+        ChatRequest {
+            model: "m".into(),
+            system: String::new(),
+            messages: vec![
+                Message { role: Role::User, content: vec![ContentBlock::Text { text: "hi".into() }] },
+                Message { role: Role::Assistant, content },
+            ],
+            tools: vec![],
+            max_tokens: 10,
+            effort: None,
+            session_id: None,
+            long_cache: false,
+        }
+    }
+
+    #[test]
+    fn reasoning_is_kept_and_goes_back_to_the_same_kind() {
+        let mut acc = Accumulator { keep_reasoning: Some("deepseek"), ..Default::default() };
+        let mut evs = Vec::new();
+        for l in [
+            r#"{"choices":[{"index":0,"delta":{"reasoning_content":"Think "}}]}"#,
+            r#"{"choices":[{"index":0,"delta":{"reasoning_content":"hard."}}]}"#,
+            r#"{"choices":[{"index":0,"delta":{"content":"Done"},"finish_reason":"stop"}]}"#,
+            "[DONE]",
+        ] {
+            evs.extend(acc.feed(l).unwrap());
+        }
+        assert!(matches!(&evs[0], StreamEvent::ThinkingDelta(t) if t == "Think "));
+        let StreamEvent::Done { content, .. } = evs.last().unwrap() else { panic!() };
+        assert!(matches!(&content[0], ContentBlock::Opaque { provider, raw }
+            if provider == OPAQUE && raw["thinking"] == "Think hard." && raw["kind"] == "deepseek" && raw["type"] == "thinking"));
+
+        let deepseek = ChatOpts { kind: "deepseek", replay: Some("reasoning_content"), ..Default::default() };
+        let b = request_body(&assistant_with(content.clone()), &deepseek);
+        assert_eq!(b["messages"][1]["reasoning_content"], "Think hard.");
+        assert_eq!(b["messages"][1]["content"], "Done");
+        // Another kind with the same field gets an empty one, not DeepSeek's text.
+        let kimi = ChatOpts { kind: "moonshot", replay: Some("reasoning_content"), ..Default::default() };
+        assert_eq!(request_body(&assistant_with(content.clone()), &kimi)["messages"][1]["reasoning_content"], "");
+        // Servers that are not asked to take it back never see the field.
+        let b = request_body(&assistant_with(content.clone()), &ChatOpts::default());
+        assert!(b["messages"][1].get("reasoning_content").is_none() && b["messages"][1].get("reasoning").is_none());
+    }
+
+    #[test]
+    fn encrypted_reasoning_is_hidden_and_replayed_unchanged() {
+        let mut acc = Accumulator { keep_reasoning: Some("subq"), hide_reasoning: true, ..Default::default() };
+        let mut evs = Vec::new();
+        for l in [
+            r#"{"choices":[{"index":0,"delta":{"reasoning":null}}]}"#,
+            r#"{"choices":[{"index":0,"delta":{"reasoning":"rt1.abc"}}]}"#,
+            r#"{"choices":[{"index":0,"delta":{"content":"4"},"finish_reason":"stop"}]}"#,
+            "[DONE]",
+        ] {
+            evs.extend(acc.feed(l).unwrap());
+        }
+        assert!(!evs.iter().any(|e| matches!(e, StreamEvent::ThinkingDelta(_))));
+        let StreamEvent::Done { content, .. } = evs.last().unwrap() else { panic!() };
+        assert!(
+            matches!(&content[0], ContentBlock::Opaque { raw, .. } if raw["data"] == "rt1.abc" && raw.get("thinking").is_none())
+        );
+        let subq = ChatOpts { kind: "subq", replay: Some("reasoning"), hidden_reasoning: true, ..Default::default() };
+        let b = request_body(&assistant_with(content.clone()), &subq);
+        assert_eq!(b["messages"][1]["reasoning"], "rt1.abc");
+        // No made-up `reasoning` where SubQ wrote none: it must decrypt what it gets.
+        let b = request_body(&assistant_with(vec![ContentBlock::Text { text: "x".into() }]), &subq);
+        assert!(b["messages"][1].get("reasoning").is_none());
+    }
+
+    #[test]
+    fn reasoning_is_shown_but_not_kept_where_not_replayed() {
+        let mut acc = Accumulator::default();
+        let mut evs = Vec::new();
+        for l in [r#"{"choices":[{"index":0,"delta":{"reasoning":"hmm"}}]}"#, "[DONE]"] {
+            evs.extend(acc.feed(l).unwrap());
+        }
+        assert!(matches!(&evs[0], StreamEvent::ThinkingDelta(t) if t == "hmm"));
+        let StreamEvent::Done { content, .. } = evs.last().unwrap() else { panic!() };
+        assert!(content.is_empty());
+    }
+
     #[test]
     fn tool_results_become_tool_messages() {
         let req = ChatRequest {
@@ -303,7 +444,7 @@ mod tests {
             session_id: None,
             long_cache: false,
         };
-        let b = request_body(&req);
+        let b = request_body(&req, &ChatOpts::default());
         let m = b["messages"].as_array().unwrap();
         assert_eq!(m[0]["role"], "system");
         assert_eq!(m[1]["tool_calls"][0]["function"]["arguments"], "{}");

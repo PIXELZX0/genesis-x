@@ -16,15 +16,26 @@ pub enum EmbedTask {
 impl ProviderKind {
     /// Whether the provider offers an embeddings API.
     pub fn embeds(&self) -> bool {
-        !matches!(self, Self::Anthropic | Self::ChatgptCodex | Self::Elevenlabs)
+        !matches!(
+            self,
+            Self::Anthropic
+                | Self::ChatgptCodex
+                | Self::Elevenlabs
+                | Self::Subq
+                | Self::Groq
+                | Self::Cerebras
+                | Self::Deepseek
+                | Self::Moonshot
+                | Self::Zai
+        )
     }
     /// A sensible embedding model for the provider, shown as the default.
     pub fn default_embedding_model(&self) -> Option<&'static str> {
         Some(match self {
             Self::Gemini | Self::Vertex => "gemini-embedding-001",
             Self::Bedrock => "amazon.titan-embed-text-v2:0",
-            Self::Openrouter => "openai/text-embedding-3-small",
-            Self::OpenaiCompat => "text-embedding-3-small",
+            Self::Openrouter | Self::Vercel => "openai/text-embedding-3-small",
+            Self::OpenaiCompat | Self::Openai => "text-embedding-3-small",
             Self::Voyage => "voyage-4",
             // Multilingual, and served by both.
             Self::OpencodeZen | Self::OpencodeGo => "qwen3-embedding-8b",
@@ -114,15 +125,18 @@ impl Provider {
 
     /// The embedding models the provider offers, for the panel's suggestions: Voyage
     /// AI's known models, the `"type": "embedding"` entries of OpenCode Zen's and Go's
-    /// model lists, and Venice's `?type=embedding` list. Empty where the provider does
-    /// not say.
+    /// model lists, Venice's `?type=embedding` list and Vercel's, and OpenAI's current
+    /// models. Empty where the provider does not say.
     pub async fn embedding_models(&self) -> Result<Vec<String>, LlmError> {
         let http = Self::http();
         Ok(match self.kind {
             ProviderKind::Echo => vec!["echo".into()],
             ProviderKind::Voyage => VOYAGE_MODELS.iter().map(|m| m.to_string()).collect(),
-            ProviderKind::OpencodeZen | ProviderKind::OpencodeGo => {
-                let g = gateway(self.kind).expect("OpenCode kinds are gateways");
+            ProviderKind::Openai => {
+                ["text-embedding-3-small", "text-embedding-3-large"].iter().map(|m| m.to_string()).collect()
+            }
+            ProviderKind::OpencodeZen | ProviderKind::OpencodeGo | ProviderKind::Vercel => {
+                let g = gateway(self.kind).expect("OpenCode kinds and Vercel are gateways");
                 let ep = Endpoint::new(format!("{}{}", self.root(&g)?, g.models)).bearer(self.key());
                 let ep = self.gateway_headers(ep, None);
                 let v = post_json(ep.get(&http)).await?;
@@ -388,7 +402,11 @@ pub(crate) mod tests {
                 if let Some(end) = text.find("\r\n\r\n") {
                     let len = text[..end]
                         .lines()
-                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap())
+                        })
                         .unwrap_or(0);
                     if buf.len() >= end + 4 + len || n == 0 {
                         break;
@@ -405,7 +423,8 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn voyage_request_and_order() {
         let (url, req) = serve_once(r#"{"object":"list","data":[{"embedding":[0.0,1.0],"index":1},{"embedding":[1.0,0.0],"index":0}],"model":"voyage-4"}"#).await;
-        let p = Provider { kind: ProviderKind::Voyage, base_url: Some(url), api_key: Some("pa-test".into()), region: None };
+        let p =
+            Provider { kind: ProviderKind::Voyage, base_url: Some(url), api_key: Some("pa-test".into()), region: None };
         let v = p.embed("voyage-4", EmbedTask::Query, &["a".into(), "b".into()]).await.unwrap();
         assert_eq!(v, vec![vec![1.0, 0.0], vec![0.0, 1.0]]);
         let req = req.await.unwrap();
@@ -414,10 +433,92 @@ pub(crate) mod tests {
         assert!(req.contains(r#""input_type":"query""#) && req.contains(r#""model":"voyage-4""#));
     }
 
+    fn chat(model: &str, effort: Option<&str>) -> crate::ChatRequest {
+        crate::ChatRequest {
+            model: model.into(),
+            system: "You are an agent.".into(),
+            messages: vec![],
+            tools: vec![],
+            max_tokens: 100,
+            effort: effort.map(String::from),
+            session_id: None,
+            long_cache: false,
+        }
+    }
+
+    /// Where a provider kind sends a chat, and what it puts in the body.
+    async fn sent(kind: ProviderKind, path: &str, model: &str, effort: Option<&str>) -> String {
+        let (url, req) = serve_once(r#"{}"#).await;
+        let p = Provider { kind, base_url: Some(format!("{url}{path}")), api_key: Some("k-test".into()), region: None };
+        let _ = p.complete(chat(model, effort)).await;
+        let req = req.await.unwrap();
+        assert!(req.to_ascii_lowercase().contains("authorization: bearer k-test"), "{req}");
+        req
+    }
+
+    #[tokio::test]
+    async fn new_gateways_reach_their_endpoints() {
+        let r = sent(ProviderKind::Openai, "", "o4-mini", Some("max")).await;
+        assert!(r.starts_with("POST /v1/responses"), "{r}");
+        assert!(r.contains(r#""effort":"xhigh""#), "{r}");
+        let r = sent(ProviderKind::Vercel, "", "anthropic/claude-sonnet-5", Some("high")).await;
+        assert!(r.starts_with("POST /v1/chat/completions") && !r.contains("reasoning_effort"), "{r}");
+        let r = sent(ProviderKind::Subq, "", "subq-savant-1.4", Some("max")).await;
+        assert!(r.starts_with("POST /v1/chat/completions") && r.contains(r#""reasoning_effort":"max""#), "{r}");
+        let r = sent(ProviderKind::Groq, "/openai", "openai/gpt-oss-120b", Some("high")).await;
+        assert!(r.starts_with("POST /openai/v1/chat/completions") && !r.contains("reasoning_effort"), "{r}");
+        let r = sent(ProviderKind::Cerebras, "", "gpt-oss-120b", None).await;
+        assert!(r.starts_with("POST /v1/chat/completions"), "{r}");
+        let r = sent(ProviderKind::Deepseek, "", "deepseek-flash", Some("xhigh")).await;
+        assert!(r.starts_with("POST /chat/completions") && r.contains(r#""reasoning_effort":"xhigh""#), "{r}");
+        let r = sent(ProviderKind::Moonshot, "", "kimi-k3.1-pro", Some("medium")).await;
+        assert!(r.starts_with("POST /v1/chat/completions") && r.contains(r#""reasoning_effort":"high""#), "{r}");
+        let r = sent(ProviderKind::Zai, "/api/coding/paas/v4", "glm-5.4", Some("xhigh")).await;
+        assert!(
+            r.starts_with("POST /api/coding/paas/v4/chat/completions") && r.contains(r#""reasoning_effort":"max""#),
+            "{r}"
+        );
+        for (k, base) in [
+            (ProviderKind::Openai, "https://api.openai.com"),
+            (ProviderKind::Vercel, "https://ai-gateway.vercel.sh"),
+            (ProviderKind::Subq, "https://api.subq.ai"),
+            (ProviderKind::Groq, "https://api.groq.com/openai"),
+            (ProviderKind::Cerebras, "https://api.cerebras.ai"),
+            (ProviderKind::Deepseek, "https://api.deepseek.com"),
+            (ProviderKind::Moonshot, "https://api.moonshot.ai"),
+            (ProviderKind::Zai, "https://api.z.ai/api/paas/v4"),
+        ] {
+            assert_eq!(super::default_base_url(k), Some(base));
+            assert_eq!(ProviderKind::parse(k.as_str()), Some(k));
+            assert!(k.chats() && k.needs_secret() && !k.needs_base_url());
+        }
+        assert!(ProviderKind::Openai.embeds() && ProviderKind::Vercel.embeds() && !ProviderKind::Deepseek.embeds());
+    }
+
+    #[test]
+    fn non_chat_models_are_left_out_of_openai_groq_and_subq() {
+        for m in
+            ["text-embedding-3-small", "whisper-1", "gpt-image-1", "tts-1", "omni-moderation-latest", "gpt-realtime"]
+        {
+            assert!(!ProviderKind::Openai.chats_with(m), "{m}");
+        }
+        assert!(ProviderKind::Openai.chats_with("gpt-6.2-sol") && ProviderKind::Openai.chats_with("o4-mini"));
+        assert!(!ProviderKind::Groq.chats_with("meta-llama/llama-prompt-guard-2-86m"));
+        assert!(!ProviderKind::Groq.chats_with("whisper-large-v3-turbo"));
+        assert!(ProviderKind::Groq.chats_with("openai/gpt-oss-120b"));
+        assert!(!ProviderKind::Subq.chats_with("subq-snap-1.3") && ProviderKind::Subq.chats_with("subq-savant-1.4"));
+        assert!(ProviderKind::Openrouter.chats_with("openai/gpt-audio"));
+    }
+
     #[tokio::test]
     async fn venice_chat_turns_off_its_system_prompt() {
         let (url, req) = serve_once(r#"{}"#).await;
-        let p = Provider { kind: ProviderKind::Venice, base_url: Some(format!("{url}/api")), api_key: Some("vk-test".into()), region: None };
+        let p = Provider {
+            kind: ProviderKind::Venice,
+            base_url: Some(format!("{url}/api")),
+            api_key: Some("vk-test".into()),
+            region: None,
+        };
         let r = crate::ChatRequest {
             model: "zai-org-glm-5".into(),
             system: "You are an agent.".into(),

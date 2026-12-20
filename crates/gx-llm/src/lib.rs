@@ -54,6 +54,21 @@ pub enum ProviderKind {
     Experiential,
     /// Venice AI: private, uncensored open models over an OpenAI-compatible API.
     Venice,
+    /// OpenAI's own API (an API key); every model goes through the Responses API.
+    Openai,
+    /// Vercel AI Gateway: every lab's models as `creator/model`.
+    Vercel,
+    /// SubQ (Subquadratic): long-context Savant models. Its reasoning comes back
+    /// encrypted and is sent back unchanged.
+    Subq,
+    Groq,
+    Cerebras,
+    /// DeepSeek: with tools, every earlier `reasoning_content` must be sent back.
+    Deepseek,
+    /// Moonshot AI (Kimi).
+    Moonshot,
+    /// Z.ai (GLM). The Coding Plan endpoint is a custom base URL.
+    Zai,
     OpenaiCompat,
     /// Voyage AI: embeddings only.
     Voyage,
@@ -63,6 +78,25 @@ pub enum ProviderKind {
     /// into a `bash` tool call. Never talks to the network.
     Echo,
 }
+
+/// Words in the ids of OpenAI's and Groq's speech, image, embedding and safety models.
+const NOT_CHAT: &[&str] = &[
+    "embedding",
+    "tts",
+    "whisper",
+    "transcribe",
+    "dall-e",
+    "image",
+    "moderation",
+    "realtime",
+    "audio",
+    "guard",
+    "orpheus",
+    "sora",
+    "davinci",
+    "babbage",
+    "search",
+];
 
 const KINDS: &[(ProviderKind, &str)] = &[
     (ProviderKind::Anthropic, "anthropic"),
@@ -78,6 +112,14 @@ const KINDS: &[(ProviderKind, &str)] = &[
     (ProviderKind::Crowllm, "crowllm"),
     (ProviderKind::Experiential, "experiential"),
     (ProviderKind::Venice, "venice"),
+    (ProviderKind::Openai, "openai"),
+    (ProviderKind::Vercel, "vercel"),
+    (ProviderKind::Subq, "subq"),
+    (ProviderKind::Groq, "groq"),
+    (ProviderKind::Cerebras, "cerebras"),
+    (ProviderKind::Deepseek, "deepseek"),
+    (ProviderKind::Moonshot, "moonshot"),
+    (ProviderKind::Zai, "zai"),
     (ProviderKind::OpenaiCompat, "openai_compat"),
     (ProviderKind::Voyage, "voyage"),
     (ProviderKind::Elevenlabs, "elevenlabs"),
@@ -106,6 +148,17 @@ impl ProviderKind {
     /// embed or transcribe.
     pub fn chats(&self) -> bool {
         !matches!(self, Self::Voyage | Self::Elevenlabs)
+    }
+    /// Whether an id from the provider's model list is one agents can chat with. OpenAI
+    /// and Groq list speech, image and safety models without marking them; SubQ's Snap
+    /// serves only its Decisions API.
+    pub fn chats_with(&self, model: &str) -> bool {
+        let m = model.to_ascii_lowercase();
+        match self {
+            Self::Openai | Self::Groq => !NOT_CHAT.iter().any(|w| m.contains(w)),
+            Self::Subq => !m.starts_with("subq-snap"),
+            _ => true,
+        }
     }
     /// Whether the `region` setting means anything for this provider.
     pub fn uses_region(&self) -> bool {
@@ -206,6 +259,17 @@ fn gateway(kind: ProviderKind) -> Option<Gateway> {
         ProviderKind::Experiential => Gateway { anthropic: Some(""), ..chat_only("https://api.experientiallabs.ai") },
         // Venice serves Chat Completions and its model list under /api/v1.
         ProviderKind::Venice => chat_only("https://api.venice.ai/api"),
+        // OpenAI: the Responses API for every model (Chat Completions refuses
+        // `max_tokens` on reasoning models).
+        ProviderKind::Openai => Gateway { responses: Some("/v1"), ..chat_only("https://api.openai.com") },
+        ProviderKind::Vercel => chat_only("https://ai-gateway.vercel.sh"),
+        ProviderKind::Subq => chat_only("https://api.subq.ai"),
+        ProviderKind::Groq => chat_only("https://api.groq.com/openai"),
+        ProviderKind::Cerebras => chat_only("https://api.cerebras.ai"),
+        ProviderKind::Moonshot => chat_only("https://api.moonshot.ai"),
+        // No /v1 on DeepSeek; Z.ai's API (and its Coding Plan's) ends in /v4.
+        ProviderKind::Deepseek => Gateway { chat: "", models: "/models", ..chat_only("https://api.deepseek.com") },
+        ProviderKind::Zai => Gateway { chat: "", models: "/models", ..chat_only("https://api.z.ai/api/paas/v4") },
         ProviderKind::OpencodeZen => opencode("https://opencode.ai/inference"),
         ProviderKind::OpencodeGo => opencode("https://opencode.ai/inference/go"),
         // A plain OpenAI-compatible server: the base URL already ends in /v1.
@@ -259,13 +323,45 @@ impl Provider {
         Ok(root.trim_end_matches('/').to_string())
     }
 
-    /// Fields a gateway wants in every Chat Completions body.
-    fn chat_extra(&self) -> serde_json::Value {
+    /// How this gateway's Chat Completions differ from plain OpenAI.
+    fn chat_opts(&self, req: &ChatRequest) -> openai::ChatOpts {
+        use serde_json::json;
+        let effort = req.effort.as_deref();
+        // Moonshot's K3 and Z.ai's newest GLMs take only low, high and max.
+        let three = |e: &str| match e {
+            "low" => "low",
+            "medium" | "high" => "high",
+            _ => "max",
+        };
+        let mut o = openai::ChatOpts { kind: self.kind.as_str(), ..Default::default() };
         match self.kind {
             // Venice adds a system prompt of its own unless told not to; the agent has one.
-            ProviderKind::Venice => serde_json::json!({ "venice_parameters": { "include_venice_system_prompt": false } }),
-            _ => serde_json::Value::Null,
+            ProviderKind::Venice => o.extra = json!({ "venice_parameters": { "include_venice_system_prompt": false } }),
+            // Savant always reasons and hands back an encrypted `rt1.` string to return.
+            ProviderKind::Subq => {
+                o.replay = Some("reasoning");
+                o.hidden_reasoning = true;
+                if let Some(e) = effort {
+                    o.extra = json!({ "reasoning_effort": e });
+                }
+            }
+            ProviderKind::Cerebras => o.replay = Some("reasoning"),
+            // DeepSeek maps medium and xhigh itself.
+            ProviderKind::Deepseek => {
+                o.replay = Some("reasoning_content");
+                if let Some(e) = effort {
+                    o.extra = json!({ "reasoning_effort": e });
+                }
+            }
+            ProviderKind::Moonshot | ProviderKind::Zai => {
+                o.replay = Some("reasoning_content");
+                if let Some(e) = effort {
+                    o.extra = json!({ "reasoning_effort": three(e) });
+                }
+            }
+            _ => {}
         }
+        o
     }
 
     /// Headers a gateway wants on every request.
@@ -292,11 +388,13 @@ impl Provider {
     ) -> Result<EventStream, LlmError> {
         let root = self.root(&g)?;
         let key = self.key();
-        match g.wire_for(&req.model) {
+        let wire = if self.kind == ProviderKind::Openai { Wire::Responses } else { g.wire_for(&req.model) };
+        match wire {
             Wire::Chat => {
                 let ep = Endpoint::new(format!("{root}{}/chat/completions", g.chat)).bearer(key);
                 let ep = self.gateway_headers(ep, Some(&req));
-                openai::stream_with(http, &ep, req, self.chat_extra()).await
+                let opts = self.chat_opts(&req);
+                openai::stream_with(http, &ep, req, opts).await
             }
             Wire::Anthropic => {
                 let key = key.ok_or_else(|| LlmError::Config("API key missing".into()))?;
@@ -390,7 +488,9 @@ impl Provider {
                 let g = gateway(kind).expect("remaining kinds are gateways");
                 let ep = Endpoint::new(format!("{}{}", self.root(&g)?, g.models)).bearer(self.key());
                 let ep = self.gateway_headers(ep, None);
-                openai::list_models(&http, &ep).await
+                let mut models = openai::list_models(&http, &ep).await?;
+                models.retain(|m| self.kind.chats_with(&m.id));
+                Ok(models)
             }
         }
     }

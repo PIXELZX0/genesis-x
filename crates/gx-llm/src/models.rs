@@ -40,6 +40,7 @@ impl ModelInfo {
     /// - vLLM: `max_model_len`; LM Studio: `max_context_length`
     /// - OpenCode Zen/Go (models.dev): `limit.input` (else `limit.context`), `limit.output`
     /// - Venice: `context_length`, `model_spec.availableContextTokens` / `.maxCompletionTokens`
+    /// - Vercel AI Gateway: `context_window`, `max_tokens`
     /// - others: `context_window`, `max_output_tokens`, `max_completion_tokens`
     pub fn from_entry(id: impl Into<String>, m: &Value) -> Self {
         let context_window = first(
@@ -72,8 +73,9 @@ impl ModelInfo {
             ],
         );
         // `max_tokens` is the output cap where the list also gives `max_input_tokens`
-        // (Anthropic); elsewhere it can mean the whole window, so it is not read.
-        if max_output.is_none() && m.get("max_input_tokens").is_some() {
+        // (Anthropic) or `context_window` (Vercel); elsewhere it can mean the whole
+        // window, so it is not read.
+        if max_output.is_none() && (m.get("max_input_tokens").is_some() || count(&m["context_window"]).is_some()) {
             max_output = count(&m["max_tokens"]);
         }
         Self { id: id.into(), context_window, max_output }
@@ -128,6 +130,12 @@ mod tests {
         assert_eq!((v.context_window, v.max_output), (Some(202_752), Some(32_768)));
         let list = json!({ "data": [venice, { "id": "flux", "type": "image" }] });
         assert_eq!(from_list(&list).iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["zai-org-glm-5"]);
+        let vercel = json!({ "id": "anthropic/claude-sonnet-5", "type": "language", "context_window": 1_000_000, "max_tokens": 128_000 });
+        let v = ModelInfo::from_entry("anthropic/claude-sonnet-5", &vercel);
+        assert_eq!((v.context_window, v.max_output), (Some(1_000_000), Some(128_000)));
+        let deepseek = json!({ "id": "deepseek-flash", "context_window": 1_048_576, "max_output_tokens": 393_216 });
+        let d = ModelInfo::from_entry("deepseek-flash", &deepseek);
+        assert_eq!((d.context_window, d.max_output), (Some(1_048_576), Some(393_216)));
         let zen = json!({ "id": "gpt-5.5", "limit": { "context": 1_050_000, "input": 922_000, "output": 128_000 } });
         assert_eq!(ModelInfo::from_entry("gpt-5.5", &zen).context_window, Some(922_000));
     }

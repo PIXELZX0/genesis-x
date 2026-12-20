@@ -6,6 +6,8 @@
 //!   under the Go root (<https://opencode.ai/docs/console/go/#usage>).
 //! - Venice: the USD, DIEM and bundled-credit balances of the key, from
 //!   `/api/v1/api_keys/rate_limits`; DIEM resets at each epoch.
+//! - DeepSeek: the key's balance per currency, from `/user/balance`.
+//! - Moonshot (Kimi): the available USD balance, from `/v1/users/me/balance`.
 //!
 //! Every other provider has no such endpoint: [`Provider::quota`] gives `None`.
 use crate::{codex, Endpoint, LlmError, Provider, ProviderKind};
@@ -59,7 +61,14 @@ pub struct Balance {
 impl ProviderKind {
     /// Whether [`Provider::quota`] can ask this provider about its limits.
     pub fn reports_quota(self) -> bool {
-        matches!(self, ProviderKind::ChatgptCodex | ProviderKind::OpencodeGo | ProviderKind::Venice)
+        matches!(
+            self,
+            ProviderKind::ChatgptCodex
+                | ProviderKind::OpencodeGo
+                | ProviderKind::Venice
+                | ProviderKind::Deepseek
+                | ProviderKind::Moonshot
+        )
     }
 }
 
@@ -86,6 +95,13 @@ impl Provider {
                     .unwrap_or("https://api.venice.ai/api");
                 Endpoint::new(format!("{}/v1/api_keys/rate_limits", root.trim_end_matches('/'))).bearer(self.key())
             }
+            ProviderKind::Deepseek => {
+                Endpoint::new(format!("{}/user/balance", root(self, "https://api.deepseek.com"))).bearer(self.key())
+            }
+            ProviderKind::Moonshot => {
+                Endpoint::new(format!("{}/v1/users/me/balance", root(self, "https://api.moonshot.ai")))
+                    .bearer(self.key())
+            }
             _ => return Ok(None),
         };
         let http = reqwest::Client::builder()
@@ -108,6 +124,8 @@ impl Provider {
         Ok(Some(match self.kind {
             ProviderKind::ChatgptCodex => parse_codex(&body),
             ProviderKind::OpencodeGo => parse_opencode_go(&body),
+            ProviderKind::Deepseek => parse_deepseek(&body),
+            ProviderKind::Moonshot => parse_moonshot(&body),
             _ => parse_venice(&body),
         }))
     }
@@ -191,6 +209,35 @@ fn parse_opencode_go(body: &Value) -> Quota {
     Quota { windows, balances: Vec::new(), plan: None }
 }
 
+/// The provider's custom endpoint, else `default`, without a trailing slash.
+fn root<'a>(p: &'a Provider, default: &'a str) -> &'a str {
+    p.base_url.as_deref().map(str::trim).filter(|b| !b.is_empty()).unwrap_or(default).trim_end_matches('/')
+}
+
+/// `{ is_available, balance_infos: [{ currency, total_balance, … }] }`, amounts as strings.
+fn parse_deepseek(body: &Value) -> Quota {
+    let balances = body["balance_infos"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|b| {
+            let amount = b["total_balance"].as_str().and_then(|a| a.parse().ok()).or(b["total_balance"].as_f64())?;
+            Some(Balance { currency: b["currency"].as_str()?.into(), amount, resets_at: None })
+        })
+        .collect();
+    Quota { windows: Vec::new(), balances, plan: None }
+}
+
+/// `{ code: 0, data: { available_balance, voucher_balance, cash_balance } }`, in USD.
+fn parse_moonshot(body: &Value) -> Quota {
+    let balances = body["data"]["available_balance"]
+        .as_f64()
+        .map(|amount| Balance { currency: "USD".into(), amount, resets_at: None })
+        .into_iter()
+        .collect();
+    Quota { windows: Vec::new(), balances, plan: None }
+}
+
 /// `{ data: { balances: { USD, DIEM, BUNDLED_CREDITS }, nextEpochBegins, apiTier } }`.
 fn parse_venice(body: &Value) -> Quota {
     let d = &body["data"];
@@ -211,6 +258,20 @@ fn parse_venice(body: &Value) -> Quota {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn deepseek_and_moonshot_balances() {
+        let q = parse_deepseek(&json!({ "is_available": true, "balance_infos": [
+            { "currency": "USD", "total_balance": "12.50", "granted_balance": "0.00", "topped_up_balance": "12.50" }
+        ]}));
+        assert_eq!(q.balances.len(), 1);
+        assert_eq!((q.balances[0].currency.as_str(), q.balances[0].amount), ("USD", 12.5));
+        let q = parse_moonshot(
+            &json!({ "code": 0, "data": { "available_balance": 49.58, "voucher_balance": 0, "cash_balance": 49.58 } }),
+        );
+        assert_eq!(q.balances[0].amount, 49.58);
+        assert!(ProviderKind::Deepseek.reports_quota() && ProviderKind::Moonshot.reports_quota());
+    }
 
     #[test]
     fn codex_windows() {
