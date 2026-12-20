@@ -8,9 +8,12 @@
 //!   The writer does not wait: when the other agent's run ends, its reply comes back
 //!   to the session it was written from as a new message from it
 //!   (`<agent_message …>`), which starts the writer's next turn there.
-//! - To another of the agent's own sessions active in the last day (`action: list`
-//!   shows them): the message goes to the person or chat there as the agent's own
-//!   (`<sent_from …>` in front of it), and no run starts.
+//! - To another conversation the agent took part in (`action: list` shows them): a
+//!   person's chat or API chat with it, a channel thread, or a chat room. Each has an
+//!   id of its own ([`conversation_id`]), the same from session to session, so `/new`
+//!   never changes it; the message goes to the conversation's current session, to the
+//!   person or chat there as the agent's own (`<sent_from …>` in front of it), and no
+//!   run starts.
 //!
 //! Agents writing back and forth stop starting each other's runs after [`MAX_HOPS`]
 //! messages without a person in between; their messages still arrive.
@@ -25,12 +28,22 @@ pub const TOOL: &str = "message";
 /// Messages between agents in a row, without a person writing, after which they no
 /// longer start each other's runs.
 pub const MAX_HOPS: i64 = 12;
-/// How recently a session must have been written in to be written to.
-const ACTIVE_HOURS: i64 = 24;
-/// Sessions `action: list` shows at most.
+/// Conversations `action: list` shows at most.
 const LIST_MAX: i64 = 30;
-/// Session kinds someone reads, which a message can go to.
-const READ_KINDS: &[&str] = &["chat", "api", "channel", "room"];
+/// What a conversation id starts with.
+const ID_PREFIX: &str = "c-";
+
+/// A conversation's id, in SQL, for a session `s` of it and what makes the conversation
+/// (the person, the channel thread or the room): the agent's and the conversation's key,
+/// hashed, so it stays the same however many sessions the conversation goes through.
+fn id_sql(key: &str) -> String {
+    format!("'{ID_PREFIX}' || left(md5(s.agent_id::text || ':' || {key}), 10)")
+}
+const CHAT_KEY: &str = "s.kind || ':' || s.created_by::text";
+const CHANNEL_KEY: &str = "'channel:' || t.channel_id::text || ':' || t.key";
+const ROOM_KEY: &str = "'room:' || ra.room_id::text";
+/// Whether the agent said something in session `x`.
+const SPOKE: &str = "EXISTS (SELECT 1 FROM messages m WHERE m.session_id = x AND m.role = 'assistant')";
 
 /// The agents this one may write to: (id, name, description).
 pub async fn targets(st: &AppState, agent: &AgentRow) -> Vec<(Uuid, String, String)> {
@@ -70,9 +83,9 @@ pub fn spec(kind: &str, peers: &[(Uuid, String, String)]) -> ToolSpec {
         )),
         None => d.push_str("Nobody reads this session as it runs, so give `to`. "),
     }
-    d.push_str(&format!(
-        "`to` can name another of your sessions active in the last {ACTIVE_HOURS} hours, by the id `action: list` shows: the message goes to the person or chat there as yours, without starting a run there (for example to tell someone in their chat that a scheduled job found something)."
-    ));
+    d.push_str(
+        "`to` can name another conversation you took part in (a person's chat with you, a chat app thread, a chat room), by the id `action: list` shows: the message goes to the person or chat there as yours, without starting a run there (for example to tell someone in their chat that a scheduled job found something). A conversation keeps its id when a new session of it starts (`/new`), so you can keep the id and use it later; the message goes to its current session.",
+    );
     if !peers.is_empty() {
         let list: Vec<String> = peers
             .iter()
@@ -91,8 +104,8 @@ pub fn spec(kind: &str, peers: &[(Uuid, String, String)]) -> ToolSpec {
         ));
     }
     let mut props = json!({
-        "action": { "type": "string", "enum": ["send", "list"], "description": "send (the default) or list: your other sessions you can write to." },
-        "to": { "type": "string", "description": if peers.is_empty() { "A session id from action list. Omit to write to whoever you talk with here." } else { "An agent's name, or a session id from action list. Omit to write to whoever you talk with here." } },
+        "action": { "type": "string", "enum": ["send", "list"], "description": "send (the default) or list: the conversations you can write to, and this one's id." },
+        "to": { "type": "string", "description": if peers.is_empty() { "A conversation id (c-…) from action list. Omit to write to whoever you talk with here." } else { "An agent's name, or a conversation id (c-…) from action list. Omit to write to whoever you talk with here." } },
         "text": { "type": "string", "description": "The message, in Markdown." },
     });
     if !peers.is_empty() {
@@ -124,9 +137,11 @@ pub(crate) fn agent_header(from: &str, conversation: Uuid, hops: i64) -> String 
     format!("<agent_message from=\"{}\" conversation=\"{conversation}\" hops=\"{hops}\">", attr(from))
 }
 
-/// The text block in front of what the agent sent to this session from another.
-pub(crate) fn sent_header(session: Uuid, kind: &str, title: &str) -> String {
-    format!("<sent_from session=\"{session}\" kind=\"{}\" title=\"{}\">", attr(kind), attr(title))
+/// The text block in front of what the agent sent to this session from another, with
+/// the id of the conversation it was sent from when it is one.
+pub(crate) fn sent_header(session: Uuid, kind: &str, title: &str, conversation: Option<&str>) -> String {
+    let conv = conversation.map(|c| format!(" conversation=\"{}\"", attr(c))).unwrap_or_default();
+    format!("<sent_from session=\"{session}\" kind=\"{}\" title=\"{}\"{conv}>", attr(kind), attr(title))
 }
 
 /// Whether an assistant message is one the agent sent here from another session, which
@@ -349,9 +364,12 @@ async fn conversation(st: &AppState, from: &AgentRow, to: Uuid, parent: Uuid, fr
     Ok(sid)
 }
 
-/// One of the agent's sessions a message can go to.
+/// A conversation the agent took part in, which a message can go to.
 #[derive(sqlx::FromRow)]
 struct Target {
+    /// Its id, the same in every session of it.
+    cid: String,
+    /// Its current session, where messages go.
     id: Uuid,
     kind: String,
     title: String,
@@ -373,48 +391,95 @@ impl Target {
     }
 }
 
-async fn active(st: &AppState, agent: &AgentRow, me: Uuid, id: Option<&str>) -> Result<Vec<Target>, String> {
-    sqlx::query_as(
-        "SELECT s.id, s.kind, s.title, s.status, u.name AS person,
+/// The conversations the agent took part in (said something in), latest first: one per
+/// person it chats with (and per person's API chat), channel thread and chat room, each
+/// with its current session. `find` keeps the one with that id, or the one a session
+/// whose id starts with it belongs to.
+async fn conversations(st: &AppState, agent: &AgentRow, find: Option<&str>, limit: i64) -> Result<Vec<Target>, String> {
+    let (chat, channel, room) = (id_sql(CHAT_KEY), id_sql(CHANNEL_KEY), id_sql(ROOM_KEY));
+    let spoke = |x: &str| SPOKE.replace("= x", &format!("= {x}"));
+    let (spoke_s, spoke_t, spoke_ra) = (spoke("s.id"), spoke("t.session_id"), spoke("ra.session_id"));
+    let q = format!(
+        "WITH conv AS (
+            -- A person's chat (or API chat) with the agent goes on from session to session;
+            -- the current one is the latest, as the chat opens it.
+            SELECT {chat} AS cid, (array_agg(s.id ORDER BY s.created_at DESC))[1] AS id,
+                   bool_or(s.id::text LIKE $3 || '%') AS hit, max(s.updated_at) AS active_at
+              FROM sessions s
+             WHERE s.agent_id = $1 AND s.org_id = $2 AND s.kind IN ('chat', 'api')
+               AND s.parent_session_id IS NULL AND s.created_by IS NOT NULL
+             GROUP BY s.agent_id, s.kind, s.created_by
+            HAVING bool_or({spoke_s})
+            UNION ALL
+            SELECT {channel}, t.session_id, t.session_id::text LIKE $3 || '%', s.updated_at
+              FROM channel_threads t JOIN agent_channels c ON c.id = t.channel_id JOIN sessions s ON s.id = t.session_id
+             WHERE c.agent_id = $1 AND s.agent_id = $1 AND {spoke_t}
+            UNION ALL
+            SELECT {room}, ra.session_id, ra.session_id::text LIKE $3 || '%', s.updated_at
+              FROM room_agents ra JOIN sessions s ON s.id = ra.session_id
+             WHERE ra.agent_id = $1 AND s.agent_id = $1 AND {spoke_ra}
+         )
+         SELECT conv.cid, s.id, s.kind, s.title, s.status, u.name AS person,
                 COALESCE((SELECT c.name FROM channel_threads t JOIN agent_channels c ON c.id = t.channel_id WHERE t.session_id = s.id LIMIT 1),
                          (SELECT COALESCE(NULLIF(r.name, ''), 'chat room') FROM room_agents ra JOIN rooms r ON r.id = ra.room_id WHERE ra.session_id = s.id LIMIT 1)) AS place,
-                s.updated_at
-           FROM sessions s LEFT JOIN users u ON u.id = s.created_by
-          WHERE s.agent_id = $1 AND s.org_id = $2 AND s.id <> $3 AND s.kind = ANY($4)
-            AND s.parent_session_id IS NULL AND s.updated_at > now() - make_interval(hours => $5::int)
-            AND ($6::text IS NULL OR s.id::text LIKE $6 || '%')
-          ORDER BY s.updated_at DESC LIMIT $7",
-    )
-    .bind(agent.id)
-    .bind(agent.org_id)
-    .bind(me)
-    .bind(READ_KINDS.iter().map(|s| s.to_string()).collect::<Vec<_>>())
-    .bind(ACTIVE_HOURS as i32)
-    .bind(id.map(str::to_lowercase))
-    .bind(LIST_MAX)
-    .fetch_all(&st.db)
-    .await
-    .map_err(|e| e.to_string())
+                conv.active_at AS updated_at
+           FROM conv JOIN sessions s ON s.id = conv.id LEFT JOIN users u ON u.id = s.created_by
+          WHERE $3::text IS NULL OR conv.cid = $3 OR conv.hit
+          ORDER BY conv.active_at DESC LIMIT $4"
+    );
+    sqlx::query_as(&q)
+        .bind(agent.id)
+        .bind(agent.org_id)
+        .bind(find.map(str::to_lowercase))
+        .bind(limit)
+        .fetch_all(&st.db)
+        .await
+        .map_err(|e| e.to_string())
 }
 
-fn list_text(ts: &[Target]) -> String {
-    if ts.is_empty() {
-        return format!("You have no other session active in the last {ACTIVE_HOURS} hours that someone reads.");
+/// The id of the conversation a session belongs to, when it is one.
+pub(crate) async fn conversation_id(st: &AppState, session: Uuid) -> Option<String> {
+    let (chat, channel, room) = (id_sql(CHAT_KEY), id_sql(CHANNEL_KEY), id_sql(ROOM_KEY));
+    let q = format!(
+        "SELECT CASE
+            WHEN s.kind IN ('chat', 'api') AND s.parent_session_id IS NULL AND s.created_by IS NOT NULL THEN {chat}
+            WHEN s.kind = 'channel' THEN (SELECT {channel} FROM channel_threads t WHERE t.session_id = s.id)
+            WHEN s.kind = 'room' THEN (SELECT {room} FROM room_agents ra WHERE ra.session_id = s.id)
+          END FROM sessions s WHERE s.id = $1"
+    );
+    sqlx::query_scalar::<_, Option<String>>(&q).bind(session).fetch_optional(&st.db).await.ok().flatten().flatten()
+}
+
+fn ago(t: chrono::DateTime<chrono::Utc>) -> String {
+    let m = (chrono::Utc::now() - t).num_minutes().max(0);
+    match m {
+        0..=59 => format!("{m} min ago"),
+        60..=2879 => format!("{} h ago", m / 60),
+        _ => format!("{} days ago", m / 1440),
     }
-    let mut s =
-        format!("Your other sessions active in the last {ACTIVE_HOURS} hours, latest first (id · kind · title):\n");
+}
+
+fn list_text(here: Option<&str>, ts: &[Target]) -> String {
+    let mut s = String::new();
+    if let Some(h) = here {
+        s.push_str(&format!("This conversation's id: {h}\n"));
+    }
+    if ts.is_empty() {
+        s.push_str("You have taken part in no other conversation that someone reads.");
+        return s;
+    }
+    s.push_str("Other conversations you took part in, latest first (id · kind · title):\n");
     for t in ts {
-        let ago = (chrono::Utc::now() - t.updated_at).num_minutes();
-        let ago = if ago < 60 { format!("{ago} min ago") } else { format!("{} h ago", ago / 60) };
         s.push_str(&format!(
-            "- {} · {} · {} · {ago}{}\n",
-            &t.id.to_string()[..8],
+            "- {} · {} · {} · {}{}\n",
+            t.cid,
             t.kind,
             t.label(),
+            ago(t.updated_at),
             if t.status == "running" { " · running now" } else { "" }
         ));
     }
-    s.push_str("Pass the id as `to`.");
+    s.push_str("Pass the id as `to`; it stays the same when a new session of the conversation starts.");
     s
 }
 
@@ -429,9 +494,19 @@ pub struct Here<'a> {
 
 pub async fn run(h: Here<'_>, call_id: &str, args: &Value) -> Result<VmOutput, String> {
     let st = h.st;
-    let to = args.get("to").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let mut to = args.get("to").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
     if args.get("action").and_then(Value::as_str) == Some("list") {
-        return Ok(out(list_text(&active(st, h.agent, h.session, None).await?)));
+        let here = conversation_id(st, h.session).await;
+        let mut all = conversations(st, h.agent, None, LIST_MAX + 1).await?;
+        all.retain(|t| t.id != h.session && Some(&t.cid) != here.as_ref());
+        all.truncate(LIST_MAX as usize);
+        return Ok(out(list_text(here.as_deref(), &all)));
+    }
+    // This conversation's own id is the same as no `to`.
+    if let Some(t) = to.filter(|t| is_conversation_id(t)) {
+        if conversation_id(st, h.session).await.is_some_and(|c| c.eq_ignore_ascii_case(t)) {
+            to = None;
+        }
     }
     let text = args.get("text").and_then(Value::as_str).map(str::trim).unwrap_or("");
     if text.is_empty() {
@@ -467,7 +542,7 @@ pub async fn run(h: Here<'_>, call_id: &str, args: &Value) -> Result<VmOutput, S
                 }
             }
             k => Err(format!(
-                "nobody reads this {k} session as it runs; give `to`: one of your sessions from action list{}",
+                "nobody reads this {k} session as it runs; give `to`: a conversation id from action list{}",
                 if h.peers.is_empty() { "" } else { ", or an agent" }
             )),
         };
@@ -505,40 +580,45 @@ pub async fn run(h: Here<'_>, call_id: &str, args: &Value) -> Result<VmOutput, S
         )));
     }
 
-    // To another of its sessions.
+    // To another conversation it took part in: by its id, or by the id of one of its
+    // sessions (as earlier versions listed them).
     let hex: String = to.chars().filter(|c| *c != '-').collect();
-    let looks_like_id = hex.len() >= 8 && hex.chars().all(|c| c.is_ascii_hexdigit());
-    if !looks_like_id {
+    let session_id = hex.len() >= 8 && hex.chars().all(|c| c.is_ascii_hexdigit());
+    if !is_conversation_id(to) && !session_id {
         let mut known: Vec<String> = h.peers.iter().map(|p| p.1.clone()).collect();
         if let Some(w) = &writer {
             known.insert(0, w.1.clone());
         }
         return Err(if known.is_empty() {
-            format!("{to:?} is not a session id; list your sessions with action list")
+            format!("{to:?} is not a conversation id; list your conversations with action list")
         } else {
             format!(
-                "you may not write to {to:?}; agents you may write to: {}, or a session id from action list",
+                "you may not write to {to:?}; agents you may write to: {}, or a conversation id from action list",
                 known.join(", ")
             )
         });
     }
-    let found = active(st, h.agent, h.session, Some(&to.to_lowercase())).await?;
+    let found = conversations(st, h.agent, Some(to), 2).await?;
     let t = match found.as_slice() {
         [t] => t,
         [] => {
             return Err(format!(
-                "no session of yours starting with {to} was active in the last {ACTIVE_HOURS} hours; list them with action list"
+                "{to} is no conversation you took part in; you can write only to those action list shows"
             ))
         }
-        _ => return Err(format!("{to} matches more than one session; give more of the id")),
+        _ => return Err(format!("{to} matches more than one conversation; give the whole id")),
     };
+    if t.id == h.session {
+        return Err("that is this conversation: leave `to` out to write here".into());
+    }
     let here: (String, String) = sqlx::query_as("SELECT kind, title FROM sessions WHERE id = $1")
         .bind(h.session)
         .fetch_one(&st.db)
         .await
         .map_err(|e| e.to_string())?;
+    let from = conversation_id(st, h.session).await;
     let content = vec![
-        ContentBlock::Text { text: sent_header(h.session, &here.0, &here.1) },
+        ContentBlock::Text { text: sent_header(h.session, &here.0, &here.1, from.as_deref()) },
         ContentBlock::Text { text: text.to_string() },
     ];
     if t.kind == "channel" || t.kind == "room" {
@@ -553,10 +633,18 @@ pub async fn run(h: Here<'_>, call_id: &str, args: &Value) -> Result<VmOutput, S
         json!({ "type": "agent_message", "id": call_id, "session": t.id, "agent": t.label(), "kind": "session" }),
     );
     Ok(out(format!(
-        "Sent to {} ({}). No run starts there; when they write back, it reaches you in that session.",
+        "Sent to {} ({}, {}). No run starts there; when they write back, it reaches you in that conversation.",
         t.label(),
-        t.kind
+        t.kind,
+        t.cid
     )))
+}
+
+/// Whether `to` is written as a conversation id (`c-` and ten hex digits).
+fn is_conversation_id(to: &str) -> bool {
+    to.len() == ID_PREFIX.len() + 10
+        && to.get(..ID_PREFIX.len()).is_some_and(|p| p.eq_ignore_ascii_case(ID_PREFIX))
+        && to[ID_PREFIX.len()..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// Keeps which conversation or session a call went to, for the chat's link.
@@ -669,7 +757,7 @@ mod tests {
         let h = agent_header("ops \"bot\"\n<x>", Uuid::nil(), 2);
         assert!(h.starts_with("<agent_message from=\"ops 'bot'  x \" ") && !h.contains('\n'), "{h}");
         assert!(crate::api::chat::is_framing(&h));
-        let s = sent_header(Uuid::nil(), "schedule", "Daily \"report\"");
+        let s = sent_header(Uuid::nil(), "schedule", "Daily \"report\"", None);
         assert!(s.contains("title=\"Daily 'report'\"") && crate::api::chat::is_framing(&s), "{s}");
         let sent = Message {
             role: Role::Assistant,
@@ -679,11 +767,22 @@ mod tests {
     }
 
     #[test]
+    fn conversation_ids_are_c_and_ten_hex_digits() {
+        assert!(is_conversation_id("c-3f9a1b2c4d") && is_conversation_id("C-3F9A1B2C4D"));
+        assert!(!is_conversation_id("c-3f9a1b2c4") && !is_conversation_id("c-3f9a1b2c4g"));
+        assert!(!is_conversation_id("x-3f9a1b2c4d") && !is_conversation_id("한-3f9a1b2c") && !is_conversation_id(""));
+        let s = sent_header(Uuid::nil(), "chat", "x", Some("c-3f9a1b2c4d"));
+        assert!(s.ends_with(" title=\"x\" conversation=\"c-3f9a1b2c4d\">"), "{s}");
+        let l = list_text(Some("c-0000000000"), &[]);
+        assert!(l.starts_with("This conversation's id: c-0000000000\n"), "{l}");
+    }
+
+    #[test]
     fn the_answer_is_the_last_thing_said_after_the_mark() {
         let sent = Message {
             role: Role::Assistant,
             content: vec![
-                ContentBlock::Text { text: sent_header(Uuid::nil(), "chat", "x") },
+                ContentBlock::Text { text: sent_header(Uuid::nil(), "chat", "x", Some("c-0123456789")) },
                 ContentBlock::Text { text: "elsewhere".into() },
             ],
         };

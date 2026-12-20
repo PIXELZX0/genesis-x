@@ -29,7 +29,7 @@ export type Sender = { kind: 'agent'; from: string; conversation: string; hops: 
 export function parseSender(text: string): Sender | null {
   let m = /^<agent_message from="([^"]*)" conversation="([^"]*)" hops="(\d+)">$/.exec(text)
   if (m) return { kind: 'agent', from: m[1], conversation: m[2], hops: Number(m[3]) }
-  m = /^<sent_from session="([^"]*)" kind="([^"]*)" title="([^"]*)">$/.exec(text)
+  m = /^<sent_from session="([^"]*)" kind="([^"]*)" title="([^"]*)"(?: conversation="[^"]*")?>$/.exec(text)
   if (m) return { kind: 'sent', session: m[1], sessionKind: m[2], title: m[3] }
   return null
 }
