@@ -20,8 +20,32 @@ plugins/x/.genesis-x/plugin.json   # optional: name, version, description, autho
 plugins/x/skills/<skill>/SKILL.md  # front matter: name, description
 plugins/x/commands/<name>.md       # read as skills too
 plugins/x/.mcp.json                # {"mcpServers": {"name": {"command", "args", "env"} | {"type": "http", "url", "headers"}}}
+plugins/x/hooks/hooks.json         # optional: command hooks on tool calls (Claude Code's format)
 ```
 
 A plugin can also add **channels** with `channels` in its `plugin.json`: `{"name": {"title", "description", "command", "args", "env" | "url", "headers", "fields", "allowed_hint", "open"}}`. The server configuration is the channel's bridge; its `${VAR}` placeholders are the channel's settings, asked for when the channel is added. A bridge is an MCP server with the tools `identify`, `poll` (long poll from a cursor Genesis X keeps), `send` and, optionally, `send_file`; `plugin-authoring` describes them and the official `matrix` plugin is a complete example.
+
+## Hooks
+
+A plugin can run **command hooks** before and after the agent's tool calls, in Claude Code's format: `hooks/hooks.json`, or `hooks` in `plugin.json` (inline, or the paths of files).
+
+```json
+{
+  "hooks": {
+    "PreToolUse":  [{ "matcher": "read_file", "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hook.py\"", "timeout": 10 }] }],
+    "PostToolUse": [{ "matcher": "bash|grep", "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hook.py\"" }] }]
+  }
+}
+```
+
+- `PreToolUse` and `PostToolUse` are supported; other events and other hook types (`prompt`, `http`, …) are ignored.
+- `matcher` is a regular expression the whole tool name must match (none, or `*`, matches every tool). Genesis X's names (`bash`, `read_file`, `write_file`, `edit_file`, `grep`, `glob`, `mcp`, …) and Claude Code's (`Bash`, `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Skill`, `Task`) both match; an `mcp` call also matches `mcp__<server>__<tool>`, e.g. `mcp__github:github__create_issue`. The input is Genesis X's own (`bash` has `command`, `read_file` has `path`, `offset`, `limit`).
+- The command runs with bash on the computer the call uses (else the default computer), in the home folder, with the plugin unpacked there. `CLAUDE_PLUGIN_ROOT` and `GX_PLUGIN_ROOT` are its folder; the plugin's settings are environment variables. `timeout` is in seconds (default 30, at most 120).
+- The event comes as JSON on stdin: `hook_event_name`, `session_id`, `agent`, `computer`, `tool_name`, `tool_input`, `tool_use_id`, and for `PostToolUse` `tool_response` (`output`, the text the agent would see after secrets are hidden, and `is_error`).
+- The answer, as in Claude Code: exit 0 with nothing to carry on, or with a JSON object on stdout. `PreToolUse` refuses the call with `hookSpecificOutput.permissionDecision: "deny"` (`"ask"` is refused too: a plugin cannot ask a person) and `permissionDecisionReason`, or the older `decision: "block"` with `reason`; `hookSpecificOutput.updatedInput` replaces the input, and the tool policy checks the changed call again. `PostToolUse` replaces the text the agent sees with `hookSpecificOutput.updatedToolOutput` (Claude Code's `updatedMCPToolOutput` works too); `decision: "block"` with `reason` adds the reason to the result. `hookSpecificOutput.additionalContext` is added to the result for both. Exit 2 refuses the call (`PreToolUse`) or adds stderr to the result (`PostToolUse`). Any other exit, a timeout or a failure is logged and skipped: plugin hooks never stop the agent.
+- Hooks run one after another in plugin order; each sees the input or output the ones before it left. A call refused by the tool policy runs no hooks.
+- These hooks are separate from the agent's webhooks (Harness › Hooks), which post to URLs and run after them.
+
+The official `context-sandbox` plugin uses them to keep large reads and command output out of the agent's context.
 
 A marketplace entry may also point at another GitHub repository (`{"source": "github", "repo": "owner/repo"}`, or `url`/`git-subdir` with a github.com URL), which is fetched on install. A repository without a marketplace file but with a plugin at its root is one plugin. Private repositories and hosts other than GitHub are not supported. The official repository's `plugin-authoring` plugin documents the format in full.

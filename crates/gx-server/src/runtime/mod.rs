@@ -21,6 +21,7 @@ pub mod mcp;
 pub mod memory;
 pub mod message;
 pub mod plan;
+pub mod plugin_hooks;
 pub mod plugins;
 pub mod policy;
 pub mod prompt;

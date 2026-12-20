@@ -811,6 +811,8 @@ export interface CatalogPlugin {
   mcp: { name: string; transport: string }[]
   /** Channels the plugin adds (people talk to the agent from them). */
   channels?: { name: string; title: string; transport: string }[]
+  /** Command hooks it runs on the agent's computer before or after tool calls. */
+  hooks?: PluginHook[]
   vars: PluginVar[]
   files?: number
   size?: number
@@ -835,6 +837,11 @@ export interface PluginRepo {
   created_at: string
 }
 
+export interface PluginHook {
+  event: string
+  matcher: string | null
+}
+
 /** A plugin installed on an agent. */
 export interface InstalledPlugin {
   id: string
@@ -851,6 +858,7 @@ export interface InstalledPlugin {
   mcp: { name: string; transport: string }[]
   /** Channels the plugin adds (people talk to the agent from them). */
   channels?: { name: string; title: string; transport: string }[]
+  hooks?: PluginHook[]
   vars: (PluginVar & { set: boolean })[]
   update: { version: string | null } | null
   repo_removed: boolean

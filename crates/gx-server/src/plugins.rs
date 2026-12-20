@@ -18,6 +18,9 @@
 //!   configuration (`command`/`args`/`env` or `url`/`headers`) whose `${VAR}`
 //!   placeholders are the channel's settings, asked for when the channel is added. See
 //!   `crate::channels::plugin` for the tools a bridge offers.
+//! * `hooks/hooks.json` (or `hooks` in the manifest), in Claude Code's format: commands
+//!   run on the agent's computer before and after tool calls (`PreToolUse`,
+//!   `PostToolUse`). See `crate::runtime::plugin_hooks`.
 //!
 //! Repositories are downloaded as one tarball from codeload.github.com, so syncing costs
 //! no GitHub API calls. Plugins a marketplace takes from another GitHub repository
@@ -384,7 +387,7 @@ pub fn marketplace(tree: &Tree, src: &Source) -> Result<Marketplace, String> {
     }
     // A repository that is itself one plugin.
     let manifest = MANIFEST_FILES.iter().find_map(|f| tree.json(f).ok().flatten());
-    if manifest.is_some() || tree.has_dir("skills") || tree.exists(".mcp.json") {
+    if manifest.is_some() || tree.has_dir("skills") || tree.exists(".mcp.json") || tree.exists(HOOK_FILE) {
         let m = manifest.unwrap_or_else(|| json!({}));
         let name = str_field(&m, "name").unwrap_or(&src.repo).to_string();
         return Ok(Marketplace {
@@ -500,12 +503,69 @@ pub struct Plugin {
     /// Channel declarations by name: a bridge server configuration plus `title`,
     /// `description`, `fields`, `open` and `allowed_hint`.
     pub channels: Map<String, Value>,
+    /// Command hooks on tool calls.
+    pub hooks: Vec<HookDef>,
     pub vars: Vec<Var>,
     pub files: usize,
     pub size: usize,
     pub digest: String,
     /// tar.gz of the plugin's folder.
     pub bundle: Vec<u8>,
+}
+
+/// Events plugin hooks may handle. Others in a hooks file are ignored.
+pub const HOOK_EVENTS: &[&str] = &["PreToolUse", "PostToolUse"];
+const HOOK_FILE: &str = "hooks/hooks.json";
+const MAX_HOOKS: usize = 32;
+
+/// One command hook of a plugin, from Claude Code's hooks format.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HookDef {
+    pub event: String,
+    /// A regular expression the whole tool name must match; none matches every tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matcher: Option<String>,
+    /// Run with bash on the agent's computer; the event comes as JSON on stdin.
+    pub command: String,
+    /// Seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<u64>,
+}
+
+/// The regular expression of a hook matcher, which must match the whole tool name.
+pub fn hook_matcher(m: &str) -> Result<regex::Regex, String> {
+    regex::Regex::new(&format!("^(?:{m})$"))
+        .map_err(|e| format!("the hook matcher {m:?} is not a valid regular expression: {e}"))
+}
+
+/// Command hooks from a hooks file: `{"hooks": {"PreToolUse": [{"matcher", "hooks":
+/// [{"type": "command", "command", "timeout"}]}]}}`, or the event map itself. Hooks of
+/// other types and events are left out.
+fn hook_defs(v: &Value) -> Result<Vec<HookDef>, String> {
+    let events = v.get("hooks").and_then(Value::as_object).or(v.as_object());
+    let mut out = Vec::new();
+    for event in HOOK_EVENTS {
+        let Some(groups) = events.and_then(|e| e.get(*event)) else { continue };
+        for g in groups.as_array().into_iter().flatten() {
+            let matcher = str_field(g, "matcher").filter(|m| *m != "*").map(String::from);
+            if let Some(m) = &matcher {
+                hook_matcher(m)?;
+            }
+            for h in g.get("hooks").and_then(Value::as_array).into_iter().flatten() {
+                if str_field(h, "type").unwrap_or("command") != "command" {
+                    continue;
+                }
+                let Some(command) = str_field(h, "command") else { continue };
+                out.push(HookDef {
+                    event: event.to_string(),
+                    matcher: matcher.clone(),
+                    command: command.to_string(),
+                    timeout: h.get("timeout").and_then(Value::as_u64),
+                });
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn paths(v: Option<&Value>) -> Vec<String> {
@@ -767,6 +827,25 @@ pub fn read_plugin(tree: &Tree, dir: &str, entry: &Value) -> Result<Plugin, Stri
             .unwrap_or_default(),
         _ => Map::new(),
     };
+    // Hooks: hooks/hooks.json, and the manifest's `hooks` (inline, or files).
+    let mut hooks = Vec::new();
+    let declared = manifest.get("hooks").or(entry.get("hooks"));
+    let mut files = vec![HOOK_FILE.to_string()];
+    match declared {
+        Some(v @ Value::Object(_)) => hooks.extend(hook_defs(v)?),
+        other => files.extend(paths(other).into_iter().map(|p| join("", &p)).filter(|p| p != HOOK_FILE)),
+    }
+    for f in files {
+        if let Some(v) = tree.json(&at(&f))? {
+            hooks.extend(hook_defs(&v)?);
+        }
+    }
+    if hooks.len() > MAX_HOOKS {
+        return Err(format!("the plugin has more than {MAX_HOOKS} hooks"));
+    }
+
+    // Settings come from the MCP configurations. Hook commands are run by bash, which
+    // reads `${NAME}` from the environment itself, so they add none.
     let mut found = BTreeMap::new();
     walk_strings(&Value::Object(mcp.clone()), &mut |s| placeholders(s, &mut found));
     let vars = found.into_iter().map(|(name, required)| Var { name, required }).collect();
@@ -782,6 +861,7 @@ pub fn read_plugin(tree: &Tree, dir: &str, entry: &Value) -> Result<Plugin, Stri
         skills,
         mcp,
         channels,
+        hooks,
         vars,
         files,
         size,
@@ -834,11 +914,16 @@ pub fn summary(p: &Plugin) -> Value {
         "skills": p.skills.iter().map(|s| json!({ "name": s.name, "description": s.description })).collect::<Vec<_>>(),
         "mcp": mcp_summary(&p.mcp),
         "channels": channel_summary(&p.channels),
+        "hooks": hook_summary(&p.hooks),
         "vars": p.vars,
         "files": p.files,
         "size": p.size,
         "digest": p.digest,
     })
+}
+
+pub fn hook_summary(hooks: &[HookDef]) -> Vec<Value> {
+    hooks.iter().map(|h| json!({ "event": h.event, "matcher": h.matcher })).collect()
 }
 
 pub fn mcp_summary(mcp: &Map<String, Value>) -> Vec<Value> {
@@ -855,7 +940,7 @@ fn listing_summary(l: &Listing) -> Value {
         "author": author(e),
         "homepage": str_field(e, "homepage"),
         "category": str_field(e, "category"),
-        "skills": [], "mcp": [], "channels": [], "vars": [],
+        "skills": [], "mcp": [], "channels": [], "hooks": [], "vars": [],
     })
 }
 
@@ -1037,6 +1122,42 @@ mod tests {
         assert!(back.contains(&"skills/x/scripts/run.sh".to_string()));
         // Same files, same digest.
         assert_eq!(read_plugin(&t, "", &json!({})).unwrap().digest, p.digest);
+    }
+
+    #[test]
+    fn reads_hooks() {
+        let t = tree(&[
+            (".genesis-x/plugin.json", r#"{"name":"ctx","hooks":"./extra/hooks.json"}"#),
+            (
+                "hooks/hooks.json",
+                r#"{"description":"x","hooks":{
+                    "PreToolUse":[{"matcher":"Bash|read_file","hooks":[{"type":"command","command":"node ${CLAUDE_PLUGIN_ROOT}/pre.mjs","timeout":5}]}],
+                    "PostToolUse":[{"matcher":"*","hooks":[{"command":"python3 post.py ${HOME}"},{"type":"prompt","prompt":"no"}]}],
+                    "SessionStart":[{"hooks":[{"type":"command","command":"x"}]}]
+                }}"#,
+            ),
+            ("extra/hooks.json", r#"{"PostToolUse":[{"hooks":[{"type":"command","command":"two"}]}]}"#),
+        ]);
+        let m = marketplace(&t, &src()).unwrap();
+        let p = read_plugin(&t, "", &m.plugins[0].entry).unwrap();
+        let got: Vec<_> =
+            p.hooks.iter().map(|h| (h.event.as_str(), h.matcher.as_deref(), h.command.as_str(), h.timeout)).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("PreToolUse", Some("Bash|read_file"), "node ${CLAUDE_PLUGIN_ROOT}/pre.mjs", Some(5)),
+                ("PostToolUse", None, "python3 post.py ${HOME}", None),
+                ("PostToolUse", None, "two", None),
+            ]
+        );
+        // `${HOME}` in a hook command is bash's, not a setting.
+        assert!(p.vars.is_empty());
+        let bad = tree(&[
+            (".genesis-x/plugin.json", r#"{"name":"bad"}"#),
+            ("hooks/hooks.json", r#"{"hooks":{"PreToolUse":[{"matcher":"(","hooks":[{"command":"x"}]}]}}"#),
+        ]);
+        let m = marketplace(&bad, &src()).unwrap();
+        assert!(read_plugin(&bad, "", &m.plugins[0].entry).err().unwrap().contains("matcher"));
     }
 
     #[test]

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ExternalLink, Lock, Package, Plus, Puzzle, RefreshCw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { api, del, post, type CatalogPlugin, type PluginRepo } from '../api'
+import { api, del, post, type CatalogPlugin, type PluginHook, type PluginRepo } from '../api'
 import { InstallPluginModal } from '../components/InstallPlugin'
 import { Page } from '../components/Page'
 import { Button, Dot, Empty, ErrorText, Input, PageHeader, Panel, SearchBox, Tag, cx } from '../components/ui'
@@ -105,12 +105,13 @@ function RepoSection({ repo, q, onInstall }: { repo: PluginRepo; q: string; onIn
   )
 }
 
-export function offerTags(p: { skills: unknown[]; mcp: unknown[]; vars: unknown[]; channels?: { title: string }[] }) {
+export function offerTags(p: { skills: unknown[]; mcp: unknown[]; vars: unknown[]; channels?: { title: string }[]; hooks?: PluginHook[] }) {
   const tags: string[] = []
   const n = (k: string, c: number) => tr(k, c === 1 ? 'one' : 'other', { n: c })
   if (p.skills.length) tags.push(n('plugins.skills', p.skills.length))
   if (p.mcp.length) tags.push(t('plugins.mcp', { n: p.mcp.length }))
   for (const c of p.channels ?? []) tags.push(t('plugins.channelTag', { name: c.title }))
+  for (const e of new Set((p.hooks ?? []).map((h) => h.event))) tags.push(t('plugins.hookTag', { event: e }))
   if (p.vars.length) tags.push(n('plugins.settings', p.vars.length))
   return tags
 }

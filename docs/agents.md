@@ -283,3 +283,5 @@ ok = hmac.compare_digest(expected, request.headers["X-GX-Signature"]) and abs(ti
 ```
 
 **Send test** posts a `ping` event. The panel shows each hook's last status.
+
+Plugins can also bring **command hooks** that run on the agent's computer before and after tool calls and may refuse a call, change its input or replace its output: see [Plugins › Hooks](plugins.md#hooks). They run before these webhooks, which see the call as the plugin hooks left it.

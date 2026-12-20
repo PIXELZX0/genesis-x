@@ -1,6 +1,7 @@
 //! The tools an agent sees, and their execution on the agent's computers (VMs in the code).
 use super::{
     mcp::McpSet,
+    plugin_hooks,
     plugins::PluginSet,
     policy::{self, Verdict},
     re, RunError,
@@ -144,6 +145,18 @@ pub struct AgentCtx {
 
 fn schema(props: Value, required: &[&str]) -> Value {
     json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false })
+}
+
+/// The text parts of a tool result, joined.
+fn text_of(parts: &[ToolResultPart]) -> String {
+    parts
+        .iter()
+        .filter_map(|p| match p {
+            ToolResultPart::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn out_to_parts(o: &VmOutput) -> Vec<ToolResultPart> {
@@ -594,6 +607,37 @@ impl AgentCtx {
     pub async fn execute(&self, id: String, name: String, input: Value, refuse: Option<String>) -> ContentBlock {
         let started = Instant::now();
         let st = &self.st;
+        // Plugins' before-tool hooks may refuse the call or change its input; a changed
+        // call goes through the policy again.
+        let (mut input, mut refuse, mut hook_notes) = (input, refuse, Vec::new());
+        let hook_vm = if self.plugins.has_hooks(plugin_hooks::PRE) || self.plugins.has_hooks(plugin_hooks::POST) {
+            self.pick_vm(&input).await.ok()
+        } else {
+            None
+        };
+        let pre = hook_vm
+            .as_ref()
+            .filter(|_| self.plugins.has_hooks(plugin_hooks::PRE) && input.get(INVALID_JSON_KEY).is_none());
+        if let (None, Some(vm)) = (&refuse, pre) {
+            let call = self.hook_call(&id, &name, &input);
+            match plugin_hooks::pre_tool(st, &self.plugins, vm, &call).await {
+                plugin_hooks::Pre::Deny(why) => refuse = Some(why),
+                plugin_hooks::Pre::Run { input: changed, notes } => {
+                    hook_notes = notes;
+                    if let Some(new) = changed.filter(|n| *n != input) {
+                        match self.verdict(&name, &new).await {
+                            Verdict::Allow => input = new,
+                            Verdict::Deny(why) => refuse = Some(format!("a plugin hook changed this call, and then: {why}")),
+                            Verdict::Ask(rule) => {
+                                refuse = Some(format!(
+                                    "a plugin hook changed this call into one that needs a person's approval ({rule}), so it was not run"
+                                ))
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let plugin_skill = name == "skill" && self.plugins_skill(&input);
         let vm_for_log = if [
             "mcp",
@@ -638,6 +682,7 @@ impl AgentCtx {
             Some(why) => Some(why),
             None => super::hooks::before_tool(st, &self.agent, self.session, (&id, &name, &input)).await,
         };
+        let ran = refuse.is_none() && input.get(INVALID_JSON_KEY).is_none();
         let (parts, is_error) = if let Some(why) = refuse {
             (vec![ToolResultPart::Text { text: why }], true)
         } else if input.get(INVALID_JSON_KEY).is_some() {
@@ -653,8 +698,8 @@ impl AgentCtx {
                 Err(e) => (vec![ToolResultPart::Text { text: e }], true),
             }
         };
-        // Secrets the agent may use never reach the model, the chat or the log.
-        let parts: Vec<ToolResultPart> = {
+        // Secrets the agent may use never reach the model, the chat, the log or a hook.
+        let mut parts: Vec<ToolResultPart> = {
             let vault = self.vault.read().await;
             parts
                 .into_iter()
@@ -664,15 +709,24 @@ impl AgentCtx {
                 })
                 .collect()
         };
+        // Plugins' after-tool hooks may replace the text the model sees, or add to it.
+        if let (true, Some(vm)) = (ran, hook_vm.as_ref().filter(|_| self.plugins.has_hooks(plugin_hooks::POST))) {
+            let text = text_of(&parts);
+            let call = self.hook_call(&id, &name, &input);
+            let post = plugin_hooks::post_tool(st, &self.plugins, vm, &call, &text, is_error).await;
+            if let Some(new) = post.output {
+                let new = self.vault.read().await.redact(&new);
+                parts.retain(|p| !matches!(p, ToolResultPart::Text { .. }));
+                parts.insert(0, ToolResultPart::Text { text: new });
+            }
+            hook_notes.extend(post.notes);
+        }
+        if !hook_notes.is_empty() {
+            let notes = self.vault.read().await.redact(&hook_notes.join("\n"));
+            parts.push(ToolResultPart::Text { text: notes });
+        }
         let ms = started.elapsed().as_millis() as i32;
-        let text: String = parts
-            .iter()
-            .filter_map(|p| match p {
-                ToolResultPart::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text = text_of(&parts);
         let images: Vec<Value> = parts
             .iter()
             .filter_map(|p| match p {
@@ -703,6 +757,10 @@ impl AgentCtx {
             json!({ "type": "tool_result", "id": id, "text": text, "images": images, "files": files, "is_error": is_error, "duration_ms": ms }),
         );
         ContentBlock::ToolResult { tool_use_id: id, content: parts, is_error }
+    }
+
+    fn hook_call<'a>(&'a self, id: &'a str, name: &'a str, input: &'a Value) -> plugin_hooks::Call<'a> {
+        plugin_hooks::Call { session: self.session, agent: (self.agent.id, &self.agent.name), id, tool: name, input }
     }
 
     async fn dispatch(&self, id: &str, name: &str, input: &Value) -> Result<VmOutput, String> {

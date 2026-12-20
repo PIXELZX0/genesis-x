@@ -83,7 +83,15 @@ impl Bridge {
         keys.sort();
         h.update(serde_json::to_vec(&keys).unwrap_or_default());
         let id = Uuid::from_slice(&h.finalize()[..16]).unwrap_or_else(|_| Uuid::new_v4());
-        let installed = Installed { id: plugin, name, digest, skills: Vec::new(), mcp: Default::default(), env: all };
+        let installed = Installed {
+            id: plugin,
+            name,
+            digest,
+            skills: Vec::new(),
+            mcp: Default::default(),
+            hooks: Vec::new(),
+            env: all,
+        };
         let set = McpSet::bridge(Arc::new(PluginSet::of(vec![installed])), 0, id, channel, &config)
             .ok_or("the channel's bridge is neither a stdio nor an http server")?;
         Ok(Bridge { set, agent })

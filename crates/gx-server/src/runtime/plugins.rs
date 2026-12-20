@@ -1,7 +1,11 @@
 //! Plugins installed on an agent, during a run: their skills (loaded with the `skill`
 //! tool and listed in the system prompt with the skill library's) and their files, unpacked on a VM when a skill or a
 //! plugin's stdio MCP server needs them.
-use crate::{plugins::Skill, state::AppState, vmops};
+use crate::{
+    plugins::{HookDef, Skill},
+    state::AppState,
+    vmops,
+};
 use base64::Engine;
 use gx_proto::vm::{VmOutput, VmRequest};
 use serde_json::{Map, Value};
@@ -15,6 +19,8 @@ pub struct Installed {
     pub digest: String,
     pub skills: Vec<Skill>,
     pub mcp: Map<String, Value>,
+    /// Command hooks on tool calls (`super::plugin_hooks`).
+    pub hooks: Vec<HookDef>,
     /// Values for the `${VAR}` placeholders of the MCP configurations.
     pub env: HashMap<String, String>,
 }
@@ -46,8 +52,8 @@ impl PluginSet {
     }
     /// The agent's enabled plugins. Bundles stay in the database until a VM needs them.
     pub async fn load(st: &AppState, agent: Uuid) -> Self {
-        let rows: Vec<(Uuid, String, String, Value, Value, Option<Vec<u8>>)> = sqlx::query_as(
-            "SELECT id, name, digest, skills, mcp_servers, env_enc FROM agent_plugins
+        let rows: Vec<(Uuid, String, String, Value, Value, Value, Option<Vec<u8>>)> = sqlx::query_as(
+            "SELECT id, name, digest, skills, mcp_servers, hooks, env_enc FROM agent_plugins
              WHERE agent_id = $1 AND enabled ORDER BY name",
         )
         .bind(agent)
@@ -56,12 +62,13 @@ impl PluginSet {
         .unwrap_or_default();
         let list = rows
             .into_iter()
-            .map(|(id, name, digest, skills, mcp, env)| Installed {
+            .map(|(id, name, digest, skills, mcp, hooks, env)| Installed {
                 id,
                 name,
                 digest,
                 skills: serde_json::from_value(skills).unwrap_or_default(),
                 mcp: mcp.as_object().cloned().unwrap_or_default(),
+                hooks: serde_json::from_value(hooks).unwrap_or_default(),
                 env: env
                     .and_then(|e| st.crypto.open(&e).ok())
                     .and_then(|b| serde_json::from_slice(&b).ok())
@@ -207,6 +214,7 @@ mod tests {
             digest: "d".into(),
             skills,
             mcp: Map::new(),
+            hooks: Vec::new(),
             env: HashMap::new(),
         };
         PluginSet {

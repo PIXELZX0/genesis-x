@@ -75,8 +75,12 @@ export function InstallPluginModal({ repo, plugin: p, preselect, onClose, onDone
           {(p.channels ?? []).map((c) => (
             <Tag key={c.name}>{t('plugins.channelTag', { name: c.title })}</Tag>
           ))}
+          {(p.hooks ?? []).map((h, i) => (
+            <Tag key={`hook-${i}`}>{h.matcher ? t('plugins.hookTagFor', { event: h.event, matcher: h.matcher }) : t('plugins.hookTag', { event: h.event })}</Tag>
+          ))}
         </div>
         {p.external && <p className="text-[12px] text-fg-3">{t('plugins.externalHint', { source: p.external })}</p>}
+        {(p.hooks ?? []).length > 0 && <p className="text-[12px] text-fg-3">{t('plugins.hooksHint')}</p>}
         {(p.author || p.homepage) && (
           <p className="text-[12px] text-fg-3">
             {p.author}

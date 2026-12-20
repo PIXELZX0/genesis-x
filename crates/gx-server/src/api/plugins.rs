@@ -278,6 +278,7 @@ type InstalledRow = (
     chrono::DateTime<chrono::Utc>,
     chrono::DateTime<chrono::Utc>,
     Value,
+    Value,
 );
 
 /// `GET /api/agents/{id}/plugins`
@@ -285,7 +286,7 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>
     let (a, _) = agents::load(&st, &actor, id).await?;
     let rows: Vec<InstalledRow> = sqlx::query_as(
         "SELECT id, repo_id, source, name, version, description, digest, skills, mcp_servers, vars, env_enc,
-                enabled, installed_at, updated_at, channels
+                enabled, installed_at, updated_at, channels, hooks
          FROM agent_plugins WHERE agent_id = $1 ORDER BY name",
     )
     .bind(a.id)
@@ -324,6 +325,7 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>
         at,
         updated,
         channels,
+        hooks,
     ) in rows
     {
         let set: HashSet<String> = decrypt_env(&st, env.as_deref()).into_keys().collect();
@@ -350,6 +352,7 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>
                 .map(|s| json!({ "name": s["name"], "description": s["description"] })).collect::<Vec<_>>(),
             "mcp": plugins::mcp_summary(mcp.as_object().unwrap_or(&Map::new())),
             "channels": plugins::channel_summary(channels.as_object().unwrap_or(&Map::new())),
+            "hooks": plugins::hook_summary(&serde_json::from_value::<Vec<plugins::HookDef>>(hooks).unwrap_or_default()),
             "vars": vars,
             "update": update,
             "repo_removed": repo.is_none(),
@@ -444,8 +447,8 @@ pub async fn install(
     let pid = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO agent_plugins (id, agent_id, repo_id, source, name, version, description, digest, skills, mcp_servers,
-                                    vars, bundle, env_enc, installed_by, channels)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
+                                    vars, bundle, env_enc, installed_by, channels, hooks)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
     )
     .bind(pid)
     .bind(a.id)
@@ -462,6 +465,7 @@ pub async fn install(
     .bind(seal_env(&st, &env))
     .bind(actor.user_id)
     .bind(Value::Object(p.channels.clone()))
+    .bind(json!(p.hooks))
     .execute(&st.db)
     .await?;
     enable_mcp(&st, a.id, &p).await?;
@@ -541,7 +545,7 @@ pub async fn upgrade(
     let env = merge_env(decrypt_env(&st, env.as_deref()), &HashMap::new(), &p.vars);
     sqlx::query(
         "UPDATE agent_plugins SET source = $2, version = $3, description = $4, digest = $5, skills = $6, mcp_servers = $7,
-                                  vars = $8, bundle = $9, env_enc = $10, channels = $11, updated_at = now()
+                                  vars = $8, bundle = $9, env_enc = $10, channels = $11, hooks = $12, updated_at = now()
          WHERE id = $1",
     )
     .bind(pid)
@@ -555,6 +559,7 @@ pub async fn upgrade(
     .bind(&p.bundle)
     .bind(seal_env(&st, &env))
     .bind(Value::Object(p.channels.clone()))
+    .bind(json!(p.hooks))
     .execute(&st.db)
     .await?;
     enable_mcp(&st, a.id, &p).await?;
