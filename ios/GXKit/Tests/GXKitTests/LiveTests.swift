@@ -177,14 +177,14 @@ final class LiveTests: XCTestCase {
         let up: Uploaded = try await c.upload("/api/sessions/\(session.id)/attachments", query: ["name": "data 1.bin"], data: bytes, contentType: "application/octet-stream")
         XCTAssertEqual(up.size, bytes.count)
         struct FileMsg: Encodable { let text: String; let images: [ImageData]; let attachments: [String]; let interrupt: Bool }
-        let _: JSONValue = try await c.post("/api/sessions/\(session.id)/messages", FileMsg(text: "run: wc -c ~/uploads/'data 1.bin'", images: [], attachments: [up.id], interrupt: false))
+        let _: JSONValue = try await c.post("/api/sessions/\(session.id)/messages", FileMsg(text: "run: wc -c ~/Downloads/'data 1.bin'", images: [], attachments: [up.id], interrupt: false))
         let withFile: SessionDetail = try await waitFor("the file's message") {
             let d: SessionDetail = try await c.get("/api/sessions/\(session.id)")
             return d.messages.contains { $0.content.contains { $0.file?.id == up.id } } && d.status != "running" && d.status != "queued" ? d : nil
         }
         let ref = try XCTUnwrap(withFile.messages.flatMap(\.content).compactMap(\.file).first { $0.id == up.id })
         XCTAssertNil(ref.error)
-        XCTAssertEqual(ref.path?.hasSuffix("/uploads/data 1.bin"), true, "path: \(ref.path ?? "-")")
+        XCTAssertEqual(ref.path?.hasSuffix("/Downloads/data 1.bin"), true, "path: \(ref.path ?? "-")")
         let got = try await c.download("/api/attachments/\(up.id)")
         XCTAssertEqual(got, bytes)
 
@@ -227,7 +227,7 @@ final class LiveTests: XCTestCase {
         XCTAssertEqual(off.content.first?.text?.contains("not attached"), true, "\(off.content)")
 
         // The agent sends files back: the upload under another name, and a file of several pieces.
-        let backResults = try await ask(#"tool: send_file {"path":"uploads/data 1.bin","name":"back.bin"}"#)
+        let backResults = try await ask(#"tool: send_file {"path":"Downloads/data 1.bin","name":"back.bin"}"#)
         let back = try XCTUnwrap(backResults.first)
         XCTAssertFalse(back.isError, "\(back.content)")
         let backFile = try XCTUnwrap(back.content.compactMap(\.file).first)

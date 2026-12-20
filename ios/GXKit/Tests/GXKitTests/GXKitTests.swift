@@ -43,9 +43,9 @@ final class GXKitTests: XCTestCase {
     }
 
     func testFileBlocksRoundTrip() throws {
-        let json = #"{"type":"file","id":"a1","name":"q3.csv","media_type":"text/csv","size":2048,"path":"/root/uploads/q3.csv","computer":"dev"}"#
+        let json = #"{"type":"file","id":"a1","name":"q3.csv","media_type":"text/csv","size":2048,"path":"/root/Downloads/q3.csv","computer":"dev"}"#
         let b = try JSONDecoder().decode(Block.self, from: Data(json.utf8))
-        XCTAssertEqual(b.file, FileRef(id: "a1", name: "q3.csv", media_type: "text/csv", size: 2048, path: "/root/uploads/q3.csv", computer: "dev"))
+        XCTAssertEqual(b.file, FileRef(id: "a1", name: "q3.csv", media_type: "text/csv", size: 2048, path: "/root/Downloads/q3.csv", computer: "dev"))
         let back = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(b))
         XCTAssertEqual(back, try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)))
         let failed = try JSONDecoder().decode(Block.self, from: Data(#"{"type":"file","id":"a2","name":"x","media_type":"application/zip","size":1,"error":"stopped"}"#.utf8))
