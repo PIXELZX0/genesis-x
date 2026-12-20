@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUpRight, Check, Ellipsis, LoaderCircle, Minus, Play, Plus, Trash2, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { ArrowUpRight, Check, LoaderCircle, Minus, Play, Plus, Trash2, X } from 'lucide-react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, del, post, put, type Agent } from '../api'
-import { Button, ErrorText, Field, Input, Modal, Panel, Segmented, Select, Textarea, cx } from '../components/ui'
+import { Button, ErrorText, Field, Input, Modal, Panel, RowMenu, Segmented, Select, Textarea, cx } from '../components/ui'
 import { ago, clock, compact, duration } from '../format'
 import { t } from '../i18n'
 
@@ -228,35 +228,15 @@ function History({ suite }: { suite: Suite }) {
 
 function SuiteMenu({ agent, suite, onEdit }: { agent: Agent; suite: Suite; onEdit: () => void }) {
   const qc = useQueryClient()
-  const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!open) return
-    const h = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false)
-    window.addEventListener('mousedown', h)
-    return () => window.removeEventListener('mousedown', h)
-  }, [open])
   const remove = useMutation({ mutationFn: () => del(`/api/evals/${suite.id}`), onSettled: () => qc.invalidateQueries({ queryKey: ['evals', agent.id] }) })
-  const item = 'block w-full cursor-pointer px-3 py-1.5 text-left text-[13px] hover:bg-line/50'
   return (
-    <div ref={ref} className="relative">
-      <button type="button" onClick={() => setOpen(!open)} className="cursor-pointer text-fg-3 hover:text-fg">
-        <Ellipsis size={16} />
-      </button>
-      {open && (
-        <div className="absolute top-6 right-0 z-20 w-[170px] rounded-ui border border-line-strong bg-surface py-1 shadow-xl">
-          <button type="button" className={item} onClick={() => (setOpen(false), onEdit())}>
-            {t('common.edit')}
-          </button>
-          <button type="button" className={item} onClick={() => (setOpen(false), navigator.clipboard?.writeText(JSON.stringify({ name: suite.name, cases: suite.cases }, null, 2)))}>
-            {t('evals.copyJson')}
-          </button>
-          <button type="button" className={cx(item, 'text-err')} onClick={() => (setOpen(false), confirm(t('evals.deleteConfirm', { name: suite.name })) && remove.mutate())}>
-            {t('common.delete')}
-          </button>
-        </div>
-      )}
-    </div>
+    <RowMenu
+      items={[
+        { label: t('common.edit'), onClick: onEdit },
+        { label: t('evals.copyJson'), onClick: () => navigator.clipboard?.writeText(JSON.stringify({ name: suite.name, cases: suite.cases }, null, 2)) },
+        { label: t('common.delete'), danger: true, onClick: () => confirm(t('evals.deleteConfirm', { name: suite.name })) && remove.mutate() },
+      ]}
+    />
   )
 }
 

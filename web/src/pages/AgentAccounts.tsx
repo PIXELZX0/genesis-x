@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { Ellipsis, Hash, MessagesSquare, Plus, Send, X } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Hash, MessagesSquare, Plus, Send, X } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
 import { api, del, patch, post, type Agent } from '../api'
-import { Button, Copyable, ErrorText, Field, Input, Modal, Panel, Segmented, Toggle, cx } from '../components/ui'
+import { Button, Copyable, ErrorText, Field, Input, Modal, Panel, RowMenu, Segmented, Toggle, cx } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago } from '../format'
 import { t, tr } from '../i18n'
@@ -30,6 +30,8 @@ export interface Channel {
   open: boolean
   settings: Setting[] | null
   allowed: string[]
+  /** Anyone who writes gets an answer, whoever is listed. */
+  everyone: boolean
   groups: boolean
   enabled: boolean
   status: string | null
@@ -315,8 +317,9 @@ export function RefusedPanel({ refused, channels }: { refused: Refused[]; channe
 
 function describe(c: Channel) {
   if (c.plugin?.missing) return t('channels.pluginMissing', { plugin: c.plugin.name, channel: c.plugin.channel })
-  const who =
-    c.allowed.length > 0
+  const who = c.everyone
+    ? t('channels.everyone')
+    : c.allowed.length > 0
       ? c.allowed.length === 1
         ? t('channels.onePerson')
         : t('channels.people', { n: c.allowed.length })
@@ -342,43 +345,20 @@ function describe(c: Channel) {
 
 function ChannelMenu({ channel, onEdit }: { channel: Channel; onEdit: () => void }) {
   const qc = useQueryClient()
-  const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!open) return
-    const h = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false)
-    window.addEventListener('mousedown', h)
-    return () => window.removeEventListener('mousedown', h)
-  }, [open])
   const remove = useMutation({ mutationFn: () => del(`/api/channels/${channel.id}`), onSettled: () => refresh(qc) })
   const detach = useMutation({ mutationFn: () => post(`/api/channels/${channel.id}/assign`, { agent_id: null }), onError: (e) => alert((e as Error).message), onSettled: () => refresh(qc) })
-  const item = 'block w-full cursor-pointer px-3 py-1.5 text-left text-[13px] hover:bg-line/50'
   return (
-    <div ref={ref} className="relative">
-      <button type="button" onClick={() => setOpen(!open)} className="cursor-pointer text-fg-3 hover:text-fg">
-        <Ellipsis size={16} />
-      </button>
-      {open && (
-        <div className="absolute top-6 right-0 z-20 w-[170px] rounded-ui border border-line-strong bg-surface py-1 shadow-xl">
-          <button type="button" className={item} onClick={() => (setOpen(false), onEdit())}>
-            {t('common.edit')}
-          </button>
-          {channel.request_url && (
-            <button type="button" className={item} onClick={() => (setOpen(false), navigator.clipboard?.writeText(channel.request_url!))}>
-              {t('channels.copyUrl')}
-            </button>
-          )}
-          {channel.agent && channel.kind !== 'plugin' && (
-            <button type="button" className={item} onClick={() => (setOpen(false), confirm(t('accounts.detachConfirm', { name: channel.name, agent: channel.agent!.name })) && detach.mutate())}>
-              {t('accounts.detach')}
-            </button>
-          )}
-          <button type="button" className={cx(item, 'text-err')} onClick={() => (setOpen(false), confirm(t('channels.deleteConfirm', { name: channel.name })) && remove.mutate())}>
-            {t('common.delete')}
-          </button>
-        </div>
-      )}
-    </div>
+    <RowMenu
+      items={[
+        { label: t('common.edit'), onClick: onEdit },
+        !!channel.request_url && { label: t('channels.copyUrl'), onClick: () => navigator.clipboard?.writeText(channel.request_url!) },
+        channel.agent && channel.kind !== 'plugin' && {
+          label: t('accounts.detach'),
+          onClick: () => confirm(t('accounts.detachConfirm', { name: channel.name, agent: channel.agent!.name })) && detach.mutate(),
+        },
+        { label: t('common.delete'), danger: true, onClick: () => confirm(t('channels.deleteConfirm', { name: channel.name })) && remove.mutate() },
+      ]}
+    />
   )
 }
 
@@ -408,6 +388,7 @@ export function ChannelModal({
     token: '',
     secret: '',
     allowed: channel?.allowed.join(', ') ?? '',
+    everyone: channel?.everyone ?? false,
     groups: channel?.groups ?? true,
     vars: Object.fromEntries((channel?.settings ?? []).map((s) => [s.name, s.value ?? ''])) as Record<string, string>,
   })
@@ -418,7 +399,7 @@ export function ChannelModal({
   const before = Object.fromEntries((channel?.settings ?? []).map((s) => [s.name, s.value ?? '']))
   const save = useMutation({
     mutationFn: () => {
-      const common = { allowed: split(f.allowed), groups: f.groups }
+      const common = { allowed: split(f.allowed), everyone: f.everyone, groups: f.groups }
       const body = offer
         ? { ...common, kind: 'plugin', plugin_id: offer.plugin_id, channel: offer.channel, vars: Object.fromEntries(Object.entries(f.vars).map(([k, v]) => [k, v.trim()]).filter(([k, v]) => v && v !== before[k])) }
         : { ...common, kind, bot_token: f.token.trim() || undefined, signing_secret: f.secret.trim() || undefined }
@@ -489,8 +470,19 @@ export function ChannelModal({
           )}
         </>
       )}
-      <Field label={t('channels.allowed')} hint={offer ? (offer.allowed_hint ?? (offer.open ? t('channels.allowedHintOpen') : t('channels.allowedHintPlugin'))) : tg ? t('channels.allowedHintTg') : t('channels.allowedHintSlack')}>
-        <Input mono value={f.allowed} placeholder={offer ? (offer.allowed_placeholder ?? undefined) : tg ? '518274113, @yuchan' : 'U024BE7LH'} onChange={(e) => setF({ ...f, allowed: e.target.value })} />
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <p className="text-[14px]">{t('channels.everyoneLabel')}</p>
+          <p className="text-[12.5px] text-fg-3">{t('channels.everyoneSub')}</p>
+        </div>
+        <Toggle checked={f.everyone} onChange={(everyone) => setF({ ...f, everyone })} />
+      </div>
+      <Field
+        label={t('channels.allowed')}
+        className={cx(f.everyone && '[&>span:first-child]:opacity-45')}
+        hint={f.everyone ? <span className="text-warn">{t('channels.everyoneWarn')}</span> : offer ? (offer.allowed_hint ?? (offer.open ? t('channels.allowedHintOpen') : t('channels.allowedHintPlugin'))) : tg ? t('channels.allowedHintTg') : t('channels.allowedHintSlack')}
+      >
+        <Input mono disabled={f.everyone} className={cx(f.everyone && 'opacity-45')} value={f.allowed} placeholder={offer ? (offer.allowed_placeholder ?? undefined) : tg ? '518274113, @yuchan' : 'U024BE7LH'} onChange={(e) => setF({ ...f, allowed: e.target.value })} />
       </Field>
       <div className="flex items-center justify-between gap-4">
         <div>

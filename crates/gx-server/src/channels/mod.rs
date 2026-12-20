@@ -50,6 +50,8 @@ pub struct Channel {
     pub kind: String,
     pub secrets: Secrets,
     pub allowed: Vec<String>,
+    /// Anyone who writes gets an answer, whoever is listed.
+    pub everyone: bool,
     pub groups: bool,
     pub info: Value,
     /// Anyone may talk when nobody is listed (a closed workspace such as Slack's).
@@ -60,9 +62,9 @@ pub struct Channel {
 
 /// An enabled channel attached to an agent (whose plugin, if any, is enabled too).
 pub async fn load(st: &AppState, id: Uuid) -> anyhow::Result<Option<Channel>> {
-    type Row = (Uuid, Uuid, String, Vec<u8>, Vec<String>, bool, Value, Option<Uuid>, Option<String>, bool);
+    type Row = (Uuid, Uuid, String, Vec<u8>, Vec<String>, bool, bool, Value, Option<Uuid>, Option<String>, bool);
     let row: Option<Row> = sqlx::query_as(
-        "SELECT c.id, c.agent_id, c.kind, c.secrets_enc, c.allowed, c.groups, c.info, c.plugin_id, c.plugin_channel,
+        "SELECT c.id, c.agent_id, c.kind, c.secrets_enc, c.allowed, c.everyone, c.groups, c.info, c.plugin_id, c.plugin_channel,
                 COALESCE((p.channels -> c.plugin_channel ->> 'open')::boolean, false)
          FROM agent_channels c LEFT JOIN agent_plugins p ON p.id = c.plugin_id
          WHERE c.id = $1 AND c.enabled AND c.agent_id IS NOT NULL AND (c.plugin_id IS NULL OR p.enabled)",
@@ -70,13 +72,13 @@ pub async fn load(st: &AppState, id: Uuid) -> anyhow::Result<Option<Channel>> {
     .bind(id)
     .fetch_optional(&st.db)
     .await?;
-    let Some((id, agent_id, kind, enc, allowed, groups, info, plugin_id, plugin_channel, open)) = row else {
+    let Some((id, agent_id, kind, enc, allowed, everyone, groups, info, plugin_id, plugin_channel, open)) = row else {
         return Ok(None);
     };
     let secrets = serde_json::from_slice(&st.crypto.open(&enc)?)?;
     let open = open || kind == "slack";
     let plugin = plugin_id.zip(plugin_channel);
-    Ok(Some(Channel { id, agent_id, kind, secrets, allowed, groups, info, open, plugin }))
+    Ok(Some(Channel { id, agent_id, kind, secrets, allowed, everyone, groups, info, open, plugin }))
 }
 
 /// A message someone sent the bot.
@@ -94,6 +96,9 @@ pub struct Inbound {
 }
 
 pub(super) fn allowed(ch: &Channel, m: &Inbound) -> bool {
+    if ch.everyone {
+        return true;
+    }
     if ch.allowed.is_empty() {
         // A Slack workspace is already a closed group; a Telegram bot is public.
         return ch.open;
@@ -490,6 +495,7 @@ mod tests {
             kind: "telegram".into(),
             secrets: Secrets::default(),
             allowed: vec![],
+            everyone: false,
             groups: true,
             info: json!({}),
             open: false,
@@ -511,6 +517,12 @@ mod tests {
         assert!(allowed(&ch, &m));
         ch.allowed = vec![];
         ch.open = true;
+        assert!(allowed(&ch, &m));
+        // Everyone: also when others are listed, and on a public bot.
+        ch.open = false;
+        ch.allowed = vec!["@someone".into()];
+        assert!(!allowed(&ch, &m));
+        ch.everyone = true;
         assert!(allowed(&ch, &m));
     }
 

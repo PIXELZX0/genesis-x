@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom'
-import { ChevronDown, X, Search } from 'lucide-react'
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
+import { ChevronDown, Ellipsis, X, Search } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
 import { t, tr } from '../i18n'
 
 export function cx(...c: (string | false | null | undefined)[]) {
@@ -365,5 +365,76 @@ export function Copyable({ value }: { value: string }) {
       <code ref={code} className="min-w-0 flex-1 font-mono text-[12.5px] break-all whitespace-pre-wrap text-fg">{value}</code>
       <CopyButton value={value} target={() => code.current} className="shrink-0" />
     </div>
+  )
+}
+
+export type MenuItem = { label: ReactNode; onClick: () => void; danger?: boolean }
+
+/** A row's "…" menu. It opens in a portal, so a panel that clips its content (`overflow-hidden`)
+ * never cuts it off, and above the button when there is no room below. */
+export function RowMenu({ items, width = 170, label }: { items: (MenuItem | false | null | undefined)[]; width?: number; label?: string }) {
+  const [at, setAt] = useState<{ top: number; left: number } | null>(null)
+  const button = useRef<HTMLButtonElement>(null)
+  const menu = useRef<HTMLDivElement>(null)
+  const shown = items.filter((i): i is MenuItem => !!i)
+  const place = () => {
+    const r = button.current?.getBoundingClientRect()
+    if (!r) return
+    const h = menu.current?.offsetHeight ?? 0
+    const below = r.bottom + 6
+    const up = h > 0 && below + h > window.innerHeight - 8 && r.top - 6 - h >= 8
+    setAt({ top: up ? r.top - 6 - h : below, left: Math.min(Math.max(8, r.right - width), window.innerWidth - width - 8) })
+  }
+  // Measured once it is on the page, then moved above the button if it would run off the bottom.
+  useLayoutEffect(() => {
+    if (at) place()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!at])
+  useEffect(() => {
+    if (!at) return
+    const outside = (e: MouseEvent) => {
+      const n = e.target as Node
+      if (!menu.current?.contains(n) && !button.current?.contains(n)) setAt(null)
+    }
+    const close = (e: Event) => !(e.target instanceof Node && menu.current?.contains(e.target)) && setAt(null)
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && setAt(null)
+    window.addEventListener('mousedown', outside)
+    window.addEventListener('keydown', key)
+    window.addEventListener('resize', close)
+    window.addEventListener('scroll', close, true)
+    return () => {
+      window.removeEventListener('mousedown', outside)
+      window.removeEventListener('keydown', key)
+      window.removeEventListener('resize', close)
+      window.removeEventListener('scroll', close, true)
+    }
+  }, [at])
+  if (shown.length === 0) return null
+  const item = 'block w-full cursor-pointer px-3 py-1.5 text-left text-[13px] hover:bg-line/50'
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        aria-label={label ?? t('common.more')}
+        aria-haspopup="menu"
+        aria-expanded={!!at}
+        onClick={() => (at ? setAt(null) : setAt({ top: -9999, left: -9999 }))}
+        className="cursor-pointer text-fg-3 hover:text-fg"
+      >
+        <Ellipsis size={16} />
+      </button>
+      {at &&
+        createPortal(
+          <div ref={menu} role="menu" className="fixed z-50 rounded-ui border border-line-strong bg-surface py-1 shadow-xl" style={{ top: at.top, left: at.left, width }}>
+            {shown.map((m, i) => (
+              <button key={i} type="button" role="menuitem" className={cx(item, m.danger && 'text-err')} onClick={() => (setAt(null), m.onClick())}>
+                {m.label}
+              </button>
+            ))}
+          </div>,
+          document.body,
+        )}
+    </>
   )
 }

@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Ellipsis, Plus } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { Plus } from 'lucide-react'
+import { useState } from 'react'
 import { api, del, patch, post, type Agent } from '../api'
-import { Button, Copyable, ErrorText, Field, Input, Modal, Panel, Segmented, Toggle, cx } from '../components/ui'
+import { Button, Copyable, ErrorText, Field, Input, Modal, Panel, RowMenu, Segmented, Toggle, cx } from '../components/ui'
 import { ago } from '../format'
 import { t, tr } from '../i18n'
 
@@ -90,15 +90,7 @@ export function HooksPanel({ agent }: { agent: Agent }) {
 
 function HookMenu({ agent, hook, onEdit, onSecret }: { agent: Agent; hook: Hook; onEdit: () => void; onSecret: (s: string) => void }) {
   const qc = useQueryClient()
-  const [open, setOpen] = useState(false)
   const [result, setResult] = useState<string | null>(null)
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!open) return
-    const h = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false)
-    window.addEventListener('mousedown', h)
-    return () => window.removeEventListener('mousedown', h)
-  }, [open])
   const base = `/api/agents/${agent.id}/hooks/${hook.id}`
   const done = () => qc.invalidateQueries({ queryKey: ['hooks', agent.id] })
   const test = useMutation({
@@ -108,34 +100,22 @@ function HookMenu({ agent, hook, onEdit, onSecret }: { agent: Agent; hook: Hook;
   })
   const rotate = useMutation({ mutationFn: () => post<{ secret: string }>(`${base}/rotate`), onSuccess: (r) => onSecret(r.secret) })
   const remove = useMutation({ mutationFn: () => del(base), onSettled: done })
-  const item = 'block w-full cursor-pointer px-3 py-1.5 text-left text-[13px] hover:bg-line/50'
   return (
-    <div ref={ref} className="relative">
-      <button type="button" onClick={() => setOpen(!open)} className="cursor-pointer text-fg-3 hover:text-fg">
-        <Ellipsis size={16} />
-      </button>
-      {open && (
-        <div className="absolute top-6 right-0 z-20 w-[170px] rounded-ui border border-line-strong bg-surface py-1 shadow-xl">
-          <button type="button" className={item} onClick={() => (setOpen(false), onEdit())}>
-            {t('common.edit')}
-          </button>
-          <button type="button" className={item} onClick={() => (setOpen(false), test.mutate())}>
-            {t('hooks.test')}
-          </button>
-          <button type="button" className={item} onClick={() => (setOpen(false), rotate.mutate())}>
-            {t('hooks.rotate')}
-          </button>
-          <button type="button" className={cx(item, 'text-err')} onClick={() => (setOpen(false), confirm(t('hooks.deleteConfirm', { url: hook.url })) && remove.mutate())}>
-            {t('common.delete')}
-          </button>
-        </div>
-      )}
+    <>
+      <RowMenu
+        items={[
+          { label: t('common.edit'), onClick: onEdit },
+          { label: t('hooks.test'), onClick: () => test.mutate() },
+          { label: t('hooks.rotate'), onClick: () => rotate.mutate() },
+          { label: t('common.delete'), danger: true, onClick: () => confirm(t('hooks.deleteConfirm', { url: hook.url })) && remove.mutate() },
+        ]}
+      />
       {result && (
         <Modal title={t('hooks.test')} onClose={() => setResult(null)} footer={<Button onClick={() => setResult(null)}>{t('common.close')}</Button>}>
           <p className="font-mono text-[13px]">{result}</p>
         </Modal>
       )}
-    </div>
+    </>
   )
 }
 

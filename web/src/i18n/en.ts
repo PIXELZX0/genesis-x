@@ -888,6 +888,7 @@ export const en = {
   'nav.email': 'Email',
   'nav.systemEmail': 'System email',
   'common.edit': 'Edit',
+  'common.more': 'More',
 
   'smtp.host': 'Host',
   'smtp.port': 'Port',
@@ -1290,6 +1291,10 @@ export const en = {
   'channels.people': '{n} people allowed',
   'channels.anyoneSlack': 'anyone in the workspace',
   'channels.nobody': 'nobody allowed yet',
+  'channels.everyone': 'everyone',
+  'channels.everyoneLabel': 'Allow everyone',
+  'channels.everyoneSub': 'Anyone who writes gets an answer, whoever is listed',
+  'channels.everyoneWarn': 'Everyone can talk to this agent and use its tools, computers and budget. Turn this off to answer only the people listed.',
   'channels.tgGroups': 'DMs and groups',
   'channels.tgPrivate': 'DMs only',
   'channels.slackMentions': 'DMs and mentions',
