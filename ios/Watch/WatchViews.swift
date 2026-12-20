@@ -309,7 +309,9 @@ struct AgentChatView: View {
     }
 
     func markdown(_ s: String) -> AttributedString {
-        (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+        guard var a = try? AttributedString(markdown: CJKEmphasis.prepare(s), options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) else { return AttributedString(s) }
+        while let r = a.range(of: CJKEmphasis.marker) { a.removeSubrange(r) }
+        return a
     }
 }
 

@@ -1,5 +1,7 @@
 import { memo } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
+import remarkCjkFriendly from 'remark-cjk-friendly'
+import remarkCjkFriendlyGfmStrikethrough from 'remark-cjk-friendly-gfm-strikethrough'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
@@ -32,11 +34,13 @@ const components: Components = {
   ),
 }
 
-/** Markdown with GitHub extensions (tables, task lists, strikethrough) and KaTeX math. */
+/** Markdown with GitHub extensions (tables, task lists, strikethrough) and KaTeX math.
+ *  The CJK plugins let `**…)**로` close next to Korean, Chinese or Japanese text, where
+ *  plain CommonMark leaves the asterisks showing. */
 export const Markdown = memo(function Markdown({ text, className }: { text: string; className?: string }) {
   return (
     <div className={className ? `md ${className}` : 'md'}>
-      <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: false }]]} components={components}>
+      <ReactMarkdown remarkPlugins={[remarkGfm, remarkCjkFriendly, remarkCjkFriendlyGfmStrikethrough, remarkMath]} rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: false }]]} components={components}>
         {normalizeMath(text)}
       </ReactMarkdown>
     </div>

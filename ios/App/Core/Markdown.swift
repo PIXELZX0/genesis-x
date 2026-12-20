@@ -89,7 +89,9 @@ struct MarkdownText: View {
 
     func inline(_ s: String) -> Text {
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
-        guard var a = try? AttributedString(markdown: s, options: opts) else { return Text(s) }
+        // CJKEmphasis lets `**…)**로` close, as the web panel does; its markers go once parsed.
+        guard var a = try? AttributedString(markdown: CJKEmphasis.prepare(s), options: opts) else { return Text(s) }
+        while let r = a.range(of: CJKEmphasis.marker) { a.removeSubrange(r) }
         for run in a.runs where run.inlinePresentationIntent?.contains(.code) == true {
             a[run.range].font = .mono(size - 1.5)
             a[run.range].backgroundColor = GX.raised
