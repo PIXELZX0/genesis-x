@@ -212,6 +212,9 @@ pub struct SendBody {
 pub struct ImageIn {
     media_type: String,
     data: String,
+    /// The picture's file name, if it had one; else it is named after when it came.
+    #[serde(default)]
+    name: Option<String>,
 }
 
 pub async fn send(
@@ -255,12 +258,15 @@ pub async fn send(
     if let Some(mid) = b.reply_to {
         content.push(ContentBlock::Text { text: super::chat::reply_to(&st, &actor, id, &agent, mid).await? });
     }
-    content.extend(
-        b.images
-            .into_iter()
-            .filter(|i| ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(&i.media_type.as_str()))
-            .map(|i| ContentBlock::Image { media_type: i.media_type, data: i.data }),
-    );
+    // Pictures are kept on the agent's main computer too, under ~/Downloads, and the
+    // agent opens them with its tools.
+    let images: Vec<super::attachments::InlineImage> = b
+        .images
+        .into_iter()
+        .filter(|i| ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(&i.media_type.as_str()))
+        .map(|i| super::attachments::InlineImage { media_type: i.media_type, data: i.data, name: i.name })
+        .collect();
+    content.extend(super::attachments::save_images(&st, id, s.org_id, Some(actor.user_id), agent.id, images).await?);
     content.extend(files);
     if !b.text.trim().is_empty() {
         content.push(ContentBlock::Text { text: crate::api::chat::unframed(b.text) });

@@ -116,7 +116,7 @@ pub(crate) fn request_body(req: &ChatRequest, opts: &ChatOpts) -> Value {
                         ContentBlock::Text { text } if !text.is_empty() => {
                             Some(json!({ "type": "text", "text": text }))
                         }
-                        ContentBlock::Image { media_type, data } => {
+                        ContentBlock::Image { media_type, data, .. } => {
                             Some(json!({ "type": "image_url", "image_url": { "url": data_url(media_type, data) } }))
                         }
                         ContentBlock::File { .. } => Some(json!({ "type": "text", "text": b.file_note()? })),

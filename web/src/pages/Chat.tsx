@@ -1360,7 +1360,7 @@ function Composer({ sessionId, agentId, agentName, busy, queued, onStop, stoppin
     mutationFn: ({ interrupt, command }: { interrupt: boolean; command?: string }) =>
       post<{ status: string; session?: string }>(`/api/sessions/${sessionId}/messages`, {
         text: command ?? text,
-        images: command ? [] : images.map(({ media_type, data }) => ({ media_type, data })),
+        images: command ? [] : images.map(({ media_type, data, name }) => ({ media_type, data, name })),
         attachments: command ? [] : files.filter((f) => f.id).map((f) => f.id),
         interrupt,
         reply_to: command ? undefined : reply?.id,

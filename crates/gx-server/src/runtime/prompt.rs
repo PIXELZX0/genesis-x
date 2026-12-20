@@ -204,7 +204,7 @@ pub fn guidance(c: Caps) -> String {
         s.push_str("\n- Each bash call starts a fresh shell in the home directory: use absolute paths or `cd dir && …`, and nothing interactive (pass -y, use non-interactive flags). Run something that outlasts the timeout in the background with its output sent to a log file, then check the log.\n- For a service that should keep running (a web server, a database, a bot), use systemd when the computer runs it (`/run/systemd/system` exists): install or write a unit, start it with `sudo systemctl enable --now`, and read its logs with `journalctl -u`. Never stop gx-vm.service: it is how your tools reach the computer.");
     }
     if c.send_file {
-        s.push_str("\n- When the person should get a file you made (a report, a spreadsheet, an image, an archive), send it with send_file rather than pasting its contents. Files they attach to their messages are saved under ~/uploads.");
+        s.push_str("\n- When the person should get a file you made (a report, a spreadsheet, an image, an archive), send it with send_file rather than pasting its contents. Files and pictures they send you are saved under ~/Downloads on your main computer: the message says where, and you open them with your tools (read_file shows pictures).");
     }
     if c.artifacts {
         s.push_str("\n- Put substantial work the person will look at, reuse or share (a page or small app, a report or plan of more than a few paragraphs, a diagram, a whole program) in an artifact with the artifact tool, and change that artifact when they ask for changes. Answers, explanations and short snippets stay in your reply.");
@@ -390,7 +390,7 @@ mod tests {
         assert!(all.contains("read_file") && all.contains("bash call") && all.contains("delegate_task"));
         assert!(all.contains("brief for a capable colleague") && all.contains("Check what subagents report"));
         assert!(all.contains("AGENTS.md") && !none.contains("AGENTS.md"));
-        assert!(all.contains("send_file") && all.contains("~/uploads"));
+        assert!(all.contains("send_file") && all.contains("~/Downloads"));
         assert!(all.contains("approval"));
     }
 
