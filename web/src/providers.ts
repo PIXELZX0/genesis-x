@@ -15,6 +15,14 @@ export type ProviderKind =
   | 'crowllm'
   | 'experiential'
   | 'venice'
+  | 'openai'
+  | 'vercel'
+  | 'subq'
+  | 'groq'
+  | 'cerebras'
+  | 'deepseek'
+  | 'moonshot'
+  | 'zai'
   | 'openai_compat'
   | 'voyage'
   | 'elevenlabs'
@@ -51,6 +59,12 @@ export const kinds = (): KindInfo[] => [
     id: 'anthropic', label: 'Anthropic', sub: t('prov.sub.anthropic'), name: 'Anthropic · prod', base: 'https://api.anthropic.com',
     secret: { label: t('prov.apiKey'), placeholder: 'sk-ant-…' },
     models: { placeholder: '', hint: t('prov.anthropic.models') },
+    effort: 'all',
+  },
+  {
+    id: 'openai', label: 'OpenAI', sub: t('prov.sub.openai'), name: 'OpenAI', base: 'https://api.openai.com',
+    secret: { label: t('prov.apiKey'), placeholder: 'sk-…', hint: t('prov.openai.secretHint') },
+    models: gatewayModels(t('prov.openai.models')),
     effort: 'all',
   },
   {
@@ -135,6 +149,48 @@ export const kinds = (): KindInfo[] => [
     secret: { label: t('prov.apiKey'), placeholder: '', hint: t('prov.venice.secretHint') },
     models: gatewayModels(t('prov.venice.models')),
     effort: 'none', effortHint: t('prov.notSentThrough', { name: 'Venice' }),
+  },
+  {
+    id: 'vercel', label: 'Vercel AI Gateway', sub: 'vercel.com', name: 'Vercel', base: 'https://ai-gateway.vercel.sh',
+    secret: { label: t('prov.apiKey'), placeholder: 'vck_…', hint: t('prov.vercel.secretHint') },
+    models: { placeholder: 'anthropic/claude-sonnet-5, google/gemini-3.1-pro-preview', hint: t('prov.vercel.models') },
+    effort: 'none', effortHint: t('prov.notSentThrough', { name: 'Vercel AI Gateway' }),
+  },
+  {
+    id: 'subq', label: 'SubQ', sub: t('prov.sub.subq'), name: 'SubQ', base: 'https://api.subq.ai',
+    secret: { label: t('prov.apiKey'), placeholder: '', hint: t('prov.subq.secretHint') },
+    models: gatewayModels(t('prov.subq.models')),
+    effort: 'all', effortHint: t('prov.effortLowHighMax'),
+  },
+  {
+    id: 'groq', label: 'Groq', sub: 'groq.com', name: 'Groq', base: 'https://api.groq.com/openai',
+    secret: { label: t('prov.apiKey'), placeholder: 'gsk_…', hint: t('prov.groq.secretHint') },
+    models: gatewayModels(t('prov.toolModels')),
+    effort: 'none', effortHint: t('prov.notSent', { name: 'Groq' }),
+  },
+  {
+    id: 'cerebras', label: 'Cerebras', sub: 'cerebras.ai', name: 'Cerebras', base: 'https://api.cerebras.ai',
+    secret: { label: t('prov.apiKey'), placeholder: 'csk-…', hint: t('prov.cerebras.secretHint') },
+    models: gatewayModels(t('prov.toolModels')),
+    effort: 'none', effortHint: t('prov.notSent', { name: 'Cerebras' }),
+  },
+  {
+    id: 'deepseek', label: 'DeepSeek', sub: 'deepseek.com', name: 'DeepSeek', base: 'https://api.deepseek.com',
+    secret: { label: t('prov.apiKey'), placeholder: 'sk-…', hint: t('prov.deepseek.secretHint') },
+    models: gatewayModels(t('prov.reasoningBack')),
+    effort: 'all',
+  },
+  {
+    id: 'moonshot', label: 'Moonshot (Kimi)', sub: 'moonshot.ai', name: 'Kimi', base: 'https://api.moonshot.ai',
+    secret: { label: t('prov.apiKey'), placeholder: 'sk-…', hint: t('prov.moonshot.secretHint') },
+    models: gatewayModels(t('prov.reasoningBack')),
+    effort: 'all', effortHint: t('prov.effortLowHighMax'),
+  },
+  {
+    id: 'zai', label: 'Z.ai (GLM)', sub: 'z.ai', name: 'GLM', base: 'https://api.z.ai/api/paas/v4',
+    secret: { label: t('prov.apiKey'), placeholder: '', hint: t('prov.zai.secretHint') },
+    models: { placeholder: 'glm-5.4, glm-5.3-flash', hint: t('prov.zai.models') },
+    effort: 'all', effortHint: t('prov.effortLowHighMax'),
   },
   {
     id: 'openai_compat', label: 'OpenAI-compatible', sub: t('prov.sub.compat'), name: t('prov.compat.name'), base: null,

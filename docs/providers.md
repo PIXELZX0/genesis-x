@@ -5,6 +5,7 @@ Pick one under **Providers › Add provider**; keys and credentials are stored e
 | Provider | `kind` | Secret | Notes |
 |---|---|---|---|
 | Anthropic | `anthropic` | API key | Prompt caching, effort |
+| OpenAI | `openai` | API key | Every model through the Responses API (reasoning kept between turns, effort). Speech, image, embedding and moderation models are left out of the model list. Embeddings: `text-embedding-3-small` |
 | Google Gemini | `gemini` | AI Studio API key | effort → thinking level |
 | ChatGPT (Codex) | `chatgpt_codex` | ChatGPT sign-in from the panel (device code), or a pasted `~/.codex/auth.json` | Uses the Codex backend (Responses API) with a ChatGPT plan. The server refreshes the tokens |
 | Vertex AI | `vertex` | Service-account key JSON (or an express-mode API key, Gemini only) | Region (default `global`). `claude-*` goes to Anthropic on Vertex |
@@ -17,6 +18,13 @@ Pick one under **Providers › Add provider**; keys and credentials are stored e
 | CrowLLM | `crowllm` | API key | `claude-*` → Messages, everything else → Chat Completions |
 | Experiential | `experiential` | API key | `claude-*` → Messages, everything else → Chat Completions |
 | Venice | `venice` | API key | Chat Completions; Venice's own system prompt is turned off (`include_venice_system_prompt: false`). Embeddings: `text-embedding-bge-m3` |
+| Vercel AI Gateway | `vercel` | AI Gateway API key | Chat Completions; model ids are `creator/model`. Limits from its model list. Embeddings: `openai/text-embedding-3-small` |
+| SubQ | `subq` | API key | Chat Completions (Savant, 4M-token context). Its encrypted reasoning (`rt1.…`) is kept and sent back unchanged, never shown; effort → `reasoning_effort`. Snap (Decisions API only) is left out |
+| Groq | `groq` | API key | Chat Completions; Whisper, TTS and guard models are left out of the model list |
+| Cerebras | `cerebras` | API key | Chat Completions; reasoning is shown and sent back as `reasoning` |
+| DeepSeek | `deepseek` | API key | Chat Completions; `reasoning_content` is shown and sent back on every assistant message (the API refuses a request with tools without it); effort → `reasoning_effort` |
+| Moonshot (Kimi) | `moonshot` | API key | Chat Completions; `reasoning_content` is shown and sent back; effort → `reasoning_effort` low/high/max |
+| Z.ai (GLM) | `zai` | API key | Chat Completions; `reasoning_content` is shown and sent back; effort → `reasoning_effort` low/high/max. For the GLM Coding Plan set the custom endpoint to `https://api.z.ai/api/coding/paas/v4` |
 | OpenAI-compatible | `openai_compat` | API key (optional) | Base URL required (vLLM, Ollama, …) |
 | Voyage AI | `voyage` | API key | Embeddings only; agents cannot chat with it |
 | ElevenLabs | `elevenlabs` | API key with Speech to Text access | Speech to text only (Scribe, live and recorded); agents cannot chat with it |
@@ -27,12 +35,14 @@ Pick one under **Providers › Add provider**; keys and credentials are stored e
 - **ChatGPT (Codex)**: the plan's 5-hour and weekly windows, as a percent used with the reset time (`backend-api/wham/usage`, what the Codex CLI reads; not a published API, so it may change).
 - **OpenCode Go**: the rolling 5-hour, weekly (Monday 00:00 UTC) and monthly limits, from `/v1/usage` under the Go endpoint.
 - **Venice**: the key's USD balance, DIEM (resets each epoch) and bundled credits, from `/api/v1/api_keys/rate_limits`.
+- **DeepSeek**: the balance per currency, from `/user/balance`.
+- **Moonshot (Kimi)**: the available USD balance, from `/v1/users/me/balance`.
 
 Other providers have no such endpoint. The server asks at most once a minute per provider (**Refresh** asks again after 10 seconds). `GET /api/orgs/{org}/providers/usage[?refresh=true]` gives the same.
 
 Gateways and Anthropic can point at another address with **Custom endpoint** (for example a self-hosted OrcaRouter Lite).
 
-**Embeddings** (agent memory) use one provider and model per organization. Supported: Voyage AI (default `voyage-4`; also `voyage-4-large`, `voyage-4-lite`, `voyage-code-4`, `voyage-3.5`, …, sent with `input_type` query or document), Gemini and Vertex AI (default `gemini-embedding-001`), Bedrock (`amazon.titan-embed-text-v2:0`, or `cohere.*`), OpenCode Zen and Go (default `qwen3-embedding-8b`; the panel lists the embedding models your plan offers, such as `text-embedding-3-small` and `gemini-embedding-2`), and the OpenAI-compatible `/embeddings` endpoint of other gateways and `openai_compat` (OpenRouter default `openai/text-embedding-3-small`). Anthropic, ChatGPT (Codex) and ElevenLabs have no embeddings API. Changing the model re-embeds memories as agents next use them.
+**Embeddings** (agent memory) use one provider and model per organization. Supported: Voyage AI (default `voyage-4`; also `voyage-4-large`, `voyage-4-lite`, `voyage-code-4`, `voyage-3.5`, …, sent with `input_type` query or document), Gemini and Vertex AI (default `gemini-embedding-001`), Bedrock (`amazon.titan-embed-text-v2:0`, or `cohere.*`), OpenCode Zen and Go (default `qwen3-embedding-8b`; the panel lists the embedding models your plan offers, such as `text-embedding-3-small` and `gemini-embedding-2`), and the OpenAI-compatible `/embeddings` endpoint of other gateways and `openai_compat` (OpenRouter and Vercel default `openai/text-embedding-3-small`, OpenAI `text-embedding-3-small`). Anthropic, ChatGPT (Codex), ElevenLabs, SubQ, Groq, Cerebras, DeepSeek, Moonshot and Z.ai have no embeddings API. Changing the model re-embeds memories as agents next use them.
 
 **Speech to text** also uses one provider and model per organization (**Providers › Speech to text**), with an optional language (an ISO-639 code such as `ko`; empty detects it). People dictate with the microphone button in the panel's chats, the iPhone, iPad and Mac app, and the Apple Watch app, and voice notes sent to agents on Telegram reach them as `(voice message) …` text.
 
