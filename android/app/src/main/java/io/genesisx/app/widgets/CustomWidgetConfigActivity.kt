@@ -82,7 +82,7 @@ private fun Picker(pick: (CustomWidget) -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         val shared = Servers.sharedClient()
-        if (shared == null) { error = t("android.widget.signIn"); return@LaunchedEffect }
+        if (shared == null) { error = t("ios.widget.signIn"); return@LaunchedEffect }
         runCatching { shared.first.widgets(shared.second) }.onSuccess { list = it }.onFailure { error = it.message }
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -91,7 +91,7 @@ private fun Picker(pick: (CustomWidget) -> Unit) {
         when {
             error != null -> ErrorText(error!!)
             list == null -> Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = GX.text3) }
-            list!!.isEmpty() -> EmptyState(t("widgets.empty"), t("android.widget.askAgent"))
+            list!!.isEmpty() -> EmptyState(t("widgets.none"), t("android.widget.askAgent"))
             else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(list!!, key = { it.id }) { w -> Preview(w) { pick(w) } }
             }

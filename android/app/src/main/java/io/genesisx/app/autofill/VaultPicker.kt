@@ -67,7 +67,7 @@ fun VaultGate(onClose: () -> Unit, content: @Composable (client: GXClient, org: 
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(version) {
-        val (c, org) = shared ?: run { error = t("android.widget.signIn"); return@LaunchedEffect }
+        val (c, org) = shared ?: run { error = t("ios.widget.signIn"); return@LaunchedEffect }
         try {
             items = c.vault(org); locked = false; error = null
         } catch (e: GXError) {

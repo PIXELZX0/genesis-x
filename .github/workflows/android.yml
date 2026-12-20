@@ -1,0 +1,86 @@
+# The Android app (android/).
+#   build: unit tests, the string-key check, and a release APK. On main it is signed with
+#          the repository's keystore and kept as a workflow artifact; for a published
+#          release it is also attached to the release as genesis-x-<version>.apk.
+#
+# Signing needs four repository secrets (android/README.md says how to make them):
+#   GX_ANDROID_KEYSTORE_BASE64, GX_ANDROID_KEYSTORE_PASSWORD, GX_ANDROID_KEY_ALIAS,
+#   GX_ANDROID_KEY_PASSWORD. Without them the APK is built unsigned and not attached.
+name: android
+
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', 'ios/GXKit/Sources/GXKit/Resources/**', 'ios/App/Resources/**', 'Cargo.toml', '.github/workflows/android.yml']
+  pull_request:
+    paths: ['android/**', 'ios/GXKit/Sources/GXKit/Resources/**', 'ios/App/Resources/**', '.github/workflows/android.yml']
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Android SDK platform
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0" > /dev/null
+      - name: String keys
+        run: python3 tools/check-strings.py
+      - name: Unit tests
+        run: ./gradlew --no-daemon testDebugUnitTest
+      - name: Keystore
+        id: keystore
+        env:
+          KEYSTORE: ${{ secrets.GX_ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "path=$RUNNER_TEMP/release.jks" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No GX_ANDROID_KEYSTORE_BASE64 secret: the APK is unsigned."
+          fi
+      - name: Release APK
+        env:
+          GX_ANDROID_KEYSTORE: ${{ steps.keystore.outputs.path }}
+          GX_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.GX_ANDROID_KEYSTORE_PASSWORD }}
+          GX_ANDROID_KEY_ALIAS: ${{ secrets.GX_ANDROID_KEY_ALIAS }}
+          GX_ANDROID_KEY_PASSWORD: ${{ secrets.GX_ANDROID_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon assembleRelease
+      - name: Name the APK
+        id: apk
+        run: |
+          version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' ../Cargo.toml | head -1)
+          src=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          name="genesis-x-$version.apk"
+          [ -n "${{ steps.keystore.outputs.path }}" ] || name="genesis-x-$version-unsigned.apk"
+          cp "$src" "$RUNNER_TEMP/$name"
+          echo "file=$RUNNER_TEMP/$name" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.name }}
+          path: ${{ steps.apk.outputs.file }}
+          if-no-files-found: error
+      - name: Attach to the release
+        if: github.event_name == 'release' && steps.keystore.outputs.path != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" "${{ steps.apk.outputs.file }}" --clobber

@@ -1,0 +1,22 @@
+{
+  "android.agent.noRuns": "아직 실행이 없습니다.",
+  "android.agent.settingsWeb": "도구, 컴퓨터, 메모리 등은 웹 패널에서 설정합니다.",
+  "android.back": "뒤로",
+  "android.chars": "{n}자",
+  "android.chat.openAgent": "에이전트 열기",
+  "android.device.body": "여기서 켠 항목은 이 휴대폰에서 Genesis X가 열려 있는 동안(나간 뒤 1분까지) 나를 위해 일하는 에이전트가 쓸 수 있습니다. 내가 직접 시작한 채팅, 작업, 일정에서만 쓰며 채팅방, Slack 같은 채널, 웹훅에서는 쓰지 않습니다.",
+  "android.device.denied": "Android가 Genesis X에 이 권한을 주지 않았습니다. 앱 설정에서 켜세요.",
+  "android.device.footer": "에이전트마다 도구에서 휴대폰도 켜야 합니다. 일부 호출을 먼저 승인받으려면 에이전트의 도구 정책에 규칙을 추가하세요. 예: calendar · delete_event → ask.",
+  "android.device.healthSub": "헬스 커넥트의 데이터를 읽습니다",
+  "android.device.noHealth": "이 휴대폰에 헬스 커넥트가 없습니다. 먼저 Play 스토어에서 설치하세요.",
+  "android.fileTooLarge": "서버가 받는 크기보다 큰 파일입니다.",
+  "android.passkeyBrowser": "패스키는 브라우저에서 서버의 로그인 페이지로 확인한 뒤 이 앱으로 돌아옵니다.",
+  "android.passkeyCancelled": "패스키 로그인을 취소했습니다.",
+  "android.vault.autofillHint": "다른 앱에서 이 로그인과 패스키를 채우려면 설정 › 비밀번호, 패스키 및 계정에서 Genesis X를 고르세요.",
+  "android.vault.passkey": "패스키로 잠금 해제",
+  "android.widget.askAgent": "Genesis X에서 에이전트에게 만들어 달라고 하세요.",
+  "android.widget.pick": "위젯을 길게 눌러 보여 줄 위젯을 고르세요.",
+  "android.widget.pickSub": "홈 화면 위젯이 이 위젯을 최신 상태로 보여 줍니다.",
+  "android.widget.pickTitle": "위젯 고르기",
+  "android.widgets.howTo": "홈 화면에 두려면 위젯을 열고 홈 화면에 추가를 누르거나, 빈 곳을 길게 누르고 위젯 › Genesis X › 맞춤 위젯을 고르세요."
+}

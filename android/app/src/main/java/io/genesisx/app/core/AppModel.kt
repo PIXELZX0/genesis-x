@@ -212,6 +212,12 @@ class AppModel(private val context: Context) {
         }
     }
 
+    /** Asks the home-screen widgets to load again (after a decision, a rename…). */
+    fun reloadWidgets() = Widgets.reloadAll(context)
+
+    /** The app's context, for screens that start system activities. */
+    val appContext: Context get() = context
+
     suspend fun reloadMe() {
         runCatching { client?.get<Me>("/api/me") }.getOrNull()?.let { me = it }
     }

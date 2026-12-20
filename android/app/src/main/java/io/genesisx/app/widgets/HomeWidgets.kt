@@ -71,7 +71,7 @@ private fun SignedOut() {
         Column(GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalAlignment = Alignment.CenterHorizontally) {
             Image(ImageProvider(R.drawable.ic_mark), null, GlanceModifier.size(28.dp), colorFilter = ColorFilter.tint(text2))
             Spacer(GlanceModifier.height(8.dp))
-            Text(t("android.widget.signIn"), style = TextStyle(color = text2, fontSize = 13.sp))
+            Text(t("ios.widget.signIn"), style = TextStyle(color = text2, fontSize = 13.sp))
         }
     }
 }
@@ -106,7 +106,7 @@ class ApprovalsWidget : HomeWidget() {
                 }
                 Spacer(GlanceModifier.defaultWeight())
                 Text("${a.count}", style = TextStyle(color = text1, fontSize = 44.sp, fontWeight = FontWeight.Medium))
-                Text(if (a.count == 0) t("android.widget.nothingWaiting") else t("android.widget.waitingForYou"), style = TextStyle(color = text2, fontSize = 13.sp))
+                Text(if (a.count == 0) t("ios.widget.allClear") else t("ios.widget.waiting"), style = TextStyle(color = text2, fontSize = 13.sp))
                 a.items.firstOrNull()?.let { item ->
                     Spacer(GlanceModifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -130,11 +130,11 @@ class AgentsWidget : HomeWidget() {
         Card("genesisx://agents") {
             Column(GlanceModifier.fillMaxSize()) {
                 Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(t("agents.title"), style = TextStyle(color = text2, fontSize = 14.sp, fontWeight = FontWeight.Medium), modifier = GlanceModifier.defaultWeight())
+                    Text(t("nav.agents"), style = TextStyle(color = text2, fontSize = 14.sp, fontWeight = FontWeight.Medium), modifier = GlanceModifier.defaultWeight())
                     Text(home.org, style = TextStyle(color = text3, fontSize = 12.sp, fontFamily = FontFamily.Monospace), maxLines = 1)
                 }
                 Spacer(GlanceModifier.defaultWeight())
-                if (home.agents.isEmpty()) Text(t("agents.empty"), style = TextStyle(color = text2, fontSize = 13.sp))
+                if (home.agents.isEmpty()) Text(t("ios.widget.noAgents"), style = TextStyle(color = text2, fontSize = 13.sp))
                 home.agents.take(per * rows).chunked(per).forEach { row ->
                     Row(GlanceModifier.fillMaxWidth().padding(vertical = 4.dp)) {
                         row.forEach { a ->
@@ -148,7 +148,7 @@ class AgentsWidget : HomeWidget() {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Dot(if (a.working) ok else idle)
                                     Spacer(GlanceModifier.width(4.dp))
-                                    Text(if (a.working) t("android.widget.working") else t("android.widget.idle"), style = TextStyle(color = text2, fontSize = 12.sp))
+                                    Text(if (a.working) t("ios.widget.working") else t("ios.widget.idle"), style = TextStyle(color = text2, fontSize = 12.sp))
                                 }
                             }
                         }
@@ -182,7 +182,7 @@ class AskWidget : HomeWidget() {
                 ) {
                     Image(ImageProvider(R.drawable.ic_message), null, GlanceModifier.size(15.dp), colorFilter = ColorFilter.tint(ColorProvider(Color(0xFF0A0A0A))))
                     Spacer(GlanceModifier.width(6.dp))
-                    Text(t("android.widget.ask"), style = TextStyle(color = ColorProvider(Color(0xFF0A0A0A)), fontSize = 14.sp, fontWeight = FontWeight.Medium))
+                    Text(t("ios.widget.ask"), style = TextStyle(color = ColorProvider(Color(0xFF0A0A0A)), fontSize = 14.sp, fontWeight = FontWeight.Medium))
                 }
             }
         }
@@ -204,7 +204,7 @@ class CustomGlanceWidget : GlanceAppWidget() {
             if (w == null) {
                 Card("genesisx://widgets") {
                     Column(GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(t(if (pick == null) "android.widget.pick" else "android.widget.gone"), style = TextStyle(color = text2, fontSize = 13.sp))
+                        Text(t(if (pick == null) "android.widget.pick" else "widgets.gone"), style = TextStyle(color = text2, fontSize = 13.sp))
                     }
                 }
                 return@provideContent

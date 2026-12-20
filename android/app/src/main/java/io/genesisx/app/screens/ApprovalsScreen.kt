@@ -59,7 +59,7 @@ import io.genesisx.app.ui.toolIcon
 suspend fun decide(app: io.genesisx.app.core.AppModel, a: Approval, approve: Boolean, note: String? = null) {
     app.api.post<kotlinx.serialization.json.JsonElement>("/api/approvals/${a.id}", mapOf("approve" to approve, "note" to note))
     app.refreshApprovalCount()
-    io.genesisx.app.widgets.Widgets.reloadAll(app.api.let { io.genesisx.app.ui.toastContext } ?: return)
+    app.reloadWidgets()
 }
 
 fun decision(a: Approval) = when (a.status) {

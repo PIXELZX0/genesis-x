@@ -136,6 +136,7 @@ private fun Pushed(r: Route) {
     when (r) {
         is Route.Conversation -> ConversationScreen(r.session)
         is Route.Room -> RoomScreen(r.room)
+        is Route.Artifact -> ArtifactScreen(r.id, r.version)
         is Route.Agent -> AgentScreen(r.id)
         Route.NewChat -> NewChatScreen()
         Route.Account -> AccountScreen()

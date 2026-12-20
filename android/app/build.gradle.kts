@@ -14,7 +14,7 @@ val gxVersionCode: Int = gxVersion.split('.', '-').take(3).map { it.toIntOrNull(
 
 android {
     namespace = "io.genesisx.app"
-    compileSdk { version = release(37) }
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
 
     defaultConfig {
         applicationId = "io.genesisx.app"
@@ -48,7 +48,7 @@ android {
             applicationIdSuffix = ".debug"
         }
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     packaging { resources.excludes += setOf("META-INF/*.kotlin_module", "META-INF/versions/**") }
     testOptions { unitTests.isReturnDefaultValues = true }
 }
@@ -113,7 +113,6 @@ dependencies {
     implementation(libs.lifecycle.viewmodel)
     implementation(libs.lifecycle.runtime)
     implementation(libs.lifecycle.process)
-    implementation(libs.navigation.compose)
     implementation(libs.core.ktx)
     implementation(libs.browser)
     implementation(libs.glance)

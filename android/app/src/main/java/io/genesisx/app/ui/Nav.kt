@@ -7,6 +7,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 sealed interface Route {
     data class Conversation(val session: String) : Route
     data class Room(val room: String) : Route
+    data class Artifact(val id: String, val version: Int?) : Route
     data class Agent(val id: String) : Route
     data object NewChat : Route
     data object Account : Route

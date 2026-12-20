@@ -40,7 +40,7 @@ fun TopBar(title: String, subtitle: String? = null, status: String? = null, lead
     val nav = LocalNav.current
     Column(Modifier.statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, t("common.back"), tint = GX.text1) }
+            IconButton({ nav.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, t("android.back"), tint = GX.text1) }
             leading?.let { it(); androidx.compose.foundation.layout.Spacer(Modifier.padding(start = 8.dp)) }
             Column(Modifier.weight(1f).padding(start = 4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

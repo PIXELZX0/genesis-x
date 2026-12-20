@@ -53,6 +53,29 @@ object Widgets {
     fun customFor(c: Context, appWidgetId: Int): String? = prefs(c).getString("pick.$appWidgetId", null)
     fun setCustomFor(c: Context, appWidgetId: Int, id: String) = prefs(c).edit().putString("pick.$appWidgetId", id).apply()
 
+    /**
+     * Asks the launcher to place a custom widget showing `id`. The launcher answers through
+     * [PinReceiver] with the new widget's id; launchers without pinning return false.
+     */
+    fun pin(c: Context, id: String): Boolean {
+        val m = android.appwidget.AppWidgetManager.getInstance(c)
+        if (!m.isRequestPinAppWidgetSupported) return false
+        val done = android.app.PendingIntent.getBroadcast(c, id.hashCode(), Intent(c, PinReceiver::class.java).putExtra("custom", id),
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE)
+        return m.requestPinAppWidget(android.content.ComponentName(c, CustomWidgetReceiver::class.java), null, done)
+    }
+
+    /** Told the id of a widget placed by [pin]: it shows the custom widget asked for. */
+    class PinReceiver : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val wid = intent.getIntExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID, -1)
+            val custom = intent.getStringExtra("custom") ?: return
+            if (wid == -1) return
+            setCustomFor(context, wid, custom)
+            reloadAll(context)
+        }
+    }
+
     /** Opens the app at a genesisx:// link. */
     fun open(c: Context, link: String): Intent = Intent(Intent.ACTION_VIEW, Uri.parse(link), c, MainActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)

@@ -333,7 +333,7 @@ fun <T> RemoteView(r: Remote<T>, modifier: Modifier = Modifier, content: @Compos
             v != null -> content(v)
             r.error != null -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 ErrorText(r.error!!, Modifier.padding(24.dp))
-                SmallButton(t("common.retry")) { r.reload() }
+                SmallButton(t("ios.retry")) { r.reload() }
             }
             else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = GX.text3, strokeWidth = 2.dp, modifier = Modifier.size(22.dp)) }
         }

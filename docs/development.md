@@ -18,6 +18,8 @@ cargo test --workspace && cargo clippy --workspace --all-targets && (cd web && n
 
 An iPhone, iPad and Mac app lives in `ios/`: a native SwiftUI client for the same API, with an Apple Watch app inside the iPhone app. See [ios/README.md](../ios/README.md) to build it and install it on your devices.
 
+An Android app lives in `android/`: a Jetpack Compose client for the same API, with home-screen widgets, agent access and vault autofill. See [android/README.md](../android/README.md) to build it; CI builds a signed APK for each release.
+
 The panel is available in English and Korean. It follows the browser language, and the account menu at the bottom of the sidebar switches it. Strings live in `web/src/i18n/`.
 
 ## Current limitations
