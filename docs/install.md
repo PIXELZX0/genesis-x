@@ -18,6 +18,8 @@ curl -fsSL https://raw.githubusercontent.com/PIXELZX0/genesis-x/main/install.sh 
 
 The script installs the newest release into `~/genesis-x` and starts PostgreSQL and the control plane on port 8080 (`GX_PORT` picks another). It writes `docker-compose.yml` and a `.env` holding the generated database password and `GX_MASTER_KEY`, the key that encrypts stored provider keys; keep that file. Then open the panel, sign up (the first account becomes the administrator), and follow the node step the script prints.
 
+Anyone who can open the panel can create an account until you close sign-up: **Admin › Settings › Sign-up › Invited people only** leaves it to people with an invitation link from **Members › Add member** (mailed when system email is set up, otherwise shown to copy). The setting takes effect at once, with no restart.
+
 Run from a terminal, a first install asks where the panel listens (address and port; a port already in use is refused, with the next free one suggested), the URL people open it at, and whether to run a node on this host too. Settings given as variables are not asked, and reruns keep the answers in `.env`. Optional settings go in front of `sh` (after `sudo` when you use it):
 
 | Variable | Default | |

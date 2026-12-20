@@ -108,8 +108,10 @@ pub async fn register(State(st): State<AppState>, Json(r): Json<Register>) -> Ap
         return Err(bad("passwords need at least 8 characters"));
     }
     let (users,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users").fetch_one(&st.db).await?;
-    if users > 0 && !st.cfg.allow_signup && invite.is_none() {
-        return Err(AppError::Forbidden("sign-up is disabled; ask an admin to add you".into()));
+    if users > 0 && invite.is_none() && !signup_open(&st).await? {
+        return Err(AppError::Forbidden(
+            "sign-up on this server is by invitation only; ask an organization admin for an invitation link".into(),
+        ));
     }
     let id = Uuid::new_v4();
     let hash = hash_password(&r.password)?;
@@ -159,11 +161,74 @@ pub async fn register(State(st): State<AppState>, Json(r): Json<Register>) -> Ap
     Ok((headers, Json(json!({ "id": id, "superadmin": users == 0 }))))
 }
 
+/// Whether anyone may create an account: the system administrators' choice, else
+/// `GX_ALLOW_SIGNUP`. Invitation links and the first account work either way.
+pub async fn signup_open(st: &AppState) -> ApiResult<bool> {
+    let set: Option<Option<bool>> =
+        sqlx::query_scalar("SELECT allow_signup FROM system_settings WHERE id").fetch_optional(&st.db).await?;
+    Ok(set.flatten().unwrap_or(st.cfg.allow_signup))
+}
+
+/// `GET /api/system/signup` (system administrators): who may create an account.
+pub async fn get_signup(State(st): State<AppState>, actor: Actor) -> ApiResult<Json<Value>> {
+    if !actor.is_superadmin || actor.key.is_some() {
+        return Err(AppError::Forbidden("only system administrators see sign-up settings".into()));
+    }
+    let row: Option<(Option<bool>, Option<chrono::DateTime<chrono::Utc>>, Option<String>)> = sqlx::query_as(
+        "SELECT s.allow_signup, s.signup_updated_at, u.name FROM system_settings s
+         LEFT JOIN users u ON u.id = s.signup_updated_by WHERE s.id",
+    )
+    .fetch_optional(&st.db)
+    .await?;
+    let (invites, orgs): (i64, i64) =
+        sqlx::query_as("SELECT COUNT(*), COUNT(DISTINCT org_id) FROM org_invites WHERE expires_at > now()")
+            .fetch_one(&st.db)
+            .await?;
+    let set = row.as_ref().and_then(|r| r.0);
+    Ok(Json(json!({
+        "allow_signup": set.unwrap_or(st.cfg.allow_signup),
+        // GX_ALLOW_SIGNUP: what applies until a system administrator chooses.
+        "default": st.cfg.allow_signup,
+        "set": set.is_some(),
+        "updated_at": row.as_ref().and_then(|r| r.1),
+        "updated_by": row.and_then(|r| r.2),
+        "pending_invites": invites,
+        "invite_orgs": orgs,
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct SignupInput {
+    allow_signup: bool,
+}
+
+/// `PUT /api/system/signup` (system administrators): `{ allow_signup }`.
+pub async fn put_signup(
+    State(st): State<AppState>,
+    actor: Actor,
+    Json(b): Json<SignupInput>,
+) -> ApiResult<Json<Value>> {
+    if !actor.is_superadmin || actor.key.is_some() {
+        return Err(AppError::Forbidden("only system administrators change who can sign up".into()));
+    }
+    sqlx::query(
+        "INSERT INTO system_settings (id, allow_signup, signup_updated_by, signup_updated_at) VALUES (true, $1, $2, now())
+         ON CONFLICT (id) DO UPDATE SET allow_signup = $1, signup_updated_by = $2, signup_updated_at = now()",
+    )
+    .bind(b.allow_signup)
+    .bind(actor.user_id)
+    .execute(&st.db)
+    .await?;
+    let what = if b.allow_signup { "anyone" } else { "invited people only" };
+    audit::record(&st.db, None, By::User(&actor), "system.signup", what).await;
+    get_signup(State(st), actor).await
+}
+
 /// `GET /api/auth/options`: what the sign-in page can offer.
 pub async fn options(State(st): State<AppState>) -> ApiResult<Json<Value>> {
     let (users,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users").fetch_one(&st.db).await?;
     Ok(Json(json!({
-        "signup": users == 0 || st.cfg.allow_signup,
+        "signup": users == 0 || signup_open(&st).await?,
         "password_reset": mail::system_configured(&st).await,
         // The mobile app shows it when connecting and checks it is new enough.
         "version": super::system::version(&st),

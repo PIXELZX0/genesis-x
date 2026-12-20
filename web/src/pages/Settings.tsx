@@ -4,7 +4,7 @@ import { Page } from '../components/Page'
 import { PageHeader, Tabs } from '../components/ui'
 import { t } from '../i18n'
 
-export type SettingsTab = 'email' | 'files' | 'updates'
+export type SettingsTab = 'email' | 'files' | 'signup' | 'updates'
 
 /** System-wide settings (system administrators): one tab per area, each its own route. */
 export function SettingsShell({ tab, actions, children }: { tab: SettingsTab; actions?: ReactNode; children: ReactNode }) {
@@ -17,6 +17,7 @@ export function SettingsShell({ tab, actions, children }: { tab: SettingsTab; ac
           tabs={[
             { id: 'email', label: t('settings.email') },
             { id: 'files', label: t('settings.files') },
+            { id: 'signup', label: t('settings.signup') },
             { id: 'updates', label: t('settings.updates') },
           ]}
           value={tab}

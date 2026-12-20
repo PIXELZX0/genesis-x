@@ -20,6 +20,7 @@ import Email from './pages/Email'
 import SystemEmail from './pages/SystemEmail'
 import Updates from './pages/Updates'
 import SystemFiles from './pages/SystemFiles'
+import SystemSignup from './pages/SystemSignup'
 import Overview from './pages/Overview'
 import Plugins from './pages/Plugins'
 import Providers from './pages/Providers'
@@ -91,6 +92,7 @@ export default function App() {
         <Route path="settings" element={<Navigate to="/settings/email" replace />} />
         <Route path="settings/email" element={<SystemEmail />} />
         <Route path="settings/files" element={<SystemFiles />} />
+        <Route path="settings/signup" element={<SystemSignup />} />
         <Route path="settings/updates" element={<Updates />} />
         <Route path="updates" element={<Navigate to="/settings/updates" replace />} />
         <Route path="system-email" element={<Navigate to="/settings/email" replace />} />

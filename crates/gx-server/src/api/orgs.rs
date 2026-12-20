@@ -141,8 +141,9 @@ pub async fn add_member(
 /// How long an invitation link works.
 const INVITE_DAYS: i32 = 7;
 
-/// Mail an invitation to someone without an account. Inviting the same address again
-/// sends a new link and the old one stops working.
+/// Invite someone without an account: the link is mailed when system email is set up,
+/// and handed back either way, to copy. Inviting the same address again makes a new
+/// link and the old one stops working.
 async fn invite(
     st: &AppState,
     actor: &Actor,
@@ -151,11 +152,7 @@ async fn invite(
     email: &str,
     role: &str,
 ) -> ApiResult<Json<Value>> {
-    let Some(smtp) = mail::system(st).await? else {
-        return Err(AppError::NotFound(
-            "no account uses that email; ask them to sign up first, or have a system administrator set up email (Admin › Email) to invite them".into(),
-        ));
-    };
+    let smtp = mail::system(st).await?;
     mail::address(email).map_err(bad)?;
     let (org_name,): (String,) =
         sqlx::query_as("SELECT name FROM organizations WHERE id = $1").bind(org).fetch_one(&st.db).await?;
@@ -177,19 +174,21 @@ async fn invite(
     .bind(INVITE_DAYS)
     .fetch_one(&mut *tx)
     .await?;
-    let (subject, text) = mail::invite_mail(
-        mail::lang(headers),
-        &actor.name,
-        &org_name,
-        &mail::link(st, &format!("/login?invite={tok}")),
-    );
-    // Keep the invitation only if its email went out.
-    smtp.send(&Outgoing { to: vec![email.into()], subject, text, ..Default::default() })
-        .await
-        .map_err(|e| AppError::Unavailable(format!("cannot send the invitation email: {e}")))?;
+    let path = format!("/login?invite={tok}");
+    if let Some(smtp) = &smtp {
+        let (subject, text) = mail::invite_mail(mail::lang(headers), &actor.name, &org_name, &mail::link(st, &path));
+        // With email set up, keep the invitation only if its email went out.
+        smtp.send(&Outgoing { to: vec![email.into()], subject, text, ..Default::default() })
+            .await
+            .map_err(|e| AppError::Unavailable(format!("cannot send the invitation email: {e}")))?;
+    }
     tx.commit().await?;
     audit::record(&st.db, Some(org), By::User(actor), "member.invite", &format!("{email} → {role}")).await;
-    Ok(Json(json!({ "invited": true, "invite_id": id, "email": email })))
+    // The token is stored only as a hash, so this is the one time the link can be shown.
+    Ok(Json(json!({
+        "invited": true, "invite_id": id, "email": email, "mailed": smtp.is_some(),
+        "link": mail::link(st, &path), "path": path,
+    })))
 }
 
 /// `GET /api/orgs/{org}/invites`: invitations not yet accepted.

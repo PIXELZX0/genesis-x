@@ -63,7 +63,7 @@ function Tally({ label, u }: { label: string; u: UsageTally }) {
     <div className="flex flex-col gap-0.5">
       <span className="text-[12px] text-fg-3">{label}</span>
       <span className="font-mono text-[12.5px]">{t('usage.requests', { n: u.requests })}</span>
-      <span className="font-mono text-[11.5px] text-fg-2">{t('chat.tokensInOut', { in: compact(u.input_tokens), out: compact(u.output_tokens) })}</span>
+      <span className="font-mono text-[11.5px] text-fg-2 @[60rem]:whitespace-nowrap">{t('chat.tokensInOut', { in: compact(u.input_tokens), out: compact(u.output_tokens) })}</span>
     </div>
   )
 }
@@ -103,7 +103,7 @@ export function ProviderUsage({ providers }: { providers: Provider[] }) {
       {rows.map((p) => {
         const u = byId.get(p.id)!
         return (
-          <div key={p.id} className="flex flex-col gap-3.5 p-4">
+          <div key={p.id} className="@container flex flex-col gap-3.5 p-4">
             <div className="flex min-w-0 items-baseline gap-2">
               <span className="truncate text-[13.5px] font-medium">{p.name}</span>
               <span className="truncate text-[12px] text-fg-3">
@@ -111,17 +111,22 @@ export function ProviderUsage({ providers }: { providers: Provider[] }) {
                 {u.quota?.plan && ` · ${u.quota.plan}`}
               </span>
             </div>
-            {u.quota ? (
-              <Quota q={u.quota} />
-            ) : u.quota_error ? (
-              <p className="text-[12.5px] text-err">{t('usage.quotaFailed', { error: u.quota_error })}</p>
-            ) : (
-              <p className="text-[12.5px] text-fg-3">{t('usage.noQuota')}</p>
-            )}
-            <div className="grid max-w-[720px] grid-cols-3 gap-3">
-              <Tally label={t('usage.last5h')} u={u.usage.five_hours} />
-              <Tally label={t('usage.last7d')} u={u.usage.week} />
-              <Tally label={t('usage.last30d')} u={u.usage.month} />
+            {/* With room to spare the request counts sit right of the limits (design: web 119). */}
+            <div className="flex flex-col gap-3.5 @[60rem]:flex-row @[60rem]:gap-6">
+              <div className="min-w-0 @[60rem]:flex-1">
+                {u.quota ? (
+                  <Quota q={u.quota} />
+                ) : u.quota_error ? (
+                  <p className="text-[12.5px] text-err">{t('usage.quotaFailed', { error: u.quota_error })}</p>
+                ) : (
+                  <p className="text-[12.5px] text-fg-3">{t('usage.noQuota')}</p>
+                )}
+              </div>
+              <div className="grid max-w-[720px] grid-cols-3 gap-3 @[60rem]:shrink-0 @[60rem]:grid-cols-[repeat(3,max-content)] @[60rem]:gap-x-6 @[60rem]:self-start @[60rem]:border-l @[60rem]:border-line @[60rem]:pl-6">
+                <Tally label={t('usage.last5h')} u={u.usage.five_hours} />
+                <Tally label={t('usage.last7d')} u={u.usage.week} />
+                <Tally label={t('usage.last30d')} u={u.usage.month} />
+              </div>
             </div>
           </div>
         )

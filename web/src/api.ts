@@ -61,6 +61,18 @@ export function uploadAttachment(sessionId: string, file: File, onProgress: (p: 
   return { done, abort: () => xhr.abort() }
 }
 
+/** `GET /api/system/signup`: who may create an account (system administrators). */
+export interface SignupSettings {
+  allow_signup: boolean
+  /** GX_ALLOW_SIGNUP, which applies until a system administrator chooses. */
+  default: boolean
+  set: boolean
+  updated_at: string | null
+  updated_by: string | null
+  pending_invites: number
+  invite_orgs: number
+}
+
 /** `GET /api/system/files`: how large chat files may be. */
 export interface FileLimits {
   max_attachment_mb: number
