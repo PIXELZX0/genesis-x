@@ -1814,6 +1814,7 @@ export const ko: Record<Key, string> = {
   "widgets.refresh": "새로 고침",
   "widgets.refreshHint": "{agent}의 명령이 자기 컴퓨터에서 실행되어 데이터를 JSON으로 출력해요. 모델은 호출하지 않아요. 명령을 바꾸려면 {agent}에게 부탁하세요.",
   "widgets.noRefresh": "새로 고침 명령이 없어요. {agent}가 부탁받거나 자기 일정에 따라 데이터를 넣어요.",
+  "widgets.everyMinute": "1분마다",
   "widgets.everyMinutes": "{n}분마다",
   "widgets.everyHours": "{n}시간마다",
   "widgets.everyDay": "하루에 한 번",

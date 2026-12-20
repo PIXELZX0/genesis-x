@@ -1941,6 +1941,7 @@
  "widgets.every": "every {n} min",
  "widgets.everyDay": "Once a day",
  "widgets.everyHours": "Every {n} hours",
+ "widgets.everyMinute": "Every minute",
  "widgets.everyMinutes": "Every {n} minutes",
  "widgets.gone": "This widget was deleted.",
  "widgets.idea.ci": "CI status of my repositories",
