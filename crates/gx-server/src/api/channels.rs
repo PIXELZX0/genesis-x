@@ -36,6 +36,7 @@ struct Row {
     kind: String,
     name: String,
     allowed: Vec<String>,
+    everyone: bool,
     groups: bool,
     enabled: bool,
     status: Option<String>,
@@ -56,7 +57,7 @@ struct Row {
 /// attached to none, as the panel shows them.
 async fn channel_rows(st: &AppState, org: Uuid, agents: &[Uuid], unattached: bool) -> ApiResult<Vec<Value>> {
     let rows: Vec<Row> = sqlx::query_as(&format!(
-        "SELECT c.id, c.agent_id, a.name AS agent_name, c.kind, c.name, c.allowed, c.groups, c.enabled, c.status,
+        "SELECT c.id, c.agent_id, a.name AS agent_name, c.kind, c.name, c.allowed, c.everyone, c.groups, c.enabled, c.status,
                 c.last_error, c.last_event_at,
                 (SELECT COUNT(*) FROM channel_threads t WHERE t.channel_id = c.id) AS conversations, {} AS service,
                 c.plugin_id, c.plugin_channel, p.name AS plugin_name, p.channels -> c.plugin_channel AS config,
@@ -80,6 +81,7 @@ async fn channel_rows(st: &AppState, org: Uuid, agents: &[Uuid], unattached: boo
             kind,
             name,
             allowed,
+            everyone,
             groups,
             enabled,
             status,
@@ -122,7 +124,7 @@ async fn channel_rows(st: &AppState, org: Uuid, agents: &[Uuid], unattached: boo
             status
         };
         out.push(json!({
-            "id": cid, "kind": kind, "name": name, "service": service, "allowed": allowed, "groups": groups, "enabled": enabled,
+            "id": cid, "kind": kind, "name": name, "service": service, "allowed": allowed, "everyone": everyone, "groups": groups, "enabled": enabled,
             "agent": agent_id.map(|id| json!({ "id": id, "name": agent_name })),
             "created_by": created_by,
             // A plugin account that answers anyone when nobody is listed.
@@ -355,6 +357,8 @@ pub struct ChannelBody {
     bot_token: Option<String>,
     signing_secret: Option<String>,
     allowed: Option<Vec<String>>,
+    /// Answer everyone who writes, whoever is listed.
+    everyone: Option<bool>,
     groups: Option<bool>,
     enabled: Option<bool>,
     /// For a plugin's account: the installed plugin, its account type, and the settings.
@@ -475,8 +479,8 @@ async fn add(
     let (pid, pch) = plugin.unzip();
     sqlx::query(
         "INSERT INTO agent_channels (id, org_id, agent_id, kind, name, secrets_enc, allowed, groups, info, status, created_by,
-                                     plugin_id, plugin_channel)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+                                     plugin_id, plugin_channel, everyone)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
     )
     .bind(cid)
     .bind(org)
@@ -491,6 +495,7 @@ async fn add(
     .bind(actor.user_id)
     .bind(pid)
     .bind(pch)
+    .bind(b.everyone.unwrap_or(false))
     .execute(&st.db)
     .await?;
     audit::record(
@@ -498,7 +503,7 @@ async fn add(
         Some(org),
         By::User(actor),
         "agent.channel.add",
-        &format!("{} · {kind} · {name}", agent_label(&agent)),
+        &format!("{} · {kind} · {name}{}", agent_label(&agent), everyone_note(b.everyone.filter(|e| *e))),
     )
     .await;
     let base = st.cfg.public_url.trim_end_matches('/');
@@ -576,7 +581,8 @@ async fn change(st: &AppState, actor: &Actor, cid: Uuid, of: Option<Uuid>, b: Ch
     }
     sqlx::query(
         "UPDATE agent_channels SET name = $2, secrets_enc = $3, allowed = COALESCE($4, allowed), groups = COALESCE($5, groups),
-                enabled = COALESCE($6, enabled), info = COALESCE($7, info), updated_at = now()
+                enabled = COALESCE($6, enabled), info = COALESCE($7, info), everyone = COALESCE($8, everyone),
+                updated_at = now()
          WHERE id = $1",
     )
     .bind(cid)
@@ -586,6 +592,7 @@ async fn change(st: &AppState, actor: &Actor, cid: Uuid, of: Option<Uuid>, b: Ch
     .bind(b.groups)
     .bind(b.enabled)
     .bind(info)
+    .bind(b.everyone)
     .execute(&st.db)
     .await?;
     audit::record(
@@ -593,10 +600,19 @@ async fn change(st: &AppState, actor: &Actor, cid: Uuid, of: Option<Uuid>, b: Ch
         Some(c.org_id),
         By::User(actor),
         "agent.channel.update",
-        &format!("{} · {name}", agent_label(&agent)),
+        &format!("{} · {name}{}", agent_label(&agent), everyone_note(b.everyone)),
     )
     .await;
     Ok(Json(json!({ "ok": true })))
+}
+
+/// What the audit log says about who may talk, when that changed.
+fn everyone_note(everyone: Option<bool>) -> &'static str {
+    match everyone {
+        Some(true) => " · everyone may talk to it",
+        Some(false) => " · only listed people",
+        None => "",
+    }
 }
 
 async fn remove(st: &AppState, actor: &Actor, cid: Uuid, of: Option<Uuid>) -> ApiResult<Json<Value>> {

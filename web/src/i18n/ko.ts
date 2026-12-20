@@ -890,6 +890,7 @@ export const ko: Record<Key, string> = {
   'nav.email': '이메일',
   'nav.systemEmail': '시스템 이메일',
   'common.edit': '편집',
+  'common.more': '더 보기',
 
   'smtp.host': '호스트',
   'smtp.port': '포트',
@@ -1292,6 +1293,10 @@ export const ko: Record<Key, string> = {
   'channels.people': '{n}명 허용',
   'channels.anyoneSlack': '워크스페이스의 누구나',
   'channels.nobody': '아직 허용된 사람 없음',
+  'channels.everyone': '모든 사람',
+  'channels.everyoneLabel': '모든 사람 허용',
+  'channels.everyoneSub': '목록과 관계없이 메시지를 보낸 누구에게나 답합니다',
+  'channels.everyoneWarn': '누구나 이 에이전트와 대화하고 도구, 컴퓨터, 예산을 쓸 수 있습니다. 끄면 목록에 있는 사람에게만 답합니다.',
   'channels.tgGroups': 'DM과 그룹',
   'channels.tgPrivate': 'DM만',
   'channels.slackMentions': 'DM과 멘션',
