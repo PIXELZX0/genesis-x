@@ -84,7 +84,7 @@ pub(crate) fn request_body(req: &ChatRequest, flavor: Flavor) -> Value {
                         ContentBlock::Text { text } if !text.is_empty() => {
                             parts.push(json!({ "type": "input_text", "text": text }))
                         }
-                        ContentBlock::Image { media_type, data } => {
+                        ContentBlock::Image { media_type, data, .. } => {
                             parts.push(json!({ "type": "input_image", "image_url": data_url(media_type, data) }))
                         }
                         ContentBlock::File { .. } => {

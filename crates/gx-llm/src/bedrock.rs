@@ -171,7 +171,7 @@ pub(crate) fn request_body(req: &ChatRequest) -> Value {
             .iter()
             .filter_map(|b| match b {
                 ContentBlock::Text { text } if !text.trim().is_empty() => Some(json!({ "text": text })),
-                ContentBlock::Image { media_type, data } => Some(image(media_type, data)),
+                ContentBlock::Image { media_type, data, .. } => Some(image(media_type, data)),
                 ContentBlock::File { .. } => Some(json!({ "text": b.file_note()? })),
                 ContentBlock::ToolUse { id, name, input } => Some(json!({
                     "toolUse": { "toolUseId": id, "name": name, "input": if input.is_object() { input.clone() } else { json!({}) } }

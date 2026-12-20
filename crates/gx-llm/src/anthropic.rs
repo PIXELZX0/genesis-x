@@ -27,7 +27,7 @@ fn block_to_wire(b: &ContentBlock) -> Option<Value> {
     Some(match b {
         ContentBlock::Text { text } if text.is_empty() => return None,
         ContentBlock::Text { text } => json!({ "type": "text", "text": text }),
-        ContentBlock::Image { media_type, data } => {
+        ContentBlock::Image { media_type, data, .. } => {
             json!({ "type": "image", "source": { "type": "base64", "media_type": media_type, "data": data } })
         }
         ContentBlock::ToolUse { id, name, input } => {

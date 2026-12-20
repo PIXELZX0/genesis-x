@@ -578,12 +578,21 @@ fn request_messages(
     }
     for (id, m) in history {
         let mut m = m.clone();
-        // Attached files reach the model as notes saying where they are, after what
-        // the person wrote.
-        if m.content.iter().any(|b| matches!(b, ContentBlock::File { .. })) {
-            let (files, mut rest): (Vec<_>, Vec<_>) =
-                m.content.into_iter().partition(|b| matches!(b, ContentBlock::File { .. }));
-            rest.extend(files.iter().filter_map(|f| f.file_note()).map(|text| ContentBlock::Text { text }));
+        // Attached files, and pictures kept on the computer, reach the model as notes
+        // saying where they are, after what the person wrote: it opens them with its
+        // tools.
+        let kept = |b: &ContentBlock| {
+            matches!(b, ContentBlock::File { .. })
+                || (m.role == Role::User && matches!(b, ContentBlock::Image { file: Some(_), .. }))
+        };
+        if m.content.iter().any(kept) {
+            let (files, mut rest): (Vec<_>, Vec<_>) = std::mem::take(&mut m.content).into_iter().partition(kept);
+            rest.extend(
+                files
+                    .iter()
+                    .filter_map(|f| f.file_note().or_else(|| f.image_note()))
+                    .map(|text| ContentBlock::Text { text }),
+            );
             m.content = rest;
         }
         // Files the agent sent are for the chat; the result's text already says so.
@@ -1225,7 +1234,7 @@ mod tests {
             name: "q3.csv".into(),
             media_type: "text/csv".into(),
             size: 10,
-            path: Some("/root/uploads/q3.csv".into()),
+            path: Some("/root/Downloads/q3.csv".into()),
             computer: Some("pc".into()),
             error: None,
         };
@@ -1234,6 +1243,37 @@ mod tests {
         let m = request_messages(&None, &h, &HashMap::from([(1, "R".to_string())]));
         assert_eq!(m[0].content.len(), 3);
         assert!(m[0].text().starts_with("sum it[The user attached a file: q3.csv (text/csv, 10 B)"), "{}", m[0].text());
-        assert!(m[0].text().ends_with("/root/uploads/q3.csv.]R"));
+        assert!(m[0].text().ends_with("/root/Downloads/q3.csv; open it with your tools.]R"), "{}", m[0].text());
+    }
+
+    #[test]
+    fn kept_pictures_reach_the_model_as_notes_and_others_as_pictures() {
+        let saved = gx_llm::SavedImage {
+            id: "a".into(),
+            name: "photo.png".into(),
+            size: 2048,
+            path: "/root/Downloads/photo.png".into(),
+            computer: Some("pc".into()),
+        };
+        let kept = ContentBlock::Image { media_type: "image/png".into(), data: "AAAA".into(), file: Some(saved) };
+        let bare = ContentBlock::Image { media_type: "image/png".into(), data: "BBBB".into(), file: None };
+        let h = vec![(
+            1,
+            Message { role: Role::User, content: vec![kept, bare, ContentBlock::Text { text: "what is it?".into() }] },
+        )];
+        let m = request_messages(&None, &h, &HashMap::new());
+        // The picture with no copy stays a picture; the kept one becomes a note after the text.
+        assert!(matches!(&m[0].content[0], ContentBlock::Image { data, .. } if data == "BBBB"));
+        assert_eq!(m[0].content.len(), 3);
+        assert_eq!(
+            m[0].text(),
+            "what is it?[The user sent a picture: photo.png (image/png, 2.0 KB). It is saved on computer pc at /root/Downloads/photo.png; to look at it, open it with read_file.]"
+        );
+        // The stored block keeps the picture for the chat, and its copy.
+        let back: ContentBlock = serde_json::from_value(serde_json::to_value(&h[0].1.content[0]).unwrap()).unwrap();
+        assert!(matches!(back, ContentBlock::Image { file: Some(f), .. } if f.path == "/root/Downloads/photo.png"));
+        let old: ContentBlock =
+            serde_json::from_value(json!({ "type": "image", "media_type": "image/png", "data": "x" })).unwrap();
+        assert!(matches!(old, ContentBlock::Image { file: None, .. }));
     }
 }

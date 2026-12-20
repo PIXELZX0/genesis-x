@@ -38,6 +38,11 @@ pub enum ContentBlock {
         media_type: String,
         /// base64
         data: String,
+        /// For a picture a person sent: its copy on the agent's computer. The model then
+        /// reads where it is ([`ContentBlock::image_note`]) instead of the picture, and
+        /// opens it with its own tools.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<SavedImage>,
     },
     ToolUse {
         id: String,
@@ -75,6 +80,18 @@ pub enum ContentBlock {
     },
 }
 
+/// Where a picture a person sent was saved on the agent's computer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedImage {
+    /// The attachment's id (`GET /api/attachments/{id}`).
+    pub id: String,
+    pub name: String,
+    pub size: u64,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub computer: Option<String>,
+}
+
 impl ContentBlock {
     /// What the model reads for an attached file: its name, type and size, and where
     /// it is on the computer.
@@ -84,13 +101,33 @@ impl ContentBlock {
         Some(match (path, error) {
             (Some(path), _) => {
                 let on = computer.as_deref().map(|c| format!(" on computer {c}")).unwrap_or_default();
-                format!("[The user attached a file: {what}. It is saved{on} at {path}.]")
+                let how = if media_type.starts_with("image/") {
+                    "to look at it, open it with read_file"
+                } else if media_type.starts_with("video/") || media_type.starts_with("audio/") {
+                    "open it with your tools (for a video, ffmpeg can take frames to look at with read_file)"
+                } else {
+                    "open it with your tools"
+                };
+                format!("[The user attached a file: {what}. It is saved{on} at {path}; {how}.]")
             }
             (None, Some(e)) => {
                 format!("[The user attached a file: {what}, but it could not be copied to a computer: {e}]")
             }
             (None, None) => format!("[The user attached a file: {what}.]"),
         })
+    }
+
+    /// What the model reads instead of a picture a person sent, once it is saved on the
+    /// agent's computer: where it is, to open with `read_file`.
+    pub fn image_note(&self) -> Option<String> {
+        let ContentBlock::Image { media_type, file: Some(f), .. } = self else { return None };
+        let on = f.computer.as_deref().map(|c| format!(" on computer {c}")).unwrap_or_default();
+        Some(format!(
+            "[The user sent a picture: {} ({media_type}, {}). It is saved{on} at {}; to look at it, open it with read_file.]",
+            f.name,
+            human_size(f.size),
+            f.path
+        ))
     }
 }
 
@@ -245,12 +282,12 @@ mod tests {
     #[test]
     fn file_blocks_round_trip_and_read_as_a_note() {
         let raw = serde_json::json!({ "type": "file", "id": "a1", "name": "q3.pdf", "media_type": "application/pdf",
-            "size": 1536, "path": "/root/uploads/q3.pdf", "computer": "dev" });
+            "size": 1536, "path": "/root/Downloads/q3.pdf", "computer": "dev" });
         let b: ContentBlock = serde_json::from_value(raw.clone()).unwrap();
         assert_eq!(serde_json::to_value(&b).unwrap(), raw);
         assert_eq!(
             b.file_note().unwrap(),
-            "[The user attached a file: q3.pdf (application/pdf, 1.5 KB). It is saved on computer dev at /root/uploads/q3.pdf.]"
+            "[The user attached a file: q3.pdf (application/pdf, 1.5 KB). It is saved on computer dev at /root/Downloads/q3.pdf; open it with your tools.]"
         );
         let failed = ContentBlock::File {
             id: "a2".into(),

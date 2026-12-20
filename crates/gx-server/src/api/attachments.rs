@@ -1,8 +1,10 @@
 //! Files in chats, both ways. People attach files to messages: the panel uploads each
 //! file to the session first (`POST /api/sessions/{id}/attachments`), then sends the
 //! message with the attachment ids. Sending copies every file onto the agent's default
-//! computer, under `~/uploads`, and the message's `file` block tells the model where it
-//! is. Agents send files with the `send_file` tool: [`from_computer`] reads the file off
+//! computer, under `~/Downloads` ([`DOWNLOADS`]), and the message's `file` block tells
+//! the model where it is, to open with its tools. Pictures sent in the message itself
+//! ([`save_images`]) are kept the same way: the chat shows them as sent, and the model
+//! reads where they are instead of the picture. Agents send files with the `send_file` tool: [`from_computer`] reads the file off
 //! the computer into this table, and the tool result's `file` part offers it in the chat.
 //!
 //! The bytes are kept in `attachment_pieces`, [`PIECE`] at a time. Earlier releases
@@ -43,6 +45,8 @@ pub const LIMIT_MB: i32 = 10 * 1024;
 pub const PIECE: usize = 4 << 20;
 /// Files one message carries at most.
 pub const MAX_PER_MESSAGE: usize = 10;
+/// Where files people send land on the agent's computer, under its home directory.
+pub const DOWNLOADS: &str = "Downloads";
 /// Raw bytes per chunk written to the computer. Base64 makes each a third larger, and
 /// the computer's daemon takes requests of at most 2 MiB.
 const CHUNK: usize = 1 << 20;
@@ -391,17 +395,7 @@ pub async fn blocks(st: &AppState, session: Uuid, agent: Uuid, ids: &[Uuid]) -> 
     if rows.len() != ids.iter().collect::<std::collections::HashSet<_>>().len() {
         return Err(bad("an attachment was not found; upload it to this chat again"));
     }
-    let vm: Option<Uuid> = sqlx::query_scalar(
-        "SELECT av.vm_id FROM agent_vms av JOIN vms v ON v.id = av.vm_id
-          WHERE av.agent_id = $1 ORDER BY av.is_default DESC, v.name LIMIT 1",
-    )
-    .bind(agent)
-    .fetch_optional(&st.db)
-    .await?;
-    let vm = match vm {
-        Some(v) => vmops::get(st, v).await.ok(),
-        None => None,
-    };
+    let vm = main_computer(st, agent).await?;
     let mut out = Vec::new();
     for id in ids {
         let Some((aid, name, media_type, size)) = rows.iter().find(|r| r.0 == *id).cloned() else { continue };
@@ -430,18 +424,124 @@ pub async fn blocks(st: &AppState, session: Uuid, agent: Uuid, ids: &[Uuid]) -> 
     Ok(out)
 }
 
+/// The agent's main computer: its default one, else the first by name.
+async fn main_computer(st: &AppState, agent: Uuid) -> ApiResult<Option<vmops::Vm>> {
+    let vm: Option<Uuid> = sqlx::query_scalar(
+        "SELECT av.vm_id FROM agent_vms av JOIN vms v ON v.id = av.vm_id
+          WHERE av.agent_id = $1 ORDER BY av.is_default DESC, v.name LIMIT 1",
+    )
+    .bind(agent)
+    .fetch_optional(&st.db)
+    .await?;
+    Ok(match vm {
+        Some(v) => vmops::get(st, v).await.ok(),
+        None => None,
+    })
+}
+
+/// A picture sent in a message (base64), before it is kept.
+pub struct InlineImage {
+    pub media_type: String,
+    pub data: String,
+    pub name: Option<String>,
+}
+
+/// A name for a picture sent without one: `photo-20261220-181530.png`.
+fn photo_name(media_type: &str, n: usize, at: chrono::DateTime<chrono::Utc>) -> String {
+    let ext = match media_type {
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        _ => "png",
+    };
+    let more = if n > 0 { format!("-{}", n + 1) } else { String::new() };
+    format!("photo-{}{more}.{ext}", at.format("%Y%m%d-%H%M%S"))
+}
+
+/// The `image` blocks for pictures sent in a message. Each is also kept as an
+/// attachment of the session and copied to `~/Downloads` on the agent's main computer;
+/// the block records where, so the model reads a note and opens the picture with its
+/// tools. When there is no computer, or copying fails, the block has no copy and the
+/// model sees the picture itself, as before.
+pub async fn save_images(
+    st: &AppState,
+    session: Uuid,
+    org: Uuid,
+    user: Option<Uuid>,
+    agent: Uuid,
+    images: Vec<InlineImage>,
+) -> ApiResult<Vec<ContentBlock>> {
+    if images.is_empty() {
+        return Ok(vec![]);
+    }
+    let vm = main_computer(st, agent).await?;
+    let now = chrono::Utc::now();
+    let mut out = Vec::new();
+    for (n, i) in images.into_iter().enumerate() {
+        let file = match &vm {
+            Some(vm) => match keep_image(st, vm, session, org, user, &i, n, now).await {
+                Ok(f) => Some(f),
+                Err(e) => {
+                    tracing::warn!(%session, "keeping a picture on the computer: {e}");
+                    None
+                }
+            },
+            None => None,
+        };
+        out.push(ContentBlock::Image { media_type: i.media_type, data: i.data, file });
+    }
+    Ok(out)
+}
+
+async fn keep_image(
+    st: &AppState,
+    vm: &vmops::Vm,
+    session: Uuid,
+    org: Uuid,
+    user: Option<Uuid>,
+    i: &InlineImage,
+    n: usize,
+    at: chrono::DateTime<chrono::Utc>,
+) -> Result<gx_llm::SavedImage, String> {
+    let bytes =
+        base64::engine::general_purpose::STANDARD.decode(i.data.trim()).map_err(|e| format!("not base64: {e}"))?;
+    let name = match i.name.as_deref().map(clean_name).filter(|s| !s.is_empty() && s != "file") {
+        Some(s) => s,
+        None => photo_name(&i.media_type, n, at),
+    };
+    let id = Uuid::new_v4();
+    let row = NewRow { id, org, session, user, name: &name, media_type: &i.media_type, size: bytes.len() as u64 };
+    let mut sink = Sink::create(st, row).await.map_err(|e| format!("{e:?}"))?;
+    let stored = async {
+        sink.write(st, &bytes).await?;
+        sink.finish(st).await
+    }
+    .await;
+    if let Err(e) = stored {
+        discard(st, id).await;
+        return Err(format!("{e:#}"));
+    }
+    sqlx::query("UPDATE attachments SET sent = true WHERE id = $1")
+        .bind(id)
+        .execute(&st.db)
+        .await
+        .map_err(|e| e.to_string())?;
+    let path = place_bytes(st, vm, &bytes, DOWNLOADS, &name).await?;
+    Ok(gx_llm::SavedImage { id: id.to_string(), name, size: bytes.len() as u64, path, computer: Some(vm.name.clone()) })
+}
+
 /// Single-quotes a string for bash.
 pub(crate) fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
-/// Copies an attachment to `~/uploads/<name>` on a computer (`<id8>-<name>` when that
+/// Copies an attachment to `~/Downloads/<name>` on a computer (`<id8>-<name>` when that
 /// name is taken) and returns the absolute path.
 async fn place(st: &AppState, vm: &vmops::Vm, id: Uuid, name: &str) -> Result<String, String> {
     let stream = source(st, id).await.map_err(|e| format!("{e:#}"))?;
     let tmp = upload_dir();
     match write_stream(st, vm, &tmp, stream).await {
-        Ok(_) => assemble(st, vm, &tmp, "uploads", name).await,
+        Ok(_) => assemble(st, vm, &tmp, DOWNLOADS, name).await,
         Err(e) => {
             let _ = remove(st, vm, &tmp).await;
             Err(e)
@@ -883,6 +983,15 @@ pub async fn sweep(st: &AppState) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pictures_without_a_name_are_named_after_when_they_came() {
+        use chrono::TimeZone;
+        let at = chrono::Utc.with_ymd_and_hms(2026, 12, 20, 18, 15, 30).unwrap();
+        assert_eq!(photo_name("image/png", 0, at), "photo-20261220-181530.png");
+        assert_eq!(photo_name("image/jpeg", 1, at), "photo-20261220-181530-2.jpg");
+        assert_eq!(photo_name("image/webp", 0, at), "photo-20261220-181530.webp");
+    }
 
     #[test]
     fn names_are_one_safe_component() {
