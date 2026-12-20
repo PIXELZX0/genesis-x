@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Genesis X</string>
+    <string name="widget_approvals">Approvals</string>
+    <string name="widget_approvals_description">Tool calls waiting for you</string>
+    <string name="widget_agents">Agents</string>
+    <string name="widget_agents_description">What your agents are doing</string>
+    <string name="widget_ask">Ask an agent</string>
+    <string name="widget_ask_description">Open a chat with one agent</string>
+    <string name="widget_custom">Custom widget</string>
+    <string name="widget_custom_description">A widget an agent made</string>
+    <string name="autofill_label">Genesis X vault</string>
+    <string name="passkeys_subtitle">Passwords and passkeys from your vault</string>
+    <string name="passkeys_unlock">Unlock the Genesis X vault</string>
+    <string name="passkeys_create">Save the passkey in your vault</string>
+</resources>

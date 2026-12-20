@@ -1,0 +1,22 @@
+{
+  "android.agent.noRuns": "No runs yet.",
+  "android.agent.settingsWeb": "Tools, computers, memory and the rest are set in the web panel.",
+  "android.back": "Back",
+  "android.chars": "{n} characters",
+  "android.chat.openAgent": "Open the agent",
+  "android.device.body": "Agents working for you can use what you turn on here, while Genesis X is open on this phone (and for a minute after you leave it). Only in chats, tasks and schedules you start yourself: never in chat rooms, channels such as Slack, or webhooks.",
+  "android.device.denied": "Android did not give Genesis X this permission. Turn it on in the app's settings.",
+  "android.device.footer": "Each agent also needs the phone turned on among its tools. To have a person approve some calls first, add rules to the agent's tool policy, for example calendar · delete_event → ask.",
+  "android.device.healthSub": "Read your data in Health Connect",
+  "android.device.noHealth": "Health Connect is not on this phone. Install it from the Play Store first.",
+  "android.fileTooLarge": "The file is larger than the server takes.",
+  "android.passkeyBrowser": "The passkey is checked on the server's sign-in page in your browser, then you come back here.",
+  "android.passkeyCancelled": "Signing in with a passkey was cancelled.",
+  "android.vault.autofillHint": "To fill these logins and passkeys in other apps, pick Genesis X in Settings › Passwords, passkeys & accounts.",
+  "android.vault.passkey": "Unlock with a passkey",
+  "android.widget.askAgent": "Ask an agent in Genesis X to make one.",
+  "android.widget.pick": "Touch and hold the widget to pick which one it shows.",
+  "android.widget.pickSub": "The home-screen widget shows this one, kept up to date.",
+  "android.widget.pickTitle": "Pick a widget",
+  "android.widgets.howTo": "To put one on your home screen, open it and tap Add to Home Screen, or touch and hold an empty spot, tap Widgets › Genesis X › Custom widget."
+}

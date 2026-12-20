@@ -65,3 +65,4 @@ Settings and secrets are in `~/genesis-x/.env` (`/root/genesis-x/.env` when the 
 | [Images](docs/images.md) | Container images, the browser in computers, building images |
 | [Development](docs/development.md) | Running from source, tests, current limitations |
 | [iOS, iPadOS, macOS and watchOS app](ios/README.md) | Building and installing the Apple apps |
+| [Android app](android/README.md) | Building the Android app and its signed release APK |
