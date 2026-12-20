@@ -1,17 +1,19 @@
 import { useQuery } from '@tanstack/react-query'
-import { Download } from 'lucide-react'
+import { AtSign, Download } from 'lucide-react'
 import { useState } from 'react'
 import { api, post, type Agent, type CatalogPlugin, type PluginRepo } from '../api'
 import { useOrg } from '../ctx'
 import { t, tr } from '../i18n'
 import { Button, Checkbox, ErrorText, Field, Input, Modal, Tag, cx } from './ui'
 
-/** Install a repository's plugin on one or more agents. */
+/** Install a repository's plugin on one or more agents, or (admins) for the whole organization.
+ *  Plugins with accounts, such as Matrix, start on the whole organization: no agent to pick. */
 export function InstallPluginModal({ repo, plugin: p, preselect, onClose, onDone }: { repo: PluginRepo; plugin: CatalogPlugin; preselect?: string; onClose: () => void; onDone: () => void }) {
-  const { org } = useOrg()
+  const { org, isAdmin } = useOrg()
   const agents = useQuery({ queryKey: ['agents', org.id], queryFn: () => api<Agent[]>(`/api/orgs/${org.id}/agents`) })
   const installed = new Set(p.installed_on.map((a) => a.id))
   const [picked, setPicked] = useState<Set<string>>(() => new Set(preselect && !installed.has(preselect) ? [preselect] : []))
+  const [scope, setScope] = useState<'org' | 'agents'>(() => (isAdmin && !preselect && !p.installed_for_org && (p.channels ?? []).length > 0 ? 'org' : 'agents'))
   const [env, setEnv] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
@@ -23,6 +25,16 @@ export function InstallPluginModal({ repo, plugin: p, preselect, onClose, onDone
     const failed: string[] = []
     const left = new Set<string>()
     const values = Object.fromEntries(Object.entries(env).filter(([, v]) => v.trim()))
+    if (scope === 'org') {
+      try {
+        await post(`/api/orgs/${org.id}/plugins`, { repo_id: repo.id, plugin: p.name, env: values })
+        onDone()
+      } catch (e) {
+        setErrors([(e as Error).message])
+      }
+      setBusy(false)
+      return
+    }
     for (const id of picked) {
       try {
         await post(`/api/agents/${id}/plugins`, { repo_id: repo.id, plugin: p.name, env: values })
@@ -55,8 +67,8 @@ export function InstallPluginModal({ repo, plugin: p, preselect, onClose, onDone
       footer={
         <>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
-          <Button variant="primary" icon={<Download size={14} />} disabled={picked.size === 0 || busy} onClick={install}>
-            {busy ? t('plugins.installing') : tr('plugins.installOn', picked.size === 1 ? 'one' : 'other', { n: picked.size })}
+          <Button variant="primary" icon={<Download size={14} />} disabled={(scope === 'agents' && picked.size === 0) || busy} onClick={install}>
+            {busy ? t('plugins.installing') : scope === 'org' ? t('plugins.installForOrg', { org: org.name }) : tr('plugins.installOn', picked.size === 1 ? 'one' : 'other', { n: picked.size })}
           </Button>
         </>
       }
@@ -93,22 +105,38 @@ export function InstallPluginModal({ repo, plugin: p, preselect, onClose, onDone
           </p>
         )}
       </div>
-      <Field label={t('nav.agents')}>
-        <div className="max-h-[220px] overflow-y-auto rounded-ui border border-line">
-          {agents.isLoading && <p className="px-3 py-2 text-[13px] text-fg-3">{t('app.loading')}</p>}
-          {agents.data && manageable.length === 0 && <p className="px-3 py-2 text-[13px] text-fg-3">{t('plugins.noAgents')}</p>}
-          {manageable.map((a) => {
-            const has = installed.has(a.id)
-            return (
-              <label key={a.id} className={cx('flex items-center gap-3 border-b border-line px-3 py-2 last:border-b-0', has ? 'opacity-60' : 'cursor-pointer hover:bg-raised')}>
-                {has ? <span className="size-[16px]" /> : <Checkbox checked={picked.has(a.id)} onChange={(v) => toggle(a.id, v)} />}
-                <span className="truncate font-mono text-[13px]">{a.name}</span>
-                <span className="ml-auto text-[12px] text-fg-3">{has ? t('plugins.alreadyInstalled') : a.description}</span>
-              </label>
-            )
-          })}
-        </div>
-      </Field>
+      {isAdmin && (
+        <Field label={t('plugins.installFor')}>
+          <div className="flex flex-col gap-1.5">
+            <Choice on={scope === 'org'} disabled={p.installed_for_org} title={t('plugins.forOrg')} sub={p.installed_for_org ? t('plugins.forOrgDone') : t('plugins.forOrgSub', { org: org.name })} onPick={() => setScope('org')} />
+            <Choice on={scope === 'agents'} title={t('plugins.forAgents')} sub={t('plugins.forAgentsSub')} onPick={() => setScope('agents')} />
+          </div>
+        </Field>
+      )}
+      {scope === 'agents' && (
+        <Field label={t('nav.agents')}>
+          <div className="max-h-[220px] overflow-y-auto rounded-ui border border-line">
+            {agents.isLoading && <p className="px-3 py-2 text-[13px] text-fg-3">{t('app.loading')}</p>}
+            {agents.data && manageable.length === 0 && <p className="px-3 py-2 text-[13px] text-fg-3">{t('plugins.noAgents')}</p>}
+            {manageable.map((a) => {
+              const has = installed.has(a.id)
+              return (
+                <label key={a.id} className={cx('flex items-center gap-3 border-b border-line px-3 py-2 last:border-b-0', has ? 'opacity-60' : 'cursor-pointer hover:bg-raised')}>
+                  {has ? <span className="size-[16px]" /> : <Checkbox checked={picked.has(a.id)} onChange={(v) => toggle(a.id, v)} />}
+                  <span className="truncate font-mono text-[13px]">{a.name}</span>
+                  <span className="ml-auto text-[12px] text-fg-3">{has ? t('plugins.alreadyInstalled') : a.description}</span>
+                </label>
+              )
+            })}
+          </div>
+        </Field>
+      )}
+      {(p.channels ?? []).slice(0, 1).map((c) => (
+        <p key={c.name} className="flex items-center gap-2 text-[12px] text-fg-3">
+          <AtSign size={14} className="shrink-0" />
+          {t('plugins.accountNext', { name: c.title })}
+        </p>
+      ))}
       {p.vars.map((v) => (
         <Field key={v.name} label={v.name + (v.required ? '' : ` (${t('plugins.optional')})`)} hint={t('plugins.varHint', { servers: p.mcp.map((m) => m.name).join(', ') })}>
           <Input mono type="password" autoComplete="off" value={env[v.name] ?? ''} onChange={(e) => setEnv({ ...env, [v.name]: e.target.value })} />
@@ -118,5 +146,24 @@ export function InstallPluginModal({ repo, plugin: p, preselect, onClose, onDone
         <ErrorText key={e} error={e} />
       ))}
     </Modal>
+  )
+}
+
+function Choice({ on, disabled, title, sub, onPick }: { on: boolean; disabled?: boolean; title: string; sub: string; onPick: () => void }) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={on}
+      disabled={disabled}
+      onClick={onPick}
+      className={cx('flex w-full items-start gap-3 rounded-ui border px-3.5 py-3 text-left', on ? 'border-line-strong bg-raised' : 'border-line', disabled ? 'cursor-default opacity-50' : 'cursor-pointer hover:bg-raised')}
+    >
+      <span className={cx('mt-[2px] flex size-4 shrink-0 items-center justify-center rounded-full border', on ? 'border-fg' : 'border-line-strong')}>{on && <span className="size-2 rounded-full bg-fg" />}</span>
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className={cx('text-[13.5px]', on && 'font-medium')}>{title}</span>
+        <span className="text-[12px] leading-[1.4] text-fg-3">{sub}</span>
+      </span>
+    </button>
   )
 }

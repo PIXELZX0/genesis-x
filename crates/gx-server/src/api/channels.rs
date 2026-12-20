@@ -246,7 +246,10 @@ pub async fn org_list(State(st): State<AppState>, actor: Actor, Path(org): Path<
     let managed: Vec<Uuid> = agents.iter().filter(|a| acc.can_manage(a.1, a.2)).map(|a| a.0).collect();
     // (agent, plugin name, channel) for the plugin accounts the managed agents could run.
     let offers: Vec<(Uuid, String, String)> = sqlx::query_as(
-        "SELECT p.agent_id, p.name, k FROM agent_plugins p, jsonb_object_keys(p.channels) k WHERE p.agent_id = ANY($1)",
+        "SELECT DISTINCT a.id, p.name, k FROM agents a
+           JOIN agent_plugins p ON p.agent_id = a.id OR (p.agent_id IS NULL AND p.org_id = a.org_id),
+           jsonb_object_keys(p.channels) k
+         WHERE a.id = ANY($1)",
     )
     .bind(&managed)
     .fetch_all(&st.db)
@@ -312,9 +315,10 @@ pub async fn assign(
     };
     let plugin = match (&to, &plugin_name, &c.plugin_channel) {
         (Some(to), Some(pname), Some(channel)) => {
-            let pid: Option<Uuid> = sqlx::query_scalar(
-                "SELECT id FROM agent_plugins WHERE agent_id = $1 AND name = $2 AND channels ? $3 ORDER BY enabled DESC LIMIT 1",
-            )
+            let pid: Option<Uuid> = sqlx::query_scalar(&format!(
+                "SELECT id FROM {} p WHERE name = $2 AND channels ? $3 LIMIT 1",
+                crate::plugins::AGENT_PLUGINS
+            ))
             .bind(to.id)
             .bind(pname)
             .bind(channel)
@@ -322,7 +326,7 @@ pub async fn assign(
             .await?;
             Some(pid.ok_or_else(|| {
                 bad(format!(
-                    "{} has no {pname} plugin with the {channel} account type; install it on that agent first",
+                    "{} has no {pname} plugin with the {channel} account type; install it on that agent or for the whole organization first",
                     to.name
                 ))
             })?)
@@ -371,11 +375,12 @@ pub struct ChannelBody {
 
 /// The settings a plugin channel takes, from the plugin's declaration.
 async fn plugin_channel(st: &AppState, agent: Uuid, pid: Uuid, channel: &str) -> ApiResult<(String, Value)> {
-    let row: Option<(String, Value)> = sqlx::query_as(
-        "SELECT name, channels -> $3 FROM agent_plugins WHERE id = $1 AND agent_id = $2 AND channels ? $3",
-    )
-    .bind(pid)
+    let row: Option<(String, Value)> = sqlx::query_as(&format!(
+        "SELECT name, channels -> $3 FROM {} p WHERE p.id = $2 AND channels ? $3",
+        crate::plugins::AGENT_PLUGINS
+    ))
     .bind(agent)
+    .bind(pid)
     .bind(channel)
     .fetch_optional(&st.db)
     .await?;

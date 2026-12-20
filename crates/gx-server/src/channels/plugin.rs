@@ -57,13 +57,15 @@ impl Bridge {
         vars: &HashMap<String, String>,
         role: &str,
     ) -> Result<Self, String> {
-        let row: Option<(String, String, Value, Option<Vec<u8>>)> =
-            sqlx::query_as("SELECT name, digest, channels, env_enc FROM agent_plugins WHERE id = $1 AND agent_id = $2")
-                .bind(plugin)
-                .bind(agent)
-                .fetch_optional(&st.db)
-                .await
-                .map_err(|e| e.to_string())?;
+        let row: Option<(String, String, Value, Option<Vec<u8>>)> = sqlx::query_as(&format!(
+            "SELECT name, digest, channels, env_enc FROM {} p WHERE p.id = $2",
+            plugins::AGENT_PLUGINS
+        ))
+        .bind(agent)
+        .bind(plugin)
+        .fetch_optional(&st.db)
+        .await
+        .map_err(|e| e.to_string())?;
         let (name, digest, channels, env) = row.ok_or("the plugin of this channel was removed")?;
         let config = channels
             .get(channel)
@@ -253,13 +255,15 @@ pub async fn poll(st: AppState, id: Uuid) {
     }
 }
 
-/// The channels the agent's enabled plugins offer, with the settings each asks for.
+/// The channels the agent's enabled plugins (its organization's too) offer, with the settings each asks for.
 pub async fn available(st: &AppState, agent: Uuid) -> anyhow::Result<Vec<Value>> {
-    let rows: Vec<(Uuid, String, Value)> =
-        sqlx::query_as("SELECT id, name, channels FROM agent_plugins WHERE agent_id = $1 AND enabled ORDER BY name")
-            .bind(agent)
-            .fetch_all(&st.db)
-            .await?;
+    let rows: Vec<(Uuid, String, Value)> = sqlx::query_as(&format!(
+        "SELECT id, name, channels FROM {} p WHERE enabled ORDER BY name",
+        plugins::AGENT_PLUGINS
+    ))
+    .bind(agent)
+    .fetch_all(&st.db)
+    .await?;
     let mut out = Vec::new();
     for (pid, plugin, channels) in rows {
         for (name, c) in channels.as_object().into_iter().flatten() {

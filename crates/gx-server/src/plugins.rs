@@ -36,6 +36,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The plugins agent `$1` has, as a table to select from: its own installs, and those of
+/// its organization (`agent_id` null) that it has no own copy of. Bind the agent's id first.
+pub const AGENT_PLUGINS: &str = "(SELECT DISTINCT ON (p.name) p.* FROM agent_plugins p JOIN agents ag ON ag.id = $1
+     WHERE p.agent_id = ag.id OR (p.agent_id IS NULL AND p.org_id = ag.org_id)
+     ORDER BY p.name, p.agent_id NULLS LAST)";
+
 /// Largest repository tarball downloaded.
 const MAX_DOWNLOAD: usize = 64 << 20;
 /// Most bytes kept from one repository once unpacked; larger files are skipped.

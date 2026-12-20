@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ExternalLink, Lock, Package, Plus, Puzzle, RefreshCw, Trash2 } from 'lucide-react'
+import { CircleArrowUp, ExternalLink, Lock, Package, Plus, Puzzle, RefreshCw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { api, del, post, type CatalogPlugin, type PluginHook, type PluginRepo } from '../api'
+import { api, del, patch, post, type CatalogPlugin, type InstalledPlugin, type PluginHook, type PluginRepo } from '../api'
+import { VarRow } from '../components/AgentPlugins'
 import { InstallPluginModal } from '../components/InstallPlugin'
 import { Page } from '../components/Page'
-import { Button, Dot, Empty, ErrorText, Input, PageHeader, Panel, SearchBox, Tag, cx } from '../components/ui'
+import { Button, Dot, Empty, ErrorText, Input, PageHeader, Panel, SearchBox, Tag, Toggle, cx } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago } from '../format'
 import { t, tr } from '../i18n'
@@ -35,7 +36,11 @@ export default function Plugins() {
   const repos = usePluginRepos()
   const [q, setQ] = useState('')
   const [installing, setInstalling] = useState<{ repo: PluginRepo; plugin: CatalogPlugin } | null>(null)
-  const refresh = () => qc.invalidateQueries({ queryKey: ['plugin-repos', org.id] })
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ['plugin-repos', org.id] })
+    qc.invalidateQueries({ queryKey: ['org-plugins', org.id] })
+    qc.invalidateQueries({ queryKey: ['plugins'] })
+  }
 
   return (
     <Page>
@@ -53,7 +58,10 @@ export default function Plugins() {
           )}
           {repos.data?.map((r) => <RepoSection key={r.id} repo={r} q={q} onInstall={(plugin) => setInstalling({ repo: r, plugin })} />)}
         </div>
-        <Repositories repos={repos.data ?? []} isAdmin={isAdmin} onChange={refresh} />
+        <div className="sticky top-0 flex flex-col gap-4">
+          <OrgPlugins isAdmin={isAdmin} onChange={refresh} />
+          <Repositories repos={repos.data ?? []} isAdmin={isAdmin} onChange={refresh} />
+        </div>
       </div>
       {installing && (
         <InstallPluginModal
@@ -126,10 +134,10 @@ function PluginCard({ plugin: p, onInstall }: { plugin: CatalogPlugin; onInstall
         </span>
         <span className="truncate font-mono text-[13px] font-medium">{p.name}</span>
         {p.version && <span className="shrink-0 font-mono text-[11px] text-fg-3">v{p.version}</span>}
-        {on.length > 0 && (
+        {(p.installed_for_org || on.length > 0) && (
           <span className="ml-auto flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-fg-2" title={on.map((a) => a.name).join(', ')}>
             <Dot status="online" />
-            <span className="truncate">{on.length === 1 ? on[0].name : t('plugins.onAgents', { n: on.length })}</span>
+            <span className="truncate">{p.installed_for_org ? t('plugins.onOrg') : on.length === 1 ? on[0].name : t('plugins.onAgents', { n: on.length })}</span>
           </span>
         )}
       </div>
@@ -167,7 +175,7 @@ function Repositories({ repos, isAdmin, onChange }: { repos: PluginRepo[]; isAdm
   const sync = useMutation({ mutationFn: (id: string) => post(`/api/plugin-repos/${id}/sync`), onSettled: onChange })
   const remove = useMutation({ mutationFn: (id: string) => del(`/api/plugin-repos/${id}`), onSuccess: onChange })
   return (
-    <Panel title={t('plugins.repositories')} className="sticky top-0">
+    <Panel title={t('plugins.repositories')}>
       {repos.map((r) => (
         <div key={r.id} className="flex items-center gap-3 border-b border-line px-4 py-3">
           <div className="min-w-0 flex-1">
@@ -224,6 +232,49 @@ function Repositories({ repos, isAdmin, onChange }: { repos: PluginRepo[]; isAdm
           <p className="text-[12px] leading-[1.45] text-fg-3">{t('plugins.adminsAdd')}</p>
         )}
       </div>
+    </Panel>
+  )
+}
+
+/** Plugins installed for the whole organization: every agent has them. Admins change them. */
+function OrgPlugins({ isAdmin, onChange }: { isAdmin: boolean; onChange: () => void }) {
+  const { org } = useOrg()
+  const list = useQuery({ queryKey: ['org-plugins', org.id], queryFn: () => api<InstalledPlugin[]>(`/api/orgs/${org.id}/plugins`) })
+  const toggle = useMutation({ mutationFn: (p: InstalledPlugin) => patch(`/api/org-plugins/${p.id}`, { enabled: !p.enabled }), onSuccess: onChange })
+  const upgrade = useMutation({ mutationFn: (p: InstalledPlugin) => post(`/api/org-plugins/${p.id}/update`), onSuccess: onChange })
+  const remove = useMutation({ mutationFn: (p: InstalledPlugin) => del(`/api/org-plugins/${p.id}`), onSuccess: onChange })
+  if (!list.data?.length) return null
+  return (
+    <Panel title={t('plugins.forOrganization')}>
+      {list.data.map((p) => (
+        <div key={p.id} className="flex flex-col gap-2 border-b border-line px-4 py-3">
+          <div className="flex items-center gap-3">
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className={cx('truncate font-mono text-[13px]', !p.enabled && 'text-fg-3')}>{p.name}</span>
+                {p.update && isAdmin && (
+                  <button title={t('agentPlugins.update')} disabled={upgrade.isPending} onClick={() => upgrade.mutate(p)} className="flex shrink-0 cursor-pointer items-center gap-1 rounded-[4px] border border-run/50 px-1.5 py-[1px] font-mono text-[11px] text-run disabled:opacity-50">
+                    <CircleArrowUp size={11} />
+                    {upgrade.isPending && upgrade.variables?.id === p.id ? t('agentPlugins.updating') : p.update.version ? `v${p.update.version}` : t('agentPlugins.update')}
+                  </button>
+                )}
+              </div>
+              <span className="truncate text-[12px] text-fg-3">{[p.version && `v${p.version}`, ...offerTags(p)].filter(Boolean).join(' · ')}</span>
+            </div>
+            <Toggle checked={p.enabled} disabled={!isAdmin || toggle.isPending} onChange={() => toggle.mutate(p)} />
+            {isAdmin && (
+              <button title={t('common.delete')} className="cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('plugins.orgRemoveConfirm', { name: p.name })) && remove.mutate(p)}>
+                <Trash2 size={14} />
+              </button>
+            )}
+          </div>
+          {p.vars.map((v) => (
+            <VarRow key={v.name} path={`/api/org-plugins/${p.id}`} canEdit={isAdmin} name={v.name} set={v.set} required={v.required} onSaved={onChange} />
+          ))}
+        </div>
+      ))}
+      <ErrorText error={toggle.error ?? upgrade.error ?? remove.error} />
+      <p className="p-4 text-[12px] leading-[1.45] text-fg-3">{t('plugins.orgNote')}</p>
     </Panel>
   )
 }

@@ -41,66 +41,74 @@ export function AgentPlugins({ agent }: { agent: Agent }) {
             {t('agentPlugins.noneBody')}
           </Empty>
         )}
-        {list.data?.map((p) => (
-          <div key={p.id} className="flex gap-4 border-b border-line px-4 py-4 last:border-b-0">
-            <div className="pt-[1px]">
-              <Toggle checked={p.enabled} disabled={!agent.can_manage || toggle.isPending} onChange={() => toggle.mutate(p)} />
-            </div>
-            <div className="flex min-w-0 flex-1 flex-col gap-2">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className={cx('font-mono text-[13px] font-medium', !p.enabled && 'text-fg-3')}>{p.name}</span>
-                {p.version && <span className="font-mono text-[11px] text-fg-3">v{p.version}</span>}
-                <span className="truncate font-mono text-[11px] text-fg-3">· {p.source}</span>
+        {list.data?.map((p) => {
+          // Installed for the whole organization: shown here, changed on the Plugins page.
+          const own = p.scope !== 'org'
+          const manage = !!agent.can_manage && own
+          return (
+            <div key={p.id} className="flex gap-4 border-b border-line px-4 py-4 last:border-b-0">
+              <div className="pt-[1px]">
+                <Toggle checked={p.enabled} disabled={!manage || toggle.isPending} onChange={() => toggle.mutate(p)} />
               </div>
-              {p.description && <p className="text-[12.5px] text-fg-2">{p.description}</p>}
-              <div className="flex flex-wrap gap-1">
-                {p.skills.map((s) => (
-                  <span key={s.name} title={s.description}>
-                    <Tag>{t('plugins.skillTag', { name: s.name })}</Tag>
-                  </span>
-                ))}
-                {p.mcp.map((m) => (
-                  <Tag key={m.name}>{t('plugins.mcpTag', { name: `${p.name}:${m.name}`, transport: m.transport })}</Tag>
-                ))}
-                {(p.channels ?? []).map((c) => (
-                  <Tag key={c.name}>{t('plugins.channelTag', { name: c.title })}</Tag>
-                ))}
-                {(p.hooks ?? []).map((h, i) => (
-                  <Tag key={`hook-${i}`}>{h.matcher ? t('plugins.hookTagFor', { event: h.event, matcher: h.matcher }) : t('plugins.hookTag', { event: h.event })}</Tag>
+              <div className="flex min-w-0 flex-1 flex-col gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className={cx('font-mono text-[13px] font-medium', !p.enabled && 'text-fg-3')}>{p.name}</span>
+                  {p.version && <span className="font-mono text-[11px] text-fg-3">v{p.version}</span>}
+                  <span className="truncate font-mono text-[11px] text-fg-3">· {p.source}</span>
+                  {!own && <Tag>{t('agentPlugins.fromOrg')}</Tag>}
+                </div>
+                {!own && <p className="text-[12px] text-fg-3">{t('agentPlugins.fromOrgHint')}</p>}
+                {p.description && <p className="text-[12.5px] text-fg-2">{p.description}</p>}
+                <div className="flex flex-wrap gap-1">
+                  {p.skills.map((s) => (
+                    <span key={s.name} title={s.description}>
+                      <Tag>{t('plugins.skillTag', { name: s.name })}</Tag>
+                    </span>
+                  ))}
+                  {p.mcp.map((m) => (
+                    <Tag key={m.name}>{t('plugins.mcpTag', { name: `${p.name}:${m.name}`, transport: m.transport })}</Tag>
+                  ))}
+                  {(p.channels ?? []).map((c) => (
+                    <Tag key={c.name}>{t('plugins.channelTag', { name: c.title })}</Tag>
+                  ))}
+                  {(p.hooks ?? []).map((h, i) => (
+                    <Tag key={`hook-${i}`}>{h.matcher ? t('plugins.hookTagFor', { event: h.event, matcher: h.matcher }) : t('plugins.hookTag', { event: h.event })}</Tag>
+                  ))}
+                </div>
+                {p.vars.map((v) => (
+                  <VarRow key={v.name} path={`/api/agents/${agent.id}/plugins/${p.id}`} canEdit={manage} name={v.name} set={v.set} required={v.required} onSaved={done} />
                 ))}
               </div>
-              {p.vars.map((v) => (
-                <VarRow key={v.name} agent={agent} plugin={p} name={v.name} set={v.set} required={v.required} onSaved={done} />
-              ))}
+              <div className="flex shrink-0 items-start gap-3">
+                {!own ? null : p.update ? (
+                  manage && (
+                    <Button size="sm" icon={<CircleArrowUp size={13} />} disabled={upgrade.isPending} onClick={() => upgrade.mutate(p)}>
+                      {upgrade.isPending && upgrade.variables?.id === p.id ? t('agentPlugins.updating') : p.update.version ? t('agentPlugins.updateTo', { version: p.update.version }) : t('agentPlugins.update')}
+                    </Button>
+                  )
+                ) : (
+                  <span className="pt-[3px] text-[12px] text-fg-3">{p.repo_removed ? t('agentPlugins.repoRemoved') : t('agentPlugins.upToDate')}</span>
+                )}
+                {manage && (
+                  <button title={t('common.delete')} className="cursor-pointer pt-[3px] text-fg-3 hover:text-err" onClick={() => confirm(t('agentPlugins.removeConfirm', { name: p.name, agent: agent.name })) && remove.mutate(p)}>
+                    <Trash2 size={14} />
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="flex shrink-0 items-start gap-3">
-              {p.update ? (
-                agent.can_manage && (
-                  <Button size="sm" icon={<CircleArrowUp size={13} />} disabled={upgrade.isPending} onClick={() => upgrade.mutate(p)}>
-                    {upgrade.isPending && upgrade.variables?.id === p.id ? t('agentPlugins.updating') : p.update.version ? t('agentPlugins.updateTo', { version: p.update.version }) : t('agentPlugins.update')}
-                  </Button>
-                )
-              ) : (
-                <span className="pt-[3px] text-[12px] text-fg-3">{p.repo_removed ? t('agentPlugins.repoRemoved') : t('agentPlugins.upToDate')}</span>
-              )}
-              {agent.can_manage && (
-                <button title={t('common.delete')} className="cursor-pointer pt-[3px] text-fg-3 hover:text-err" onClick={() => confirm(t('agentPlugins.removeConfirm', { name: p.name, agent: agent.name })) && remove.mutate(p)}>
-                  <Trash2 size={14} />
-                </button>
-              )}
-            </div>
-          </div>
-        ))}
+          )
+        })}
       </Panel>
     </div>
   )
 }
 
-function VarRow({ agent, plugin, name, set, required, onSaved }: { agent: Agent; plugin: InstalledPlugin; name: string; set: boolean; required: boolean; onSaved: () => void }) {
+/** One of an installed plugin's values; `path` is the plugin's PATCH endpoint. */
+export function VarRow({ path, canEdit, name, set, required, onSaved }: { path: string; canEdit: boolean; name: string; set: boolean; required: boolean; onSaved: () => void }) {
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState('')
   const save = useMutation({
-    mutationFn: (v: string | null) => patch(`/api/agents/${agent.id}/plugins/${plugin.id}`, { env: { [name]: v } }),
+    mutationFn: (v: string | null) => patch(path, { env: { [name]: v } }),
     onSuccess: () => {
       setEditing(false)
       setValue('')
@@ -113,7 +121,7 @@ function VarRow({ agent, plugin, name, set, required, onSaved }: { agent: Agent;
         <KeyRound size={13} className={set ? 'text-ok' : required ? 'text-warn' : 'text-fg-3'} />
         <span className="font-mono">{name}</span>
         <span className="text-fg-3">{set ? t('agentPlugins.set') : required ? t('agentPlugins.notSet') : t('agentPlugins.notSetOptional')}</span>
-        {agent.can_manage && !editing && (
+        {canEdit && !editing && (
           <>
             <button className="cursor-pointer font-medium text-fg-2 hover:text-fg" onClick={() => setEditing(true)}>
               {set ? t('agentPlugins.change') : t('agentPlugins.setValue')}

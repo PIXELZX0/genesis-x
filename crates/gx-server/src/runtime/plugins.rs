@@ -50,12 +50,17 @@ impl PluginSet {
     pub fn of(list: Vec<Installed>) -> Self {
         PluginSet { list, ..Default::default() }
     }
-    /// The agent's enabled plugins. Bundles stay in the database until a VM needs them.
+    /// Whether any of the plugins has MCP servers.
+    pub fn has_mcp(&self) -> bool {
+        self.list.iter().any(|p| !p.mcp.is_empty())
+    }
+
+    /// The agent's enabled plugins, its organization's included. Bundles stay in the database until a VM needs them.
     pub async fn load(st: &AppState, agent: Uuid) -> Self {
-        let rows: Vec<(Uuid, String, String, Value, Value, Value, Option<Vec<u8>>)> = sqlx::query_as(
-            "SELECT id, name, digest, skills, mcp_servers, hooks, env_enc FROM agent_plugins
-             WHERE agent_id = $1 AND enabled ORDER BY name",
-        )
+        let rows: Vec<(Uuid, String, String, Value, Value, Value, Option<Vec<u8>>)> = sqlx::query_as(&format!(
+            "SELECT id, name, digest, skills, mcp_servers, hooks, env_enc FROM {} p WHERE enabled ORDER BY name",
+            crate::plugins::AGENT_PLUGINS
+        ))
         .bind(agent)
         .fetch_all(&st.db)
         .await

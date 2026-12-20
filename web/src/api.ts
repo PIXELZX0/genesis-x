@@ -822,6 +822,8 @@ export interface CatalogPlugin {
   /** Why the plugin cannot be installed. */
   error?: string
   installed_on: { id: string; name: string }[]
+  /** Installed for the whole organization: every agent has it. */
+  installed_for_org?: boolean
 }
 
 export interface PluginRepo {
@@ -842,9 +844,10 @@ export interface PluginHook {
   matcher: string | null
 }
 
-/** A plugin installed on an agent. */
+/** A plugin installed on an agent, or for the whole organization (`scope` org). */
 export interface InstalledPlugin {
   id: string
+  scope?: 'agent' | 'org'
   repo_id: string | null
   source: string
   name: string

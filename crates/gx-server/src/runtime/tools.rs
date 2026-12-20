@@ -210,7 +210,9 @@ impl AgentCtx {
             vms[0].is_default = true;
         }
         let plugins = Arc::new(PluginSet::load(st, agent_id).await);
-        let mcp = if agent.has("mcp") || perms.mcp_add {
+        // A plugin's MCP servers bring the mcp tool with them: one installed for the whole
+        // organization reaches agents that never turned the group on.
+        let mcp = if agent.has("mcp") || perms.mcp_add || plugins.has_mcp() {
             McpSet::load(st, &agent, plugins.clone()).await
         } else {
             McpSet::default()
@@ -881,7 +883,7 @@ impl AgentCtx {
                 };
                 return super::message::run(here, id, &args).await;
             }
-            "mcp" if self.agent.has("mcp") || self.perms.mcp_add => {
+            "mcp" if self.agent.has("mcp") || self.perms.mcp_add || self.plugins.has_mcp() => {
                 // stdio servers always run on the default computer.
                 let vm = self.pick_vm(&json!({})).await?;
                 return self.mcp.read().await.run(&self.st, &vm, &args).await;
