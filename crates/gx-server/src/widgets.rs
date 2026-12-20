@@ -24,7 +24,7 @@ pub const MAX_DATA: usize = 64_000;
 const MAX_NODES: usize = 200;
 const MAX_DEPTH: usize = 12;
 /// How often a refresh command may run, in minutes.
-pub const MIN_REFRESH: i32 = 15;
+pub const MIN_REFRESH: i32 = 1;
 pub const MAX_REFRESH: i32 = 24 * 60;
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_COMMAND: usize = 4_000;
@@ -128,7 +128,7 @@ Colours: primary, secondary, tertiary (text greys), accent, green, red, orange, 
 
 ## Refreshing
 - set_data replaces the data (merge: true changes only the keys you give). Use it when you have the values now, and from a schedule of yours for regular updates that need you.
-- refresh.command runs on one of your computers every refresh.every_minutes (15 to 1440) without you: a shell command whose standard output is the new data, one JSON object (for example `curl -s https://... | jq '{temp: .current.temp_c, ...}'`). It gets 60 seconds. Stderr and a non-zero exit keep the old data and show the error. Test it with action refresh before you rely on it. Commands cannot use vault secrets.
+- refresh.command runs on one of your computers every refresh.every_minutes (1 to 1440) without you: a shell command whose standard output is the new data, one JSON object (for example `curl -s https://... | jq '{temp: .current.temp_c, ...}'`). It gets 60 seconds. Stderr and a non-zero exit keep the old data and show the error. Test it with action refresh before you rely on it. Commands cannot use vault secrets.
 
 ## Icons
 "##;
@@ -489,8 +489,30 @@ async fn run_command(st: &AppState, cmd: &str, vm: Option<Uuid>, agent: Option<U
     parse_output(&out.text)
 }
 
+/// Widgets whose refresh command is running now. A command may take longer than the
+/// shortest interval (a minute), and the next run then waits for the next turn.
+static RUNNING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<Uuid>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Marks a widget's refresh as running until dropped; None when it already runs.
+struct Running(Uuid);
+
+impl Running {
+    fn start(id: Uuid) -> Option<Running> {
+        // The lock is let go before a Running exists: one dropped under it would deadlock.
+        let fresh = RUNNING.lock().unwrap_or_else(|e| e.into_inner()).insert(id);
+        fresh.then(|| Running(id))
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
+}
+
 /// Start the refreshes that are due. Each is claimed by moving its next run forward
-/// first, so a slow command is not started twice.
+/// first, so a slow command is not started twice; one still running is skipped.
 pub async fn run_due(st: &AppState) -> anyhow::Result<()> {
     let due: Vec<(Uuid,)> = sqlx::query_as(
         "UPDATE widgets SET next_refresh_at = now() + make_interval(mins => refresh_minutes)
@@ -501,8 +523,10 @@ pub async fn run_due(st: &AppState) -> anyhow::Result<()> {
     .fetch_all(&st.db)
     .await?;
     for (id,) in due {
+        let Some(running) = Running::start(id) else { continue };
         let st = st.clone();
         tokio::spawn(async move {
+            let _running = running;
             if let Err(e) = refresh(&st, id).await {
                 tracing::debug!(widget = %id, "widget refresh failed: {e}");
             }
@@ -584,6 +608,17 @@ mod tests {
                 { "type": "date", "at": "{{updated}}", "format": "relative", "style": "caption", "color": "secondary", "if": "{{updated}}" }
             ]}
         })
+    }
+
+    #[test]
+    fn refreshes_run_every_minute_at_most_and_never_twice_at_once() {
+        assert_eq!(check_minutes(1), Ok(1));
+        assert!(check_minutes(0).is_err() && check_minutes(1441).is_err());
+        let id = Uuid::new_v4();
+        let first = Running::start(id).expect("not running yet");
+        assert!(Running::start(id).is_none());
+        drop(first);
+        assert!(Running::start(id).is_some());
     }
 
     #[test]

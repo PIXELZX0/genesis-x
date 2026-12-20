@@ -1941,6 +1941,7 @@
  "widgets.every": "{n}분마다",
  "widgets.everyDay": "하루에 한 번",
  "widgets.everyHours": "{n}시간마다",
+ "widgets.everyMinute": "1분마다",
  "widgets.everyMinutes": "{n}분마다",
  "widgets.gone": "이 위젯은 삭제되었어요.",
  "widgets.idea.ci": "내 저장소들의 CI 상태",

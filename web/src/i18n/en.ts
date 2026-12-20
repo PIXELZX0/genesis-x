@@ -1807,6 +1807,7 @@ export const en = {
   "widgets.refresh": "Refresh",
   "widgets.refreshHint": "{agent}'s command runs on its computer and prints the data as JSON. No model is called. Ask {agent} to change the command.",
   "widgets.noRefresh": "No refresh command: {agent} sets the data when you ask, or on a schedule of its own.",
+  "widgets.everyMinute": "Every minute",
   "widgets.everyMinutes": "Every {n} minutes",
   "widgets.everyHours": "Every {n} hours",
   "widgets.everyDay": "Once a day",

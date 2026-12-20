@@ -162,7 +162,7 @@ struct WidgetDetailView: View {
                             LabeledContent(t("ios.widgets.computer")) { Text(c).font(.mono(13)).foregroundStyle(GX.text2) }
                         }
                         Picker(t("ios.widgets.every"), selection: Binding(get: { r.every_minutes ?? 0 }, set: { m in run { changed = try await app.api.setWidgetRefresh(w.id, everyMinutes: m == 0 ? nil : m) } })) {
-                            ForEach([15, 30, 60, 180, 360, 720, 1440], id: \.self) { Text(Self.every($0)).tag($0) }
+                            ForEach([1, 5, 15, 30, 60, 180, 360, 720, 1440], id: \.self) { Text(Self.every($0)).tag($0) }
                             Text(t("widgets.paused")).tag(0)
                         }
                         Button {
@@ -230,7 +230,7 @@ struct WidgetDetailView: View {
     }
 
     static func every(_ m: Int) -> String {
-        m < 60 ? t("widgets.everyMinutes", ["n": m]) : m == 1440 ? t("widgets.everyDay") : t("widgets.everyHours", ["n": m / 60])
+        m == 1 ? t("widgets.everyMinute") : m < 60 ? t("widgets.everyMinutes", ["n": m]) : m == 1440 ? t("widgets.everyDay") : t("widgets.everyHours", ["n": m / 60])
     }
 
     /// Runs a change, then has the Home Screen widgets load again.

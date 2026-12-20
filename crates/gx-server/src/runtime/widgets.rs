@@ -37,7 +37,7 @@ pub fn spec() -> ToolSpec {
                     "description": "create, update: a command run on your computer that prints the new data as JSON; null removes it.",
                     "properties": {
                         "command": { "type": "string" },
-                        "every_minutes": { "type": "integer", "description": "15 to 1440." },
+                        "every_minutes": { "type": "integer", "description": "1 to 1440." },
                         "computer": { "type": "string", "description": "Name of your computer to run it on; default the default computer." }
                     },
                     "required": ["command", "every_minutes"],

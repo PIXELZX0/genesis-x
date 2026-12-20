@@ -206,10 +206,10 @@ export function MakeWidget({ onClose, agentId, idea = '' }: { onClose: () => voi
   )
 }
 
-const EVERY = [15, 30, 60, 180, 360, 720, 1440]
+const EVERY = [1, 5, 15, 30, 60, 180, 360, 720, 1440]
 
 function everyLabel(m: number) {
-  return m < 60 ? t('widgets.everyMinutes', { n: m }) : m === 1440 ? t('widgets.everyDay') : t('widgets.everyHours', { n: m / 60 })
+  return m === 1 ? t('widgets.everyMinute') : m < 60 ? t('widgets.everyMinutes', { n: m }) : m === 1440 ? t('widgets.everyDay') : t('widgets.everyHours', { n: m / 60 })
 }
 
 /** A widget: its preview in each size, its data and how it is refreshed. */
