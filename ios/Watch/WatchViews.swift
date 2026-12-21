@@ -1,16 +1,6 @@
 import GXKit
 import SwiftUI
 
-/// The watch's colors: the panel's monochrome on black.
-enum W {
-    static let text2 = Color.white.opacity(0.62)
-    static let text3 = Color.white.opacity(0.42)
-    static let surface = Color.white.opacity(0.10)
-    static let ok = Color(red: 0.30, green: 0.80, blue: 0.50)
-    static let err = Color(red: 0.95, green: 0.33, blue: 0.30)
-    static let run = Color(red: 0.36, green: 0.62, blue: 1.0)
-}
-
 struct WatchRoot: View {
     @Environment(WatchModel.self) private var model
 
@@ -29,18 +19,20 @@ struct LinkView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 10) {
-                Image(systemName: "iphone.and.arrow.forward").font(.system(size: 30)).foregroundStyle(W.text2)
-                Text(t("watch.link.title")).font(.headline).multilineTextAlignment(.center)
-                Text(t("watch.link.body")).font(.footnote).foregroundStyle(W.text2).multilineTextAlignment(.center)
-                if let e = model.linkError { Text(e).font(.footnote).foregroundStyle(W.err).multilineTextAlignment(.center) }
+            VStack(spacing: 8) {
+                Image(systemName: "iphone").font(.system(size: 26)).foregroundStyle(W.text2)
+                Text(t("watch.link.title")).font(.gx(15, .semibold, relativeTo: .headline)).foregroundStyle(W.text1)
+                Text(t("watch.link.body")).font(.gx(12.5, relativeTo: .footnote)).foregroundStyle(W.text2)
+                if let e = model.linkError { Text(e).font(.gx(12.5, relativeTo: .footnote)).foregroundStyle(W.err) }
                 Button {
                     model.askPhone()
                 } label: {
-                    if model.asking { ProgressView() } else { Text(t("watch.link.retry")) }
+                    if model.asking { ProgressView().frame(width: 18, height: 18) } else { Text(t("watch.link.retry")) }
                 }
+                .buttonStyle(.pill)
                 .disabled(model.asking)
             }
+            .multilineTextAlignment(.center)
             .padding(.horizontal, 4)
         }
     }
@@ -58,34 +50,36 @@ struct HomeView: View {
                 NavigationLink {
                     ApprovalsView()
                 } label: {
-                    HStack {
-                        Image(systemName: "checkmark.shield").foregroundStyle(.orange)
-                        Text(t("nav.approvals"))
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.shield").foregroundStyle(W.warn)
+                        Text(t("nav.approvals")).font(.gx(15)).foregroundStyle(W.text1)
                         Spacer()
-                        Text("\(model.pendingApprovals)").font(.body.monospacedDigit()).foregroundStyle(.orange)
+                        Text("\(model.pendingApprovals)").font(.mono(15)).foregroundStyle(W.warn)
                     }
                 }
+                .raisedRow()
             }
             Section {
                 if let agents {
-                    if agents.isEmpty { Text(t("watch.noAgents")).font(.footnote).foregroundStyle(W.text2) }
+                    if agents.isEmpty { Text(t("watch.noAgents")).font(.gx(12.5, relativeTo: .footnote)).foregroundStyle(W.text2).listRowBackground(Color.clear) }
                     ForEach(agents) { a in
                         NavigationLink {
                             AgentChatView(agent: a)
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(a.name).font(.headline).lineLimit(1)
-                                if !a.description.isEmpty { Text(a.description).font(.caption2).foregroundStyle(W.text3).lineLimit(2) }
+                                Text(a.name).font(.gx(15, .semibold, relativeTo: .headline)).foregroundStyle(W.text1).lineLimit(1)
+                                if !a.description.isEmpty { Text(a.description).font(.gx(12, relativeTo: .caption2)).foregroundStyle(W.text3).lineLimit(2) }
                             }
                         }
+                        .raisedRow()
                     }
                 } else if let error {
-                    Text(error).font(.footnote).foregroundStyle(W.err)
+                    Text(error).font(.gx(12.5, relativeTo: .footnote)).foregroundStyle(W.err).listRowBackground(Color.clear)
                 } else {
-                    ProgressView()
+                    ProgressView().listRowBackground(Color.clear)
                 }
             } header: {
-                Text(model.link?.label ?? t("nav.agents"))
+                Text(model.link?.label ?? t("nav.agents")).font(.gx(12, .medium, relativeTo: .caption)).foregroundStyle(W.text2).textCase(nil)
             }
         }
         .navigationTitle("Genesis X")
@@ -161,27 +155,30 @@ struct AgentChatView: View {
         ScrollViewReader { proxy in
             List {
                 if !loaded {
-                    ProgressView()
+                    ProgressView().listRowBackground(Color.clear)
                 } else if lines.isEmpty {
-                    Text(t("watch.chat.empty", ["name": agent.name])).font(.footnote).foregroundStyle(W.text2)
+                    Text(t("watch.chat.empty", ["name": agent.name])).font(.gx(12.5, relativeTo: .footnote)).foregroundStyle(W.text2)
+                        .listRowBackground(Color.clear)
                 }
                 ForEach(lines.suffix(30)) { l in
                     Text(markdown(l.text))
-                        .font(.footnote)
-                        .foregroundStyle(l.mine ? W.text2 : .white)
+                        .font(.gx(13, relativeTo: .footnote))
+                        .lineSpacing(2)
+                        .foregroundStyle(l.mine ? W.text2 : W.text1)
                         .frame(maxWidth: .infinity, alignment: l.mine ? .trailing : .leading)
                         .multilineTextAlignment(l.mine ? .trailing : .leading)
-                        .listRowBackground(RoundedRectangle(cornerRadius: 10).fill(l.mine ? W.surface : Color.clear))
+                        .listRowBackground(RoundedRectangle(cornerRadius: 10).fill(l.mine ? W.raised : Color.clear))
                         .id(l.id)
                 }
                 if busy {
                     HStack(spacing: 6) {
-                        ProgressView().frame(width: 18, height: 18)
-                        Text(t("watch.chat.working", ["name": agent.name])).font(.caption2).foregroundStyle(W.text3)
+                        ProgressView().frame(width: 14, height: 14)
+                        Text(t("watch.chat.working", ["name": agent.name])).font(.gx(11.5, relativeTo: .caption2)).foregroundStyle(W.text3)
                     }
+                    .listRowBackground(Color.clear)
                     .id("busy")
                 }
-                if let runError { Text(runError).font(.caption2).foregroundStyle(W.err) }
+                if let runError { Text(runError).font(.gx(11.5, relativeTo: .caption2)).foregroundStyle(W.err).listRowBackground(Color.clear) }
                 composer.id("composer")
             }
             .onChange(of: lines.count) { proxy.scrollTo("composer", anchor: .bottom) }
@@ -213,26 +210,34 @@ struct AgentChatView: View {
                 Button {
                     Task { await talk() }
                 } label: {
-                    HStack {
+                    HStack(spacing: 6) {
                         switch recorder.state {
-                        case .idle: Image(systemName: "mic.fill"); Text(t("watch.chat.talk"))
+                        case .idle: Image(systemName: "mic"); Text(t("watch.chat.talk"))
                         case .recording:
-                            Image(systemName: "stop.fill").foregroundStyle(W.err)
-                            if let s = recorder.started { Text(s, style: .timer).monospacedDigit() }
-                        case .transcribing: ProgressView().frame(width: 18, height: 18); Text(t("chat.transcribing"))
+                            Image(systemName: "stop.fill").font(.system(size: 12)).foregroundStyle(W.err)
+                            if let s = recorder.started { Text(s, style: .timer).font(.mono(14, .medium)) }
+                        case .transcribing:
+                            ProgressView().frame(width: 16, height: 16)
+                            Text(t("chat.transcribing")).foregroundStyle(W.text2)
                         }
                     }
-                    .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.pill)
                 .disabled(recorder.state == .transcribing || sending)
                 .accessibilityIdentifier("talk")
             }
             // Dictation, Scribble or the keyboard: watchOS offers what the person set up.
-            TextField(t("watch.chat.type"), text: $draft)
+            TextField(t("watch.chat.type"), text: $draft, prompt: Text(t("watch.chat.type")).foregroundStyle(W.text3))
+                .textFieldStyle(.plain)
+                .font(.gx(14))
+                .foregroundStyle(W.text1)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 38)
+                .overlay(Capsule().stroke(W.borderStrong, lineWidth: 1))
                 .onSubmit { send(draft) }
                 .disabled(sending)
             if sending { ProgressView() }
-            if let e = error ?? recorder.error { Text(e).font(.caption2).foregroundStyle(W.err) }
+            if let e = error ?? recorder.error { Text(e).font(.gx(11.5, relativeTo: .caption2)).foregroundStyle(W.err) }
         }
         .listRowBackground(Color.clear)
     }
@@ -329,18 +334,19 @@ struct ConfirmView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(text).font(.body)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(text).font(.gx(15)).lineSpacing(3).foregroundStyle(W.text1).padding(.horizontal, 4)
                 Button {
                     dismiss()
                     onSend()
-                } label: { Label(t("ios.chat.send"), systemImage: "arrow.up.circle.fill").frame(maxWidth: .infinity) }
-                .tint(W.run)
+                } label: { Label(t("ios.chat.send"), systemImage: "arrow.up.circle") }
+                .buttonStyle(.filled(W.run))
                 .accessibilityIdentifier("send")
                 Button {
                     dismiss()
                     onRetry()
-                } label: { Label(t("watch.chat.again"), systemImage: "mic").frame(maxWidth: .infinity) }
+                } label: { Label(t("watch.chat.again"), systemImage: "mic") }
+                .buttonStyle(.pill)
             }
         }
     }
@@ -355,25 +361,31 @@ struct ApprovalsView: View {
     var body: some View {
         List {
             if let items {
-                if items.isEmpty { Text(t("watch.approvals.none")).font(.footnote).foregroundStyle(W.text2) }
+                if items.isEmpty { Text(t("watch.approvals.none")).font(.gx(12.5, relativeTo: .footnote)).foregroundStyle(W.text2).listRowBackground(Color.clear) }
                 ForEach(items) { a in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(a.agent.name).font(.headline)
-                        Text(a.tool).font(.caption.monospaced()).foregroundStyle(W.text2)
-                        if let what = summary(a) { Text(what).font(.caption2.monospaced()).foregroundStyle(W.text3).lineLimit(4) }
-                        HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(a.agent.name).font(.gx(15, .semibold, relativeTo: .headline)).foregroundStyle(W.text1)
+                        Text(a.tool).font(.mono(12, relativeTo: .caption)).foregroundStyle(W.text2)
+                        if let what = summary(a) { Text(what).font(.mono(11, relativeTo: .caption2)).foregroundStyle(W.text3).lineLimit(4) }
+                        HStack(spacing: 6) {
                             if !a.asksPerson {
-                                Button { decide(a, true) } label: { Image(systemName: "checkmark") }.tint(W.ok).accessibilityLabel(t("approval.approve"))
+                                Button { decide(a, true) } label: { Image(systemName: "checkmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(W.ok) }
+                                    .buttonStyle(.filled(W.ok.opacity(0.18), height: 34))
+                                    .accessibilityLabel(t("approval.approve"))
                             }
-                            Button { decide(a, false) } label: { Image(systemName: "xmark") }.tint(W.err).accessibilityLabel(t("approval.deny"))
+                            Button { decide(a, false) } label: { Image(systemName: "xmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(W.err) }
+                                .buttonStyle(.filled(W.err.opacity(0.18), height: 34))
+                                .accessibilityLabel(t("approval.deny"))
                         }
+                        .padding(.top, 5)
                     }
                     .padding(.vertical, 4)
+                    .raisedRow()
                 }
             } else if let error {
-                Text(error).font(.footnote).foregroundStyle(W.err)
+                Text(error).font(.gx(12.5, relativeTo: .footnote)).foregroundStyle(W.err).listRowBackground(Color.clear)
             } else {
-                ProgressView()
+                ProgressView().listRowBackground(Color.clear)
             }
         }
         .navigationTitle(t("nav.approvals"))

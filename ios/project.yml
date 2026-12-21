@@ -327,6 +327,9 @@ targets:
       - path: Watch
         excludes:
           - "**/.DS_Store"
+      # Geist, as in the iPhone app (UIAppFonts below).
+      - path: App/Resources/Fonts
+        buildPhase: resources
     dependencies:
       - package: GXKit
     info:
@@ -340,6 +343,13 @@ targets:
         WKApplication: true
         # The iPhone app it ships in.
         WKCompanionAppBundleIdentifier: io.genesisx.app
+        UIAppFonts:
+          - Geist-Regular.ttf
+          - Geist-Medium.ttf
+          - Geist-SemiBold.ttf
+          - GeistMono-Regular.ttf
+          - GeistMono-Medium.ttf
+          - GeistMono-SemiBold.ttf
         NSMicrophoneUsageDescription: Say messages to agents; the recording is turned into text by your organization's speech-to-text model.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
