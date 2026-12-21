@@ -101,6 +101,13 @@ function ContextPanel({ agent, h, set }: PanelProps) {
         </Field>
       </div>
       <p className="text-[12.5px] leading-relaxed text-fg-3">{t('harness.compactBody', { pct: Math.round(at * 100) })}</p>
+      <div className="flex items-center justify-between gap-4 border-t border-line pt-4">
+        <div>
+          <p className="text-[14px]">{t('harness.compressResults')}</p>
+          <p className="text-[12.5px] leading-relaxed text-fg-3">{t('harness.compressResultsSub')}</p>
+        </div>
+        <Toggle checked={h.compress_results ?? true} onChange={(v) => set({ compress_results: v ? undefined : false })} />
+      </div>
     </Panel>
   )
 }

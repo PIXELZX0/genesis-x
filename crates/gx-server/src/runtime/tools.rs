@@ -342,6 +342,9 @@ impl AgentCtx {
             v.push(spec(name, desc, s));
         }
         v.push(super::plan::spec());
+        if self.agent.harness().compress_results() {
+            v.push(super::squeeze::spec());
+        }
         if self.makes_artifacts() {
             v.push(super::artifacts::spec());
         }
@@ -584,6 +587,10 @@ impl AgentCtx {
         if tool == super::plan::TOOL || tool == super::artifacts::TOOL && self.makes_artifacts() {
             return Verdict::Allow;
         }
+        // Nor does reading the rest of a result the agent was already given.
+        if tool == super::squeeze::TOOL {
+            return Verdict::Allow;
+        }
         // Writing to whoever the agent talks with is a reply sent early, and the list of
         // its sessions shows nothing new: no rule holds them up either.
         if tool == super::message::TOOL
@@ -652,6 +659,7 @@ impl AgentCtx {
             "delegate_task",
             super::message::TOOL,
             super::plan::TOOL,
+            super::squeeze::TOOL,
             super::artifacts::TOOL,
             super::human::SECRET,
             super::widgets::TOOL,
@@ -866,6 +874,7 @@ impl AgentCtx {
             }
             "skill" => return super::skills::run(&self.st, &self.agent, &args).await,
             super::plan::TOOL => return super::plan::run(&self.st, self.session, &args).await,
+            super::squeeze::TOOL => return super::squeeze::run(&self.st, self.session, &args).await,
             super::artifacts::TOOL if self.makes_artifacts() => {
                 let who = (self.agent.org_id, self.agent.id, self.agent.name.as_str());
                 return super::artifacts::run(&self.st, who, self.session, id, &args).await;

@@ -47,6 +47,17 @@ Every run's system prompt starts with the platform's own part, then the agent's 
 
 Parts that are the same for every session of an agent come first, so the prompt cache can match them across sessions.
 
+### Tool result compression
+
+Long command output, web pages and API replies fill a context window first, so the model gets a compressed copy of them. The stored message keeps the whole result, and the chat shows it. It applies to `bash`, `browser`, `grep`, `glob` and MCP tool calls whose result is 2 KB or longer:
+
+- Terminal colours, progress bars drawn over themselves, trailing spaces, extra blank lines and the layout of JSON are removed, and a line repeated many times is shown once with a count.
+- What is still over 16 KB keeps its start and end; the middle is replaced with a note and the lines in it that mention errors.
+- The agent reads what was left out with the `tool_output` tool, from an offset or by pattern, without running the command again.
+- Files opened with `read_file`, MCP tool schemas, skills, mail, memories and other agents' answers always arrive whole.
+
+A result is compressed the same way in every request, so the prompt cache keeps matching. **Compress tool results** on the Harness tab turns it off (`harness.compress_results`: `false`). **Context** in a chat's run context on the web panel shows how many tokens it saved (`compressed` in the session's `context`).
+
 ### Context compaction
 
 Before each model request the runtime estimates its size (about four characters per token, plus the tool definitions and the system prompt). When it would fill more than **Compact at** (default 75%) of the model's **context window**, the older part of the conversation is summarized by the agent's own model and replaced, for the model only, with that summary:

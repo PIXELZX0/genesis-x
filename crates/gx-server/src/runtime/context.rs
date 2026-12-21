@@ -12,7 +12,7 @@
 //! - `tools`: the tool definitions
 //! - `summary`: the summary that stands in for compacted messages
 //! - `messages`: what people and the agent wrote, pictures and file notes
-//! - `tool_results`: tool calls and what they returned
+//! - `tool_results`: tool calls and what they returned, as compressed for the model
 //!
 //! What is left of the window is `buffer` (kept free so compaction can run before the
 //! window is full: the part above the harness's compaction threshold) and `free`.
@@ -33,6 +33,8 @@ pub struct Inputs<'a> {
     pub summary: Option<&'a str>,
     pub history: &'a [(i64, Message)],
     pub recalls: &'a HashMap<i64, String>,
+    /// Tokens that compressing tool results took off `tool_results` (`squeeze.rs`).
+    pub compressed: u64,
 }
 
 pub fn tool_tokens(t: &ToolSpec) -> u64 {
@@ -77,6 +79,7 @@ pub fn breakdown(i: &Inputs) -> Value {
         "tools": tools.iter().map(|(n, t)| json!({ "name": n, "tokens": t })).collect::<Vec<_>>(),
         "tool_count": i.tools.len(),
         "used": used,
+        "compressed": i.compressed,
         "buffer": buffer,
         "free": i.window.saturating_sub(used).saturating_sub(buffer),
         "at": chrono::Utc::now(),
@@ -130,7 +133,9 @@ mod tests {
             summary: Some("s"),
             history: &history,
             recalls: &recalls,
+            compressed: 7,
         });
+        assert_eq!(v["compressed"], 7);
         let part = |id: &str| {
             v["parts"].as_array().unwrap().iter().find(|p| p["id"] == id).unwrap()["tokens"].as_u64().unwrap()
         };

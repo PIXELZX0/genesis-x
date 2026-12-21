@@ -108,6 +108,7 @@ export function ContextBreakdown({ context: c }: { context: Breakdown }) {
           )}
         </div>
       )}
+      {!!c.compressed && <p className="text-[12px] text-fg-2">{t('context.compressed', { n: compact(c.compressed) })}</p>}
       <p className="text-[11.5px] leading-snug text-fg-3">
         {c.reported_input_tokens ? t('context.noteReported', { n: compact(c.reported_input_tokens), pct: Math.round(c.compact_at * 100) }) : t('context.note', { pct: Math.round(c.compact_at * 100) })}
       </p>

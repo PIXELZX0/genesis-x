@@ -57,8 +57,11 @@ struct AgentHarnessView: View {
                 ForEach(Self.compactAt, id: \.self) { Text(Fmt.percent($0)).tag($0) }
             }
             .pickerStyle(.segmented)
+            Toggle(isOn: Binding(get: { hb.wrappedValue.compress_results ?? true }, set: { hb.wrappedValue.compress_results = $0 ? nil : false })) {
+                Text(t("harness.compressResults"))
+            }
         } header: { Text(t("harness.context")) } footer: {
-            Text(t(d?.context_window_source == "provider" ? "harness.windowHintProvider" : "harness.windowHint", ["model": a.model, "n": Fmt.number(d?.context_window ?? 0)]) + "\n" + t("harness.compactBody", ["pct": "\(Int((at * 100).rounded()))"]))
+            Text(t(d?.context_window_source == "provider" ? "harness.windowHintProvider" : "harness.windowHint", ["model": a.model, "n": Fmt.number(d?.context_window ?? 0)]) + "\n" + t("harness.compactBody", ["pct": "\(Int((at * 100).rounded()))"]) + "\n" + t("harness.compressResultsSub"))
         }
 
         policy

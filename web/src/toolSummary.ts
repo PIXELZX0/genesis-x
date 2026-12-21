@@ -6,6 +6,7 @@ export function toolSummary(name: string, input: Record<string, unknown>): strin
   if (name === 'memory') return [s('action'), s('name') || s('query')].filter(Boolean).join(' ')
   if (name === 'long_term_memory') return s('action')
   if (name === 'session_history') return [s('action'), s('query') || s('session_id')].filter(Boolean).join(' ')
+  if (name === 'tool_output') return s('pattern')
   if (['read_file', 'write_file', 'edit_file'].includes(name)) return s('path')
   if (name === 'send_email') {
     const to = ['to', 'cc', 'bcc'].flatMap((k) => (Array.isArray(input[k]) ? (input[k] as string[]) : []))

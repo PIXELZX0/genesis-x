@@ -150,6 +150,8 @@ public struct Delegation: Codable, Hashable, Sendable {
 public struct Harness: Codable, Hashable, Sendable {
     public var context_window: Int?
     public var compact_at: Double?
+    /// Send the model long tool results compressed; nil means on.
+    public var compress_results: Bool?
     public var policy: [PolicyRule]?
     public var policy_default: PolicyAction?
     public var approval_timeout_mins: Int?

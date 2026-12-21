@@ -30,6 +30,7 @@ pub mod rooms;
 pub mod schedules;
 pub mod skill_review;
 pub mod skills;
+pub mod squeeze;
 pub mod steer;
 pub mod storage;
 pub mod tools;
@@ -840,6 +841,11 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
     if let Some(c) = &compaction {
         history.retain(|(id, _)| *id >= c.through);
     }
+    // From here on `history` is what the model sees; the stored messages keep whole results.
+    let mut squeezer = squeeze::Squeezer::new(harness.compress_results());
+    for (id, m) in &mut history {
+        squeezer.apply(*id, m);
+    }
     // Finish the calls of the last turn that have no result: approved or denied while
     // the session waited, or interrupted when a run died between a call and its result.
     let pending = pending_calls(&history);
@@ -866,10 +872,11 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
                 }
             });
         }
-        let Some(m) = run_calls(st, session, &ctx, pending, refusals, cancel, None).await? else {
+        let Some(mut m) = run_calls(st, session, &ctx, pending, refusals, cancel, None).await? else {
             return Ok(Outcome::Cancelled);
         };
         let id = save_message(st, session, &m).await.map_err(re)?;
+        squeezer.apply(id, &mut m);
         history.push((id, m));
     } else if history.last().is_some_and(|(_, m)| m.role == Role::Assistant) && !steer::has_pending(st, session).await {
         return Ok(Outcome::Done);
@@ -975,6 +982,7 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
             summary: compaction.as_ref().map(|c| c.summary.as_str()),
             history: &history,
             recalls: &recall,
+            compressed: squeezer.saved(&history),
         });
         used["reported_input_tokens"] = json!(usage.input_tokens);
         let _ = sqlx::query("UPDATE sessions SET context = $2 WHERE id = $1")
@@ -983,8 +991,9 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
             .execute(&st.db)
             .await;
         st.runtime.emit(session, json!({ "type": "context", "context": used }));
-        let assistant = Message { role: Role::Assistant, content };
+        let mut assistant = Message { role: Role::Assistant, content };
         let assistant_id = save_message(st, session, &assistant).await.map_err(re)?;
+        squeezer.apply(assistant_id, &mut assistant);
         let calls: Vec<(String, String, Value)> = assistant
             .content
             .iter()
@@ -1054,10 +1063,11 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
                 .map_err(re)?;
             return Ok(Outcome::Waiting);
         }
-        let Some(m) = run_calls(st, session, &ctx, calls, refusals, cancel, Some(&step)).await? else {
+        let Some(mut m) = run_calls(st, session, &ctx, calls, refusals, cancel, Some(&step)).await? else {
             return Ok(Outcome::Cancelled);
         };
         let id = save_message(st, session, &m).await.map_err(re)?;
+        squeezer.apply(id, &mut m);
         history.push((id, m));
     }
     Err(RunError(match max_turns {

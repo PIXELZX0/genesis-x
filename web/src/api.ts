@@ -193,6 +193,8 @@ export interface Agent {
 export interface Harness {
   context_window?: number
   compact_at?: number
+  /** Send the model long tool results compressed; unset means on. */
+  compress_results?: boolean
   policy?: PolicyRule[]
   policy_default?: PolicyAction
   approval_timeout_mins?: number
@@ -572,6 +574,8 @@ export interface ContextBreakdown {
   tools: { name: string; tokens: number }[]
   tool_count: number
   used: number
+  /** Tokens saved by compressing tool results (absent on older sessions). */
+  compressed?: number
   /** Kept free so compaction can run before the window is full. */
   buffer: number
   free: number

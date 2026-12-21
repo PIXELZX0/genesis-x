@@ -106,6 +106,9 @@ pub struct Harness {
     /// Compact when a request would fill this fraction of the window (0.3–0.95).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compact_at: Option<f64>,
+    /// Send the model long tool results compressed (`squeeze.rs`); on when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compress_results: Option<bool>,
     /// Tool policy rules, first match wins.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub policy: Vec<Rule>,
@@ -222,6 +225,10 @@ impl Harness {
 
     pub fn approval_timeout_mins(&self) -> u32 {
         self.approval_timeout_mins.unwrap_or(DEFAULT_APPROVAL_TIMEOUT_MINS)
+    }
+
+    pub fn compress_results(&self) -> bool {
+        self.compress_results.unwrap_or(true)
     }
 
     pub fn compact_at(&self) -> f64 {
