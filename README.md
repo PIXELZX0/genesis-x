@@ -64,5 +64,6 @@ Settings and secrets are in `~/genesis-x/.env` (`/root/genesis-x/.env` when the 
 | [External API](docs/api.md) | Running agents with an API key, webhooks, live events |
 | [Images](docs/images.md) | Container images, the browser in computers, building images |
 | [Development](docs/development.md) | Running from source, tests, current limitations |
+| [Public page](site/README.md) | The Genesis X page on GitHub Pages: its text, build and publishing |
 | [iOS, iPadOS, macOS and watchOS app](ios/README.md) | Building and installing the Apple apps |
 | [Android app](android/README.md) | Building the Android app and its signed release APK |
