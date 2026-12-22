@@ -311,7 +311,7 @@ async fn long_term_prompt(st: &AppState, agent: &AgentRow) -> String {
     let mut s = String::from(
         "\n\n# Long-term memory\nYour long-term memory, loaded when this session started. Keep it short: who the user is, \
          lasting preferences and corrections, and the facts every session needs. Put details in memos instead, and \
-         leave out what will be stale within a week (that stays in past sessions). Write facts, not commands. When it grows long, \
+         leave out what will be stale within a week (that stays in past sessions). Write facts (\"Mina prefers short replies\"), not commands (\"Always reply briefly\"), so they do not override what someone asks later. When it grows long, \
          merge or drop old entries rather than skip a save. Edit it with `long_term_memory`; edits apply from the next session, not this one.\n",
     );
     if doc.trim().is_empty() {
@@ -340,9 +340,9 @@ async fn memos_prompt(st: &AppState, agent: &AgentRow) -> String {
     let mut s = String::from(
         "\n\n# Memos\nMemos are named notes kept across sessions; use the `memory` tool. \
          Save details that will help in future sessions: decisions and their reasons, how recurring work is done, \
-         facts that are not obvious from the VM's files. Do not save what only matters to this session. \
+         facts that are not obvious from the computers' files. Save them when you learn them. Do not save what only matters to this session. \
          Before adding a memo, search for one that already covers it and update that instead; delete memos that turn out to be wrong. \
-         Read a memo before relying on it.\n",
+         Before a task, read the memos on similar work, and check a memo against the current state before you rely on it.\n",
     );
     if configured(st, agent.org_id).await {
         s.push_str(

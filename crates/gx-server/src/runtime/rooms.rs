@@ -195,9 +195,7 @@ async fn deliver(st: &AppState, room: &Room, agent: Uuid) -> anyhow::Result<()> 
     rows.reverse();
     let mut text = String::new();
     if skipped {
-        text.push_str(
-            "(Earlier messages you have not seen are left out; read them with session_history if you need them.)\n",
-        );
+        text.push_str("(Earlier messages you have not seen are left out; ask in the chat if you need them.)\n");
     }
     for (_, person, agent_name, body, forwarded, reply_who, reply_body) in &rows {
         let who = match (person, agent_name) {

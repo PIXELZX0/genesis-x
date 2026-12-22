@@ -23,7 +23,7 @@ pub fn spec() -> ToolSpec {
         name: "schedules".into(),
         description: format!(
             "Your cron schedules: each runs you with its prompt at the times its cron expression gives (5 fields: minute hour day-of-month month day-of-week, in UTC). \
-             list shows them all; create makes one; update and delete change only schedules you made. Runs are unattended: write the prompt so it is a complete task on its own. \
+             list shows them all; create makes one; update and delete change only schedules you made. Runs are unattended and start without this conversation: write the prompt so it is a complete task on its own, with the names, paths and places to report to that it needs. When someone gives a local time, convert it to UTC and tell them both. \
              Schedules you make run at most every {MIN_GAP_MINUTES} minutes; you may have {MAX_OWN}."
         ),
         input_schema: json!({

@@ -28,7 +28,8 @@ pub fn spec() -> ToolSpec {
             "Your earlier sessions, which are kept. Actions: search(query, limit?) finds sessions whose messages contain the query's words \
              (keyword match, case-insensitive; try other wordings if nothing matches) and shows where; list(offset?) lists sessions, newest first, \
              {LIST_PAGE} at a time; read(session_id, offset?) shows a session's conversation, {READ_PAGE} messages at a time. \
-             Tool results are shortened; the current session is left out of search and list."
+             read without session_id shows this session from its start, including what was summarized to save context. \
+             Tool results are shortened; search and list leave this session out."
         ),
         input_schema: json!({
             "type": "object",
@@ -36,7 +37,7 @@ pub fn spec() -> ToolSpec {
                 "action": { "type": "string", "enum": ["search", "list", "read"] },
                 "query": { "type": "string" },
                 "limit": { "type": "integer", "description": "search: sessions to return, default 5, max 20." },
-                "session_id": { "type": "string" },
+                "session_id": { "type": "string", "description": "read: the session, from search or list; omit for this session." },
                 "offset": { "type": "integer", "description": "list: sessions to skip; read: messages to skip." }
             },
             "required": ["action"],
@@ -293,8 +294,10 @@ pub async fn run(st: &AppState, agent: &AgentRow, session: Uuid, args: &Value) -
         }
         "list" => Ok(VmOutput::text(list(st, agent.id, session, args["offset"].as_i64().unwrap_or(0).max(0)).await?)),
         "read" => {
-            let id = args["session_id"].as_str().ok_or("session_id is required")?;
-            let id = Uuid::parse_str(id.trim()).map_err(|_| format!("{id:?} is not a session id"))?;
+            let id = match args["session_id"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(id) => Uuid::parse_str(id).map_err(|_| format!("{id:?} is not a session id"))?,
+                None => session,
+            };
             Ok(VmOutput::text(read(st, agent.id, id, args["offset"].as_i64().unwrap_or(0).max(0)).await?))
         }
         o => Err(format!("unknown action {o:?}; use search, list or read")),

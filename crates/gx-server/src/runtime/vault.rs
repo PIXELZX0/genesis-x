@@ -237,11 +237,11 @@ pub fn spec(save: bool) -> ToolSpec {
     ToolSpec {
         name: "credentials".into(),
         description: format!(
-            "Use the logins, passkeys and API keys people saved for you in the vault, without seeing them. Secrets never appear in what tools return: where one would, you see «secret:name».\n\
+            "Use the logins, passkeys and API keys people saved for you in the vault, without seeing them.\n\
              - list: what you may use.\n\
              - fill: type a login's username, password or current one-time code (field username, password or totp) into a field. In the browser, give selector (a CSS selector), and frame when the field is in an iframe (as for the browser tool); it types only when the page, and every frame down to the field, is on one of the login's sites. In a desktop app, give x and y instead: it clicks there and types into the app's window (not into a web browser window).\n\
              - passkey: answer the passkey request the page in the browser, or a frame in it, waits for (signing in, or creating a passkey when you sign up). Click the site's passkey button first. Omit item to pick the passkey by site; cancel=true declines.{generate}\n\
-             To give an API key or a login to a command, pass its name in bash's secrets; the command gets environment variables (see list). Never ask a person to paste a secret into the chat: ask for one you lack with request_secret."
+             To give an API key or a login to a command, pass its name in bash's secrets; the command gets environment variables (see list)."
         ),
         input_schema: json!({
             "type": "object",

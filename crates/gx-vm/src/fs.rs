@@ -233,4 +233,25 @@ mod tests {
         let l = list(&d).await.unwrap();
         assert!(l.text.starts_with("src/"));
     }
+
+    /// What the descriptions of `glob` and `grep` tell the model (gx-server's tools.rs).
+    #[tokio::test]
+    async fn search_works_as_the_tool_descriptions_say() {
+        let d = tmpdir("desc");
+        for f in ["top.rs", "a/deep.rs", ".hidden/h.rs", "ignored.rs"] {
+            write(&d.join(f), "needle\n").await.unwrap();
+        }
+        std::fs::create_dir_all(d.join(".git")).unwrap();
+        write(&d.join(".gitignore"), "ignored.rs\n").await.unwrap();
+        let all = glob(d.clone(), "**/*.rs".into()).await.unwrap().text;
+        assert!(all.contains("top.rs") && all.contains("deep.rs") && all.contains("h.rs") && !all.contains("ignored"));
+        let top = glob(d.clone(), "*.rs".into()).await.unwrap().text;
+        assert!(top.contains("top.rs") && !top.contains("deep.rs"));
+        let found = grep(d.clone(), "needle".into(), None, false).await.unwrap().text;
+        assert!(found.contains("top.rs") && found.contains("deep.rs"));
+        assert!(!found.contains("hidden") && !found.contains("ignored"));
+        assert!(grep(d.join(".hidden"), "needle".into(), None, false).await.unwrap().text.contains("h.rs:1:needle"));
+        assert!(grep(d.join("top.rs"), "needle".into(), None, false).await.unwrap().text.contains("top.rs:1:needle"));
+        assert!(grep(d, "(?=needle)".into(), None, false).await.is_err(), "no look-around");
+    }
 }

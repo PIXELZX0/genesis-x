@@ -79,7 +79,7 @@ impl Plan {
 pub fn spec() -> ToolSpec {
     ToolSpec {
         name: TOOL.into(),
-        description: "Set the goal of this task and the steps to reach it, and keep their status current. The person sees the plan as a checklist while you work. Use it for work with three or more steps: make the plan before you start, mark a step in_progress when you begin it and done as soon as it is finished, and change the steps when you learn more. Pass the whole plan each time. A step a subagent works on (delegate_task with `step`) is updated for you.".into(),
+        description: "Set the goal of this task and the steps to reach it, and keep their status current. The person sees the plan as a checklist while you work. Pass the whole plan each time: mark a step in_progress when you begin it and done as soon as it is finished and checked, not several at the end, and change the steps when you learn more. A step a subagent works on (delegate_task with `step`) is updated for you.".into(),
         input_schema: json!({
             "type": "object",
             "properties": {

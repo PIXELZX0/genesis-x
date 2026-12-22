@@ -125,6 +125,18 @@ mod tests {
         assert!(out.text.contains("timed out"));
     }
 
+    /// The way the `bash` description says to start something long (gx-server's tools.rs).
+    #[tokio::test]
+    async fn a_background_command_with_its_output_in_a_file_returns_at_once() {
+        let log = std::env::temp_dir().join(format!("gx-vm-test-bg-{}.log", std::process::id()));
+        let cmd = format!("nohup sh -c 'sleep 1; echo finished' > {} 2>&1 &", log.display());
+        let out = run(&cmd, Path::new("/tmp"), Some(800), &HashMap::new()).await.unwrap();
+        assert!(!out.is_error, "{}", out.text);
+        tokio::time::sleep(Duration::from_millis(1_800)).await;
+        assert!(std::fs::read_to_string(&log).unwrap().contains("finished"), "it outlives the call");
+        let _ = std::fs::remove_file(log);
+    }
+
     #[test]
     fn truncates_long_output() {
         let s = "가".repeat(20_000);

@@ -276,7 +276,7 @@ impl AgentCtx {
         if self.agent.has("shell") {
             let mut props = json!({
                 "command": { "type": "string" },
-                "timeout_ms": { "type": "integer", "description": "Default 120000, max 600000." }
+                "timeout_ms": { "type": "integer", "description": "Default 120000, max 600000. A command still running then is killed." }
             });
             if self.vault.read().await.has_command_secrets() {
                 props["secrets"] = json!({
@@ -284,11 +284,19 @@ impl AgentCtx {
                     "description": "Names of vault API keys and logins to give the command as environment variables (see credentials list). Their values never show in the output."
                 });
             }
-            v.push(spec(
-                "bash",
-                "Run a bash command on the computer and return stdout, stderr and the exit code. Each call is a fresh shell starting in the home directory; use absolute paths or `cd dir && ...`. Output over 30 KB is truncated.",
-                schema(props, &["command"]),
-            ));
+            let mut desc = String::from(
+                "Run a bash command on the computer and return stdout, stderr and the exit code when it is not 0. \
+                 Each call is a fresh shell in the home directory: only files carry over, so use absolute paths or `cd dir && ...` and set variables in the call that needs them. \
+                 Nothing can answer a prompt: pass -y or other non-interactive flags. \
+                 Output over 30 KB keeps its start and end.\n\
+                 For something that runs longer than the timeout, start it in the background with its output in a file (`nohup cmd > ~/job.log 2>&1 &`), then read the file in a later call.\n\
+                 Before you delete or move files, make sure the path is the one you mean, and guard variables in it (`rm -rf \"${DIR:?}/build\"`), because an unset one becomes nothing.",
+            );
+            if self.agent.has("files") {
+                // Last on purpose: models follow a redirect to other tools best at the end.
+                desc.push_str("\nTo read, find, search or change files, use read_file, glob, grep, edit_file and write_file instead of cat, find, grep, sed or echo.");
+            }
+            v.push(spec("bash", &desc, schema(props, &["command"])));
         }
         if self.agent.scripts() {
             let mut s = super::script::spec();
@@ -296,19 +304,61 @@ impl AgentCtx {
             v.push(s);
         }
         if self.agent.has("files") {
-            v.push(spec("read_file", "Read a text file with line numbers (or an image). Paths are relative to the home directory unless absolute.",
-                schema(json!({ "path": {"type":"string"}, "offset": {"type":"integer","description":"1-based first line"}, "limit": {"type":"integer"} }), &["path"])));
+            let path = json!({ "type": "string", "description": "Relative to the home directory unless absolute." });
+            v.push(spec(
+                "read_file",
+                "Read a text file with line numbers, or look at a picture (PNG, JPEG, GIF, WebP). Says how many lines are left when it does not reach the end. Other binary files (PDF, Office, archives) need a command that converts or unpacks them first.",
+                schema(
+                    json!({
+                        "path": path,
+                        "offset": { "type": "integer", "description": "First line to return, counted from 1." },
+                        "limit": { "type": "integer", "description": "Lines to return; default 2000." }
+                    }),
+                    &["path"],
+                ),
+            ));
             v.push(spec(
                 "write_file",
-                "Create or overwrite a file (parent directories are created).",
-                schema(json!({ "path": {"type":"string"}, "content": {"type":"string"} }), &["path", "content"]),
+                "Create a file, or replace everything in an existing one. Parent directories are created. Read an existing file before you replace it, and use edit_file when only a part changes.",
+                schema(json!({ "path": path, "content": { "type": "string" } }), &["path", "content"]),
             ));
-            v.push(spec("edit_file", "Replace an exact string in a file. old_string must occur exactly once unless replace_all is true.",
-                schema(json!({ "path": {"type":"string"}, "old_string": {"type":"string"}, "new_string": {"type":"string"}, "replace_all": {"type":"boolean"} }), &["path", "old_string", "new_string"])));
-            v.push(spec("glob", "Find files by glob pattern (e.g. `**/*.rs`), newest first. Respects .gitignore.",
-                schema(json!({ "pattern": {"type":"string"}, "path": {"type":"string","description":"Directory to search; default home"} }), &["pattern"])));
-            v.push(spec("grep", "Search file contents with a regular expression; returns path:line:text.",
-                schema(json!({ "pattern": {"type":"string"}, "path": {"type":"string"}, "glob": {"type":"string","description":"Only files matching this glob, e.g. *.py"}, "case_insensitive": {"type":"boolean"} }), &["pattern"])));
+            v.push(spec(
+                "edit_file",
+                "Replace an exact string in a file. Read the file first and copy old_string from it exactly, with its indentation but without the line numbers read_file adds.",
+                schema(
+                    json!({
+                        "path": path,
+                        "old_string": { "type": "string", "description": "Must occur exactly once unless replace_all is true; include the lines around it to make it unique." },
+                        "new_string": { "type": "string", "description": "What replaces it; empty deletes it." },
+                        "replace_all": { "type": "boolean", "description": "Replace every occurrence; default false." }
+                    }),
+                    &["path", "old_string", "new_string"],
+                ),
+            ));
+            v.push(spec(
+                "glob",
+                "Find files by path pattern, newest first, at most 500. Hidden files are included; in a git repository, what .gitignore excludes is not.",
+                schema(
+                    json!({
+                        "pattern": { "type": "string", "description": "`**/*.rs` looks at every level below path, `*.rs` only in path itself." },
+                        "path": { "type": "string", "description": "Directory to search; default the home directory." }
+                    }),
+                    &["pattern"],
+                ),
+            ));
+            v.push(spec(
+                "grep",
+                "Search file contents with a regular expression; returns path:line:text, at most 500 lines. Skips binary files, hidden files and folders and, in a git repository, what .gitignore excludes; to search a hidden folder, give it as path.",
+                schema(
+                    json!({
+                        "pattern": { "type": "string", "description": "Rust regex syntax: no look-around or backreferences." },
+                        "path": { "type": "string", "description": "File or directory to search; default the home directory." },
+                        "glob": { "type": "string", "description": "Only files whose name or path matches, e.g. *.py." },
+                        "case_insensitive": { "type": "boolean" }
+                    }),
+                    &["pattern"],
+                ),
+            ));
         }
         if self.transfers().await {
             v.push(spec(
@@ -324,7 +374,7 @@ impl AgentCtx {
         if self.sends_files() {
             v.push(spec(
                 "send_file",
-                "Send a file from the computer to the person you are working for. It appears in the chat (or the Slack or Telegram conversation), where they can download it. Use it for files they should have: a report, a spreadsheet, an image, an archive. Files up to the server's limit (500 MB unless an administrator changed it) are taken; pack a folder into one archive first. Paths are relative to the home directory unless absolute.",
+                "Send a file from the computer to the person you are working for. It appears in the chat (or the Slack or Telegram conversation), where they can download it. Use it for files they should have (a report, a spreadsheet, an image, an archive) instead of pasting the contents. Files up to the server's limit (500 MB unless an administrator changed it) are taken; pack a folder into one archive first. Paths are relative to the home directory unless absolute.",
                 schema(json!({
                     "path": { "type": "string" },
                     "name": { "type": "string", "description": "File name the person sees. Default: the file's own name." }
@@ -332,7 +382,7 @@ impl AgentCtx {
             ));
         }
         if self.agent.has("browser") {
-            v.push(spec("browser", "Control a Firefox browser on the computer. Actions: navigate(url), click(selector), type(selector, text), press(key: Enter|Tab|Escape|Backspace|Arrow*), screenshot, get_text(selector?), eval(script), back. Selectors are CSS selectors. For an element inside an iframe (a sign-in form embedded in the page, for one), pass frame: the iframe's CSS selector, as navigate and click list the page's frames; for an iframe inside an iframe, the selectors from the page down joined by >>.",
+            v.push(spec("browser", "Control a Firefox browser on the computer; the page stays open between calls. Actions: navigate(url), click(selector), type(selector, text), press(key: Enter|Tab|Escape|Backspace|Arrow*), screenshot, get_text(selector?), eval(script), back. Selectors are CSS selectors. navigate, click and back return the page's title, address and frames, not its content: read it with get_text (the first 20 KB of the page or of selector). Take a screenshot to check layout, or when a selector does not work. For an element inside an iframe (a sign-in form embedded in the page, for one), pass frame: the iframe's CSS selector, as navigate and click list the page's frames; for an iframe inside an iframe, the selectors from the page down joined by >>.",
                 schema(json!({
                     "action": { "type": "string", "enum": ["navigate","click","type","press","screenshot","get_text","eval","back"] },
                     "url": {"type":"string"}, "selector": {"type":"string"}, "text": {"type":"string"}, "key": {"type":"string"}, "script": {"type":"string"},
@@ -340,7 +390,7 @@ impl AgentCtx {
                 }), &["action"])));
         }
         if self.agent.has("desktop") {
-            v.push(spec("computer", "Use the computer's graphical desktop (1280x800). Actions: screenshot, click/double_click/right_click(x,y), mouse_move(x,y), drag(x,y,to_x,to_y), type(text), key(keys, xdotool syntax like ctrl+l or Return), scroll(x,y,direction up|down|left|right, amount). Actions other than screenshot return a screenshot afterwards.",
+            v.push(spec("computer", "Use the computer's graphical desktop (1280x800). Actions: screenshot, click/double_click/right_click(x,y), mouse_move(x,y), drag(x,y,to_x,to_y), type(text), key(keys, xdotool syntax like ctrl+l or Return), scroll(x,y,direction up|down|left|right, amount). Take a screenshot before the first action; every other action returns one, so check it before the next.",
                 schema(json!({
                     "action": { "type": "string", "enum": ["screenshot","click","double_click","right_click","mouse_move","drag","type","key","scroll"] },
                     "x": {"type":"integer"}, "y": {"type":"integer"}, "to_x": {"type":"integer"}, "to_y": {"type":"integer"},
@@ -456,7 +506,6 @@ impl AgentCtx {
         let mut caps = super::prompt::Caps::of(&self.agent, !self.delegates.is_empty());
         caps.send_file = self.sends_files();
         caps.vault = self.agent.has("vault");
-        caps.artifacts = self.makes_artifacts();
         caps.messages = self.messages;
         s.push_str(&super::prompt::guidance(caps));
         parts.push(("system", std::mem::take(&mut s)));

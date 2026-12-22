@@ -155,7 +155,7 @@ pub fn writes(agent: &AgentRow) -> SkillWrites {
 /// `plugin:skill`; with `scripts`, the agent may save toolkits.
 pub fn spec(writes: SkillWrites, plugins: bool, scripts: bool) -> ToolSpec {
     let (actions, desc) = if writes == SkillWrites::Off {
-        (json!(["view"]), "Load a skill: the full instructions for a kind of task. Skills are listed in the system prompt; load the one whose description matches before starting such a task, and follow it.")
+        (json!(["view"]), "Load a skill: the full instructions for a kind of task, listed in the system prompt.")
     } else {
         (json!(["view", "create", "update"]), "Load a skill (view): the full instructions for a kind of task, listed in the system prompt. Or save what you learned as a skill: create a new one, or update one (pass the complete new body). Write reusable steps, commands, pitfalls and checks for the next run, not a log of this session.")
     };
@@ -173,7 +173,7 @@ pub fn spec(writes: SkillWrites, plugins: bool, scripts: bool) -> ToolSpec {
     let mut desc = desc.to_string();
     if scripts && writes != SkillWrites::Off {
         desc.push_str(&format!(
-            " A skill may hold a toolkit, tools of your own for scripts: put Python functions with docstrings in one block of the body that opens with {} and closes with ```, and say in the text which tools they call. The functions use `tools` as in a script. Test them in a script before you save them.",
+            " A skill may hold a toolkit, tools of your own for scripts: put Python functions with docstrings in one block of the body that opens with {} and closes with ```, and say in the text which tools they call. The functions use `tools` as in a script. Save one when a script's functions will be useful again. Test them in a script before you save them.",
             script::FENCE
         ));
     }
@@ -189,7 +189,7 @@ pub fn spec(writes: SkillWrites, plugins: bool, scripts: bool) -> ToolSpec {
 pub fn prompt(list: &[(String, String)], writes: SkillWrites) -> String {
     let mut s = String::new();
     if !list.is_empty() {
-        s.push_str("\n\n# Skills\nBefore you start a task, scan these. When one matches, load it with the `skill` tool (action view) and follow it; go on without one only when none fits:\n");
+        s.push_str("\n\n# Skills\nBefore you start a task, scan these. When one fits, even in part, load it with the `skill` tool (action view) and follow it, also when you know how to do the task without it: it says how it is done here. Go on without one only when none fits:\n");
         for (name, desc) in list {
             s.push_str(&format!("- {name}: {}\n", desc.replace('\n', " ")));
         }
@@ -198,7 +198,7 @@ pub fn prompt(list: &[(String, String)], writes: SkillWrites) -> String {
         SkillWrites::Off => {}
         w => {
             s.push_str(if list.is_empty() { "\n\n# Skills\n" } else { "\n" });
-            s.push_str("When you work out a workflow that took several attempts, or the user corrects how you do something, save what worked with `skill` create. When a skill you used was wrong, missing a step or out of date, fix it with `skill` update while you still know what changed. Skip one-off tasks.");
+            s.push_str("When you work out a workflow that took several attempts, or the user corrects how you do something, save what worked with `skill` create. When a skill you used was wrong, missing a step or out of date, fix it with `skill` update while you still know what changed. Name a skill after the kind of task, not this one occasion, and correct the line that was wrong instead of adding a note below it. What you learn about doing a kind of task goes in its skill rather than in memory. Skip one-off tasks, steps you have not seen work, and problems of the moment (a missing program, a service that was down).");
             if w == SkillWrites::Draft {
                 s.push_str(" A person reviews what you write before other runs use it.");
             }

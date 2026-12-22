@@ -47,7 +47,7 @@ pub async fn targets(st: &AppState, agent: &AgentRow) -> Vec<(Uuid, String, Vec<
 pub fn spec(targets: &[(Uuid, String, Vec<String>)]) -> ToolSpec {
     let others: Vec<String> = targets.iter().skip(1).map(|(_, n, t)| format!("{n} ({})", t.join(", "))).collect();
     let mut desc = format!(
-        "Hand a self-contained task to a subagent with a fresh context and wait for its answer. Use it to research or work on parts of a task in parallel (call it several times in one turn; at most {MAX_PARALLEL} run at once), or to keep long explorations out of your own context. The subagent sees only `task`: include the goal, every path, name and requirement it needs, and say what to return. It cannot ask you questions, delegate again or wait for approvals.",
+        "Hand a self-contained task to a subagent with a fresh context and wait for its answer. Call it several times in one turn to work in parallel; at most {MAX_PARALLEL} run at once. The subagent cannot ask you questions, delegate again or wait for approvals.",
     );
     if !others.is_empty() {
         desc.push_str(&format!(" Besides yourself you may delegate to: {}.", others.join("; ")));
@@ -58,9 +58,9 @@ pub fn spec(targets: &[(Uuid, String, Vec<String>)]) -> ToolSpec {
         input_schema: json!({
             "type": "object",
             "properties": {
-                "task": { "type": "string", "description": "Complete instructions, and what to report back." },
+                "task": { "type": "string", "description": "All the subagent sees. Write it as a brief for a capable colleague who knows nothing yet: the goal, the paths, names and constraints, what you already found out, what done looks like, and what to report back." },
                 "agent": { "type": "string", "description": "Agent to delegate to; omit for a copy of yourself." },
-                "tools": { "type": "array", "items": { "type": "string" }, "description": "Tool groups the subagent gets (shell, files, browser, desktop, mcp, memory, email); omit for all the agent has." },
+                "tools": { "type": "array", "items": { "type": "string" }, "description": format!("Tool groups the subagent gets, of {}; omit for all the agent has.", super::tools::TOOL_GROUPS.join(", ")) },
                 "max_turns": { "type": "integer", "description": "Model turns the subagent may take." },
                 "step": { "type": "integer", "description": "The step of your plan (update_plan) this task carries out, counted from 1. It is marked in progress while the subagent works and done (or blocked) when it ends." }
             },

@@ -21,7 +21,7 @@ pub fn spec(server: &Server) -> ToolSpec {
     ToolSpec {
         name: "send_email".into(),
         description: format!(
-            "Send an email from {} through the mail server {:?}. Addresses are `a@b.com` or `Name <a@b.com>`. The body is plain text; add `html` for a formatted version as well. At most {} recipients in all.{limits}",
+            "Send an email from {} through the mail server {:?}. Send one only when the task asks for it, to the people it names. Addresses are `a@b.com` or `Name <a@b.com>`. The body is plain text; add `html` for a formatted version as well. At most {} recipients in all.{limits}",
             sender(server),
             server.name,
             mail::MAX_RECIPIENTS,

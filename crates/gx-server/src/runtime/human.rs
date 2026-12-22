@@ -46,7 +46,7 @@ pub fn secret_spec() -> ToolSpec {
 pub fn takeover_spec() -> (&'static str, &'static str, Value) {
     (
         TAKEOVER,
-        "Hand the computer's screen to the person you work for, for a step only a person can do: signing in when you have no login, a CAPTCHA, a code sent to their phone or email, an approval on their device. Open the page first; they see the live desktop, do the step and hand it back. Your run pauses until they are done. The computer needs a desktop.",
+        "Hand the computer's screen to the person you work for, for a step only a person can do: signing in when you have no login, a CAPTCHA, a code sent to their phone or email, an approval on their device. Use it instead of trying to get around such a step. Open the page first; they see the live desktop, do the step and hand it back. Your run pauses until they are done. The computer needs a desktop.",
         json!({
             "type": "object",
             "properties": {

@@ -118,7 +118,7 @@ pub fn spec() -> ToolSpec {
         name: TOOL.into(),
         description: format!(
             "Run a Python 3 script on the computer that calls your other tools and works through what they return. You get back only what it prints. \
-             Use it when a step takes several tool calls, or when results need filtering, joining or counting before you need to see them.\n\n\
+             Use it when a step needs three or more tool calls whose results you would only filter, join or count: many files, the pages of an API, the same check on many items. Make a single call, or a few whose output you want to read, directly.\n\n\
              In the script:\n\
              - `tools.<name>(...)` calls one of your tools with its usual arguments, passed by name, e.g. `tools.grep(pattern=\"TODO\", path=\"src\")`. It returns the text of the result (a str; `.json()` parses it, `.images` lists pictures). A failed or refused call raises `ToolError`.\n\
              - `parallel(fn, items)` runs fn on every item, 8 at a time, and returns the results in order.\n\
