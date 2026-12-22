@@ -9,6 +9,7 @@ import { LoaderCircle, Mic } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, wsUrl, type SpeechConfig } from '../api'
 import { t } from '../i18n'
+import { roundTool } from './MessageBox'
 import { cx } from './ui'
 
 function errorName(e: unknown): string {
@@ -241,10 +242,10 @@ export function MicButton({ d }: { d: ReturnType<typeof useDictation> }) {
       title={label}
       aria-label={label}
       aria-pressed={on}
-      className={cx('relative flex cursor-pointer items-center justify-center', on ? 'text-err' : 'text-fg-3 hover:text-fg', busy && 'cursor-default')}
+      className={cx(roundTool, 'relative', on && '!text-err')}
     >
-      {busy ? <LoaderCircle size={15} className="animate-spin" /> : <Mic size={15} />}
-      {on && <span className="absolute -top-0.5 -right-0.5 size-1.5 animate-pulse rounded-full bg-err" />}
+      {busy ? <LoaderCircle size={17} aria-hidden className="animate-spin" /> : <Mic size={17} aria-hidden />}
+      {on && <span className="absolute top-1.5 right-1.5 size-1.5 animate-pulse rounded-full bg-err" />}
     </button>
   )
 }

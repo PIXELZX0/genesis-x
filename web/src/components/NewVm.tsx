@@ -111,7 +111,7 @@ export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachT
         </>
       }
     >
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label={t('common.name')}>
           <Input mono value={name} onChange={(e) => setName(e.target.value.replace(/\s/g, '-'))} placeholder="dev-01" autoFocus />
         </Field>
@@ -120,7 +120,7 @@ export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachT
         </Field>
       </div>
       {me.is_superadmin && (
-        <Field label={t('newVm.kind')}>
+        <Field group label={t('newVm.kind')}>
           <div className="flex gap-3">
             <Choice title={t('newVm.kindContainer')} sub={t('newVm.kindContainerSub')} active={!host} onClick={() => pickKind('container')} />
             <Choice title={t('newVm.kindHost')} sub={t('newVm.kindHostSub')} active={host} onClick={() => pickKind('host')} />
@@ -129,19 +129,19 @@ export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachT
       )}
       {!host && (
         <>
-          <Field label={t('newVm.os')}>
+          <Field group label={t('newVm.os')}>
             <div className="flex gap-3">
               <Choice title={t('newVm.osDebian')} sub={t('newVm.osDebianSub')} active={!kali} onClick={() => setKali(false)} />
               <Choice title={t('newVm.osKali')} sub={t('newVm.osKaliSub')} active={kali} onClick={() => setKali(true)} />
             </div>
           </Field>
-          <Field label={t('newVm.image')}>
+          <Field group label={t('newVm.image')}>
             <div className="flex gap-3">
               <Choice mono title={shortImage(kali ? me.kali_image : null, me.default_image)} sub={t('newVm.imageServer')} active={!desktop} onClick={() => setDesktop(false)} />
               <Choice mono title={shortImage(kali ? me.kali_desktop_image : me.desktop_image, me.default_image)} sub={t('newVm.imageDesktop')} active={desktop} onClick={() => setDesktop(true)} />
             </div>
           </Field>
-          <Field label={t('newVm.size')}>
+          <Field group label={t('newVm.size')}>
             <div className="flex gap-3">
               {SIZES.map((s) => (
                 <Choice key={s.id} title={t(`size.${s.id}`)} sub={`${s.cpus} vCPU · ${s.memory_mb / 1024} GB`} active={size === s.id} onClick={() => setSize(s.id)} />
@@ -150,7 +150,7 @@ export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachT
             </div>
           </Field>
           {custom && (
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field label="vCPU" hint={!cpusOk ? t('size.cpusRange', { min: CUSTOM_SIZE.minCpus, max: CUSTOM_SIZE.maxCpus }) : undefined}>
                 <Unit unit={`${CUSTOM_SIZE.minCpus}–${CUSTOM_SIZE.maxCpus}`}>
                   <Input mono type="number" inputMode="numeric" min={CUSTOM_SIZE.minCpus} max={CUSTOM_SIZE.maxCpus} step={1} value={customCpus} onChange={(e) => setCustomCpus(e.target.value)} />
@@ -165,7 +165,7 @@ export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachT
           )}
         </>
       )}
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label={t('common.node')}>
           <Select value={node} onChange={(e) => setNode(e.target.value)} disabled={!me.is_superadmin}>
             <option value="">{host ? t('newVm.pickNode') : t('newVm.autoNode')}</option>

@@ -3,7 +3,7 @@ import { Timer } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { api, type Automation as A } from '../api'
 import { Page } from '../components/Page'
-import { Empty, PageHeader, Panel, Status, Tag, Td, Th } from '../components/ui'
+import { Empty, PageHeader, Panel, Status, Tag, Td, Th, Table, RowLink } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago, compact, until } from '../format'
 import { t, tr } from '../i18n'
@@ -16,12 +16,12 @@ export default function Automation() {
   return (
     <Page>
       <PageHeader title={t('nav.automation')} subtitle={t('automation.subtitle')} />
-      <div className="mt-6 grid grid-cols-2 gap-6">
+      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Panel title={t('automation.schedules')}>
           {d?.schedules.length === 0 ? (
             <Empty icon={<Timer size={24} />} title={t('automation.noSchedules')}>{t('automation.noSchedulesBody')}</Empty>
           ) : (
-            <table className="w-full table-fixed">
+            <Table>
               <thead>
                 <tr>
                   <Th>{t('col.name')}</Th>
@@ -33,21 +33,23 @@ export default function Automation() {
               <tbody>
                 {d?.schedules.map((s) => (
                   <tr key={s.id} className="cursor-pointer hover:bg-surface/50" onClick={() => nav(`/agents/${s.agent_id}`)}>
-                    <Td className="truncate">{s.name}</Td>
+                    <Td className="truncate">
+                      <RowLink to={`/agents/${s.agent_id}`}>{s.name}</RowLink>
+                    </Td>
                     <Td className="truncate text-fg-2">{s.agent}</Td>
                     <Td className="font-mono text-[12.5px]">{s.cron}</Td>
                     <Td className="font-mono text-[12px] text-fg-2">{s.enabled ? until(s.next_run_at) : t('automation.paused')}</Td>
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </Table>
           )}
         </Panel>
         <Panel title={t('automation.webhooks')}>
           {d?.webhooks.length === 0 ? (
             <Empty title={t('automation.noWebhooks')}>{t('automation.noWebhooksBody')}</Empty>
           ) : (
-            <table className="w-full table-fixed">
+            <Table>
               <thead>
                 <tr>
                   <Th>{t('col.name')}</Th>
@@ -58,13 +60,17 @@ export default function Automation() {
               <tbody>
                 {d?.webhooks.map((w) => (
                   <tr key={w.id} className="cursor-pointer hover:bg-surface/50" onClick={() => nav(`/agents/${w.agent_id}`)}>
-                    <Td className="truncate">{w.name}</Td>
+                    <Td className="truncate">
+                      <RowLink to={`/agents/${w.agent_id}`}>{w.name}</RowLink>
+                    </Td>
                     <Td className="truncate text-fg-2">{w.agent}</Td>
-                    <Td className="truncate font-mono text-[11.5px] text-fg-3">{w.url}</Td>
+                    <Td className="truncate font-mono text-[11.5px] text-fg-3">
+                      <span className="truncate">{w.url}</span>
+                    </Td>
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </Table>
           )}
         </Panel>
       </div>
@@ -72,7 +78,7 @@ export default function Automation() {
         {d?.runs.length === 0 ? (
           <Empty title={t('automation.noRuns')}>{t('automation.noRunsBody')}</Empty>
         ) : (
-          <table className="w-full table-fixed">
+          <Table>
             <thead>
               <tr>
                 <Th className="w-[140px]">{t('col.agent')}</Th>
@@ -86,7 +92,9 @@ export default function Automation() {
             <tbody>
               {d?.runs.map((r) => (
                 <tr key={r.session_id} className="cursor-pointer hover:bg-surface/50" onClick={() => nav(`/chat/${r.session_id}`)}>
-                  <Td className="truncate font-medium">{r.agent}</Td>
+                  <Td className="truncate font-medium">
+                    <RowLink to={`/chat/${r.session_id}`}>{r.agent}</RowLink>
+                  </Td>
                   <Td>
                     <Tag>{tr('trigger', r.kind)}</Tag>
                   </Td>
@@ -99,7 +107,7 @@ export default function Automation() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         )}
       </Panel>
     </Page>

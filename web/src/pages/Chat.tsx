@@ -1,20 +1,25 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, ArrowUpRight, Brain, CornerDownRight, Send, Circle, CircleAlert, CircleCheck, LoaderCircle, MessagesSquare, Copy, Download, Forward as ForwardIcon, GitBranch, GitFork, Hand, History, Hourglass, KeyRound, Layers, Check, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileCode, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Reply, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench, LayoutDashboard } from 'lucide-react'
+import { ArrowUpRight, Brain, CornerDownRight, Send, Circle, CircleAlert, CircleCheck, LoaderCircle, MessagesSquare, Copy, Download, Forward as ForwardIcon, GitBranch, GitFork, Hand, History, Hourglass, KeyRound, Layers, Check, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileCode, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Info, Monitor, Paperclip, Plug, Reply, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench, LayoutDashboard } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type AgentMessageCall, type ArtifactInfo, type Block, type Approval, type ChatMessage, type Compaction, type ContextBreakdown as ContextBreakdownData, type SessionDetail, type SessionListItem, type Plan, type PlanStatus, type ScriptCall, type SteerItem, type SubagentRun, type ThreadPage, type ToolResultPart } from '../api'
+import { PHONE, announce, useMedia, usePageTitle } from '../components/a11y'
 import { ArtifactCard, ArtifactView } from '../components/Artifact'
+import { BackToChats } from '../components/BackToChats'
+import { FullScreen } from '../components/FullScreen'
 import { AgentCharacter } from '../components/Character'
 import { ContextBreakdown } from '../components/ContextBreakdown'
 import { DictationStatus, MicButton, joinText, useDictation } from '../components/Dictation'
 import { ForwardModal, ForwardedBlock, QuoteCard, isSessionStart, parseFraming, parseSender, showMessage, type ForwardSource } from '../components/Forward'
 import { Markdown } from '../components/LazyMarkdown'
 import { HumanRequest, isHumanRequest, requestOutcome } from '../components/HumanRequest'
-import { Button, Dot, Empty, ErrorText, SearchBox, Tag, cx } from '../components/ui'
+import { MessageText, SendButton, StopButton, messageBox, roundTool, sends } from '../components/MessageBox'
+import { RunState, runState } from '../components/RunState'
+import { Button, Dot, Empty, ErrorText, Modal, RowMenu, SearchBox, Tag, copyText, cx } from '../components/ui'
 import { useOrg } from '../ctx'
 import { clock, compact, duration, until } from '../format'
 import { toolSummary as summary } from '../toolSummary'
-import { DecideButtons, decisionLabel } from './Approvals'
+import { CallPreview, DecideButtons, decisionLabel } from '../components/Approval'
 import { ListRow, NewChat, RoomAvatar, RoomView, roomPreview } from './ChatRooms'
 import { useRooms, type Room } from '../rooms'
 import { useFileLimits } from './SystemFiles'
@@ -36,6 +41,10 @@ export default function Chat() {
   // The open session may be an earlier one with its agent: its agent's row stays selected.
   const open = useQuery({ queryKey: ['session', sessionId], queryFn: () => api<SessionDetail>(`/api/sessions/${sessionId}`), enabled: !!sessionId })
   const openAgent = open.data?.agent.id
+  const chatOpen = !!(sessionId || roomId)
+  // The open chat is the page's heading; alone, the list is.
+  const Title = chatOpen ? 'h2' : 'h1'
+  usePageTitle(chatOpen ? undefined : t('nav.chat'))
   const ql = q.toLowerCase()
   const agents = (list.data ?? []).filter((s) => (s.agent + s.title).toLowerCase().includes(ql))
   const matches = (r: Room) => (r.title + r.members.map((m) => m.name).join(' ') + r.agents.map((a) => a.name).join(' ')).toLowerCase().includes(ql)
@@ -45,14 +54,15 @@ export default function Chat() {
 
   return (
     <div className="flex h-full">
-      <div className={cx('flex w-[250px] shrink-0 flex-col border-r border-line', artifactOpen && 'max-[1599px]:hidden')}>
-        <div className="flex items-center justify-between px-4 pt-6 pb-3">
-          <h2 className="text-[17px] font-semibold">{t('nav.chat')}</h2>
-          <button title={t('rooms.newTitle')} className="cursor-pointer text-fg-2 hover:text-fg" onClick={() => setPicking(true)}>
-            <SquarePen size={17} />
+      {/* On a phone the list and the open chat take turns with the whole screen. */}
+      <div className={cx('flex w-full shrink-0 flex-col border-line md:w-[250px] md:border-r', chatOpen && 'max-md:hidden', artifactOpen && 'max-[1599px]:hidden')}>
+        <div className="flex items-center justify-between px-4 pt-5 pb-3 md:pt-6">
+          <Title className="text-[24px] font-semibold tracking-tight md:text-[17px] md:tracking-normal">{t('nav.chat')}</Title>
+          <button type="button" title={t('rooms.newTitle')} aria-label={t('rooms.newTitle')} className="hit cursor-pointer text-fg-2 hover:text-fg" onClick={() => setPicking(true)}>
+            <SquarePen size={18} aria-hidden />
           </button>
         </div>
-        <SearchBox value={q} onChange={setQ} placeholder={t('common.search')} className="mx-4 mb-3" />
+        <SearchBox value={q} onChange={setQ} placeholder={t('common.search')} className="mx-4 mb-3 max-md:!w-auto" />
         <div className="flex-1 overflow-y-auto border-t border-line">
           {nothing && <p className="px-4 py-6 text-[13px] text-fg-3">{q ? t('common.tryOtherSearch') : t('chat.none')}</p>}
           {agents.length > 0 && <Section label={t('rooms.agents')} count={agents.length} open={!folded.includes('agents')} onToggle={() => fold('agents')} />}
@@ -64,7 +74,7 @@ export default function Chat() {
               avatar={<AgentCharacter id={s.agent_id} working={s.status === 'running'} />}
               title={s.agent}
               time={clock(s.updated_at)}
-              dot={<Dot status={s.status === 'running' || s.status === 'queued' ? 'active' : s.status} />}
+              dot={<Dot status={s.status === 'running' || s.status === 'queued' ? 'active' : s.status} label={runState(s.status)} />}
               sub={s.title || t('chat.new')}
             />
           ))}
@@ -83,7 +93,7 @@ export default function Chat() {
       ) : sessionId ? (
         <Conversation key={sessionId} id={sessionId} />
       ) : (
-        <div className="flex flex-1 items-center justify-center">
+        <div className="hidden flex-1 items-center justify-center md:flex">
           <Empty title={t('chat.pick')}>
             <Button className="mt-3" variant="primary" onClick={() => setPicking(true)}>
               {t('rooms.newTitle')}
@@ -99,9 +109,9 @@ export default function Chat() {
 /** A category of the chat list; it folds away, except the chat that is open. */
 function Section({ label, count, open, onToggle }: { label: string; count: number; open: boolean; onToggle: () => void }) {
   return (
-    <button type="button" onClick={onToggle} aria-expanded={open} className="group flex w-full cursor-pointer items-center gap-1.5 border-b border-line px-4 pt-3 pb-1.5 text-left">
+    <button type="button" onClick={onToggle} aria-expanded={open} className="group flex w-full cursor-pointer items-center gap-1.5 border-b border-line px-4 pt-3 pb-1.5 text-left focus-visible:outline-offset-[-2px] pointer-coarse:min-h-11">
       <span className="label-caps !text-[10.5px] group-hover:!text-fg-2">{label}</span>
-      {!open && <span className="font-mono text-[10.5px] text-fg-3/60">{count}</span>}
+      {!open && <span className="font-mono text-[10.5px] text-fg-3">{count}</span>}
       <span className="ml-auto text-fg-3 group-hover:text-fg-2">{open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</span>
     </button>
   )
@@ -316,7 +326,8 @@ function Conversation({ id }: { id: string }) {
             qc.invalidateQueries({ queryKey: ['session-artifacts', id] })
             qc.invalidateQueries({ queryKey: ['artifact', ev.artifact.id] })
             qc.invalidateQueries({ queryKey: ['artifacts'] })
-            show.current(ev.artifact.id)
+            // Only where there is room beside the chat: it would cover all of a phone's screen.
+            if (matchMedia(BESIDE).matches) show.current(ev.artifact.id)
             break
           case 'steer':
             setInbox((q) => (q.some((x) => x.id === ev.item.id) ? q : [...q, ev.item]))
@@ -394,6 +405,7 @@ function Conversation({ id }: { id: string }) {
   const nav = useNavigate()
   const loc = useLocation()
   const [reply, setReply] = useState<Quoted | null>(null)
+  const [starter, setStarter] = useState<{ text: string } | null>(null)
   const [forwarding, setForwarding] = useState<({ source: ForwardSource } & Omit<Quoted, 'id'>) | null>(null)
   // A chat of yours reads as one conversation with the agent, written to in its latest session.
   const threaded = !!d && d.mine && d.kind === 'chat' && !d.parent
@@ -445,26 +457,51 @@ function Conversation({ id }: { id: string }) {
   const vmCalls = Object.values(live).map((t) => t.vm).filter(Boolean) as string[]
   const usedVms = [...new Set(vmCalls)]
 
-  if (s.error) return <div className="flex-1 p-8"><ErrorText error={s.error} /></div>
+  usePageTitle(d?.agent.name)
+  const [details, setDetails] = useState(false)
+  // What the run is doing is said when it changes, not on every word it writes.
+  const said = useRef<string | null>(null)
+  useEffect(() => {
+    if (!d) return
+    if (said.current !== null && said.current !== status && !(busy && said.current === 'queued')) announce(`${d.agent.name}: ${runState(status)}`)
+    said.current = status
+  }, [d, status, busy])
+
+  if (s.error)
+    return (
+      <div className="min-w-0 flex-1 p-4 md:p-8">
+        <BackToChats />
+        <ErrorText error={s.error} />
+      </div>
+    )
+  const runDetails = <RunContext detail={d} context={context} status={status} usedVms={usedVms} toolCount={Object.keys(live).length} plan={plan} subagents={children} />
 
   return (
     <>
-      <div className="flex min-w-0 flex-1 flex-col border-r border-line">
-        <div className="flex h-[60px] shrink-0 items-center justify-between border-b border-line px-6">
-          <div className="flex min-w-0 items-center gap-3">
+      <div className="flex min-w-0 flex-1 flex-col border-line md:border-r">
+        <div className="flex h-[60px] shrink-0 items-center gap-1 border-b border-line px-2 md:gap-3 md:px-6">
+          <BackToChats />
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             {d && <AgentCharacter id={d.agent.id} size={34} working={busy} />}
             <div className="min-w-0">
-              <div className="flex items-center gap-2 text-[15px] font-semibold">
-                <Dot status={busy ? 'active' : status} />
-                {d?.agent.name}
-              </div>
-              <div className="truncate font-mono text-[11.5px] text-fg-3">
-                {d?.agent.model}
-                {d?.title ? ` · ${d.title}` : ''}
+              <h1 className="truncate text-[15px] font-semibold">{d?.agent.name}</h1>
+              <div className="flex min-w-0 items-center gap-1.5 text-[12px] text-fg-3">
+                <RunState status={status} className="font-medium" />
+                {(d?.title || d?.agent.model) && <span aria-hidden>·</span>}
+                <span className="truncate">
+                  <span className="hidden md:inline">
+                    {d?.agent.model}
+                    {d?.title ? ' · ' : ''}
+                  </span>
+                  {d?.title}
+                </span>
               </div>
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1 md:gap-2">
+            <button type="button" title={t('chat.runContext')} aria-label={t('chat.runContext')} className={cx(roundTool, !openArtifact && 'xl:hidden')} onClick={() => setDetails(true)}>
+              <Info size={18} aria-hidden />
+            </button>
             {/* Chats you can write in stop from the message box; these have none. */}
             {busy && elsewhere && (
               <Button icon={<Square size={14} />} onClick={() => cancel.mutate()} disabled={cancel.isPending}>
@@ -479,7 +516,11 @@ function Conversation({ id }: { id: string }) {
             const el = e.currentTarget
             stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
           }}
-          className="flex-1 overflow-y-auto px-6 py-6"
+          role="log"
+          aria-live="off"
+          aria-label={t('chat.conversation', { name: d?.agent.name ?? '' })}
+          tabIndex={0}
+          className="flex-1 overflow-y-auto overscroll-contain px-4 py-5 focus-visible:outline-offset-[-2px] md:px-6 md:py-6"
         >
           <div ref={inner} className="mx-auto flex max-w-[760px] flex-col gap-4">
             {thread.hasNextPage && (
@@ -515,7 +556,16 @@ function Conversation({ id }: { id: string }) {
             {shown.length === 0 && d && earlier.length === 0 && !thread.hasNextPage && (
               <div className="flex flex-col items-center gap-4 py-10">
                 <AgentCharacter id={d.agent.id} size={112} />
-                <p className="text-center text-[14px] text-fg-3">{t('chat.sendToStart', { name: d.agent.name })}</p>
+                <p className="text-center text-[14px] text-fg-2">{t('chat.sendToStart', { name: d.agent.name })}</p>
+                {!elsewhere && (
+                  <div className="flex flex-wrap justify-center gap-2">
+                    {(['chat.starter.1', 'chat.starter.2', 'chat.starter.3'] as const).map((k) => (
+                      <button key={k} type="button" onClick={() => setStarter({ text: t(k) })} className="cursor-pointer rounded-full border border-line-strong px-4 py-2 text-[13.5px] text-fg-2 hover:bg-surface hover:text-fg pointer-coarse:min-h-11">
+                        {t(k)}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
             <Transcript
@@ -542,13 +592,13 @@ function Conversation({ id }: { id: string }) {
           </div>
         </div>
         {d?.parent ? (
-          <p className="border-t border-line px-6 py-4 text-center text-[12.5px] text-fg-3">{t('chat.subagentNoReply')}</p>
+          <p className="border-t border-line px-6 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-center text-[12.5px] text-fg-3">{t('chat.subagentNoReply')}</p>
         ) : d?.room ? (
-          <p className="border-t border-line px-6 py-4 text-center text-[12.5px] text-fg-3">{t('chat.roomNoReply', { agent: d.agent.name })}</p>
+          <p className="border-t border-line px-6 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-center text-[12.5px] text-fg-3">{t('chat.roomNoReply', { agent: d.agent.name })}</p>
         ) : d?.peer ? (
-          <p className="border-t border-line px-6 py-4 text-center text-[12.5px] text-fg-3">{t('chat.peerNoReply', { peer: d.peer.name })}</p>
+          <p className="border-t border-line px-6 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-center text-[12.5px] text-fg-3">{t('chat.peerNoReply', { peer: d.peer.name })}</p>
         ) : d?.channel ? (
-          <p className="border-t border-line px-6 py-4 text-center text-[12.5px] text-fg-3">{t('chat.channelNoReply', { kind: d.channel.service ?? (d.channel.kind === 'slack' ? 'Slack' : 'Telegram'), name: d.channel.name })}</p>
+          <p className="border-t border-line px-6 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-center text-[12.5px] text-fg-3">{t('chat.channelNoReply', { kind: d.channel.service ?? (d.channel.kind === 'slack' ? 'Slack' : 'Telegram'), name: d.channel.name })}</p>
         ) : (
           <Composer
             sessionId={id}
@@ -561,16 +611,37 @@ function Conversation({ id }: { id: string }) {
             reply={reply}
             onReplyDone={() => setReply(null)}
             onSent={() => (stick.current = true)}
+            starter={starter}
           />
         )}
       </div>
       {forwarding && <ForwardModal source={forwarding.source} preview={forwarding} onClose={() => setForwarding(null)} />}
       {openArtifact ? (
-        <ArtifactView key={openArtifact} id={openArtifact} version={openVersion} onVersion={(v) => showArtifact(openArtifact, v)} onClose={() => showArtifact(null)} className="w-[52%] max-w-[1100px] min-w-[420px] shrink-0" />
+        <ArtifactPane key={openArtifact} id={openArtifact} version={openVersion} onVersion={(v) => showArtifact(openArtifact, v)} onClose={() => showArtifact(null)} />
       ) : (
-        <RunContext detail={d} context={context} status={status} usedVms={usedVms} toolCount={Object.keys(live).length} plan={plan} subagents={children} />
+        <aside aria-label={t('chat.runContext')} className="hidden w-[270px] shrink-0 flex-col gap-4 overflow-y-auto px-4 pt-4 pb-4 xl:flex">
+          <h2 className="label-caps whitespace-nowrap">{t('chat.runContext')}</h2>
+          {runDetails}
+        </aside>
+      )}
+      {details && (
+        <Modal title={t('chat.runContext')} width={420} onClose={() => setDetails(false)}>
+          {runDetails}
+        </Modal>
       )}
     </>
+  )
+}
+
+/** Wide enough for an artifact beside the chat; narrower, it covers the chat instead. */
+const BESIDE = '(min-width: 1024px)'
+
+function ArtifactPane({ onClose, ...p }: { id: string; version: number | null; onVersion: (v: number | null) => void; onClose: () => void }) {
+  if (useMedia(BESIDE)) return <ArtifactView {...p} onClose={onClose} className="w-[52%] max-w-[1100px] min-w-[420px] shrink-0" />
+  return (
+    <FullScreen label={t('artifact.preview')} onClose={onClose}>
+      <ArtifactView {...p} onClose={onClose} className="h-full" />
+    </FullScreen>
   )
 }
 
@@ -605,7 +676,7 @@ function TurnActions({ sessionId, messages, index, agentName, onReply, onForward
     .filter(Boolean)
     .join('\n\n')
   return (
-    <div id={`msg-${messages[index].id}`} className="-mt-1 flex items-center gap-3 text-[12px] text-fg-3">
+    <div id={`msg-${messages[index].id}`} className="-mt-1 flex flex-wrap items-center gap-x-4 text-[12px] whitespace-nowrap text-fg-3 [&>button]:min-h-6 pointer-coarse:[&>button]:min-h-10">
       {text && (
         <button
           type="button"
@@ -692,7 +763,19 @@ function UserMessage({ m, onReply, onForward }: { m: ChatMessage; onReply?: (q: 
   return (
     <div id={`msg-${m.id}`} className="group flex items-start justify-end gap-2 rounded-[8px]">
       {quoted && (onReply || onForward) && (
-        <div className="mt-1 flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+        <span className="mt-2 hidden pointer-coarse:block">
+          <RowMenu
+            label={t('chat.messageActions')}
+            items={[
+              onReply && { label: t('chat.reply'), onClick: () => onReply({ id: m.id, who: me.name, text: quoted }) },
+              onForward && { label: t('chat.forward'), onClick: () => onForward({ source: { message: m.id }, who: fwd && !said.trim() ? fwd.from : me.name, text: quoted }) },
+              { label: t('common.copy'), onClick: () => void copyText(quoted).then((ok) => ok && announce(t('common.copied'))) },
+            ]}
+          />
+        </span>
+      )}
+      {quoted && (onReply || onForward) && (
+        <div className="mt-1 flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:hidden">
           {onReply && (
             <button type="button" title={t('chat.reply')} aria-label={t('chat.reply')} className={tool} onClick={() => onReply({ id: m.id, who: me.name, text: quoted })}>
               <Reply size={14} />
@@ -708,7 +791,7 @@ function UserMessage({ m, onReply, onForward }: { m: ChatMessage; onReply?: (q: 
           </button>
         </div>
       )}
-      <div className="flex max-w-[80%] flex-col gap-2 rounded-[8px] bg-ink px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap text-on-ink">
+      <div className="flex max-w-[84%] min-w-0 flex-col gap-2 rounded-[16px] bg-ink px-4 py-2.5 text-[14px] leading-relaxed break-words whitespace-pre-wrap text-on-ink md:max-w-[80%]">
         {framing.map((f, k) =>
           f.kind === 'reply' ? (
             <QuoteCard key={`f${k}`} onInk who={f.from} text={f.text} onClick={() => showMessage(f.message)} className="min-w-[200px]" />
@@ -717,10 +800,10 @@ function UserMessage({ m, onReply, onForward }: { m: ChatMessage; onReply?: (q: 
           ),
         )}
         {imgs.map((i, k) => (
-          <img key={k} src={`data:${i.media_type};base64,${i.data}`} className="max-h-48 rounded" />
+          <img key={k} src={`data:${i.media_type};base64,${i.data}`} alt={t('chat.picture')} className="max-h-48 rounded" />
         ))}
         {files.length > 0 && (
-          <div className="flex min-w-[260px] flex-col gap-1.5">
+          <div className="flex min-w-0 flex-col gap-1.5 md:min-w-[260px]">
             {files.map((f) => (
               <FileChip key={f.id} file={f} />
             ))}
@@ -921,7 +1004,7 @@ function Steps({ items, active, ctx }: { items: (Step | { key: string; kind: 'te
   const ms = tools.reduce((sum, s) => sum + (ctx.live[s.tool.id]?.result?.duration_ms ?? ctx.durations[s.tool.id] ?? 0), 0)
   return (
     <div className="flex flex-col gap-2.5">
-      <button type="button" onClick={() => setOpen(!expanded)} className="flex w-fit max-w-full cursor-pointer items-center gap-2 text-left text-fg-2 hover:text-fg">
+      <button type="button" aria-expanded={expanded} onClick={() => setOpen(!expanded)} className="flex min-h-6 w-fit max-w-full cursor-pointer items-center gap-2 text-left text-fg-2 hover:text-fg">
         {expanded ? <ChevronDown size={14} className="shrink-0 text-fg-3" /> : <ChevronRight size={14} className="shrink-0 text-fg-3" />}
         <span className="truncate text-[13px]">{line.charAt(0).toUpperCase() + line.slice(1)}</span>
         {waitingOn && <Tag tone="warn" className="h-[20px]">{isHumanRequest(waitingOn) ? tr('human.needs', waitingOn.kind ?? '') : t('approval.needs')}</Tag>}
@@ -929,7 +1012,7 @@ function Steps({ items, active, ctx }: { items: (Step | { key: string; kind: 'te
         <span className={cx('shrink-0 font-mono text-[11px] text-fg-3', active && 'animate-pulse')}>{active ? t('chat.working') : ms >= 1000 ? duration(ms) : ''}</span>
       </button>
       {expanded && (
-        <div className="ml-[6px] flex flex-col gap-2.5 border-l border-line-strong pl-[14px]">
+        <div className="flex min-w-0 flex-col gap-2.5 border-line-strong md:ml-[6px] md:border-l md:pl-[14px]">
           {items.map((s) =>
             s.kind === 'thinking' ? (
               <Thinking key={s.key} text={s.text} />
@@ -1231,6 +1314,7 @@ function ToolCard({ name, input, result, live, approval, calls, folded }: { call
   const hasImage = parts?.some((p) => p.type === 'image')
   const [open, setOpen] = useState<boolean | null>(null)
   const waiting = approval?.status === 'pending' && !done
+  const phone = useMedia(PHONE)
   // A secret or the screen: the person answers in the card, not with Approve.
   const human = isHumanRequest(approval)
   // Inside a folded group the group is what opens; a card there opens itself only when it needs a look.
@@ -1240,22 +1324,24 @@ function ToolCard({ name, input, result, live, approval, calls, folded }: { call
 
   return (
     <div className={cx('overflow-hidden rounded-ui border', waiting ? 'border-warn/70' : 'border-line-strong')}>
-      <button onClick={() => setOpen(!expanded)} className="flex h-[38px] w-full cursor-pointer items-center gap-2.5 bg-surface/60 px-3 text-left">
-        <span className="text-fg-2">{toolIcon(name)}</span>
+      <button type="button" aria-expanded={expanded} onClick={() => setOpen(!expanded)} className="flex h-[38px] w-full cursor-pointer items-center gap-2.5 bg-surface/60 px-3 text-left focus-visible:outline-offset-[-2px] pointer-coarse:h-11">
+        <span aria-hidden className="text-fg-2">{toolIcon(name)}</span>
         <span className="font-mono text-[13px]">{name.replace(/^mcp__/, '')}</span>
         {live?.vm && <Tag className="h-[20px]">{live.vm}</Tag>}
         {waiting && <Tag tone="warn" className="h-[20px]">{human ? tr('human.needs', approval!.kind ?? '') : t('approval.needs')}</Tag>}
         {!expanded && head && <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-fg-3">{head}</span>}
         <span className="ml-auto flex items-center gap-2 font-mono text-[12px] text-fg-3">
           {live?.result && duration(live.result.duration_ms)}
-          {waiting ? <Hourglass size={14} className="text-warn" /> : !done ? <span className="animate-pulse">{t('chat.toolRunning')}</span> : isError ? <X size={14} className="text-err" /> : <Check size={14} className="text-ok" />}
+          {waiting ? <Hourglass size={14} aria-hidden className="text-warn" /> : !done ? <span className="animate-pulse">{t('chat.toolRunning')}</span> : isError ? <X size={14} aria-label={tr('status', 'failed')} className="text-err" /> : <Check size={14} aria-label={tr('status', 'done')} className="text-ok" />}
           {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
         </span>
       </button>
       {expanded && !(human && waiting) && (
         <div className="flex flex-col gap-2 border-t border-line px-3 py-3 font-mono text-[12.5px] leading-relaxed">
-          {name === 'bash' ? (
-            <div className="whitespace-pre-wrap text-fg">$ {String(input.command ?? '')}</div>
+          {waiting && name !== 'bash' && name !== 'script' ? (
+            <CallPreview tool={name} input={input} />
+          ) : name === 'bash' ? (
+            <div className="break-words whitespace-pre-wrap text-fg">$ {String(input.command ?? '')}</div>
           ) : name === 'script' ? (
             <>
               {head && <div className="text-fg-3">{t('script.uses', { tools: head })}</div>}
@@ -1270,7 +1356,7 @@ function ToolCard({ name, input, result, live, approval, calls, folded }: { call
             ?.filter((p) => p.type === 'image')
             .map((p, i) => {
               const img = p as { media_type: string; data: string }
-              return <img key={i} src={`data:${img.media_type};base64,${img.data}`} className="max-h-[360px] w-fit rounded border border-line" />
+              return <img key={i} src={`data:${img.media_type};base64,${img.data}`} alt={t('chat.toolPicture')} className="max-h-[360px] w-fit rounded border border-line" />
             })}
         </div>
       )}
@@ -1287,11 +1373,11 @@ function ToolCard({ name, input, result, live, approval, calls, folded }: { call
         </div>
       ))}
       {approval && !human && (
-        <div className="flex items-center gap-3 border-t border-line px-3 py-2">
+        <div className={cx('flex items-center gap-3 border-t border-line px-3 py-2', waiting && 'max-md:flex-col max-md:items-stretch max-md:py-3')}>
           {waiting ? (
             <>
-              <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-fg-3">{t('approval.rule', { rule: approval.rule, when: until(approval.expires_at) })}</span>
-              {approval.can_decide ? <DecideButtons a={approval} /> : <span className="text-[12px] text-fg-3">{t('approval.waitManager')}</span>}
+              <span className="min-w-0 flex-1 font-mono text-[11.5px] text-fg-3 md:truncate">{t('approval.rule', { rule: approval.rule, when: until(approval.expires_at) })}</span>
+              {!approval.can_decide ? <span className="text-[12px] text-fg-3">{t('approval.waitManager')}</span> : phone ? <DecideButtons a={approval} wide /> : <DecideButtons a={approval} />}
             </>
           ) : (
             <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-fg-3">
@@ -1372,7 +1458,7 @@ let pendingKey = 0
 /** Commands the message box runs instead of sending them. */
 const COMMANDS = [{ name: '/new', hint: 'chat.cmd.new' }] as const
 
-function Composer({ sessionId, agentId, agentName, busy, queued, onStop, stopping, reply, onReplyDone, onSent }: { sessionId: string; agentId?: string; agentName: string; busy: boolean; queued: number; onStop: () => void; stopping: boolean; reply: Quoted | null; onReplyDone: () => void; onSent: () => void }) {
+function Composer({ sessionId, agentId, agentName, busy, queued, onStop, stopping, reply, onReplyDone, onSent, starter }: { sessionId: string; agentId?: string; agentName: string; busy: boolean; queued: number; onStop: () => void; stopping: boolean; reply: Quoted | null; onReplyDone: () => void; onSent: () => void; starter: { text: string } | null }) {
   const qc = useQueryClient()
   const nav = useNavigate()
   const { org } = useOrg()
@@ -1381,6 +1467,12 @@ function Composer({ sessionId, agentId, agentName, busy, queued, onStop, stoppin
   useEffect(() => {
     if (reply) ta.current?.focus()
   }, [reply])
+  // A suggestion fills the box; the person sends it, or changes it first.
+  useEffect(() => {
+    if (!starter) return
+    setText(starter.text)
+    ta.current?.focus()
+  }, [starter])
   // "/", "/n", … offer the commands they start.
   const typed = text.trim()
   const commands = /^\/[a-z]*$/.test(typed) ? COMMANDS.filter((c) => c.name.startsWith(typed)) : []
@@ -1502,7 +1594,7 @@ function Composer({ sessionId, agentId, agentName, busy, queued, onStop, stoppin
 
   const chip = 'flex h-[26px] items-center gap-1.5 rounded border border-line-strong px-2 font-mono text-[11.5px] text-fg-2'
   return (
-    <div className="px-6 pb-4">
+    <div className="px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-6 md:pb-4">
       {commands.length > 0 && (
         <div className="mx-auto mb-2 max-w-[760px] rounded-ui border border-line-strong bg-surface p-1 shadow-xl" role="listbox">
           <p className="label-caps px-2.5 pt-1.5 pb-1 !text-[10.5px]">{t('chat.commands')}</p>
@@ -1515,15 +1607,15 @@ function Composer({ sessionId, agentId, agentName, busy, queued, onStop, stoppin
           <p className="px-2.5 pt-1 pb-1.5 font-mono text-[10.5px] text-fg-3">{t('chat.cmdHint')}</p>
         </div>
       )}
-      <div className={cx('mx-auto max-w-[760px] rounded-[8px] border bg-[#0e0e0e] transition-colors', dragging ? 'border-fg-2 border-dashed' : 'border-line-strong')}>
+      <div className={cx('mx-auto max-w-[760px]', messageBox, dragging && 'border-dashed !border-fg-2')}>
         {reply && (
-          <div className="mx-3 mt-3 flex items-center gap-2.5 rounded-[4px] border-l-2 border-line-strong bg-[#141414] px-2.5 py-1.5">
+          <div className="mx-3 mt-3 flex items-center gap-2.5 rounded-[4px] border-l-2 border-line-strong bg-raised px-2.5 py-1.5">
             <Reply size={14} className="shrink-0 text-fg-2" />
             <button type="button" className="min-w-0 flex-1 cursor-pointer text-left" onClick={() => showMessage(reply.id)}>
               <span className="block truncate text-[12px] font-semibold text-fg-2">{t('chat.replyingTo', { name: reply.who })}</span>
               <span className="block truncate text-[12px] text-fg-3">{reply.text}</span>
             </button>
-            <button type="button" title={t('common.cancel')} aria-label={t('common.cancel')} className="cursor-pointer text-fg-3 hover:text-fg" onClick={onReplyDone}>
+            <button type="button" title={t('common.cancel')} aria-label={t('common.cancel')} className="hit cursor-pointer text-fg-3 hover:text-fg" onClick={onReplyDone}>
               <X size={14} />
             </button>
           </div>
@@ -1533,7 +1625,7 @@ function Composer({ sessionId, agentId, agentName, busy, queued, onStop, stoppin
             {images.map((i, k) => (
               <span key={`i${k}`} className={chip}>
                 <ImageIcon size={13} /> <span className="max-w-[200px] truncate text-fg">{i.name}</span>
-                <button type="button" className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => setImages(images.filter((_, j) => j !== k))}>
+                <button type="button" aria-label={t('chat.removeFile', { name: i.name })} className="hit cursor-pointer text-fg-3 hover:text-fg" onClick={() => setImages(images.filter((_, j) => j !== k))}>
                   <X size={12} />
                 </button>
               </span>
@@ -1543,16 +1635,17 @@ function Composer({ sessionId, agentId, agentName, busy, queued, onStop, stoppin
                 {f.error ? <TriangleAlert size={13} className="text-err" /> : fileIcon(f.name, f.type, 13)}
                 <span className="max-w-[200px] truncate text-fg">{f.name}</span>
                 <span className={f.id || f.error ? 'text-fg-3' : 'text-fg-2'}>{f.error ? '' : f.id ? fileSize(f.size) : `${Math.round(f.progress * 100)}%`}</span>
-                <button type="button" className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => remove(f)}>
+                <button type="button" aria-label={t('chat.removeFile', { name: f.name })} className="hit cursor-pointer text-fg-3 hover:text-fg" onClick={() => remove(f)}>
                   <X size={12} />
                 </button>
               </span>
             ))}
           </div>
         )}
-        <textarea
-          ref={ta}
+        <MessageText
+          box={ta}
           value={text}
+          aria-label={t('chat.message', { name: agentName })}
           onChange={(e) => setText(e.target.value)}
           onPaste={(e) => {
             if (e.clipboardData.files.length) {
@@ -1566,21 +1659,20 @@ function Composer({ sessionId, agentId, agentName, busy, queued, onStop, stoppin
               e.preventDefault()
               setText(commands[0].name)
             }
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (sends(e)) {
               e.preventDefault()
               if (commands.length && !images.length && !files.length) runCommand(commands[0].name)
               // While the agent works, Enter queues for its next step; Ctrl/⌘+Enter interrupts.
               else if (canSend) send.mutate({ interrupt: busy && (e.metaKey || e.ctrlKey) })
             }
           }}
-          rows={2}
           placeholder={dragging ? t('chat.dropFiles') : busy ? t('chat.steerPlaceholder', { name: agentName }) : t('chat.message', { name: agentName })}
-          className="block w-full resize-none bg-transparent px-3 pt-3 text-[14px] outline-none placeholder:text-fg-3"
+          className="px-4 pt-3.5"
         />
         <DictationStatus d={dictation} />
-        <div className="flex items-center gap-2.5 px-3 pb-2.5">
-          <button type="button" className="cursor-pointer text-fg-3 hover:text-fg" title={t('chat.attach')} aria-label={t('chat.attach')} onClick={() => fileRef.current?.click()}>
-            <Paperclip size={15} />
+        <div className="flex items-center gap-0.5 p-1.5">
+          <button type="button" className={roundTool} title={t('chat.attach')} aria-label={t('chat.attach')} onClick={() => fileRef.current?.click()}>
+            <Paperclip size={17} aria-hidden />
           </button>
           <MicButton d={dictation} />
           <input
@@ -1594,19 +1686,15 @@ function Composer({ sessionId, agentId, agentName, busy, queued, onStop, stoppin
             }}
           />
           {stopMode ? (
-            <button disabled={stopping} onClick={onStop} title={t('vm.stop')} aria-label={t('vm.stop')} data-testid="stop" className="ml-auto flex size-[30px] cursor-pointer items-center justify-center rounded-ui bg-ink text-on-ink disabled:opacity-40">
-              <Square size={12} fill="currentColor" />
-            </button>
+            <StopButton label={t('vm.stop')} disabled={stopping} onClick={onStop} />
           ) : (
-            <button disabled={!canSend} onClick={() => (commands.length && !images.length && !files.length ? runCommand(commands[0].name) : send.mutate({ interrupt: false }))} title={uploading ? t('chat.uploading') : busy ? t('chat.queueTitle') : undefined} aria-label={t('chat.send')} data-testid="send" className="ml-auto flex size-[30px] cursor-pointer items-center justify-center rounded-ui bg-ink text-on-ink disabled:opacity-40">
-              <ArrowUp size={16} />
-            </button>
+            <SendButton label={t('chat.send')} title={uploading ? t('chat.uploading') : busy ? t('chat.queueTitle') : undefined} disabled={!canSend} onClick={() => (commands.length && !images.length && !files.length ? runCommand(commands[0].name) : send.mutate({ interrupt: false }))} />
           )}
         </div>
       </div>
       {(busy || queued > 0) && (
         <div className="mx-auto mt-1.5 flex max-w-[760px] justify-between px-0.5 font-mono text-[11px] text-fg-3">
-          <span>{busy ? t('chat.steerHint') : ''}</span>
+          <span className="pointer-coarse:hidden">{busy ? t('chat.steerHint') : ''}</span>
           {queued > 0 && <span>{t('chat.queuedCount', { n: queued })}</span>}
         </div>
       )}
@@ -1635,8 +1723,7 @@ function RunContext({ detail, context, status, usedVms, toolCount, plan, subagen
     </div>
   )
   return (
-    <div className="flex w-[270px] shrink-0 flex-col gap-4 overflow-y-auto px-4 pt-4 pb-4">
-      <span className="label-caps whitespace-nowrap">{t('chat.runContext')}</span>
+    <div className="flex flex-col gap-4">
       {planOpen && <PlanCard plan={plan} subagents={subagents} />}
       <div className="divide-y divide-line/0">
         {row(t('col.status'), <span className="flex items-center gap-1.5"><Dot status={status === 'running' || status === 'queued' ? 'active' : status} />{tr('status', status)}</span>)}

@@ -51,7 +51,7 @@ export function SmtpFields({ f, set, hasPassword, disabled }: { f: SmtpForm; set
   }
   return (
     <fieldset disabled={disabled} className="contents">
-      <div className="grid grid-cols-[1fr_120px] gap-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_120px]">
         <Field label={t('smtp.host')}>
           <Input mono value={f.host} onChange={(e) => set({ ...f, host: e.target.value })} placeholder="smtp.example.com" />
         </Field>
@@ -59,7 +59,7 @@ export function SmtpFields({ f, set, hasPassword, disabled }: { f: SmtpForm; set
           <Input mono inputMode="numeric" value={f.port} onChange={(e) => set({ ...f, port: e.target.value.replace(/\D/g, '') })} />
         </Field>
       </div>
-      <Field label={t('smtp.security')} hint={t('smtp.securityHint')}>
+      <Field group label={t('smtp.security')} hint={t('smtp.securityHint')}>
         <Segmented
           className="self-start"
           value={f.security}
@@ -71,7 +71,7 @@ export function SmtpFields({ f, set, hasPassword, disabled }: { f: SmtpForm; set
           ]}
         />
       </Field>
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label={t('smtp.username')}>
           <Input value={f.username} onChange={(e) => set({ ...f, username: e.target.value })} placeholder={t('smtp.optional')} autoComplete="off" />
         </Field>
@@ -79,7 +79,7 @@ export function SmtpFields({ f, set, hasPassword, disabled }: { f: SmtpForm; set
           <Input type="password" value={f.password} onChange={(e) => set({ ...f, password: e.target.value })} placeholder={hasPassword ? t('smtp.passwordKeep') : t('smtp.optional')} autoComplete="new-password" />
         </Field>
       </div>
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label={t('smtp.fromAddress')}>
           <Input type="email" value={f.from_address} onChange={(e) => set({ ...f, from_address: e.target.value })} placeholder="bot@example.com" />
         </Field>

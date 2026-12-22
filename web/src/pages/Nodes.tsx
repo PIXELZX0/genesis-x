@@ -3,7 +3,7 @@ import { HardDrive, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { api, del, patch, post, type NodeInfo } from '../api'
 import { Page } from '../components/Page'
-import { Button, Copyable, Empty, ErrorText, Field, Input, Meter, Modal, PageHeader, Panel, Status, Tag, Td, Th } from '../components/ui'
+import { Button, Copyable, Empty, ErrorText, Field, Input, Meter, Modal, PageHeader, Panel, Status, Tag, Td, Th, Table } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago, mem } from '../format'
 import { t, tr } from '../i18n'
@@ -33,7 +33,7 @@ export default function Nodes() {
         {nodes.data?.length === 0 ? (
           <Empty icon={<HardDrive size={28} />} title={t('nodes.none')}>{t('nodes.noneBody')}</Empty>
         ) : (
-          <table className="w-full table-fixed">
+          <Table>
             <thead>
               <tr>
                 <Th>{t('col.node')}</Th>
@@ -84,10 +84,10 @@ export default function Nodes() {
                     <Td className="font-mono text-[12px] text-fg-3">{n.last_seen_at ? t('time.ago', { t: ago(n.last_seen_at) }) : t('time.never')}</Td>
                     <Td>
                       <div className="flex items-center justify-end gap-3">
-                        <button title={t('nodes.rename')} className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => setRenaming(n)}>
+                        <button title={t('nodes.rename')} className="hit cursor-pointer text-fg-3 hover:text-fg" onClick={() => setRenaming(n)}>
                           <Pencil size={15} />
                         </button>
-                        <button title={t('nodes.remove')} className="cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('nodes.removeConfirm', { name: n.name })) && remove.mutate(n.id)}>
+                        <button title={t('nodes.remove')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('nodes.removeConfirm', { name: n.name })) && remove.mutate(n.id)}>
                           <Trash2 size={15} />
                         </button>
                       </div>
@@ -96,7 +96,7 @@ export default function Nodes() {
                 )
               })}
             </tbody>
-          </table>
+          </Table>
         )}
       </Panel>
       {adding && <AddNode onClose={() => setAdding(false)} />}
@@ -178,13 +178,13 @@ function AddNode({ onClose }: { onClose: () => void }) {
       ) : (
         <>
           <p className="text-[13px] text-fg-2">{t('nodes.runOne')}</p>
-          <Field label={t('nodes.asScript')} hint={t('nodes.asScriptHint')}>
+          <Field group label={t('nodes.asScript')} hint={t('nodes.asScriptHint')}>
             <Copyable value={create.data.install_command} />
           </Field>
-          <Field label={t('nodes.asContainer')} hint={t('nodes.asContainerHint')}>
+          <Field group label={t('nodes.asContainer')} hint={t('nodes.asContainerHint')}>
             <Copyable value={create.data.docker_command} />
           </Field>
-          <Field label={t('nodes.asBinary')}>
+          <Field group label={t('nodes.asBinary')}>
             <Copyable value={create.data.command} />
           </Field>
           <p className="text-[12.5px] text-fg-3">{t('nodes.appears')}</p>

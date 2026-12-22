@@ -44,7 +44,7 @@ export function SkillsTab({ agent }: { agent: Agent }) {
       }}
     >
       <fieldset disabled={ro} className="contents">
-        <div className="grid grid-cols-[1fr_380px] items-start gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] items-start gap-6">
           <Panel title={t('agentSkills.skills')}>
             <div className="flex items-center justify-between gap-4 border-b border-line px-4 py-3">
               <div>
@@ -78,7 +78,7 @@ export function SkillsTab({ agent }: { agent: Agent }) {
                       </Link>
                       <p className="truncate text-[12.5px] text-fg-3">{s.description}</p>
                     </div>
-                    <Toggle checked={on} disabled={ro || !chosen} onChange={(v) => setChosen((c) => (v ? [...(c ?? []), s.id] : (c ?? []).filter((x) => x !== s.id)))} />
+                    <Toggle checked={on} label={s.name} disabled={ro || !chosen} onChange={(v) => setChosen((c) => (v ? [...(c ?? []), s.id] : (c ?? []).filter((x) => x !== s.id)))} />
                   </div>
                 )
               })
@@ -106,7 +106,7 @@ export function SkillsTab({ agent }: { agent: Agent }) {
                 <p className={cx('text-[14px]', writes === 'off' && 'text-fg-3')}>{t('agentSkills.learn')}</p>
                 <p className="text-[12.5px] text-fg-3">{writes === 'off' ? t('agentSkills.learnNeedsWrites') : t('agentSkills.learnSub')}</p>
               </div>
-              <Toggle checked={learn && writes !== 'off'} disabled={ro || writes === 'off'} onChange={setLearn} />
+              <Toggle checked={learn && writes !== 'off'} label={t('agentSkills.learn')} disabled={ro || writes === 'off'} onChange={setLearn} />
             </div>
             <p className="px-4 py-3 text-[12.5px] leading-relaxed text-fg-3">{t('agentSkills.writeHelp')}</p>
           </Panel>

@@ -63,7 +63,7 @@ export function ConnectHostModal({ host, onClose }: { host?: MailHost; onClose: 
       <Field label={t('common.name')}>
         <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme mail" autoFocus />
       </Field>
-      <Field label={t('mailhost.kind')} hint={t('mailhost.kindHint')}>
+      <Field group label={t('mailhost.kind')} hint={t('mailhost.kindHint')}>
         <Segmented value={kind} onChange={setKind} options={KINDS} />
       </Field>
       <Field label="URL">
@@ -72,7 +72,7 @@ export function ConnectHostModal({ host, onClose }: { host?: MailHost; onClose: 
       <Field label={t('mailhost.apiKey')} hint={kind === 'mailu' ? t('mailhost.keyMailu') : t('mailhost.keyMailcow')}>
         <Input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={host ? t('smtp.passwordKeep') : ''} autoComplete="off" className="font-mono" />
       </Field>
-      <div className="grid grid-cols-[1fr_120px] gap-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_120px]">
         <Field label={t('mailhost.smtpHost')}>
           <Input value={smtp} onChange={(e) => setSmtp(e.target.value)} placeholder={urlHost || 'mail.example.com'} className="font-mono" />
         </Field>
@@ -145,7 +145,7 @@ export function NewMailboxModal({ host: fixed, initial, onClose, onCreated }: { 
           </Select>
         </Field>
       )}
-      <div className="grid grid-cols-[1fr_220px] gap-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_220px]">
         <Field label={t('mailhost.address')}>
           <Input value={local} onChange={(e) => setLocal(e.target.value)} placeholder="billing" className="font-mono" autoFocus />
         </Field>
@@ -160,7 +160,7 @@ export function NewMailboxModal({ host: fixed, initial, onClose, onCreated }: { 
           </Select>
         </Field>
       </div>
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label={t('mailhost.displayName')}>
           <Input value={display} onChange={(e) => setDisplay(e.target.value)} placeholder="Billing agent" />
         </Field>

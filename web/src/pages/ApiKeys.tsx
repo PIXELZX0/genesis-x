@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { api, del, post, type ApiKey } from '../api'
 import { Choice } from '../components/Choice'
 import { Page } from '../components/Page'
-import { Button, Copyable, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Select, Tag, Td, Th } from '../components/ui'
+import { Button, Copyable, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Select, Tag, Td, Th, Table } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago, clock } from '../format'
 import { t, tr } from '../i18n'
@@ -33,7 +33,7 @@ export default function ApiKeys() {
         {keys.data?.length === 0 ? (
           <Empty icon={<KeyRound size={26} />} title={t('keys.none')}>{t('keys.noneBody')}</Empty>
         ) : (
-          <table className="w-full table-fixed">
+          <Table>
             <thead>
               <tr>
                 <Th>{t('col.name')}</Th>
@@ -62,14 +62,14 @@ export default function ApiKeys() {
                   <Td className="font-mono text-[12px] text-fg-3">{clock(k.created_at)}</Td>
                   <Td className="font-mono text-[12px] text-fg-3">{k.last_used_at ? t('time.ago', { t: ago(k.last_used_at) }) : t('time.never')}</Td>
                   <Td>
-                    <button title={t('keys.revoke')} className="cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('keys.revokeConfirm', { name: k.name })) && revoke.mutate(k.id)}>
+                    <button title={t('keys.revoke')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('keys.revokeConfirm', { name: k.name })) && revoke.mutate(k.id)}>
                       <Trash2 size={15} />
                     </button>
                   </Td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         )}
       </Panel>
       {creating && <NewKey onClose={() => setCreating(false)} />}
@@ -114,7 +114,7 @@ function NewKey({ onClose }: { onClose: () => void }) {
           <Field label={t('common.name')}>
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="ci-pipeline" autoFocus />
           </Field>
-          <Field label={t('keys.scope')}>
+          <Field group label={t('keys.scope')}>
             <div className="flex gap-3">
               <Choice title={t('scope.run')} sub={t('keys.runSub')} active={scope === 'run'} onClick={() => setScope('run')} />
               <Choice title={t('scope.read')} sub={t('keys.readSub')} active={scope === 'read'} onClick={() => setScope('read')} />
@@ -134,10 +134,10 @@ function NewKey({ onClose }: { onClose: () => void }) {
       ) : (
         <>
           <Copyable value={create.data.key} />
-          <Field label={t('keys.startTask')}>
+          <Field group label={t('keys.startTask')}>
             <Copyable value={`curl -X POST ${base}/api/agents/AGENT_ID/tasks -H 'Authorization: Bearer ${create.data.key}' -H 'content-type: application/json' -d '${JSON.stringify({ prompt: t('keys.examplePrompt') })}'`} />
           </Field>
-          <Field label={t('keys.getResult')}>
+          <Field group label={t('keys.getResult')}>
             <Copyable value={`curl ${base}/api/sessions/SESSION_ID -H 'Authorization: Bearer ${create.data.key}'`} />
           </Field>
         </>

@@ -48,7 +48,7 @@ export function AgentPlugins({ agent }: { agent: Agent }) {
           return (
             <div key={p.id} className="flex gap-4 border-b border-line px-4 py-4 last:border-b-0">
               <div className="pt-[1px]">
-                <Toggle checked={p.enabled} disabled={!manage || toggle.isPending} onChange={() => toggle.mutate(p)} />
+                <Toggle checked={p.enabled} label={p.name} disabled={!manage || toggle.isPending} onChange={() => toggle.mutate(p)} />
               </div>
               <div className="flex min-w-0 flex-1 flex-col gap-2">
                 <div className="flex min-w-0 items-center gap-2">
@@ -127,7 +127,7 @@ export function VarRow({ path, canEdit, name, set, required, onSaved }: { path: 
               {set ? t('agentPlugins.change') : t('agentPlugins.setValue')}
             </button>
             {set && (
-              <button className="cursor-pointer text-fg-3 hover:text-err" onClick={() => save.mutate(null)}>
+              <button className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => save.mutate(null)}>
                 {t('agentPlugins.clear')}
               </button>
             )}
@@ -142,7 +142,7 @@ export function VarRow({ path, canEdit, name, set, required, onSaved }: { path: 
             if (value.trim()) save.mutate(value)
           }}
         >
-          <Input mono autoFocus type="password" autoComplete="off" value={value} onChange={(e) => setValue(e.target.value)} className="min-w-0 flex-1" />
+          <Input aria-label={name} mono autoFocus type="password" autoComplete="off" value={value} onChange={(e) => setValue(e.target.value)} className="min-w-0 flex-1" />
           <Button size="sm" variant="primary" type="submit" disabled={!value.trim() || save.isPending}>
             {t('common.save')}
           </Button>

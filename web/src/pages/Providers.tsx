@@ -5,7 +5,7 @@ import { api, del, post, put, type EmbeddingConfig, type Provider, type SpeechCo
 import { Choice } from '../components/Choice'
 import { Page } from '../components/Page'
 import { ProviderUsage } from '../components/ProviderUsage'
-import { Button, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Select, Tag, Td, Textarea, Th, CopyButton } from '../components/ui'
+import { Button, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Select, Tag, Td, Textarea, Th, CopyButton, Table } from '../components/ui'
 import { useOrg } from '../ctx'
 import { kindInfo, kindLabel, kinds, type ProviderKind } from '../providers'
 import { t } from '../i18n'
@@ -47,7 +47,7 @@ export default function Providers() {
             {t('providers.noneBody')}
           </Empty>
         ) : (
-          <table className="w-full table-fixed">
+          <Table>
             <thead>
               <tr>
                 <Th className="w-[200px]">{t('col.name')}</Th>
@@ -93,7 +93,7 @@ export default function Providers() {
                         <Button size="sm" onClick={() => test(p.id)}>
                           {t('providers.test')}
                         </Button>
-                        <button className="cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('providers.deleteConfirm', { name: p.name })) && remove.mutate(p.id)}>
+                        <button type="button" title={t('common.delete')} aria-label={`${p.name}: ${t('common.delete')}`} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('providers.deleteConfirm', { name: p.name })) && remove.mutate(p.id)}>
                           <Trash2 size={15} />
                         </button>
                       </span>
@@ -102,7 +102,7 @@ export default function Providers() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         )}
       </Panel>
       {list.data && list.data.length > 0 && <ProviderUsage providers={list.data} />}
@@ -136,7 +136,7 @@ function Embeddings({ providers, isAdmin }: { providers: Provider[]; isAdmin: bo
         <p className="text-[13px] text-fg-2">{t('embeddings.none')}</p>
       ) : (
         <form
-          className="grid grid-cols-[1fr_1fr_auto] items-end gap-3"
+          className="grid grid-cols-1 items-end sm:grid-cols-[1fr_1fr_auto] gap-3"
           onSubmit={(e) => {
             e.preventDefault()
             save.mutate()
@@ -217,7 +217,7 @@ function Speech({ providers, isAdmin }: { providers: Provider[]; isAdmin: boolea
         <p className="text-[13px] text-fg-2">{t('speech.none')}</p>
       ) : (
         <form
-          className="grid grid-cols-[1.2fr_1fr_1fr_110px_auto] items-end gap-3"
+          className="grid grid-cols-1 items-end sm:grid-cols-2 xl:grid-cols-[1.2fr_1fr_1fr_110px_auto] gap-3"
           onSubmit={(e) => {
             e.preventDefault()
             save.mutate()
@@ -329,13 +329,13 @@ function AddProvider({ onClose }: { onClose: () => void }) {
     >
       <div className="flex flex-col gap-2">
         <span className="text-[13px] text-fg-2">{t('common.provider')}</span>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {kinds().filter((k) => !k.hidden).map((k) => (
             <Choice key={k.id} title={k.label} sub={k.sub} active={kind === k.id} onClick={() => pick(k.id)} />
           ))}
         </div>
       </div>
-      <div className="flex gap-4">
+      <div className="flex flex-col gap-4 sm:flex-row">
         <Field label={t('common.name')} className="flex-1">
           <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder={info.name} />
         </Field>

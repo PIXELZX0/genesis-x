@@ -96,7 +96,7 @@ export function EvalsTab({ agent }: { agent: Agent }) {
     }
   }
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_380px] items-start gap-6">
+    <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] items-start gap-6">
       <div className="flex flex-col gap-6">
         <Panel title={t('evals.suites')}>
           {list.map((s) => (
@@ -280,23 +280,23 @@ function SuiteModal({ agent, suite, onClose }: { agent: Agent; suite: Suite | nu
         <div key={i} className="flex flex-col gap-3 rounded-ui border border-line p-3">
           <div className="flex items-center gap-2">
             <span className="w-4 font-mono text-[11px] text-fg-3">{i + 1}</span>
-            <Input mono value={c.name} onChange={(e) => setCase(i, { name: e.target.value })} />
-            <button type="button" title={t('common.delete')} disabled={cases.length === 1} className="cursor-pointer text-fg-3 hover:text-fg disabled:opacity-30" onClick={() => setCases(cases.filter((_, k) => k !== i))}>
+            <Input aria-label={`${t('col.name')} ${i + 1}`} mono value={c.name} onChange={(e) => setCase(i, { name: e.target.value })} />
+            <button type="button" title={t('common.delete')} disabled={cases.length === 1} className="hit cursor-pointer text-fg-3 hover:text-fg disabled:opacity-30" onClick={() => setCases(cases.filter((_, k) => k !== i))}>
               <Trash2 size={15} />
             </button>
           </div>
-          <Textarea value={c.prompt} placeholder={t('evals.promptPh')} className="min-h-[64px]" onChange={(e) => setCase(i, { prompt: e.target.value })} />
+          <Textarea aria-label={t('evals.promptPh')} value={c.prompt} placeholder={t('evals.promptPh')} className="min-h-[64px]" onChange={(e) => setCase(i, { prompt: e.target.value })} />
           {c.checks.map((ch, j) => (
             <div key={j} className="flex items-center gap-2">
-              <Select className="w-[170px]" value={ch.type} onChange={(e) => setCase(i, { checks: c.checks.map((x, k) => (k === j ? { ...x, type: e.target.value as CheckType } : x)) })}>
+              <Select aria-label={t('evals.checkKind')} className="w-[170px]" value={ch.type} onChange={(e) => setCase(i, { checks: c.checks.map((x, k) => (k === j ? { ...x, type: e.target.value as CheckType } : x)) })}>
                 {TYPES.map((x) => (
                   <option key={x} value={x}>
                     {t(`evals.type.${x}` as 'evals.type.contains')}
                   </option>
                 ))}
               </Select>
-              <Input mono value={ch.value} placeholder={t(`evals.ph.${ch.type}` as 'evals.ph.contains')} onChange={(e) => setCase(i, { checks: c.checks.map((x, k) => (k === j ? { ...x, value: e.target.value } : x)) })} />
-              <button type="button" className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => setCase(i, { checks: c.checks.filter((_, k) => k !== j) })}>
+              <Input aria-label={t(`evals.type.${ch.type}` as 'evals.type.contains')} mono value={ch.value} placeholder={t(`evals.ph.${ch.type}` as 'evals.ph.contains')} onChange={(e) => setCase(i, { checks: c.checks.map((x, k) => (k === j ? { ...x, value: e.target.value } : x)) })} />
+              <button type="button" aria-label={t('common.delete')} className="hit cursor-pointer text-fg-3 hover:text-fg" onClick={() => setCase(i, { checks: c.checks.filter((_, k) => k !== j) })}>
                 <X size={15} />
               </button>
             </div>
@@ -333,13 +333,13 @@ export function ExportModal({ agentId, agentName, onClose }: { agentId: string; 
         </>
       }
     >
-      <Field label={t('export.format')} hint={t('export.formatHint')}>
+      <Field group label={t('export.format')} hint={t('export.formatHint')}>
         <Segmented value={format} onChange={setFormat} options={[{ id: 'native', label: 'Genesis X' }, { id: 'openai', label: t('export.openai') }]} className="self-start" />
       </Field>
-      <Field label={t('export.sessions')}>
+      <Field group label={t('export.sessions')}>
         <Segmented value={okOnly} onChange={setOkOnly} options={[{ id: 'all', label: t('export.all') }, { id: 'ok', label: t('export.ok') }]} className="self-start" />
       </Field>
-      <Field label={t('export.period')}>
+      <Field group label={t('export.period')}>
         <Segmented value={days} onChange={setDays} options={[{ id: '7', label: t('export.days', { n: 7 }) }, { id: '30', label: t('export.days', { n: 30 }) }, { id: 'all', label: t('export.all') }]} className="self-start" />
       </Field>
       <p className="text-[12.5px] text-fg-3">{t('export.note')}</p>

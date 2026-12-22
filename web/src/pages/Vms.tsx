@@ -7,7 +7,7 @@ import { shortImage } from '../components/Choice'
 import { NewVmModal } from '../components/NewVm'
 import { VmAgentsModal } from '../components/VmAgents'
 import { Page } from '../components/Page'
-import { Button, Empty, PageHeader, Panel, SearchBox, Segmented, Status, Tag, Td, Th } from '../components/ui'
+import { Button, Empty, PageHeader, Panel, SearchBox, Segmented, Status, Tag, Td, Th, Table, RowLink } from '../components/ui'
 import { useOrg } from '../ctx'
 import { mem } from '../format'
 import { t } from '../i18n'
@@ -33,7 +33,7 @@ export default function Vms() {
           </Button>
         }
       />
-      <div className="mt-6 flex items-center justify-between">
+      <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
         <SearchBox value={q} onChange={setQ} placeholder={t('vms.search')} className="w-[260px]" />
         <Segmented
           value={filter}
@@ -52,7 +52,7 @@ export default function Vms() {
             {vms.data.length ? t('common.tryOtherFilter') : t('vms.noneBody')}
           </Empty>
         ) : (
-          <table className="w-full table-fixed">
+          <Table>
             <thead>
               <tr>
                 <Th>{t('col.name')}</Th>
@@ -68,7 +68,9 @@ export default function Vms() {
               {rows.map((v) => (
                 <tr key={v.id} className="cursor-pointer hover:bg-surface/50" onClick={() => nav(`/computers/${v.id}`)}>
                   <Td className="h-[56px]">
-                    <div className="truncate font-mono text-[13.5px]">{v.name}</div>
+                    <div className="truncate font-mono text-[13.5px]">
+                      <RowLink to={`/computers/${v.id}`}>{v.name}</RowLink>
+                    </div>
                     <div className="truncate font-mono text-[11.5px] text-fg-3">{v.kind === 'host' ? t('vm.kindHost') : shortImage(v.image, me.default_image)}</div>
                   </Td>
                   <Td>
@@ -82,24 +84,25 @@ export default function Vms() {
                     <button
                       type="button"
                       title={t('vmAgents.assign')}
+                      aria-label={[v.agents.map((a) => a.name).join(', '), `${v.name}: ${t('vmAgents.assign')}`].filter(Boolean).join(' · ')}
                       onClick={(e) => (e.stopPropagation(), setAssigning(v))}
                       className="group flex max-w-full cursor-pointer items-center gap-1.5 rounded-[4px] py-1 pr-1.5 text-left hover:text-fg"
                     >
                       <span className="truncate">{v.agents[0]?.name ?? <span className="text-fg-3">—</span>}</span>
                       {v.agents.length > 1 && <span className="shrink-0 font-mono text-[12px] text-fg-3">+{v.agents.length - 1}</span>}
-                      <UserPlus size={13} className="shrink-0 text-fg-3 opacity-0 transition-opacity group-hover:opacity-100" />
+                      <UserPlus size={13} className="shrink-0 text-fg-3 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 pointer-coarse:opacity-100" />
                     </button>
                   </Td>
                   <Td className="truncate text-fg-2">{v.created_by_agent ? <Tag>{t('common.agentTag')}</Tag> : v.created_by_name}</Td>
                   <Td>
-                    <button title={t('vms.openTerminal')} className="cursor-pointer text-fg-3 hover:text-fg" onClick={(e) => (e.stopPropagation(), nav(`/computers/${v.id}?tab=terminal`))}>
+                    <button title={t('vms.openTerminal')} aria-label={`${v.name}: ${t('vms.openTerminal')}`} className="hit cursor-pointer text-fg-3 hover:text-fg" onClick={(e) => (e.stopPropagation(), nav(`/computers/${v.id}?tab=terminal`))}>
                       <SquareTerminal size={15} />
                     </button>
                   </Td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         )}
       </Panel>
       {modal && <NewVmModal onClose={() => setModal(false)} />}

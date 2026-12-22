@@ -64,7 +64,8 @@ export default function Login() {
         await signInWithPasskey({ conditional: true, signal: abort.signal })
         await signedIn()
       } catch (e) {
-        if (!live) return
+        // A browser that only claims to offer passkeys in the field: nobody pressed anything, so nothing is said.
+        if (!live || (e as Error).name === 'NotSupportedError') return
         // Not restarted on failure, so a server that refuses does not loop; the button retries.
         setError(passkeyError(e))
       }
@@ -136,8 +137,8 @@ export default function Login() {
   const canSignUp = options.data?.signup !== false
 
   return (
-    <div className="flex h-full items-center justify-center p-6">
-      <form onSubmit={submit} className="flex w-[380px] flex-col gap-5">
+    <main className="flex min-h-full items-center justify-center p-6">
+      <form onSubmit={submit} className="flex w-full max-w-[380px] flex-col gap-5">
         <div className="mb-2 flex flex-col items-center gap-4 text-center">
           <LogoMark size={40} className="text-ink" />
           <div>
@@ -166,14 +167,14 @@ export default function Login() {
         {mode !== 'forgot' && (
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
-              <label className="text-[13px] text-fg-2">{mode === 'reset' ? t('login.newPassword') : t('login.password')}</label>
+              <label htmlFor="password" className="text-[13px] text-fg-2">{mode === 'reset' ? t('login.newPassword') : t('login.password')}</label>
               {mode === 'login' && options.data?.password_reset && (
                 <button type="button" className="cursor-pointer text-[12.5px] text-fg-2 hover:text-fg" onClick={() => setMode('forgot')}>
                   {t('login.forgot')}
                 </button>
               )}
             </div>
-            <Input type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required autoFocus={mode === 'reset'} />
+            <Input id="password" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required autoFocus={mode === 'reset'} />
             {mode !== 'login' && <span className="text-[12px] text-fg-3">{t('login.passwordHint')}</span>}
           </div>
         )}
@@ -219,6 +220,6 @@ export default function Login() {
           </p>
         )}
       </form>
-    </div>
+    </main>
   )
 }

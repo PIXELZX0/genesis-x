@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { api, del, fileSize, patch, post, type Bucket, type BucketListing, type BucketTest, type SavedFile } from '../api'
 import { TeamSelect } from '../components/NewVm'
 import { Page } from '../components/Page'
-import { Button, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Segmented, Tag, Td, Th, Toggle } from '../components/ui'
+import { Button, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Segmented, Tag, Td, Th, Toggle, Table } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago } from '../format'
 import { t } from '../i18n'
@@ -59,7 +59,7 @@ export default function Storage() {
             {t('storage.noneBody')}
           </Empty>
         ) : (
-          <table className="w-full table-fixed">
+          <Table>
             <thead>
               <tr>
                 <Th>{t('col.name')}</Th>
@@ -133,7 +133,7 @@ export default function Storage() {
                   </Td>
                   <Td>
                     <span className="flex items-center justify-end gap-3">
-                      <button title={t('storage.browse')} className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => setBrowsing(b)}>
+                      <button title={t('storage.browse')} className="hit cursor-pointer text-fg-3 hover:text-fg" onClick={() => setBrowsing(b)}>
                         <FolderOpen size={15} />
                       </button>
                       {b.can_manage && (
@@ -141,10 +141,10 @@ export default function Storage() {
                           <Button size="sm" icon={<Zap size={12} />} disabled={test.isPending} onClick={() => test.mutate(b)}>
                             {t('storage.test')}
                           </Button>
-                          <button title={t('common.edit')} className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => setEditing(b)}>
+                          <button title={t('common.edit')} className="hit cursor-pointer text-fg-3 hover:text-fg" onClick={() => setEditing(b)}>
                             <Pencil size={14} />
                           </button>
-                          <button title={t('common.delete')} className="cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('storage.deleteConfirm', { name: b.name, n: b.agent_count })) && remove.mutate(b.id)}>
+                          <button title={t('common.delete')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('storage.deleteConfirm', { name: b.name, n: b.agent_count })) && remove.mutate(b.id)}>
                             <Trash2 size={15} />
                           </button>
                         </>
@@ -154,7 +154,7 @@ export default function Storage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         )}
         {result && (
           <div className="flex items-center gap-2 border-t border-line px-4 py-3 text-[12.5px] text-fg-2">
@@ -190,16 +190,16 @@ function RecentPanel() {
   return (
     <Panel className="mt-6" title={t('storage.recent')}>
       {rows.map((f) => (
-        <div key={`${f.bucket_id}/${f.key}`} className="flex items-start gap-3 border-b border-line px-4 py-2.5 last:border-b-0">
+        <div key={`${f.bucket_id}/${f.key}`} className="flex flex-wrap items-start gap-x-3 gap-y-1 border-b border-line px-4 py-2.5 last:border-b-0 md:flex-nowrap">
           <File size={14} className="mt-0.5 shrink-0 text-fg-3" />
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 max-md:basis-4/5">
             <div className="flex min-w-0 items-center gap-2">
               <span className="truncate font-mono text-[12.5px]">{f.key}</span>
               <Tag>{f.bucket}</Tag>
             </div>
             {f.note && <p className="text-[12.5px] text-fg-2">{f.note}</p>}
           </div>
-          <span className="flex w-[130px] shrink-0 items-center gap-1.5 text-[12.5px] text-fg-2">
+          <span className="flex shrink-0 items-center gap-1.5 text-[12.5px] text-fg-2 max-md:flex-1 max-md:pl-[26px] md:w-[130px]">
             <Bot size={13} className="text-fg-3" />
             <span className="truncate">{f.agent}</span>
           </span>
@@ -281,7 +281,7 @@ function BucketModal({ bucket, onClose }: { bucket: Bucket | null; onClose: () =
           { id: 'other', label: t('storage.otherService') },
         ]}
       />
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label={t('common.name')} hint={t('storage.nameHint')}>
           <Input mono value={f.name} onChange={(e) => setF({ ...f, name: e.target.value.replace(/[^A-Za-z0-9._-]/g, '') })} placeholder="reports" autoFocus maxLength={64} />
         </Field>
@@ -293,7 +293,7 @@ function BucketModal({ bucket, onClose }: { bucket: Bucket | null; onClose: () =
           <div />
         )}
       </div>
-      <div className="grid grid-cols-[1fr_150px] gap-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_150px]">
         <Field label={t('storage.endpoint')}>
           <Input mono value={f.endpoint} onChange={(e) => setF({ ...f, endpoint: e.target.value })} />
         </Field>
@@ -301,7 +301,7 @@ function BucketModal({ bucket, onClose }: { bucket: Bucket | null; onClose: () =
           <Input mono value={f.region} onChange={(e) => setRegion(e.target.value.trim())} />
         </Field>
       </div>
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label={t('storage.bucket')}>
           <Input mono value={f.bucket} onChange={(e) => setF({ ...f, bucket: e.target.value.trim() })} placeholder="my-company-files" />
         </Field>
@@ -314,9 +314,9 @@ function BucketModal({ bucket, onClose }: { bucket: Bucket | null; onClose: () =
           <span className="block text-[13px] font-medium">{t('storage.pathStyle')}</span>
           <span className="block text-[12px] leading-snug text-fg-3">{t('storage.pathStyleSub')}</span>
         </span>
-        <Toggle checked={f.path_style} onChange={(path_style) => setF({ ...f, path_style })} />
+        <Toggle checked={f.path_style} label={t('storage.pathStyle')} onChange={(path_style) => setF({ ...f, path_style })} />
       </label>
-      <div className="grid grid-cols-2 gap-4 border-t border-line pt-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 border-t border-line pt-4">
         <Field label={t('storage.accessKey')}>
           <Input mono value={f.access_key_id} onChange={(e) => setF({ ...f, access_key_id: e.target.value.trim() })} autoComplete="off" />
         </Field>
@@ -359,13 +359,13 @@ function BrowseModal({ bucket, onClose }: { bucket: Bucket; onClose: () => void 
   return (
     <Modal title={bucket.name} subtitle={`${bucket.bucket}${bucket.prefix ? `/${bucket.prefix}` : ''}`} width={640} onClose={onClose}>
       <div className="flex flex-wrap items-center gap-1 font-mono text-[12.5px]">
-        <button className="cursor-pointer text-fg-2 hover:text-fg" onClick={() => open('')}>
+        <button className="hit cursor-pointer text-fg-2 hover:text-fg" onClick={() => open('')}>
           {bucket.bucket}
         </button>
         {parts.map((p, i) => (
           <span key={i} className="flex items-center gap-1">
             <ChevronRight size={12} className="text-fg-3" />
-            <button className="cursor-pointer text-fg-2 hover:text-fg" onClick={() => open(parts.slice(0, i + 1).join('/') + '/')}>
+            <button className="hit cursor-pointer text-fg-2 hover:text-fg" onClick={() => open(parts.slice(0, i + 1).join('/') + '/')}>
               {p}
             </button>
           </span>

@@ -81,11 +81,11 @@ export function ArtifactView({ id, version, onVersion, onClose, className }: { i
       setTimeout(() => setCopied(false), 1500)
     }
   }
-  const icon = 'flex size-[30px] shrink-0 cursor-pointer items-center justify-center rounded-ui text-fg-2 hover:bg-surface hover:text-fg disabled:opacity-40'
+  const icon = 'flex size-[30px] pointer-coarse:size-10 shrink-0 cursor-pointer items-center justify-center rounded-ui text-fg-2 hover:bg-surface hover:text-fg disabled:opacity-40'
   if (a.error) {
     return (
       <div className={cx('flex flex-col', className)}>
-        <div className="flex h-[60px] items-center justify-end border-b border-line px-4">{onClose && <button className={icon} onClick={onClose}><X size={16} /></button>}</div>
+        <div className="flex h-[60px] items-center justify-end border-b border-line px-4">{onClose && <button type="button" aria-label={t('common.close')} className={icon} onClick={onClose}><X size={16} aria-hidden /></button>}</div>
         <div className="p-6">
           <ErrorText error={a.error} />
         </div>
@@ -94,26 +94,28 @@ export function ArtifactView({ id, version, onVersion, onClose, className }: { i
   }
   return (
     <div className={cx('flex min-w-0 flex-col', className)} data-testid="artifact-view">
-      <div className="relative flex h-[60px] shrink-0 items-center gap-2 border-b border-line px-4">
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-[14px] font-semibold">{shown?.title ?? d?.title ?? ''}</p>
+      <div className="relative flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-4 py-2 md:h-[60px] md:flex-nowrap md:py-0">
+        <div className="min-w-0 flex-1 max-md:basis-3/5">
+          <h2 className="truncate text-[14px] font-semibold">{shown?.title ?? d?.title ?? ''}</h2>
           <p className="truncate font-mono text-[11px] text-fg-3">{d ? `${kindLabel(d.kind, d.language)} · ${clock(shown?.created_at ?? d.updated_at)}` : ' '}</p>
         </div>
+        {/* On a phone the controls get a line of their own under the title. */}
+        <div className="flex items-center gap-2 max-md:order-last max-md:basis-full max-md:justify-between">
         {d && (
           <div ref={box} className="relative">
-            <div className={cx('flex h-[30px] items-center gap-1 rounded-ui border px-1', menu ? 'border-fg-2' : 'border-line-strong')}>
-              <button className="cursor-pointer text-fg-2 hover:text-fg disabled:opacity-30" disabled={v <= 1} onClick={() => go(v - 1)} aria-label={t('artifact.previous')}>
+            <div className={cx('flex h-[30px] items-center gap-1 rounded-ui border px-1 pointer-coarse:h-10 pointer-coarse:gap-3 pointer-coarse:px-2.5', menu ? 'border-fg-2' : 'border-line-strong')}>
+              <button className="hit cursor-pointer text-fg-2 hover:text-fg disabled:opacity-30" disabled={v <= 1} onClick={() => go(v - 1)} aria-label={t('artifact.previous')}>
                 <ChevronLeft size={14} />
               </button>
               <button className="cursor-pointer px-1 font-mono text-[12px]" onClick={() => setMenu(!menu)} title={t('artifact.versions')} data-testid="artifact-version">
                 v{v}
               </button>
-              <button className="cursor-pointer text-fg-2 hover:text-fg disabled:opacity-30" disabled={v >= latest} onClick={() => go(v + 1)} aria-label={t('artifact.next')}>
+              <button className="hit cursor-pointer text-fg-2 hover:text-fg disabled:opacity-30" disabled={v >= latest} onClick={() => go(v + 1)} aria-label={t('artifact.next')}>
                 <ChevronRight size={14} />
               </button>
             </div>
             {menu && (
-              <div className="absolute top-[38px] right-0 z-30 w-[300px] rounded-ui border border-line-strong bg-surface p-1 shadow-xl">
+              <div className="absolute top-[46px] right-0 z-30 w-[300px] max-md:right-auto max-md:left-0 rounded-ui border border-line-strong bg-surface p-1 shadow-xl">
                 <p className="label-caps px-2.5 pt-1.5 pb-1 !text-[10.5px]">{t('artifact.versions')}</p>
                 <div className="max-h-[320px] overflow-y-auto">
                   {[...d.versions].reverse().map((x) => (
@@ -132,7 +134,7 @@ export function ArtifactView({ id, version, onVersion, onClose, className }: { i
             )}
           </div>
         )}
-        <Segmented value={tab} onChange={setTab} options={[{ id: 'preview', label: t('artifact.preview') }, { id: 'code', label: t('artifact.code') }]} />
+        <Segmented value={tab} onChange={setTab} label={t('artifact.view')} options={[{ id: 'preview', label: t('artifact.preview') }, { id: 'code', label: t('artifact.code') }]} />
         <button className={icon} onClick={copy} disabled={!d} title={copied ? t('common.copied') : t('artifact.copy')} aria-label={t('artifact.copy')}>
           {copied ? <Check size={15} /> : <Copy size={15} />}
         </button>
@@ -144,6 +146,7 @@ export function ArtifactView({ id, version, onVersion, onClose, className }: { i
             {t('artifact.shareButton')}
           </Button>
         )}
+        </div>
         {onClose && (
           <button className={icon} onClick={onClose} title={t('common.close')} aria-label={t('common.close')}>
             <X size={16} />
@@ -166,12 +169,12 @@ function CodeView({ text }: { text?: string }) {
   if (text === undefined) return <div className="h-full bg-[#0e0e0e]" />
   const lines = text.split('\n')
   return (
-    <div className="h-full overflow-auto bg-[#0e0e0e] py-3.5 font-mono text-[12px] leading-[19px]">
+    <div tabIndex={0} role="group" aria-label={t('artifact.code')} className="h-full overflow-auto bg-[#0e0e0e] py-3.5 font-mono text-[12px] leading-[19px]">
       <table className="border-collapse">
         <tbody>
           {lines.map((l, i) => (
             <tr key={i}>
-              <td className="w-[1%] pr-3.5 pl-3 text-right align-top whitespace-nowrap text-[#525252] select-none">{i + 1}</td>
+              <td className="w-[1%] pr-3.5 pl-3 text-right align-top whitespace-nowrap text-fg-3 select-none">{i + 1}</td>
               <td className="pr-4 whitespace-pre text-fg-2">{l || ' '}</td>
             </tr>
           ))}
@@ -235,7 +238,7 @@ export function ShareDialog({ artifact, onClose }: { artifact: ArtifactDetail; o
           </div>
           <div className="flex items-center gap-1.5 text-[12px]">
             <RotateCcw size={12} className="text-fg-3" />
-            <button type="button" className="cursor-pointer text-fg-2 hover:text-fg" disabled={set.isPending} onClick={() => set.mutate({ share: 'public', reset_link: true })}>
+            <button type="button" className="hit cursor-pointer text-fg-2 hover:text-fg" disabled={set.isPending} onClick={() => set.mutate({ share: 'public', reset_link: true })}>
               {t('artifact.resetLink')}
             </button>
             <span className="text-fg-3">· {t('artifact.resetLinkHint')}</span>

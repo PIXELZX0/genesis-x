@@ -117,7 +117,7 @@ function SecretForm({ a }: { a: Approval }) {
           <VaultPick kind={kind} value={itemId} onChange={setItemId} />
         </VaultGate>
       ) : (
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label={t('human.secret.name')}>
             <Input value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
@@ -130,7 +130,7 @@ function SecretForm({ a }: { a: Approval }) {
               <Input mono value={env} placeholder="OPENAI_API_KEY" onChange={(e) => setEnv(e.target.value.toUpperCase())} />
             </Field>
           )}
-          <Field label={kind === 'login' ? t('human.secret.password') : t('human.secret.key')} className="col-span-2">
+          <Field label={kind === 'login' ? t('human.secret.password') : t('human.secret.key')} className="sm:col-span-2">
             <Input type="password" mono value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="new-password" data-testid="secret-value" />
           </Field>
           {kind === 'login' && (
@@ -144,16 +144,16 @@ function SecretForm({ a }: { a: Approval }) {
             </>
           )}
           {scopes.length > 1 && (
-            <div className="col-span-2 flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
               <span className="text-[13px] text-fg-2">{t('human.secret.saveTo')}</span>
               <Segmented value={scope} onChange={setScope} options={scopes} />
             </div>
           )}
         </div>
       )}
-      <div className="flex items-center gap-2 border-t border-line pt-3">
-        <ShieldCheck size={14} className="shrink-0 text-fg-3" />
-        <span className="min-w-0 flex-1 text-[12px] text-fg-3">
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-3">
+        <ShieldCheck size={14} aria-hidden className="shrink-0 text-fg-3" />
+        <span className="min-w-[12rem] flex-1 text-[12px] text-fg-3">
           {t('human.secret.never')} · {t('human.until', { when: until(a.expires_at) })}
         </span>
         <ErrorText error={give.error} />
@@ -199,18 +199,19 @@ function Takeover({ a }: { a: Approval }) {
           onClick={() => screen.current?.requestFullscreen?.()}
           title={t('human.takeover.fullscreen')}
           aria-label={t('human.takeover.fullscreen')}
-          className="absolute top-2 right-2 flex size-7 cursor-pointer items-center justify-center rounded-ui bg-black/60 text-fg-2 opacity-0 transition-opacity group-hover:opacity-100 hover:text-fg"
+          className="absolute top-2 right-2 flex size-7 cursor-pointer items-center justify-center rounded-ui bg-black/60 text-fg-2 opacity-0 transition-opacity group-hover:opacity-100 hover:text-fg focus-visible:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100"
         >
           <Maximize2 size={14} />
         </button>
       </div>
       <span className="text-[12px] text-fg-3">{t('human.takeover.hint')}</span>
-      <div className="flex items-center gap-2 border-t border-line pt-3">
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-3">
         <input
           value={note}
           onChange={(e) => setNote(e.target.value)}
           placeholder={t('human.takeover.note')}
-          className="h-7 min-w-0 flex-1 rounded-ui border border-line-strong bg-transparent px-2.5 text-[13px] outline-none placeholder:text-fg-3 focus:border-fg-2"
+          aria-label={t('human.takeover.note')}
+          className="h-7 min-w-[12rem] flex-1 rounded-ui border border-field bg-transparent px-2.5 text-[13px] pointer-coarse:h-10 placeholder:text-fg-3 focus:border-fg-2"
         />
         <span className="shrink-0 font-mono text-[11.5px] text-fg-3">{t('human.until', { when: until(a.expires_at) })}</span>
         <ErrorText error={done.error} />

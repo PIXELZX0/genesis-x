@@ -5,7 +5,7 @@ import { api, del, patch, post, type MailDomain, type MailHost, type MailServer,
 import { ConnectHostModal, hostsKey, NewMailboxModal, useMailHosts } from '../components/MailHosts'
 import { Page } from '../components/Page'
 import { SmtpFields, securityLabel, smtpBody, smtpForm, smtpReady, testText } from '../components/SmtpFields'
-import { Button, Checkbox, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Segmented, Tag, Td, Textarea, Th, Toggle } from '../components/ui'
+import { Button, Checkbox, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Segmented, Tag, Td, Textarea, Th, Toggle, Table } from '../components/ui'
 import { useOrg } from '../ctx'
 import { t } from '../i18n'
 
@@ -59,7 +59,7 @@ export default function Email() {
             {isAdmin ? t('email.noneBody') : t('email.noneMember')}
           </Empty>
         ) : (
-          <table className="w-full table-fixed">
+          <Table>
             <thead>
               <tr>
                 <Th>{t('col.name')}</Th>
@@ -112,14 +112,14 @@ export default function Email() {
                           {t('email.sendTest')}
                         </Button>
                         {m.imap && (
-                          <button title={t('email.testReading')} disabled={testing} className="cursor-pointer text-fg-3 hover:text-fg disabled:opacity-50" onClick={() => testReading.mutate(m)}>
+                          <button title={t('email.testReading')} disabled={testing} className="hit cursor-pointer text-fg-3 hover:text-fg disabled:opacity-50" onClick={() => testReading.mutate(m)}>
                             <Inbox size={14} />
                           </button>
                         )}
-                        <button title={t('common.edit')} className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => setEditing(m)}>
+                        <button title={t('common.edit')} className="hit cursor-pointer text-fg-3 hover:text-fg" onClick={() => setEditing(m)}>
                           <Pencil size={14} />
                         </button>
-                        <button title={t('common.delete')} className="cursor-pointer text-fg-3 hover:text-err" onClick={() => (m.mailbox && m.mail_host ? setDeleting(m) : confirm(t('email.deleteConfirm', { name: m.name, n: m.agent_count })) && remove.mutate(m.id))}>
+                        <button title={t('common.delete')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => (m.mailbox && m.mail_host ? setDeleting(m) : confirm(t('email.deleteConfirm', { name: m.name, n: m.agent_count })) && remove.mutate(m.id))}>
                           <Trash2 size={15} />
                         </button>
                       </span>
@@ -128,7 +128,7 @@ export default function Email() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         )}
         {result && (
           <div className="flex items-center gap-2 border-t border-line px-4 py-3 text-[12.5px] text-fg-2">
@@ -169,7 +169,7 @@ function MailHostsPanel() {
   if (!hosts.data?.length) return null
   return (
     <Panel className="mt-6" title={t('mailhost.hosts')} action={<span className="font-mono text-[11px] text-fg-3">{t('mailhost.count', { n: hosts.data.length })}</span>}>
-      <table className="w-full table-fixed">
+      <Table>
         <thead>
           <tr>
             <Th>{t('mailhost.host')}</Th>
@@ -184,7 +184,7 @@ function MailHostsPanel() {
             <HostRow key={h.id} host={h} admin={isAdmin} onNew={() => setCreating(h)} onEdit={() => setEditing(h)} onDisconnect={() => confirm(t('mailhost.disconnectConfirm', { name: h.name })) && disconnect.mutate(h.id)} />
           ))}
         </tbody>
-      </table>
+      </Table>
       <ErrorText error={disconnect.error} />
       {editing && <ConnectHostModal host={editing} onClose={() => setEditing(null)} />}
       {creating && <NewMailboxModal host={creating} onClose={() => setCreating(null)} />}
@@ -239,10 +239,10 @@ function HostRow({ host: h, admin, onNew, onEdit, onDisconnect }: { host: MailHo
             <Button size="sm" icon={<Plus size={12} />} onClick={onNew}>
               {t('mailhost.newMailbox')}
             </Button>
-            <button title={t('common.edit')} className="cursor-pointer text-fg-3 hover:text-fg" onClick={onEdit}>
+            <button title={t('common.edit')} className="hit cursor-pointer text-fg-3 hover:text-fg" onClick={onEdit}>
               <Pencil size={14} />
             </button>
-            <button title={t('mailhost.disconnect')} className="cursor-pointer text-fg-3 hover:text-err" onClick={onDisconnect}>
+            <button title={t('mailhost.disconnect')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={onDisconnect}>
               <Unplug size={15} />
             </button>
           </span>
@@ -282,7 +282,7 @@ function DeleteHostedServer({ server, onClose }: { server: MailServer; onClose: 
       <p className="text-[13px] text-fg-2">{t('email.deleteConfirm', { name: server.name, n: server.agent_count })}</p>
       <label className="flex cursor-pointer items-start gap-3 text-[13px]">
         <span className="pt-[2px]">
-          <Checkbox checked={mailbox} onChange={setMailbox} />
+          <Checkbox checked={mailbox} label={t('mailhost.deleteMailbox', { address: server.mailbox ?? '', name: server.mail_host?.name ?? '' })} onChange={setMailbox} />
         </span>
         <span>
           {t('mailhost.deleteMailbox', { address: server.mailbox ?? '', name: server.mail_host?.name ?? '' })}
@@ -355,11 +355,11 @@ function MailServerModal({ server, onClose }: { server: MailServer | null; onClo
             <span className="block text-[13px] font-medium">{t('email.reading')}</span>
             <span className="block text-[12px] leading-snug text-fg-3">{t('email.readingSub')}</span>
           </span>
-          <Toggle checked={reading} onChange={setReading} />
+          <Toggle checked={reading} label={t('email.reading')} onChange={setReading} />
         </label>
         {reading && (
           <>
-            <div className="grid grid-cols-[1fr_120px] gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_120px]">
               <Field label={t('email.imapHost')}>
                 <Input mono value={imap.host} onChange={(e) => setImap({ ...imap, host: e.target.value })} placeholder={f.host.trim() || 'imap.example.com'} />
               </Field>
@@ -367,7 +367,7 @@ function MailServerModal({ server, onClose }: { server: MailServer | null; onClo
                 <Input mono inputMode="numeric" value={imap.port} onChange={(e) => setImap({ ...imap, port: e.target.value.replace(/\D/g, '') })} />
               </Field>
             </div>
-            <Field label={t('email.imapSecurity')} hint={t('email.imapSecurityHint')}>
+            <Field group label={t('email.imapSecurity')} hint={t('email.imapSecurityHint')}>
               <Segmented
                 className="self-start"
                 value={imap.security}

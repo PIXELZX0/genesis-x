@@ -74,7 +74,7 @@ function Unlock({ state }: { state: VaultLockState }) {
   return (
     <div className="flex justify-center py-16">
       <form
-        className="flex w-[380px] flex-col gap-5"
+        className="flex w-full max-w-[380px] flex-col gap-5"
         onSubmit={(e) => {
           e.preventDefault()
           run(() => post<VaultLockState>('/api/vault/unlock', { password }))

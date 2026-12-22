@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Brain, Download, ChevronDown, ChevronRight, MessageCircle, MoreHorizontal, Play, Plus, Search, Trash2 } from 'lucide-react'
+import { Brain, Download, ChevronDown, ChevronRight, MessageCircle, Play, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api, del, patch, post, put, type Agent, type LongTermMemory, type MemoryList, type Perms, type Provider, type SessionSummary, type Vm, type Automation, type MailServer, chatProviders } from '../api'
@@ -19,7 +19,7 @@ import { MemoryReviewPanels } from './AgentMemoryReview'
 import { TOOL_META } from '../components/ToolIcons'
 import { AgentBuckets } from '../components/AgentBuckets'
 import { AgentVault } from './AgentVault'
-import { Button, Checkbox, Copyable, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Segmented, Select, Status, Tabs, Tag, Td, Textarea, Th, Toggle, cx } from '../components/ui'
+import { Button, Checkbox, Copyable, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, RowMenu, Segmented, Select, Status, Tabs, Tag, Td, Textarea, Th, Toggle, cx, Table, RowLink, SearchBox } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago, clock, compact, dateTime, mem, until } from '../format'
 import { t, tr } from '../i18n'
@@ -127,7 +127,7 @@ function RunTaskModal({ agent, onClose }: { agent: Agent; onClose: () => void })
         </>
       }
     >
-      <Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={t('agent.describeTask')} autoFocus className="min-h-[120px]" />
+      <Textarea aria-label={t('agent.describeTask')} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={t('agent.describeTask')} autoFocus className="min-h-[120px]" />
       <ErrorText error={run.error} />
     </Modal>
   )
@@ -151,7 +151,7 @@ function MailServerSelect({ value, onChange, agentName }: { value: string | null
           ? t('agent.mailOnly', { list: picked.allowed_recipients.join(', ') })
           : t('agent.mailAny')
   return (
-    <div className="grid grid-cols-2 gap-4">
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
       <Field label={t('agent.mailServer')} hint={hint}>
         <Select value={value ?? ''} onChange={(e) => onChange(e.target.value || null)}>
           <option value="">{t('common.none')}</option>
@@ -216,7 +216,7 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
   const toggleTool = (t: string, on: boolean) => setF({ ...f, tools: on ? [...f.tools, t] : f.tools.filter((x) => x !== t) })
 
   return (
-    <div className="grid grid-cols-[1fr_380px] gap-6">
+    <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] gap-6">
       <form
         id="agent-settings"
         className="flex flex-col gap-5"
@@ -231,7 +231,7 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
             <CharacterPicker value={f.character} color={f.character_color} onChange={(character) => setF({ ...f, character })} disabled={ro} />
             <ColorPicker character={f.character} value={f.character_color} onChange={(character_color) => setF({ ...f, character_color })} disabled={ro} />
           </div>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label={t('common.name')}>
               <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
             </Field>
@@ -255,7 +255,7 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
             <Input value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder={t('agent.descriptionPh')} />
           </Field>
           {provider?.kind !== 'echo' && (
-            <Field label={t('agent.effort')} hint={provider ? kindInfo(provider.kind)?.effortHint : undefined}>
+            <Field group label={t('agent.effort')} hint={provider ? kindInfo(provider.kind)?.effortHint : undefined}>
               <Segmented
                 className="self-start"
                 value={f.effort ?? 'default'}
@@ -269,12 +269,12 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
           </Field>
           <div className="flex flex-col gap-2">
             <span className="text-[13px] text-fg-2">{t('agent.tools')}</span>
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               {Object.entries(TOOL_META).map(([k, m]) => (
-                <div key={k} className={cx('flex min-h-[96px] flex-col rounded-ui border p-3', f.tools.includes(k) ? 'border-line-strong' : 'border-line opacity-60')}>
+                <div key={k} className={cx('flex min-h-[96px] flex-col rounded-ui border p-3', f.tools.includes(k) ? 'border-field' : 'border-line text-fg-2')}>
                   <div className="flex items-start justify-between text-fg-2">
                     {m.icon}
-                    <Checkbox checked={f.tools.includes(k)} onChange={(v) => !ro && toggleTool(k, v)} />
+                    <Checkbox checked={f.tools.includes(k)} label={m.label} onChange={(v) => !ro && toggleTool(k, v)} />
                   </div>
                   <span className="mt-2 text-[14px]">{m.label}</span>
                   <span className="mt-1 font-mono text-[11px] leading-tight text-fg-3">{k === 'email' && agent.mail_server ? `send_email · ${agent.mail_server.name}` : m.sub}</span>
@@ -316,7 +316,7 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
                 <p className="text-[14px]">{title}</p>
                 <p className="text-[12.5px] text-fg-3">{s}</p>
               </div>
-              <Toggle checked={!!f.permissions[k]} onChange={(v) => setPerm(k, v)} disabled={ro} />
+              <Toggle checked={!!f.permissions[k]} label={title} onChange={(v) => setPerm(k, v)} disabled={ro} />
             </div>
           ))}
         </Panel>
@@ -330,7 +330,6 @@ function AgentVms({ agent }: { agent: Agent }) {
   const { org } = useOrg()
   const qc = useQueryClient()
   const nav = useNavigate()
-  const [menu, setMenu] = useState<string | null>(null)
   const [attach, setAttach] = useState(false)
   const [newVm, setNewVm] = useState(false)
   const vms = useQuery({ queryKey: ['vms', org.id], queryFn: () => api<Vm[]>(`/api/orgs/${org.id}/vms`) })
@@ -341,7 +340,6 @@ function AgentVms({ agent }: { agent: Agent }) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['agent', agent.id] })
       qc.invalidateQueries({ queryKey: ['vms'] })
-      setMenu(null)
       setAttach(false)
     },
   })
@@ -367,24 +365,19 @@ function AgentVms({ agent }: { agent: Agent }) {
               </span>
             </button>
             {agent.can_manage && (
-              <button className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => setMenu(menu === v.id ? null : v.id)}>
-                <MoreHorizontal size={16} />
-              </button>
-            )}
-            {menu === v.id && (
-              <div className="absolute top-10 right-4 z-10 w-[170px] rounded-ui border border-line-strong bg-surface p-1 shadow-xl">
-                <button disabled={v.is_default} className="w-full cursor-pointer rounded-[4px] px-3 py-2 text-left text-[13px] hover:bg-raised disabled:opacity-40" onClick={() => setVms.mutate({ vm_ids: ids, default: v.id })}>
-                  {t('agent.makeDefault')}
-                </button>
-                <button
-                  disabled={ids.length <= 1}
-                  title={ids.length <= 1 ? t('agent.needOneVm') : undefined}
-                  className="w-full cursor-pointer rounded-[4px] px-3 py-2 text-left text-[13px] text-err hover:bg-raised disabled:opacity-40"
-                  onClick={() => setVms.mutate({ vm_ids: ids.filter((x) => x !== v.id), default: def === v.id ? undefined : def })}
-                >
-                  {t('agent.detach')}
-                </button>
-              </div>
+              <RowMenu
+                label={`${v.name}: ${t('common.more')}`}
+                items={[
+                  { label: t('agent.makeDefault'), disabled: v.is_default, onClick: () => setVms.mutate({ vm_ids: ids, default: v.id }) },
+                  {
+                    label: t('agent.detach'),
+                    danger: true,
+                    disabled: ids.length <= 1,
+                    title: ids.length <= 1 ? t('agent.needOneVm') : undefined,
+                    onClick: () => setVms.mutate({ vm_ids: ids.filter((x) => x !== v.id), default: def === v.id ? undefined : def }),
+                  },
+                ]}
+              />
             )}
           </div>
         )
@@ -440,12 +433,9 @@ function Runs({ agentId, agentName, canExport }: { agentId: string; agentName: s
   const searching = !!query
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className="relative w-[360px]">
-            <Search size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-fg-3" />
-            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('runs.search')} className="pl-9" />
-          </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-4 max-md:w-full">
+          <SearchBox value={q} onChange={setQ} placeholder={t('runs.search')} className="w-[360px]" />
           {searching && s.data && <span className="font-mono text-[11.5px] text-fg-3">{t('runs.keyword', { n: s.data.length })}</span>}
         </div>
         <div className="flex items-center gap-4">
@@ -467,7 +457,7 @@ function Runs({ agentId, agentName, canExport }: { agentId: string; agentName: s
         {s.data?.length === 0 ? (
           searching ? <Empty title={t('runs.noMatch')} /> : <Empty title={t('overview.noRuns')}>{t('agent.noRunsBody')}</Empty>
         ) : (
-          <table className="w-full table-fixed">
+          <Table>
             <thead>
               <tr>
                 <Th>{t('col.title')}</Th>
@@ -482,7 +472,9 @@ function Runs({ agentId, agentName, canExport }: { agentId: string; agentName: s
               {s.data?.map((r) => (
                 <tr key={r.id} className="cursor-pointer align-top hover:bg-surface/50" onClick={() => nav(`/chat/${r.id}`)}>
                   <Td className={searching ? 'py-3' : undefined}>
-                    <div className="truncate">{r.title || t('common.untitled')}</div>
+                    <div className="truncate">
+                      <RowLink to={`/chat/${r.id}`}>{r.title || t('common.untitled')}</RowLink>
+                    </div>
                     {r.snippets?.map((x) => (
                       <div key={x.message_id} className="mt-1 flex gap-2 text-[12px]">
                         <span className="w-[64px] shrink-0 font-mono text-[11px] text-fg-3">{x.role}</span>
@@ -511,7 +503,7 @@ function Runs({ agentId, agentName, canExport }: { agentId: string; agentName: s
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         )}
       </Panel>
     </div>
@@ -538,6 +530,7 @@ function LongTermMemoryPanel({ agent }: { agent: Agent }) {
   return (
     <Panel title={t('ltm.title')} action={<span className="font-mono text-[11px] text-fg-3">{t('ltm.meta')}</span>} bodyClass="flex flex-col gap-3 p-4">
       <Textarea
+        aria-label={t('ltm.title')}
         value={value}
         readOnly={!agent.can_manage}
         onChange={(e) => setText(e.target.value)}
@@ -590,12 +583,9 @@ function Memories({ agent }: { agent: Agent }) {
     <div className="flex flex-col gap-4">
       <LongTermMemoryPanel agent={agent} />
       <MemoryReviewPanels agent={agent} />
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className="relative w-[360px]">
-            <Search size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-fg-3" />
-            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={d?.embedding ? t('memory.search') : t('memory.searchKeywords')} className="pl-9" />
-          </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-4 max-md:w-full">
+          <SearchBox value={q} onChange={setQ} placeholder={d?.embedding ? t('memory.search') : t('memory.searchKeywords')} className="w-[360px]" />
           {d && (
             <span className="inline-flex items-center gap-2 font-mono text-[11.5px] text-fg-3">
               <Dot status={d.embedding && d.search !== 'keyword' ? 'online' : 'idle'} />
@@ -699,12 +689,12 @@ function Schedules({ agent }: { agent: Agent }) {
   const runNow = useMutation({ mutationFn: (id: string) => post<{ session_id: string }>(`/api/schedules/${id}/run`), onSuccess: (r) => nav(`/chat/${r.session_id}`) })
 
   return (
-    <div className="grid grid-cols-[1fr_380px] gap-6">
+    <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] gap-6">
       <Panel>
         {mine.length === 0 ? (
           <Empty title={t('automation.noSchedules')}>{t('sched.noneBody')}</Empty>
         ) : (
-          <table className="w-full table-fixed">
+          <Table>
             <thead>
               <tr>
                 <Th>{t('col.name')}</Th>
@@ -729,7 +719,7 @@ function Schedules({ agent }: { agent: Agent }) {
                   <Td className="font-mono text-[12px] text-fg-2">{s.enabled ? until(s.next_run_at) : t('automation.paused')}</Td>
                   <Td>{s.last_status ? <Status status={s.last_status} /> : <span className="text-fg-3">—</span>}</Td>
                   <Td>
-                    <Toggle checked={s.enabled} onChange={(enabled) => toggle.mutate({ id: s.id, enabled })} disabled={!agent.can_manage} />
+                    <Toggle checked={s.enabled} label={s.name} onChange={(enabled) => toggle.mutate({ id: s.id, enabled })} disabled={!agent.can_manage} />
                   </Td>
                   <Td className="text-right">
                     {agent.can_manage && (
@@ -746,7 +736,7 @@ function Schedules({ agent }: { agent: Agent }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         )}
       </Panel>
       {agent.can_manage && (
@@ -786,12 +776,12 @@ function Webhooks({ agent }: { agent: Agent }) {
   const remove = useMutation({ mutationFn: (id: string) => del(`/api/webhooks/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['automation'] }) })
 
   return (
-    <div className="grid grid-cols-[1fr_380px] gap-6">
+    <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] gap-6">
       <Panel>
         {mine.length === 0 ? (
           <Empty title={t('automation.noWebhooks')}>{t('hook.noneBody')}</Empty>
         ) : (
-          <table className="w-full table-fixed">
+          <Table>
             <thead>
               <tr>
                 <Th className="w-[150px]">{t('col.name')}</Th>
@@ -808,7 +798,7 @@ function Webhooks({ agent }: { agent: Agent }) {
                   <Td className="font-mono text-[12px] text-fg-3">{t('time.ago', { t: ago(w.created_at) })}</Td>
                   <Td>
                     {agent.can_manage && (
-                      <button className="cursor-pointer text-fg-3 hover:text-err" onClick={() => remove.mutate(w.id)}>
+                      <button className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => remove.mutate(w.id)}>
                         <Trash2 size={15} />
                       </button>
                     )}
@@ -816,7 +806,7 @@ function Webhooks({ agent }: { agent: Agent }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         )}
       </Panel>
       {agent.can_manage && (
@@ -835,13 +825,13 @@ function Webhooks({ agent }: { agent: Agent }) {
       )}
       {created && (
         <Modal title={t('hook.created')} subtitle={t('hook.copySecret')} onClose={() => setCreated(null)} footer={<Button variant="primary" onClick={() => setCreated(null)}>{t('common.done')}</Button>}>
-          <Field label={t('col.url')}>
+          <Field group label={t('col.url')}>
             <Copyable value={created.url} />
           </Field>
-          <Field label={t('hook.secret')}>
+          <Field group label={t('hook.secret')}>
             <Copyable value={created.secret} />
           </Field>
-          <Field label={t('hook.example')}>
+          <Field group label={t('hook.example')}>
             <Copyable value={`curl -X POST ${created.url} -H 'X-GX-Secret: ${created.secret}' -H 'content-type: application/json' -d '{"hello":"world"}'`} />
           </Field>
         </Modal>

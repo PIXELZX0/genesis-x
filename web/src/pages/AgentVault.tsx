@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Lock, Plus, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 import { api, put, type Agent, type VaultItem } from '../api'
-import { Button, Checkbox, Empty, ErrorText, Modal, Panel, Tag } from '../components/ui'
+import { Button, Tick, Empty, ErrorText, Modal, Panel, Tag } from '../components/ui'
 import { VaultGate } from '../components/VaultGate'
 import { useOrg } from '../ctx'
 import { ago } from '../format'
@@ -115,10 +115,12 @@ function Pick({ agent, have, onClose, onSave, saving }: { agent: Agent; have: st
               <button
                 key={i.id}
                 type="button"
+                role="checkbox"
+                aria-checked={on}
                 onClick={() => setSel(on ? sel.filter((s) => s !== i.id) : [...sel, i.id])}
                 className="flex w-full cursor-pointer items-center gap-3 border-b border-line px-3 py-2.5 text-left last:border-b-0 hover:bg-raised/40"
               >
-                <Checkbox checked={on} onChange={() => {}} />
+                <Tick checked={on} />
                 <span className="text-fg-2">
                   <KindIcon item={i} />
                 </span>

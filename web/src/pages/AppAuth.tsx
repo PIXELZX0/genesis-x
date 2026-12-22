@@ -42,9 +42,9 @@ export default function AppAuth() {
   }
 
   return (
-    <div className="flex h-full items-center justify-center p-6">
+    <main className="flex min-h-full items-center justify-center p-6">
       <form
-        className="flex w-[380px] flex-col gap-5"
+        className="flex w-full max-w-[380px] flex-col gap-5"
         onSubmit={(e) => {
           e.preventDefault()
           finish({ email, password })
@@ -104,6 +104,6 @@ export default function AppAuth() {
           </>
         )}
       </form>
-    </div>
+    </main>
   )
 }

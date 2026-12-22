@@ -7,7 +7,7 @@ import { AgentCharacter } from '../components/Character'
 import { shortImage } from '../components/Choice'
 import { Page } from '../components/Page'
 import { TerminalView } from '../components/TerminalView'
-import { Button, Empty, ErrorText, Field, IconButton, Input, Modal, PageHeader, Panel, Select, Status, Tabs, Tag, Td, Th } from '../components/ui'
+import { Button, Empty, ErrorText, Field, IconButton, Input, Modal, PageHeader, Panel, Select, Status, Tabs, Tag, Td, Th, Table, RowLink } from '../components/ui'
 import { VmAgentsModal } from '../components/VmAgents'
 import { VncView } from '../components/VncView'
 import { useOrg } from '../ctx'
@@ -102,7 +102,7 @@ export default function VmDetail() {
           ]}
         />
       </div>
-      <div className="mt-4 grid min-h-[560px] flex-1 grid-cols-[1fr_320px] gap-6">
+      <div className="mt-4 grid min-h-[560px] flex-1 grid-cols-1 grid-rows-[minmax(420px,70dvh)_auto] lg:grid-rows-none lg:grid-cols-[minmax(0,1fr)_320px] gap-6">
         <div className="flex min-h-0 flex-col overflow-hidden rounded-ui border border-line">
           {tab === 'terminal' && (
             <>
@@ -185,10 +185,10 @@ function Files({ vm }: { vm: Vm }) {
   const entries = [...(list.data?.entries ?? [])].sort((a, b) => Number(b.is_dir) - Number(a.is_dir) || a.name.localeCompare(b.name))
 
   return (
-    <div className="grid h-full min-h-0 grid-cols-[280px_1fr]">
-      <div className="flex min-h-0 flex-col border-r border-line">
+    <div className="grid h-full min-h-0 grid-cols-1 grid-rows-[minmax(0,2fr)_minmax(0,3fr)] sm:grid-cols-[280px_minmax(0,1fr)] sm:grid-rows-none">
+      <div className="flex min-h-0 flex-col border-line max-sm:border-b sm:border-r">
         <div className="flex h-[34px] items-center gap-2 border-b border-line px-3">
-          <button className="cursor-pointer text-fg-3 hover:text-fg" onClick={up} title={t('files.up')}>
+          <button type="button" className="hit cursor-pointer text-fg-3 hover:text-fg" onClick={up} title={t('files.up')} aria-label={t('files.up')}>
             <ArrowUp size={14} />
           </button>
           <span className="truncate font-mono text-[11.5px] text-fg-2" title={list.data?.path}>
@@ -202,9 +202,9 @@ function Files({ vm }: { vm: Vm }) {
               <button onClick={() => (e.is_dir ? (setPath(join(e.name)), setOpen(null)) : setOpen(join(e.name)))} className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1.5 pr-3 pl-3 text-left font-mono text-[12.5px] group-hover:pr-2">
                 {e.is_dir ? <Folder size={14} className="shrink-0 text-fg-2" /> : <File size={14} className="shrink-0 text-fg-3" />}
                 <span className="truncate">{e.name}</span>
-                {!e.is_dir && <span className="ml-auto text-[11px] text-fg-3 group-hover:hidden">{fileSize(e.size)}</span>}
+                {!e.is_dir && <span className="ml-auto text-[11px] text-fg-3">{fileSize(e.size)}</span>}
               </button>
-              <button title={t('transfer.send')} className="mr-3 hidden cursor-pointer text-fg-3 group-hover:block hover:text-fg" onClick={() => setSending({ path: join(e.name), name: e.name, dir: e.is_dir, size: e.is_dir ? null : e.size })}>
+              <button type="button" title={t('transfer.send')} aria-label={`${e.name}: ${t('transfer.send')}`} className="hit mr-3 cursor-pointer text-fg-3 opacity-0 group-hover:opacity-100 hover:text-fg focus-visible:opacity-100 pointer-coarse:opacity-100" onClick={() => setSending({ path: join(e.name), name: e.name, dir: e.is_dir, size: e.is_dir ? null : e.size })}>
                 <Send size={13} />
               </button>
             </div>
@@ -286,7 +286,7 @@ function SendModal({ vm, item, base, onClose }: { vm: Vm; item: { path: string; 
     >
       {!id ? (
         <>
-          <Field label={t('transfer.from')}>
+          <Field group label={t('transfer.from')}>
             <div className="flex items-center gap-2.5 rounded-ui border border-line bg-surface px-3 py-2.5">
               {item.dir ? <Folder size={14} className="shrink-0 text-fg-2" /> : <File size={14} className="shrink-0 text-fg-2" />}
               <span className="min-w-0 flex-1">
@@ -351,7 +351,7 @@ function Activity({ vm }: { vm: Vm }) {
   if (calls.length === 0) return <Empty title={t('vm.noCalls')}>{t('vm.noCallsBody')}</Empty>
   return (
     <div className="overflow-y-auto">
-      <table className="w-full table-fixed">
+      <Table>
         <thead>
           <tr>
             <Th className="w-[120px]">{t('col.tool')}</Th>
@@ -367,14 +367,18 @@ function Activity({ vm }: { vm: Vm }) {
               <Td>
                 <Tag tone={c.is_error ? 'err' : undefined}>{c.tool}</Tag>
               </Td>
-              <Td className="truncate">{c.agent}</Td>
-              <Td className="truncate font-mono text-[12px] text-fg-2">{c.summary}</Td>
+              <Td className="truncate">
+                <RowLink to={`/chat/${c.session_id}`}>{c.agent}</RowLink>
+              </Td>
+              <Td className="truncate font-mono text-[12px] text-fg-2">
+                <span className="truncate">{c.summary}</span>
+              </Td>
               <Td className="font-mono text-[12px] text-fg-3">{duration(c.duration_ms)}</Td>
               <Td className="font-mono text-[12px] text-fg-3">{ago(c.at)}</Td>
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
     </div>
   )
 }

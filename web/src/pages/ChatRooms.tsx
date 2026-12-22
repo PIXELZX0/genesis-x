@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, ArrowUpRight, Bot, Check, Copy, Forward as ForwardIcon, Hash, LogOut, Pencil, Reply, UserPlus, Users, X } from 'lucide-react'
+import { ArrowUpRight, Bot, Check, Copy, Forward as ForwardIcon, Hash, LogOut, Pencil, Reply, UserPlus, Users, X } from 'lucide-react'
+import { TOUCH, announce, usePageTitle } from '../components/a11y'
 import { AgentCharacter, Character } from '../components/Character'
 import { DictationStatus, MicButton, joinText, useDictation } from '../components/Dictation'
 import { ForwardModal, ForwardedBlock, QuoteCard, showMessage } from '../components/Forward'
@@ -7,11 +8,13 @@ import { Markdown } from '../components/LazyMarkdown'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, del, patch, post, type Agent, type Member } from '../api'
-import { Button, Checkbox, cx, Dot, ErrorText, Field, Input, Modal, SearchBox, Segmented, Tag } from '../components/ui'
+import { MessageText, SendButton, messageBox, roundTool, sends } from '../components/MessageBox'
+import { Button, Checkbox, copyText, cx, Dot, ErrorText, Field, Input, Modal, RowMenu, SearchBox, Segmented, Tag } from '../components/ui'
 import { useOrg } from '../ctx'
 import { clock } from '../format'
 import { locale, t } from '../i18n'
 import type { Room, RoomAgent, RoomDetail, RoomMessage } from '../rooms'
+import { BackToChats } from '../components/BackToChats'
 
 export function RoomAvatar({ room, size = 28 }: { room: Pick<Room, 'kind' | 'title'>; size?: number }) {
   const style = { width: size, height: size }
@@ -79,7 +82,7 @@ function AgentChoices({ agents, picked, toggle, have = [] }: { agents: Agent[]; 
     <>
       {choices.map((a) => (
         <label key={a.id} className={cx('flex cursor-pointer items-center gap-3 rounded-ui px-2 py-1.5', a.vms.length === 0 && 'opacity-40', picked.includes(a.id) ? 'bg-raised' : 'hover:bg-raised/60')}>
-          <Checkbox checked={picked.includes(a.id)} onChange={() => a.vms.length > 0 && toggle(a.id)} />
+          <Checkbox checked={picked.includes(a.id)} label={a.name} onChange={() => a.vms.length > 0 && toggle(a.id)} />
           <Character character={a.character} color={a.character_color} size={28} />
           <span className="min-w-0 flex-1">
             <span className="block text-[13.5px]">{a.name}</span>
@@ -178,7 +181,7 @@ export function NewChat({ onClose }: { onClose: () => void }) {
               {members.data && people.length === 0 && <p className="px-2 text-[13px] text-fg-2">{t('rooms.noPeople')}</p>}
               {people.map((m) => (
                 <label key={m.user_id} className={cx('flex cursor-pointer items-center gap-3 rounded-ui px-2 py-1.5', picked.includes(m.user_id) ? 'bg-raised' : 'hover:bg-raised/60')}>
-                  <Checkbox checked={picked.includes(m.user_id)} onChange={() => toggle(m.user_id)} />
+                  <Checkbox checked={picked.includes(m.user_id)} label={m.name} onChange={() => toggle(m.user_id)} />
                   <Initial name={m.name} size={26} />
                   <span className="min-w-0 flex-1">
                     <span className="block text-[13.5px]">{m.name}</span>
@@ -244,7 +247,7 @@ function AddPeople({ room, onClose }: { room: RoomDetail; onClose: () => void })
         {members.data && people.length === 0 && <p className="px-2 text-[13px] text-fg-2">{t('rooms.noPeople')}</p>}
         {people.map((m) => (
           <label key={m.user_id} className="flex cursor-pointer items-center gap-3 rounded-ui px-2 py-1.5 hover:bg-raised/60">
-            <Checkbox checked={picked.includes(m.user_id)} onChange={() => setPicked((p) => (p.includes(m.user_id) ? p.filter((x) => x !== m.user_id) : [...p, m.user_id]))} />
+            <Checkbox checked={picked.includes(m.user_id)} label={m.name} onChange={() => setPicked((p) => (p.includes(m.user_id) ? p.filter((x) => x !== m.user_id) : [...p, m.user_id]))} />
             <Initial name={m.name} size={26} />
             <span className="text-[13.5px]">{m.name}</span>
           </label>
@@ -393,22 +396,100 @@ export function RoomView({ id }: { id: string }) {
     },
   })
 
-  if (room.error) return <div className="flex-1 p-8"><ErrorText error={room.error} /></div>
+  usePageTitle(d?.title)
+  const [details, setDetails] = useState(false)
+
+  if (room.error)
+    return (
+      <div className="min-w-0 flex-1 p-4 md:p-8">
+        <BackToChats />
+        <ErrorText error={room.error} />
+      </div>
+    )
   const kindLabel = d
     ? (d.kind === 'team' ? t('rooms.kindTeam', { n: d.members.length }) : d.kind === 'group' ? t('rooms.kindGroup', { n: d.members.length }) : t('rooms.kindDirect')) + (d.agents.length ? ` · ${t('rooms.agentCount', { n: d.agents.length })}` : '')
     : ''
 
+  // Who is here and what you can change about it: beside the chat, or in a sheet where it is narrow.
+  const people = (
+    <>
+      <div className="flex-1 overflow-y-auto py-2">
+        {d?.members.map((m) => (
+          <div key={m.user_id} className="flex items-center gap-3 px-4 py-1.5">
+            <Initial name={m.name} size={26} />
+            <span className="min-w-0 flex-1 truncate text-[13px]">{m.name}</span>
+            {m.user_id === me.id && <span className="font-mono text-[11px] text-fg-3">{t('rooms.you')}</span>}
+            {m.role === 'maintainer' && <Tag>{t('role.maintainer')}</Tag>}
+          </div>
+        ))}
+        {d && d.kind !== 'direct' && (
+          <>
+            <div className="mt-3 flex items-center justify-between px-4 pb-1">
+              <span className="label-caps">{t('rooms.agents')}</span>
+              <span className="font-mono text-[11px] text-fg-3">{d.agents.length || ''}</span>
+            </div>
+            {d.agents.map((a) => (
+              <div key={a.agent_id} className="group flex items-center gap-3 px-4 py-1.5">
+                <AgentCharacter id={a.agent_id} size={28} working={working(a)} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px]">{a.name}</span>
+                  <span className="flex items-center gap-1.5 font-mono text-[11px] text-fg-3">
+                    <Dot status={working(a) ? 'running' : a.status === 'error' ? 'error' : a.status === 'waiting' ? 'waiting' : 'idle'} />
+                    {working(a) ? t('rooms.agentWorking') : a.status === 'waiting' ? t('rooms.agentWaiting') : a.status === 'error' ? t('rooms.agentFailed') : t('rooms.agentReady', { name: a.name })}
+                  </span>
+                </span>
+                {a.session_id && (
+                  <button title={t('rooms.agentSession')} className="hit cursor-pointer text-fg-3 opacity-0 group-hover:opacity-100 hover:text-fg focus-visible:opacity-100 pointer-coarse:opacity-100" aria-label={`${a.name}: ${t('rooms.agentSession')}`} onClick={() => nav(`/chat/${a.session_id}`)}>
+                    <ArrowUpRight size={14} />
+                  </button>
+                )}
+                <button title={t('rooms.removeAgent')} className="hit cursor-pointer text-fg-3 opacity-0 group-hover:opacity-100 hover:text-err focus-visible:opacity-100 pointer-coarse:opacity-100" aria-label={`${a.name}: ${t('rooms.removeAgent')}`} disabled={removeAgent.isPending} onClick={() => confirm(t('rooms.removeAgentConfirm', { name: a.name })) && removeAgent.mutate(a.agent_id)}>
+                  <X size={14} />
+                </button>
+              </div>
+            ))}
+            {d.agents.length === 0 && <p className="px-4 py-1 text-[12px] leading-relaxed text-fg-3">{t('rooms.noAgents')}</p>}
+            <ErrorText error={removeAgent.error} />
+          </>
+        )}
+      </div>
+      {d?.kind === 'team' && (
+        <div className="flex flex-col gap-1 border-t border-line p-3">
+          <p className="px-1 pb-2 text-[12.5px] leading-relaxed text-fg-3">{t('rooms.teamNote', { team: d.title })}</p>
+          <Button variant="ghost" icon={<Bot size={14} />} className="justify-start" onClick={() => setAddingAgents(true)}>
+            {t('rooms.addAgents')}
+          </Button>
+        </div>
+      )}
+      {d?.kind === 'group' && (
+        <div className="flex flex-col gap-1 border-t border-line p-3">
+          <Button variant="ghost" icon={<UserPlus size={14} />} className="justify-start" onClick={() => setAdding(true)}>
+            {t('rooms.addPeople')}
+          </Button>
+          <Button variant="ghost" icon={<Bot size={14} />} className="justify-start" onClick={() => setAddingAgents(true)}>
+            {t('rooms.addAgents')}
+          </Button>
+          <Button variant="ghost" icon={<LogOut size={14} />} className="justify-start !text-err" disabled={leave.isPending} onClick={() => confirm(t('rooms.leaveConfirm')) && leave.mutate()}>
+            {t('rooms.leave')}
+          </Button>
+          <ErrorText error={leave.error ?? rename.error} />
+        </div>
+      )}
+    </>
+  )
+
   return (
     <>
-      <div className="flex min-w-0 flex-1 flex-col border-r border-line">
-        <div className="flex h-[60px] shrink-0 items-center justify-between border-b border-line px-6">
-          <div className="min-w-0">
+      <div className="flex min-w-0 flex-1 flex-col border-line md:border-r">
+        <div className="flex h-[60px] shrink-0 items-center gap-1 border-b border-line px-2 md:gap-3 md:px-6">
+          <BackToChats />
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 text-[15px] font-semibold">
-              {d?.kind === 'team' && <Hash size={15} className="text-fg-2" />}
-              {d?.kind === 'group' && <Users size={15} className="text-fg-2" />}
-              <span className="truncate">{d?.title}</span>
+              {d?.kind === 'team' && <Hash size={15} aria-hidden className="shrink-0 text-fg-2" />}
+              {d?.kind === 'group' && <Users size={15} aria-hidden className="shrink-0 text-fg-2" />}
+              <h1 className="truncate">{d?.title}</h1>
               {d?.kind === 'group' && (
-                <button title={t('rooms.rename')} className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => {
+                <button type="button" title={t('rooms.rename')} aria-label={t('rooms.rename')} className="hit cursor-pointer text-fg-3 hover:text-fg" onClick={() => {
                   const n = prompt(t('rooms.renamePrompt'), d.name)
                   if (n !== null) rename.mutate(n)
                 }}>
@@ -418,6 +499,9 @@ export function RoomView({ id }: { id: string }) {
             </div>
             <div className="truncate font-mono text-[11.5px] text-fg-3">{kindLabel}</div>
           </div>
+          <button type="button" title={t('rooms.members')} aria-label={t('rooms.members')} className={cx(roundTool, 'xl:hidden')} onClick={() => setDetails(true)}>
+            <Users size={18} aria-hidden />
+          </button>
         </div>
         <div
           ref={scroller}
@@ -425,7 +509,10 @@ export function RoomView({ id }: { id: string }) {
             const el = e.currentTarget
             stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
           }}
-          className="flex-1 overflow-y-auto px-6 py-5"
+          role="log"
+          aria-label={t('chat.conversation', { name: d?.title ?? '' })}
+          tabIndex={0}
+          className="flex-1 overflow-y-auto overscroll-contain px-4 py-5 focus-visible:outline-offset-[-2px] md:px-6"
         >
           <div className="mx-auto flex max-w-[760px] flex-col">
             {hasMore && (
@@ -463,7 +550,7 @@ export function RoomView({ id }: { id: string }) {
                     </div>
                   )}
                   <div id={`msg-${m.id}`} className={cx('group relative -mx-2 flex gap-3 rounded-ui px-2 py-0.5 hover:bg-[#121212]', head ? 'mt-3 first:mt-0' : 'mt-0.5')}>
-                    <div className="absolute -top-3 right-2 z-10 hidden gap-0.5 rounded-ui border border-line-strong bg-surface p-0.5 shadow-xl group-hover:flex">
+                    <div className="pointer-events-none absolute -top-3 right-2 z-10 flex gap-0.5 rounded-ui border border-line-strong bg-surface p-0.5 opacity-0 shadow-xl group-hover:pointer-events-auto group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:hidden">
                       {[
                         { icon: <Reply size={14} />, label: t('chat.reply'), run: () => setReply(m) },
                         { icon: <ForwardIcon size={14} />, label: t('chat.forward'), run: () => setForwarding(m) },
@@ -496,6 +583,16 @@ export function RoomView({ id }: { id: string }) {
                       )}
                       {m.body && (m.agent_id ? <Markdown text={m.body} /> : <p className="text-[14px] leading-relaxed break-words whitespace-pre-wrap">{m.body}</p>)}
                     </div>
+                    <span className="hidden shrink-0 pt-1 pointer-coarse:block">
+                      <RowMenu
+                        label={t('chat.messageActions')}
+                        items={[
+                          { label: t('chat.reply'), onClick: () => setReply(m) },
+                          { label: t('chat.forward'), onClick: () => setForwarding(m) },
+                          { label: t('common.copy'), onClick: () => void copyText(said(m)).then((ok) => ok && announce(t('common.copied'))) },
+                        ]}
+                      />
+                    </span>
                   </div>
                 </Fragment>
               )
@@ -510,74 +607,18 @@ export function RoomView({ id }: { id: string }) {
         </div>
         {d && <RoomComposer room={d} reply={reply} onReplyDone={() => setReply(null)} onSent={() => (stick.current = true)} />}
       </div>
-      <aside className="flex w-[270px] shrink-0 flex-col">
+      <aside aria-label={t('rooms.members')} className="hidden w-[270px] shrink-0 flex-col xl:flex">
         <div className="flex h-[60px] shrink-0 items-center justify-between border-b border-line px-4">
-          <span className="label-caps">{t('rooms.members')}</span>
+          <h2 className="label-caps">{t('rooms.members')}</h2>
           <span className="font-mono text-[11px] text-fg-3">{d?.members.length}</span>
         </div>
-        <div className="flex-1 overflow-y-auto py-2">
-          {d?.members.map((m) => (
-            <div key={m.user_id} className="flex items-center gap-3 px-4 py-1.5">
-              <Initial name={m.name} size={26} />
-              <span className="min-w-0 flex-1 truncate text-[13px]">{m.name}</span>
-              {m.user_id === me.id && <span className="font-mono text-[11px] text-fg-3">{t('rooms.you')}</span>}
-              {m.role === 'maintainer' && <Tag>{t('role.maintainer')}</Tag>}
-            </div>
-          ))}
-          {d && d.kind !== 'direct' && (
-            <>
-              <div className="mt-3 flex items-center justify-between px-4 pb-1">
-                <span className="label-caps">{t('rooms.agents')}</span>
-                <span className="font-mono text-[11px] text-fg-3">{d.agents.length || ''}</span>
-              </div>
-              {d.agents.map((a) => (
-                <div key={a.agent_id} className="group flex items-center gap-3 px-4 py-1.5">
-                  <AgentCharacter id={a.agent_id} size={28} working={working(a)} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[13px]">{a.name}</span>
-                    <span className="flex items-center gap-1.5 font-mono text-[11px] text-fg-3">
-                      <Dot status={working(a) ? 'running' : a.status === 'error' ? 'error' : a.status === 'waiting' ? 'waiting' : 'idle'} />
-                      {working(a) ? t('rooms.agentWorking') : a.status === 'waiting' ? t('rooms.agentWaiting') : a.status === 'error' ? t('rooms.agentFailed') : t('rooms.agentReady', { name: a.name })}
-                    </span>
-                  </span>
-                  {a.session_id && (
-                    <button title={t('rooms.agentSession')} className="cursor-pointer text-fg-3 opacity-0 group-hover:opacity-100 hover:text-fg" onClick={() => nav(`/chat/${a.session_id}`)}>
-                      <ArrowUpRight size={14} />
-                    </button>
-                  )}
-                  <button title={t('rooms.removeAgent')} className="cursor-pointer text-fg-3 opacity-0 group-hover:opacity-100 hover:text-err" disabled={removeAgent.isPending} onClick={() => confirm(t('rooms.removeAgentConfirm', { name: a.name })) && removeAgent.mutate(a.agent_id)}>
-                    <X size={14} />
-                  </button>
-                </div>
-              ))}
-              {d.agents.length === 0 && <p className="px-4 py-1 text-[12px] leading-relaxed text-fg-3">{t('rooms.noAgents')}</p>}
-              <ErrorText error={removeAgent.error} />
-            </>
-          )}
-        </div>
-        {d?.kind === 'team' && (
-          <div className="flex flex-col gap-1 border-t border-line p-3">
-            <p className="px-1 pb-2 text-[12.5px] leading-relaxed text-fg-3">{t('rooms.teamNote', { team: d.title })}</p>
-            <Button variant="ghost" icon={<Bot size={14} />} className="justify-start" onClick={() => setAddingAgents(true)}>
-              {t('rooms.addAgents')}
-            </Button>
-          </div>
-        )}
-        {d?.kind === 'group' && (
-          <div className="flex flex-col gap-1 border-t border-line p-3">
-            <Button variant="ghost" icon={<UserPlus size={14} />} className="justify-start" onClick={() => setAdding(true)}>
-              {t('rooms.addPeople')}
-            </Button>
-            <Button variant="ghost" icon={<Bot size={14} />} className="justify-start" onClick={() => setAddingAgents(true)}>
-              {t('rooms.addAgents')}
-            </Button>
-            <Button variant="ghost" icon={<LogOut size={14} />} className="justify-start !text-err" disabled={leave.isPending} onClick={() => confirm(t('rooms.leaveConfirm')) && leave.mutate()}>
-              {t('rooms.leave')}
-            </Button>
-            <ErrorText error={leave.error ?? rename.error} />
-          </div>
-        )}
+        {people}
       </aside>
+      {details && (
+        <Modal title={t('rooms.members')} subtitle={kindLabel} width={420} onClose={() => setDetails(false)}>
+          <div className="-mx-4 flex flex-col">{people}</div>
+        </Modal>
+      )}
       {adding && d && <AddPeople room={d} onClose={() => setAdding(false)} />}
       {addingAgents && d && <AddAgents room={d} onClose={() => setAddingAgents(false)} />}
       {forwarding && <ForwardModal source={{ room_message: forwarding.id }} preview={{ who: forwarding.forwarded && !forwarding.body ? forwarding.forwarded.from : who(forwarding), text: said(forwarding) }} onClose={() => setForwarding(null)} />}
@@ -601,50 +642,49 @@ function RoomComposer({ room, reply, onReplyDone, onSent }: { room: RoomDetail; 
       qc.invalidateQueries({ queryKey: ['rooms', org.id] })
     },
   })
-  useEffect(() => ta.current?.focus(), [room.id, reply])
+  // Opening a chat on a phone must not raise the keyboard over it.
+  useEffect(() => {
+    if (reply || !matchMedia(TOUCH).matches) ta.current?.focus()
+  }, [room.id, reply])
   const submit = () => {
     if (text.trim() && !send.isPending) send.mutate(text)
   }
   const placeholder = room.kind === 'team' ? t('rooms.messageTeam', { name: room.title }) : t('chat.message', { name: room.title })
   return (
-    <div className="px-6 pt-3 pb-6">
-      <div className="mx-auto max-w-[760px] rounded-ui border border-line-strong bg-surface p-3">
+    <div className="px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-6 md:pb-5">
+      <div className={cx('mx-auto max-w-[760px]', messageBox)}>
         {reply && (
-          <div className="mb-2.5 flex items-center gap-2.5 rounded-[4px] border-l-2 border-line-strong bg-[#141414] px-2.5 py-1.5">
+          <div className="mx-3 mt-3 flex items-center gap-2.5 rounded-[4px] border-l-2 border-line-strong bg-raised px-2.5 py-1.5">
             <Reply size={14} className="shrink-0 text-fg-2" />
             <button type="button" className="min-w-0 flex-1 cursor-pointer text-left" onClick={() => showMessage(reply.id)}>
               <span className="block truncate text-[12px] font-semibold text-fg-2">{t('chat.replyingTo', { name: who(reply) })}</span>
               <span className="block truncate text-[12px] text-fg-3">{said(reply)}</span>
             </button>
-            <button type="button" title={t('common.cancel')} aria-label={t('common.cancel')} className="cursor-pointer text-fg-3 hover:text-fg" onClick={onReplyDone}>
+            <button type="button" title={t('common.cancel')} aria-label={t('common.cancel')} className="hit cursor-pointer text-fg-3 hover:text-fg" onClick={onReplyDone}>
               <X size={14} />
             </button>
           </div>
         )}
-        <textarea
-          ref={ta}
-          rows={Math.min(8, Math.max(1, text.split('\n').length))}
+        <MessageText
+          box={ta}
           value={text}
+          aria-label={placeholder}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Escape' && reply) onReplyDone()
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (sends(e)) {
               e.preventDefault()
               submit()
             }
           }}
           placeholder={placeholder}
-          className="w-full resize-none bg-transparent text-[14px] outline-none placeholder:text-fg-3"
+          className="px-4 pt-3.5"
         />
         <DictationStatus d={dictation} />
-        <div className="mt-2 flex items-center justify-between">
-          <span className="flex items-center gap-2.5 font-mono text-[11px] text-fg-3">
-            <MicButton d={dictation} />
-            {room.agents.length ? t('rooms.mentionHint', { name: room.agents[0].name }) : t('rooms.enterHint')}
-          </span>
-          <button disabled={!text.trim() || send.isPending} onClick={submit} className="flex size-[30px] cursor-pointer items-center justify-center rounded-ui bg-ink text-on-ink disabled:opacity-40">
-            <ArrowUp size={15} />
-          </button>
+        <div className="flex items-center gap-1 p-1.5">
+          <MicButton d={dictation} />
+          <span className={cx('min-w-0 truncate pl-2.5 text-[12px] text-fg-3', !room.agents.length && 'pointer-coarse:hidden')}>{room.agents.length ? t('rooms.mentionHint', { name: room.agents[0].name }) : t('rooms.enterHint')}</span>
+          <SendButton label={t('chat.send')} disabled={!text.trim() || send.isPending} onClick={submit} />
         </div>
         <ErrorText error={send.error ?? dictation.error} />
       </div>
@@ -655,7 +695,7 @@ function RoomComposer({ room, reply, onReplyDone, onSent }: { room: RoomDetail; 
 /** One line in the chat list. */
 export function ListRow({ active, avatar, title, time, sub, dot, unread, onClick }: { active: boolean; avatar: React.ReactNode; title: string; time: string; sub: string; dot?: React.ReactNode; unread?: number; onClick: () => void }) {
   return (
-    <button onClick={onClick} className={cx('flex w-full cursor-pointer gap-3 border-b border-line px-4 py-3 text-left', active ? 'bg-surface' : 'hover:bg-surface/50')}>
+    <button type="button" onClick={onClick} aria-current={active ? 'page' : undefined} className={cx('flex w-full cursor-pointer gap-3 border-b border-line px-4 py-3 text-left focus-visible:outline-offset-[-2px]', active ? 'bg-surface' : 'hover:bg-surface/50')}>
       {avatar}
       <span className="min-w-0 flex-1">
         <span className="flex items-center justify-between gap-2">
@@ -665,7 +705,7 @@ export function ListRow({ active, avatar, title, time, sub, dot, unread, onClick
         <span className="mt-0.5 flex items-center gap-1.5 text-[12.5px]">
           {dot}
           <span className={cx('min-w-0 flex-1 truncate', unread ? 'text-fg' : 'text-fg-2')}>{sub}</span>
-          {!!unread && <span className="shrink-0 rounded-full bg-ink px-1.5 font-mono text-[10.5px] leading-[17px] font-medium text-on-ink">{unread}</span>}
+          {!!unread && <span className="shrink-0 rounded-full bg-ink px-1.5 font-mono text-[10.5px] leading-[17px] font-medium text-on-ink">{unread}<span className="sr-only"> {t('home.unreadMessages')}</span></span>}
         </span>
       </span>
     </button>

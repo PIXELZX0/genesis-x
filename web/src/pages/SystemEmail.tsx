@@ -57,7 +57,7 @@ export default function SystemEmail() {
       <p className="mt-4 text-[13px] text-fg-2">{t('sysmail.subtitle')}</p>
       <ErrorText error={q.error} />
       {d && f && (
-        <div className="mt-4 grid grid-cols-[1fr_380px] items-start gap-6">
+        <div className="mt-4 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] items-start gap-6">
           <Panel
             title={t('sysmail.server')}
             action={<span className="font-mono text-[11px] text-fg-3">{d.configured ? t('sysmail.updated', { ago: ago(d.updated_at) }) : t('sysmail.notSet')}</span>}

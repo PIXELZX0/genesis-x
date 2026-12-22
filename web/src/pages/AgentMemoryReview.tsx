@@ -67,7 +67,7 @@ export function MemoryReviewPanels({ agent }: { agent: Agent }) {
               <Button size="sm" disabled={decide.isPending} onClick={() => decide.mutate({ s, apply: true })}>
                 {s.status === 'failed' ? t('review.retry') : t('review.apply')}
               </Button>
-              <button type="button" title={t('review.reject')} className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => decide.mutate({ s, apply: false })}>
+              <button type="button" title={t('review.reject')} className="hit cursor-pointer text-fg-3 hover:text-fg" onClick={() => decide.mutate({ s, apply: false })}>
                 <X size={15} />
               </button>
             </Row>

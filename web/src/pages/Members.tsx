@@ -3,7 +3,7 @@ import { Link2, MailCheck, Plus, Trash2, UserPlus, X } from 'lucide-react'
 import { useState } from 'react'
 import { api, del, patch, post, put, type Invite, type Member, type Team } from '../api'
 import { Page } from '../components/Page'
-import { Button, Copyable, ErrorText, Field, Input, Modal, PageHeader, Panel, Select, Tag, Td, Th } from '../components/ui'
+import { Button, Copyable, ErrorText, Field, Input, Modal, PageHeader, Panel, Select, Tag, Td, Th, Table } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago, until } from '../format'
 import { t, tr } from '../i18n'
@@ -51,9 +51,9 @@ export default function Members() {
       <div className="mt-4">
         <ErrorText error={err} />
       </div>
-      <div className="mt-4 grid grid-cols-[1fr_360px] gap-6">
+      <div className="mt-4 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-6">
         <Panel>
-          <table className="w-full table-fixed">
+          <Table>
             <thead>
               <tr>
                 <Th>{t('col.member')}</Th>
@@ -79,7 +79,7 @@ export default function Members() {
                   </Td>
                   <Td>
                     {isAdmin ? (
-                      <Select value={m.role} onChange={(e) => setRole.mutate({ user: m.user_id, role: e.target.value })} className="h-[30px] text-[13px]">
+                      <Select aria-label={`${m.name}: ${t('col.role')}`} value={m.role} onChange={(e) => setRole.mutate({ user: m.user_id, role: e.target.value })} className="text-[13px] not-pointer-coarse:!h-[30px]">
                         <option value="owner" disabled={org.role !== 'owner'}>
                           {t('roleOpt.owner')}
                         </option>
@@ -103,7 +103,7 @@ export default function Members() {
                   <Td className="font-mono text-[12px] text-fg-3">{m.last_active ? ago(m.last_active) : '—'}</Td>
                   <Td>
                     {(isAdmin || m.user_id === me.id) && (
-                      <button title={m.user_id === me.id ? t('members.leave') : t('members.remove')} className="cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(m.user_id === me.id ? t('members.leaveConfirm') : t('members.removeConfirm', { name: m.name })) && remove.mutate(m.user_id)}>
+                      <button title={m.user_id === me.id ? t('members.leave') : t('members.remove')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(m.user_id === me.id ? t('members.leaveConfirm') : t('members.removeConfirm', { name: m.name })) && remove.mutate(m.user_id)}>
                         <Trash2 size={15} />
                       </button>
                     )}
@@ -111,7 +111,7 @@ export default function Members() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </Panel>
         <div className="flex flex-col gap-6">
           {invites.data && invites.data.length > 0 && (
@@ -125,7 +125,7 @@ export default function Members() {
                       {tr('role', i.role)} · {i.expired ? t('members.inviteExpired') : t('members.inviteExpires', { in: until(i.expires_at) })}
                     </div>
                   </div>
-                  <button title={t('members.uninvite')} className="cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('members.uninviteConfirm', { email: i.email })) && uninvite.mutate(i.id)}>
+                  <button title={t('members.uninvite')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('members.uninviteConfirm', { email: i.email })) && uninvite.mutate(i.id)}>
                     <X size={15} />
                   </button>
                 </div>
@@ -172,7 +172,7 @@ export default function Members() {
                         <span className="text-fg-2 capitalize">{tr('role', m.role)}</span>
                       )}
                       {canEdit && (
-                        <button className="cursor-pointer text-fg-3 hover:text-err" onClick={() => removeTeamMember.mutate({ team: tm.id, user: m.user_id })}>
+                        <button className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => removeTeamMember.mutate({ team: tm.id, user: m.user_id })}>
                           <Trash2 size={13} />
                         </button>
                       )}
@@ -181,7 +181,7 @@ export default function Members() {
                 ))}
                 {canEdit && others.length > 0 && (
                   <div className="px-4 py-2">
-                    <Select value="" onChange={(e) => e.target.value && setTeamMember.mutate({ team: tm.id, user: e.target.value, role: 'member' })} className="h-[28px] text-[12.5px]">
+                    <Select aria-label={`${tm.name}: ${t('members.addToTeam')}`} value="" onChange={(e) => e.target.value && setTeamMember.mutate({ team: tm.id, user: e.target.value, role: 'member' })} className="h-[28px] text-[12.5px]">
                       <option value="">{t('members.addToTeam')}</option>
                       {others.map((m) => (
                         <option key={m.user_id} value={m.user_id}>
@@ -249,7 +249,7 @@ function AddMember({ onClose, onDone }: { onClose: () => void; onDone: () => voi
           <Icon size={18} className="mt-0.5 shrink-0 text-ok" />
           <span>{t(invited.mailed ? 'members.invitedBody' : 'members.inviteLinkBody', { email: invited.email, role: tr('role', role) })}</span>
         </div>
-        <Field label={t('members.inviteLinkLabel')} hint={t(invited.mailed ? 'members.inviteLinkHintMailed' : 'members.inviteLinkHint')}>
+        <Field group label={t('members.inviteLinkLabel')} hint={t(invited.mailed ? 'members.inviteLinkHintMailed' : 'members.inviteLinkHint')}>
           <Copyable value={invited.link} />
         </Field>
       </Modal>

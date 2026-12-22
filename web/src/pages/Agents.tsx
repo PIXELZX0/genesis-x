@@ -7,7 +7,7 @@ import { Character } from '../components/Character'
 import { NewAgentModal } from '../components/NewAgent'
 import { Page } from '../components/Page'
 import { ToolIcons } from '../components/ToolIcons'
-import { Button, Empty, PageHeader, Panel, SearchBox, Segmented, Status, Tag, Td, Th } from '../components/ui'
+import { Button, Empty, PageHeader, Panel, SearchBox, Segmented, Status, Tag, Td, Th, Table, RowLink } from '../components/ui'
 import { useOrg } from '../ctx'
 import { t, tr } from '../i18n'
 
@@ -32,7 +32,7 @@ export default function Agents() {
           </Button>
         }
       />
-      <div className="mt-6 flex items-center justify-between">
+      <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
         <SearchBox value={q} onChange={setQ} placeholder={t('agents.search')} className="w-[260px]" />
         {org.teams.length > 0 && <Segmented value={team} onChange={setTeam} options={[{ id: 'all', label: t('common.allTeams') }, ...org.teams.map((t) => ({ id: t.id, label: t.name }))]} />}
       </div>
@@ -42,7 +42,7 @@ export default function Agents() {
             {agents.data.length ? t('common.tryOtherSearch') : t('agents.noneBody')}
           </Empty>
         ) : (
-          <table className="w-full table-fixed">
+          <Table>
             <thead>
               <tr>
                 <Th>{t('col.agent')}</Th>
@@ -60,7 +60,9 @@ export default function Agents() {
                     <div className="flex items-center gap-3">
                       <Character character={a.character} color={a.character_color} size={34} working={a.status === 'running'} />
                       <div className="min-w-0">
-                        <div className="truncate font-medium">{a.name}</div>
+                        <div className="truncate font-medium">
+                          <RowLink to={`/agents/${a.id}`}>{a.name}</RowLink>
+                        </div>
                         <div className="truncate text-[12.5px] text-fg-3">{a.description || a.provider?.name || ''}</div>
                       </div>
                     </div>
@@ -87,7 +89,7 @@ export default function Agents() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         )}
       </Panel>
       {modal && <NewAgentModal onClose={() => setModal(false)} />}

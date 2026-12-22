@@ -72,7 +72,7 @@ export function VmAgentsModal({ vm, onClose }: { vm: Vm; onClose: () => void }) 
           return (
             <label key={a.id} className={cx('flex items-center gap-3 rounded-ui px-2 py-2.5', why ? 'opacity-50' : 'cursor-pointer hover:bg-raised')} title={why ?? undefined}>
               <span className={cx(why && 'pointer-events-none')}>
-                <Checkbox checked={on} onChange={() => !why && flip(a.id)} />
+                <Checkbox checked={on} label={a.name} onChange={() => !why && flip(a.id)} />
               </span>
               <Character character={a.character} color={a.character_color} size={28} />
               <span className="min-w-0 flex-1">

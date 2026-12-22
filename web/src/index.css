@@ -13,24 +13,31 @@
   --color-ink: #fafafa;
   --color-on-ink: #0a0a0a;
   --color-fg: #fafafa;
-  --color-fg-2: #a3a3a3;
-  --color-fg-3: #6b6b6b;
+  --color-fg-2: #b4b4b4;
+  /* The faintest text still reads at 4.5:1 on every surface (WCAG AA). */
+  --color-fg-3: #8f8f8f;
+  /* The edge of anything you type in or switch: 3:1 on every surface. */
+  --color-field: #6e6e6e;
   --color-ok: #22c55e;
-  --color-idle: #6b6b6b;
-  --color-err: #ef4444;
+  --color-idle: #8f8f8f;
+  --color-err: #f87171;
   --color-warn: #f59e0b;
-  --color-run: #3b82f6;
+  --color-run: #60a5fa;
   --radius-ui: 6px;
+  /* Cards and sheets people touch, on phones and on the home page. */
+  --radius-card: 14px;
 }
 
-/* The sidebar is an icon rail that opens over the page while hovered, keyboard-focused, or its menu is open. */
+/* The sidebar is an icon rail that opens over the page while hovered, keyboard-focused, or its menu is open; pinned, it stays open beside the page. */
 @custom-variant expanded {
-  &:where(.rail:hover, .rail:has(:focus-visible), .rail[data-open]) { @slot; }
-  :where(.rail:hover, .rail:has(:focus-visible), .rail[data-open]) & { @slot; }
+  &:where(.rail:hover, .rail:has(:focus-visible), .rail[data-open], .rail[data-pinned]) { @slot; }
+  :where(.rail:hover, .rail:has(:focus-visible), .rail[data-open], .rail[data-pinned]) & { @slot; }
 }
 
 @layer base {
-html, body, #root { height: 100%; }
+html, body { height: 100%; }
+/* The part of a phone's screen that shows, not the part behind the browser's bars. */
+#root { height: 100dvh; }
 body {
   margin: 0;
   background: var(--color-bg);
@@ -42,6 +49,101 @@ body {
 ::selection { background: #3b82f655; }
 * { scrollbar-width: thin; scrollbar-color: #333 transparent; }
 input, textarea, select, button { font: inherit; color: inherit; }
+/* Where the keyboard is, always visible. */
+:focus-visible { outline: 2px solid var(--color-ink); outline-offset: 2px; }
+:is(input, textarea, select):focus-visible { outline-offset: -1px; }
+[tabindex="-1"]:focus-visible { outline: none; }
+/* A smaller text size makes phones zoom into the field. */
+@media (pointer: coarse) {
+  input, textarea, select { font-size: 16px !important; }
+}
+input[type='search']::-webkit-search-cancel-button { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+  .animate-pulse { animation: none; }
+}
+@media (prefers-contrast: more) {
+  :root {
+    --color-line: #5c5c5c;
+    --color-line-strong: #8f8f8f;
+    --color-field: #b4b4b4;
+    --color-fg-2: #dedede;
+    --color-fg-3: #c4c4c4;
+  }
+}
+}
+
+@layer components {
+/* A small icon with room around it to press: 24px for a mouse, 44px for a finger. */
+.hit { position: relative; }
+.hit::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, 24px);
+  height: max(100%, 24px);
+  transform: translate(-50%, -50%);
+}
+@media (pointer: coarse) { .hit::after { width: max(100%, 44px); height: max(100%, 44px); } }
+
+/* The link that opens a row (components/ui.tsx `RowLink`): with the keyboard on it, the whole row is outlined. */
+.row-link:focus-visible { outline: none; }
+:is(tr, .fill-row):has(.row-link:focus-visible) { outline: 2px solid var(--color-ink); outline-offset: -2px; }
+/* On a card it covers all of it, so a press anywhere opens it; controls beside it stay above. */
+.fill-row { position: relative; }
+.row-cover::after { content: ''; position: absolute; inset: 0; z-index: 1; }
+
+/* Tables (components/ui.tsx `Table`): in a narrow space each row becomes a card, its cells labelled by their column. */
+.table-box { container-type: inline-size; }
+@container (max-width: 46rem) {
+  .table-box > table, .table-box > table > tbody { display: block; }
+  .table-box { position: relative; }
+  .table-box > table > thead { display: block; position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .table-box > table > tbody > tr { position: relative; display: block; padding: 0.75rem 1rem; border-bottom: 1px solid var(--color-line); }
+  .table-box > table > tbody > tr:last-child { border-bottom: 0; }
+  .table-box > table > tbody > tr > td {
+    display: block;
+    width: auto !important;
+    height: auto !important;
+    padding: 0.1875rem 0 !important;
+    border: 0 !important;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .table-box > table > tbody > tr > td[data-label] {
+    display: grid;
+    grid-template-columns: minmax(5.5rem, max-content) minmax(0, 1fr);
+    column-gap: 1rem;
+    justify-items: end;
+    text-align: right;
+  }
+  .table-box > table > tbody > tr > td[data-label] > * { max-width: 100%; }
+  .table-box > table > tbody > tr > td[data-label]::before { content: attr(data-label); grid-column: 1; grid-row: 1 / span 6; justify-self: start; color: var(--color-fg-3); font-family: var(--font-sans); font-size: 12.5px; font-weight: 400; line-height: 1.6; text-align: left; }
+  .table-box > table > tbody > tr > td[data-lead] { padding-bottom: 0.5rem !important; }
+  /* The row's own buttons close the card; a lone "…" menu sits in its corner. */
+  .table-box > table > tbody > tr > td[data-actions] { display: flex; justify-content: flex-end; padding-top: 0.5rem !important; }
+  .table-box > table > tbody > tr > td[data-actions] > * { gap: 1.5rem; }
+  .table-box > table > tbody > tr:has(> td[data-actions='menu']) > td[data-lead] { padding-right: 2.5rem !important; }
+  .table-box > table > tbody > tr > td[data-actions='menu'] { position: absolute; top: 0.75rem; right: 0.75rem; padding: 0.375rem 0.25rem !important; }
+  .table-box > table > tbody > tr > td:empty { display: none; }
+  .table-box > table > tbody > tr > td[colspan] { display: block; text-align: left; }
+}
+
+/* On a tablet the card's lines go in two columns. */
+@container (min-width: 34rem) and (max-width: 46rem) {
+  .table-box > table > tbody > tr { display: grid; grid-template-columns: 1fr 1fr; column-gap: 2.5rem; }
+  .table-box > table > tbody > tr > :is(td[data-lead], td[data-actions], td[colspan]) { grid-column: 1 / -1; }
+}
+
+/* A row of tabs or chips wider than the screen slides sideways. */
+.slide-x { overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+.slide-x::-webkit-scrollbar { display: none; }
+}
+
+/* With the keyboard up on a short screen the tab bar makes room for what is being typed. */
+@media (max-height: 560px) {
+  .app-shell:has(:is(textarea, input, select):focus) > .tab-bar { display: none; }
 }
 .label-caps { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-fg-3); }
 .xterm { padding: 12px; height: 100%; }
@@ -87,7 +189,7 @@ input, textarea, select, button { font: inherit; color: inherit; }
 @keyframes character-blink { 0%, 100% { opacity: 0; } 95% { opacity: 1; } 98% { opacity: 0; } }
 .character-working { animation: character-bob 0.9s ease-in-out infinite alternate; transform-origin: 50% 100%; }
 @keyframes character-bob { from { transform: translateY(4%) scale(1.04, 0.95); } to { transform: translateY(-6%) scale(0.98, 1.03); } }
-@media (prefers-reduced-motion: reduce) { .character-blink, .character-working { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .character-blink, .character-working, .msg-flash { animation: none; } }
 
 /* A message scrolled to from a quote of it. */
 @keyframes msg-flash { from { box-shadow: 0 0 0 3px rgb(250 250 250 / 0.35); } to { box-shadow: 0 0 0 3px rgb(250 250 250 / 0); } }

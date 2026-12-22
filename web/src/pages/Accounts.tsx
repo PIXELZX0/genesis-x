@@ -39,7 +39,7 @@ export default function Accounts() {
           </Button>
         }
       />
-      <div className="mt-6 flex items-center justify-between">
+      <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
         <SearchBox value={q} onChange={setQ} placeholder={t('channelsPage.search')} className="w-[260px]" />
         <Segmented
           value={filter}
@@ -65,7 +65,7 @@ export default function Accounts() {
             </Empty>
           ) : (
             <>
-              <div className="flex h-[34px] items-center gap-3 border-b border-line px-4">
+              <div aria-hidden className="hidden h-[34px] items-center gap-3 border-b border-line px-4 md:flex">
                 <span className="label-caps w-[30px] shrink-0" />
                 <span className="label-caps flex-1">{t('channelsPage.colChannel')}</span>
                 <span className="label-caps w-[200px] shrink-0">{t('channelsPage.colAgent')}</span>
@@ -120,9 +120,9 @@ function AssignAgent({ channel: c, agents }: { channel: Channel; agents: Agent[]
   const hint = c.plugin && targets.length <= 1 ? t('channelsPage.pluginOnly', { plugin: c.plugin.name }) : undefined
   const choices = targets.length + (detachable ? 1 : 0)
   return (
-    <div className="w-[200px] shrink-0" title={hint}>
+    <div className="w-full shrink-0 md:w-[200px]" title={hint}>
       {c.can_manage && choices > 1 ? (
-        <Select value={c.agent?.id ?? ''} disabled={assign.isPending} onChange={(e) => pick(e.target.value)} className={c.agent ? '!h-[30px] text-[13px]' : '!h-[30px] text-[13px] text-fg-3'}>
+        <Select aria-label={`${c.name}: ${t('channelsPage.colAgent')}`} value={c.agent?.id ?? ''} disabled={assign.isPending} onChange={(e) => pick(e.target.value)} className={c.agent ? 'md:!h-[30px] md:text-[13px]' : 'md:!h-[30px] text-[13px] text-fg-3'}>
           {detachable && <option value="">{t('accounts.notAttached')}</option>}
           {targets.map((a) => (
             <option key={a.id} value={a.id}>

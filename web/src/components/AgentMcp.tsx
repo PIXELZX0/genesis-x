@@ -228,7 +228,7 @@ export function AgentMcp({ agent }: { agent: Agent }) {
   return (
     <div className="flex flex-col gap-4">
       <p className="text-[13px] text-fg-2">{t('mcp.hint')}</p>
-      <div className="grid grid-cols-[1fr_380px] items-start gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] items-start gap-6">
         <Panel title={t('mcp.servers')} action={<span className="font-mono text-[11px] text-fg-3">{servers.length || ''}</span>}>
           {list.data?.length === 0 ? (
             <Empty title={t('mcp.none')}>{t('mcp.noneBody')}</Empty>
@@ -281,7 +281,7 @@ export function AgentMcp({ agent }: { agent: Agent }) {
                           {t('mcp.test')}
                         </Button>
                       )}
-                      <button className="cursor-pointer text-fg-3 hover:text-err" title={t('common.delete')} onClick={() => remove.mutate(m.id)}>
+                      <button className="hit cursor-pointer text-fg-3 hover:text-err" title={t('common.delete')} onClick={() => remove.mutate(m.id)}>
                         <Trash2 size={14} />
                       </button>
                     </div>

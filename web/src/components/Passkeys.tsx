@@ -82,7 +82,7 @@ export function Passkeys({ onClose }: { onClose: () => void }) {
               >
                 <Pencil size={15} />
               </button>
-              <button title={t('passkey.remove')} className="cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('passkey.removeConfirm', { name: p.name })) && remove.mutate(p.id)}>
+              <button title={t('passkey.remove')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('passkey.removeConfirm', { name: p.name })) && remove.mutate(p.id)}>
                 <Trash2 size={15} />
               </button>
             </div>

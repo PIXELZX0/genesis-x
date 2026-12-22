@@ -6,7 +6,7 @@ import { AgentCharacter } from '../components/Character'
 import { Choice } from '../components/Choice'
 import { Page } from '../components/Page'
 import { LockButton, VaultGate, useVaultLock } from '../components/VaultGate'
-import { Button, Checkbox, CopyButton, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, SearchBox, Tag, Td, Textarea, Th, cx } from '../components/ui'
+import { Button, Tick, CopyButton, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, SearchBox, Tag, Td, Textarea, Th, cx, Table, RowLink } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago } from '../format'
 import { t } from '../i18n'
@@ -69,7 +69,7 @@ function VaultItems() {
             {t('vault.noneBody')}
           </Empty>
         ) : (
-          <table className="w-full table-fixed">
+          <Table>
             <thead>
               <tr>
                 <Th>{t('col.name')}</Th>
@@ -88,7 +88,9 @@ function VaultItems() {
                         <KindIcon item={i} />
                       </span>
                       <div className="min-w-0">
-                        <p className="truncate text-[14px]">{i.name}</p>
+                        <p className="truncate text-[14px]">
+                          <RowLink onClick={() => setOpen(i)}>{i.name}</RowLink>
+                        </p>
                         <p className="truncate font-mono text-[11.5px] text-fg-3">
                           {i.kind === 'api_key'
                             ? `$${i.env_name}`
@@ -106,7 +108,7 @@ function VaultItems() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         )}
       </Panel>
       {open && <ItemModal item={open === 'new' ? null : open} onClose={() => setOpen(null)} />}
@@ -192,7 +194,7 @@ function ItemModal({ item, onClose }: { item: VaultItem | null; onClose: () => v
     >
       {ro && <p className="text-[13px] text-fg-2">{t('vault.manageOnly')}</p>}
       {!item && (
-        <Field label={t('vault.kind')}>
+        <Field group label={t('vault.kind')}>
           <div className="flex gap-3">
             <Choice title={t('vault.kind.login')} sub={t('vault.kind.loginSub')} active={kind === 'login'} onClick={() => setKind('login')} />
             <Choice title={t('vault.kind.api_key')} sub={t('vault.kind.apiKeySub')} active={kind === 'api_key'} onClick={() => setKind('api_key')} />
@@ -244,7 +246,7 @@ function ItemModal({ item, onClose }: { item: VaultItem | null; onClose: () => v
         </Field>
       )}
       {!ro && (
-        <Field label={t('vault.agents')}>
+        <Field group label={t('vault.agents')}>
           {manageable.length === 0 ? (
             <p className="text-[13px] text-fg-3">{t('vault.agentsNone')}</p>
           ) : (
@@ -255,10 +257,12 @@ function ItemModal({ item, onClose }: { item: VaultItem | null; onClose: () => v
                   <button
                     key={a.id}
                     type="button"
+                    role="checkbox"
+                    aria-checked={on}
                     onClick={() => setGranted(on ? granted.filter((g) => g !== a.id) : [...granted, a.id])}
                     className={cx('flex cursor-pointer items-center gap-2 rounded-ui border px-2.5 py-1.5 text-[13px]', on ? 'border-ink text-fg' : 'border-line-strong text-fg-2 hover:border-fg-3')}
                   >
-                    <Checkbox checked={on} onChange={() => {}} />
+                    <Tick checked={on} />
                     <AgentCharacter id={a.id} size={20} /> {a.name}
                   </button>
                 )
@@ -282,9 +286,10 @@ function SecretField({ item, label, value, onChange, disabled, generate }: { ite
   const stored = item?.has_secret && item.can_manage
   const shownStored = reveal.data?.secret
   return (
-    <Field label={label} hint={item?.has_secret ? (shownStored ? t('vault.shownLogged') : t('vault.keep')) : undefined}>
+    <Field group label={label} hint={item?.has_secret ? (shownStored ? t('vault.shownLogged') : t('vault.keep')) : undefined}>
       <div className="flex gap-2">
         <Input
+          aria-label={label}
           type={visible ? 'text' : 'password'}
           value={value}
           onChange={(e) => onChange(e.target.value)}
@@ -380,7 +385,7 @@ function Passkeys({ item }: { item: VaultItem }) {
   })
   const list = useVault().data?.find((i) => i.id === item.id)?.passkeys ?? item.passkeys ?? []
   return (
-    <Field label={t('vault.passkeys')}>
+    <Field group label={t('vault.passkeys')}>
       {list.length === 0 ? (
         <p className="text-[13px] text-fg-3">{t('vault.noPasskeys')}</p>
       ) : (
@@ -398,7 +403,7 @@ function Passkeys({ item }: { item: VaultItem }) {
                 </p>
               </div>
               {item.can_manage && (
-                <button type="button" title={t('common.delete')} className="cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('vault.deletePasskeyConfirm', { site: p.rp_id })) && remove.mutate(p.id)}>
+                <button type="button" title={t('common.delete')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('vault.deletePasskeyConfirm', { site: p.rp_id })) && remove.mutate(p.id)}>
                   <Trash2 size={14} />
                 </button>
               )}

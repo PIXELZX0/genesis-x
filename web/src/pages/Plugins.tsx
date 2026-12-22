@@ -45,7 +45,7 @@ export default function Plugins() {
   return (
     <Page>
       <PageHeader title={t('nav.plugins')} subtitle={t('plugins.subtitle', { org: org.name })} actions={<SearchBox value={q} onChange={setQ} placeholder={t('plugins.search')} className="w-[280px]" />} />
-      <div className="mt-6 grid grid-cols-[1fr_320px] items-start gap-6">
+      <div className="mt-6 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] items-start gap-6">
         <div className="flex min-w-0 flex-col gap-8">
           {repos.isLoading && <p className="text-[13px] text-fg-3">{t('plugins.loading')}</p>}
           <ErrorText error={repos.error} />
@@ -99,7 +99,7 @@ function RepoSection({ repo, q, onInstall }: { repo: PluginRepo; q: string; onIn
       {repo.description && <p className="-mt-1 text-[13px] text-fg-2">{repo.description}</p>}
       {repo.error && <p className="rounded-ui border border-warn/40 bg-warn/10 px-3 py-2 text-[12.5px] text-warn">{t('plugins.syncError', { error: repo.error })}</p>}
       {repo.plugins.length === 0 && !repo.error && <p className="text-[13px] text-fg-3">{t('plugins.emptyRepo')}</p>}
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {shown.map((p) => (
           <PluginCard key={p.name} plugin={p} onInstall={() => onInstall(p)} />
         ))}
@@ -187,7 +187,7 @@ function Repositories({ repos, isAdmin, onChange }: { repos: PluginRepo[]; isAdm
             </p>
           </div>
           {isAdmin && (
-            <button title={t('plugins.sync')} disabled={sync.isPending} onClick={() => sync.mutate(r.id)} className="cursor-pointer text-fg-3 hover:text-fg disabled:opacity-50">
+            <button title={t('plugins.sync')} disabled={sync.isPending} onClick={() => sync.mutate(r.id)} className="hit cursor-pointer text-fg-3 hover:text-fg disabled:opacity-50">
               <RefreshCw size={14} className={cx(sync.isPending && sync.variables === r.id && 'animate-spin')} />
             </button>
           )}
@@ -218,9 +218,11 @@ function Repositories({ repos, isAdmin, onChange }: { repos: PluginRepo[]; isAdm
               if (source.trim()) add.mutate()
             }}
           >
-            <label className="text-[12px] text-fg-2">{t('plugins.addRepo')}</label>
+            <label htmlFor="plugin-repo" className="text-[12px] text-fg-2">
+              {t('plugins.addRepo')}
+            </label>
             <div className="flex gap-2">
-              <Input mono value={source} onChange={(e) => setSource(e.target.value)} placeholder="owner/repo" className="min-w-0 flex-1" />
+              <Input id="plugin-repo" mono value={source} onChange={(e) => setSource(e.target.value)} placeholder="owner/repo" className="min-w-0 flex-1" />
               <Button type="submit" variant="primary" disabled={!source.trim() || add.isPending}>
                 {add.isPending ? t('plugins.adding') : t('common.add')}
               </Button>
@@ -261,9 +263,9 @@ function OrgPlugins({ isAdmin, onChange }: { isAdmin: boolean; onChange: () => v
               </div>
               <span className="truncate text-[12px] text-fg-3">{[p.version && `v${p.version}`, ...offerTags(p)].filter(Boolean).join(' · ')}</span>
             </div>
-            <Toggle checked={p.enabled} disabled={!isAdmin || toggle.isPending} onChange={() => toggle.mutate(p)} />
+            <Toggle checked={p.enabled} label={p.name} disabled={!isAdmin || toggle.isPending} onChange={() => toggle.mutate(p)} />
             {isAdmin && (
-              <button title={t('common.delete')} className="cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('plugins.orgRemoveConfirm', { name: p.name })) && remove.mutate(p)}>
+              <button title={t('common.delete')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('plugins.orgRemoveConfirm', { name: p.name })) && remove.mutate(p)}>
                 <Trash2 size={14} />
               </button>
             )}

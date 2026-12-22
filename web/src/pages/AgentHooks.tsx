@@ -35,18 +35,18 @@ export function HooksPanel({ agent }: { agent: Agent }) {
   return (
     <Panel title={t('hooks.title')}>
       {list.map((h) => (
-        <div key={h.id} className="flex items-center gap-3 border-b border-line px-4 py-3">
-          <span className="w-[92px] shrink-0">
+        <div key={h.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-3 md:flex-nowrap">
+          <span className="w-full md:w-[92px] shrink-0">
             <span className="rounded-[4px] border border-line-strong px-1.5 py-0.5 font-mono text-[11px] text-fg-2">{tr('hooks.event', h.event)}</span>
           </span>
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 max-md:basis-full">
             <p className="truncate font-mono text-[12.5px]">{h.url}</p>
             <p className="truncate text-[12px] text-fg-3">
               {h.event === 'run_end' ? t('hooks.everyRun') : h.tools.length ? h.tools.join(', ') : t('hooks.allTools')}
               {h.blocking && ` · ${t('hooks.blockingNote')}`}
             </p>
           </div>
-          <span className="flex w-[100px] shrink-0 items-center gap-1.5 font-mono text-[11px] text-fg-2">
+          <span className="flex shrink-0 items-center max-md:flex-1 md:w-[100px] gap-1.5 font-mono text-[11px] text-fg-2">
             {h.last_status ? (
               <>
                 <span className={cx('size-[7px] rounded-full', /^2\d\d$/.test(h.last_status) ? 'bg-ok' : 'bg-err')} />
@@ -56,7 +56,7 @@ export function HooksPanel({ agent }: { agent: Agent }) {
               <span className="text-fg-3">{t('hooks.notYet')}</span>
             )}
           </span>
-          <Toggle checked={h.enabled} onChange={() => toggle.mutate(h)} />
+          <Toggle checked={h.enabled} label={`${tr('hooks.event', h.event)} · ${h.url}`} onChange={() => toggle.mutate(h)} />
           <HookMenu agent={agent} hook={h} onEdit={() => setEditing(h)} onSecret={setSecret} />
         </div>
       ))}
@@ -162,7 +162,7 @@ function HookModal({ agent, hook, onClose, onCreated }: { agent: Agent; hook: Ho
         </>
       }
     >
-      <Field label={t('hooks.event')}>
+      <Field group label={t('hooks.event')}>
         <Segmented
           value={f.event}
           onChange={(event) => setF({ ...f, event })}
@@ -187,7 +187,7 @@ function HookModal({ agent, hook, onClose, onCreated }: { agent: Agent; hook: Ho
             <p className="text-[14px]">{t('hooks.blocking')}</p>
             <p className="text-[12.5px] text-fg-3">{t('hooks.blockingSub')}</p>
           </div>
-          <Toggle checked={f.blocking} onChange={(blocking) => setF({ ...f, blocking })} />
+          <Toggle checked={f.blocking} label={t('hooks.blocking')} onChange={(blocking) => setF({ ...f, blocking })} />
         </div>
       )}
       <Field label={t('hooks.timeout')} className="w-[140px]">

@@ -3,7 +3,7 @@ import { ArrowUpRight, CircleArrowUp, RefreshCw } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
 import { api, post, type NodeUpdate, type UpdateInfo, type Updates as UpdatesData } from '../api'
 import { Page } from '../components/Page'
-import { Button, cx, Dot, Empty, ErrorText, Panel, Status, Td, Th } from '../components/ui'
+import { Button, cx, Dot, Empty, ErrorText, Panel, Status, Td, Th, Table } from '../components/ui'
 import { SettingsShell } from './Settings'
 import { useOrg } from '../ctx'
 import { ago } from '../format'
@@ -115,7 +115,7 @@ export default function Updates() {
             {d.nodes.length === 0 ? (
               <Empty title={t('nodes.none')}>{t('nodes.noneBody')}</Empty>
             ) : (
-              <table className="w-full table-fixed">
+              <Table>
                 <thead>
                   <tr>
                     <Th>{t('col.node')}</Th>
@@ -140,7 +140,7 @@ export default function Updates() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </Table>
             )}
           </Panel>
 

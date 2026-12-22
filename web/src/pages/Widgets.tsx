@@ -60,7 +60,7 @@ export default function Widgets() {
                 <p className="text-[13px] font-medium">{t('widgets.tipTitle')}</p>
                 <p className="mt-0.5 text-[12.5px] leading-[1.45] text-fg-2">{t('widgets.tipBody')}</p>
               </div>
-              <button className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => (localStorage.setItem('gx.widgets.tip', 'off'), setTip(false))} aria-label={t('common.close')}>
+              <button className="hit cursor-pointer text-fg-3 hover:text-fg" onClick={() => (localStorage.setItem('gx.widgets.tip', 'off'), setTip(false))} aria-label={t('common.close')}>
                 <X size={14} />
               </button>
             </div>
@@ -176,7 +176,7 @@ export function MakeWidget({ onClose, agentId, idea = '' }: { onClose: () => voi
         </>
       }
     >
-      <Field label={t('widgets.agent')} hint={shell === false ? t('widgets.noShell') : undefined}>
+      <Field group label={t('widgets.agent')} hint={shell === false ? t('widgets.noShell') : undefined}>
         <div className="flex flex-wrap gap-2">
           {agents.data?.map((a) => (
             <button
@@ -192,7 +192,7 @@ export function MakeWidget({ onClose, agentId, idea = '' }: { onClose: () => voi
       <Field label={t('widgets.what')}>
         <Textarea rows={3} value={what} autoFocus placeholder={t('widgets.whatPlaceholder')} onChange={(e) => setWhat(e.target.value)} />
       </Field>
-      <Field label={t('widgets.ideas')}>
+      <Field group label={t('widgets.ideas')}>
         <div className="flex flex-wrap gap-2">
           {IDEAS.map((k) => (
             <button key={k} onClick={() => setWhat(t(k))} className={cx('flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12.5px]', what === t(k) ? 'border-fg text-fg' : 'border-line-strong text-fg-2 hover:text-fg')}>
@@ -264,10 +264,10 @@ export function WidgetDetail({ w, onClose }: { w: CustomWidget; onClose: () => v
           <WidgetView layout={w.layout} data={w.data} family={family} scale={family === 'extra_large' ? 0.8 : 1} />
         </div>
       </div>
-      <Field label={t('widgets.data')} hint={t('widgets.dataHint')}>
+      <Field group label={t('widgets.data')} hint={t('widgets.dataHint')}>
         <pre className="max-h-[180px] overflow-auto rounded-ui border border-line bg-bg px-3 py-2.5 font-mono text-[12px] leading-[1.5] text-fg-2">{JSON.stringify(w.data, null, 2)}</pre>
       </Field>
-      <Field label={t('widgets.refresh')} hint={w.refresh ? t('widgets.refreshHint', { agent: agentName(w) }) : t('widgets.noRefresh', { agent: agentName(w) })}>
+      <Field group label={t('widgets.refresh')} hint={w.refresh ? t('widgets.refreshHint', { agent: agentName(w) }) : t('widgets.noRefresh', { agent: agentName(w) })}>
         {w.refresh && (
           <div className="flex flex-col gap-3 rounded-ui border border-line p-3">
             <div className="flex min-w-0 items-center gap-2">
@@ -278,7 +278,7 @@ export function WidgetDetail({ w, onClose }: { w: CustomWidget; onClose: () => v
               {w.refresh.computer?.name && <Tag>{w.refresh.computer.name}</Tag>}
             </div>
             <div className="flex items-center gap-3">
-              <Select className="w-[200px]" value={w.refresh.every_minutes ?? 0} onChange={(e) => save.mutate({ every_minutes: Number(e.target.value) || null })}>
+              <Select aria-label={t('widgets.refresh')} className="w-[200px]" value={w.refresh.every_minutes ?? 0} onChange={(e) => save.mutate({ every_minutes: Number(e.target.value) || null })}>
                 {EVERY.map((m) => (
                   <option key={m} value={m}>
                     {everyLabel(m)}

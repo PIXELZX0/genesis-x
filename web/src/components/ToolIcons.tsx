@@ -30,7 +30,8 @@ export function ToolIcons({ tools }: { tools: string[] }) {
     <span className="flex items-center gap-2 text-fg-2">
       {tools.map((t) => (
         <span key={t} title={TOOL_META[t]?.label ?? t}>
-          {TOOL_META[t]?.icon}
+          <span aria-hidden>{TOOL_META[t]?.icon}</span>
+          <span className="sr-only">{TOOL_META[t]?.label ?? t}</span>
         </span>
       ))}
     </span>

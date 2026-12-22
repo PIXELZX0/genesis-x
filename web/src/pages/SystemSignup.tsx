@@ -31,7 +31,7 @@ export default function SystemSignup() {
     <SettingsShell tab="signup">
       <ErrorText error={q.error ?? save.error} />
       {d && open !== null && (
-        <div className="mt-5 grid items-start gap-6 lg:grid-cols-[1fr_380px]">
+        <div className="mt-5 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
           <Panel
             title={t('signup.who')}
             action={d.updated_at && <span className="font-mono text-[11px] text-fg-3">{t('signup.updated', { ago: ago(d.updated_at), by: d.updated_by ?? '—' })}</span>}

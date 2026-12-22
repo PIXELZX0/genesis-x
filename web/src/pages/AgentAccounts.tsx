@@ -97,7 +97,7 @@ export function AccountsTab({ agent }: { agent: Agent }) {
   const refused = q.data?.refused ?? []
   const available = q.data?.available ?? []
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_380px] items-start gap-6">
+    <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] items-start gap-6">
       <div className="flex flex-col gap-6">
         <Panel title={t('channels.title')}>
           {channels.map((c) => (
@@ -234,7 +234,7 @@ function AttachModal({ agent, onClose, onNew }: { agent: Agent; onClose: () => v
 export function SlackNext({ created, onClose }: { created: { name: string; request_url: string | null }; onClose: () => void }) {
   return (
     <Modal title={t('channels.slackNext')} subtitle={t('channels.slackNextSub', { name: created.name })} onClose={onClose} footer={<Button variant="primary" onClick={onClose}>{t('common.done')}</Button>}>
-      <Field label={t('channels.requestUrl')}>
+      <Field group label={t('channels.requestUrl')}>
         <Copyable value={created.request_url!} />
       </Field>
       <p className="text-[12.5px] leading-relaxed text-fg-3">{t('channels.slackSetup')}</p>
@@ -247,18 +247,18 @@ export function ChannelRow({ channel: c, canManage, onEdit, assign }: { channel:
   const qc = useQueryClient()
   const toggle = useMutation({ mutationFn: () => patch(`/api/channels/${c.id}`, { enabled: !c.enabled }), onSettled: () => refresh(qc) })
   return (
-    <div className="flex items-center gap-3 border-b border-line px-4 py-3">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-3 md:flex-nowrap">
       <KindIcon kind={c.kind} />
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 max-md:basis-3/4">
         <p className="truncate text-[13.5px] font-medium">{c.name}</p>
         <p className="truncate text-[12px] text-fg-3">{describe(c)}</p>
       </div>
       {assign}
-      <span className="flex w-[130px] shrink-0 items-center gap-1.5 font-mono text-[11px] text-fg-2" title={c.last_error ?? undefined}>
+      <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] max-md:flex-1 md:w-[130px] text-fg-2" title={c.last_error ?? undefined}>
         <span className={cx('size-[7px] rounded-full', !c.enabled || !c.agent ? 'bg-fg-3' : c.status === 'connected' ? 'bg-ok' : c.status === 'error' ? 'bg-err' : 'bg-warn')} />
         {!c.enabled ? t('channels.off') : !c.agent ? t('accounts.statusUnattached') : `${tr('channels.status', c.status ?? 'starting')}${c.last_event_at ? ` · ${ago(c.last_event_at)}` : ''}`}
       </span>
-      <Toggle checked={c.enabled} disabled={!canManage} onChange={() => toggle.mutate()} />
+      <Toggle checked={c.enabled} label={c.name} disabled={!canManage} onChange={() => toggle.mutate()} />
       {canManage ? <ChannelMenu channel={c} onEdit={onEdit} /> : <span className="w-4" />}
     </div>
   )
@@ -303,7 +303,7 @@ export function RefusedPanel({ refused, channels }: { refused: Refused[]; channe
                 <Button size="sm" disabled={allow.isPending} onClick={() => allow.mutate(r)}>
                   {t('channels.allow')}
                 </Button>
-                <button type="button" title={t('channels.dismiss')} className="cursor-pointer text-fg-3 hover:text-fg" onClick={() => dismiss.mutate(r)}>
+                <button type="button" title={t('channels.dismiss')} className="hit cursor-pointer text-fg-3 hover:text-fg" onClick={() => dismiss.mutate(r)}>
                   <X size={15} />
                 </button>
               </>
@@ -439,7 +439,7 @@ export function ChannelModal({
     >
       {picker}
       {!channel && (
-        <Field label={t('channels.service')} hint={offer ? t('channels.fromPlugin', { plugin: offer.plugin, description: offer.description }) : undefined}>
+        <Field group label={t('channels.service')} hint={offer ? t('channels.fromPlugin', { plugin: offer.plugin, description: offer.description }) : undefined}>
           <Segmented value={kind} onChange={(kind) => setF({ ...f, kind })} options={services} className="self-start" />
         </Field>
       )}
@@ -475,7 +475,7 @@ export function ChannelModal({
           <p className="text-[14px]">{t('channels.everyoneLabel')}</p>
           <p className="text-[12.5px] text-fg-3">{t('channels.everyoneSub')}</p>
         </div>
-        <Toggle checked={f.everyone} onChange={(everyone) => setF({ ...f, everyone })} />
+        <Toggle checked={f.everyone} label={t('channels.everyoneLabel')} onChange={(everyone) => setF({ ...f, everyone })} />
       </div>
       <Field
         label={t('channels.allowed')}
@@ -489,7 +489,7 @@ export function ChannelModal({
           <p className="text-[14px]">{offer || tg ? (offer ? t('channels.rooms') : t('channels.groups')) : t('channels.mentions')}</p>
           <p className="text-[12.5px] text-fg-3">{offer || tg ? t('channels.groupsSub') : t('channels.mentionsSub')}</p>
         </div>
-        <Toggle checked={f.groups} onChange={(groups) => setF({ ...f, groups })} />
+        <Toggle checked={f.groups} label={offer ? t('channels.rooms') : tg ? t('channels.groups') : t('channels.mentions')} onChange={(groups) => setF({ ...f, groups })} />
       </div>
     </Modal>
   )

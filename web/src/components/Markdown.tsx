@@ -27,8 +27,9 @@ export function normalizeMath(src: string): string {
 
 const components: Components = {
   a: ({ node: _node, ...p }) => <a {...p} target="_blank" rel="noopener noreferrer" />,
+  pre: ({ node: _node, ...p }) => <pre {...p} tabIndex={0} />,
   table: ({ node: _node, ...p }) => (
-    <div className="md-table">
+    <div className="md-table" tabIndex={0}>
       <table {...p} />
     </div>
   ),

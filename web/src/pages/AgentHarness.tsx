@@ -35,7 +35,7 @@ export function HarnessTab({ agent }: { agent: Agent }) {
       }}
     >
       <fieldset disabled={ro} className="contents">
-        <div className="grid grid-cols-[1fr_380px] items-start gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] items-start gap-6">
           <div className="flex flex-col gap-6">
             <ContextPanel agent={agent} h={h} set={set} />
             <FallbacksPanel agent={agent} h={h} set={set} />
@@ -92,11 +92,11 @@ function ContextPanel({ agent, h, set }: PanelProps) {
   const at = h.compact_at ?? agent.harness_defaults.compact_at
   return (
     <Panel title={t('harness.context')} bodyClass="flex flex-col gap-4 p-4">
-      <div className="grid grid-cols-[1fr_auto] gap-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_auto]">
         <Field label={t('harness.window')} hint={t(agent.harness_defaults.context_window_source === 'provider' ? 'harness.windowHintProvider' : 'harness.windowHint', { model: agent.model, n: agent.harness_defaults.context_window.toLocaleString() })}>
           <Input mono inputMode="numeric" value={h.context_window?.toLocaleString() ?? ''} placeholder={agent.harness_defaults.context_window.toLocaleString()} onChange={(e) => set({ context_window: num(e.target.value) })} />
         </Field>
-        <Field label={t('harness.compactAt')}>
+        <Field group label={t('harness.compactAt')}>
           <Segmented value={String(at)} onChange={(v) => set({ compact_at: Number(v) })} options={COMPACT_AT.map((x) => ({ id: String(x), label: `${Math.round(x * 100)}%` }))} />
         </Field>
       </div>
@@ -106,14 +106,14 @@ function ContextPanel({ agent, h, set }: PanelProps) {
           <p className="text-[14px]">{t('harness.compressResults')}</p>
           <p className="text-[12.5px] leading-relaxed text-fg-3">{t('harness.compressResultsSub')}</p>
         </div>
-        <Toggle checked={h.compress_results ?? true} onChange={(v) => set({ compress_results: v ? undefined : false })} />
+        <Toggle checked={h.compress_results ?? true} label={t('harness.compressResults')} onChange={(v) => set({ compress_results: v ? undefined : false })} />
       </div>
       <div className="flex items-center justify-between gap-4 border-t border-line pt-4">
         <div>
           <p className="text-[14px]">{t('harness.scripts')}</p>
           <p className="text-[12.5px] leading-relaxed text-fg-3">{t('harness.scriptsSub')}</p>
         </div>
-        <Toggle checked={h.scripts ?? true} onChange={(v) => set({ scripts: v ? undefined : false })} />
+        <Toggle checked={h.scripts ?? true} label={t('harness.scripts')} onChange={(v) => set({ scripts: v ? undefined : false })} />
       </div>
     </Panel>
   )
@@ -124,9 +124,9 @@ const TOOLS = ['*', 'bash', 'script', 'read_file', 'write_file', 'edit_file', 'g
 const ACTIONS: PolicyAction[] = ['allow', 'ask', 'deny']
 const actionTone: Record<PolicyAction, string> = { allow: 'text-fg-2 border-line-strong', ask: 'text-warn border-warn/60', deny: 'text-err border-err/60' }
 
-function ActionSelect({ value, onChange }: { value: PolicyAction; onChange: (a: PolicyAction) => void }) {
+function ActionSelect({ value, onChange, label }: { value: PolicyAction; onChange: (a: PolicyAction) => void; label: string }) {
   return (
-    <select value={value} onChange={(e) => onChange(e.target.value as PolicyAction)} className={cx('h-[24px] cursor-pointer rounded-[4px] border bg-transparent px-1.5 font-mono text-[11.5px] outline-none', actionTone[value])}>
+    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value as PolicyAction)} className={cx('h-[24px] cursor-pointer rounded-[4px] border bg-transparent px-1.5 font-mono text-[11.5px] pointer-coarse:h-10', actionTone[value])}>
       {ACTIONS.map((a) => (
         <option key={a} value={a} className="bg-surface text-fg">
           {tr('harness.action', a)}
@@ -153,30 +153,30 @@ function PolicyPanel({ h, set }: PanelProps) {
           <option key={x} value={x} />
         ))}
       </datalist>
-      <div className="grid grid-cols-[118px_1fr_auto_auto]">
+      <div className="grid grid-cols-[104px_minmax(0,1fr)_auto] md:grid-cols-[118px_minmax(0,1fr)_auto_auto]">
         <span className={cx(cell, 'label-caps bg-surface/40')}>{t('harness.tool')}</span>
         <span className={cx(cell, 'label-caps bg-surface/40')}>{t('harness.matches')}</span>
         <span className={cx(cell, 'label-caps bg-surface/40')}>{t('harness.actionCol')}</span>
-        <span className={cx(cell, 'bg-surface/40')} />
+        <span className={cx(cell, 'hidden bg-surface/40 md:flex')} />
         {rules.map((r, i) => (
           <div key={i} className="contents">
             <span className={cell}>
-              <input list="gx-tools" value={r.tool} onChange={(e) => edit(i, { tool: e.target.value.trim() })} className="w-full min-w-0 bg-transparent font-mono text-[12.5px] outline-none" />
+              <input list="gx-tools" aria-label={`${t('harness.tool')} ${i + 1}`} value={r.tool} onChange={(e) => edit(i, { tool: e.target.value.trim() })} className="w-full min-w-0 bg-transparent font-mono text-[12.5px]" />
             </span>
             <span className={cell}>
-              <input value={r.pattern} placeholder="*" onChange={(e) => edit(i, { pattern: e.target.value })} className="w-full min-w-0 bg-transparent font-mono text-[12.5px] text-fg-2 outline-none placeholder:text-fg-3" />
+              <input aria-label={`${t('harness.matches')} ${i + 1}`} value={r.pattern} placeholder="*" onChange={(e) => edit(i, { pattern: e.target.value })} className="w-full min-w-0 bg-transparent font-mono text-[12.5px] text-fg-2 placeholder:text-fg-3" />
             </span>
             <span className={cell}>
-              <ActionSelect value={r.action} onChange={(action) => edit(i, { action })} />
+              <ActionSelect label={`${t('harness.actionCol')} ${i + 1}`} value={r.action} onChange={(action) => edit(i, { action })} />
             </span>
-            <span className={cx(cell, 'gap-1 text-fg-3')}>
-              <button type="button" disabled={i === 0} onClick={() => move(i, -1)} className="cursor-pointer hover:text-fg disabled:opacity-30" title={t('harness.up')}>
+            <span className={cx(cell, 'gap-2 text-fg-3 max-md:col-span-3 max-md:justify-end max-md:gap-6')}>
+              <button type="button" disabled={i === 0} onClick={() => move(i, -1)} className="hit cursor-pointer hover:text-fg disabled:opacity-30" aria-label={t('harness.up')} title={t('harness.up')}>
                 <ArrowUp size={13} />
               </button>
-              <button type="button" disabled={i === rules.length - 1} onClick={() => move(i, 1)} className="cursor-pointer hover:text-fg disabled:opacity-30" title={t('harness.down')}>
+              <button type="button" disabled={i === rules.length - 1} onClick={() => move(i, 1)} className="hit cursor-pointer hover:text-fg disabled:opacity-30" aria-label={t('harness.down')} title={t('harness.down')}>
                 <ArrowDown size={13} />
               </button>
-              <button type="button" onClick={() => setRules(rules.filter((_, k) => k !== i))} className="cursor-pointer hover:text-err" title={t('common.delete')}>
+              <button type="button" onClick={() => setRules(rules.filter((_, k) => k !== i))} className="hit cursor-pointer hover:text-err" aria-label={t('common.delete')} title={t('common.delete')}>
                 <X size={13} />
               </button>
             </span>
@@ -184,10 +184,10 @@ function PolicyPanel({ h, set }: PanelProps) {
         ))}
         <span className={cx(cell, 'col-span-2 text-[12.5px] text-fg-2')}>{t('harness.everythingElse')}</span>
         <span className={cell}>
-          <ActionSelect value={h.policy_default ?? 'allow'} onChange={(a) => set({ policy_default: a })} />
+          <ActionSelect label={t('harness.everythingElse')} value={h.policy_default ?? 'allow'} onChange={(a) => set({ policy_default: a })} />
         </span>
-        <span className={cx(cell, 'text-fg-3')}>
-          <Lock size={13} />
+        <span className={cx(cell, 'hidden text-fg-3 md:flex')}>
+          <Lock size={13} aria-hidden />
         </span>
       </div>
       <div className="flex items-center justify-between px-3 py-2.5">
@@ -239,7 +239,7 @@ function ApprovalsPanel({ h, set }: PanelProps) {
           <p className="text-[12.5px] text-fg-3">{t('harness.timeoutSub')}</p>
         </div>
         <div className="flex w-[110px] items-center gap-2">
-          <Input mono inputMode="numeric" value={h.approval_timeout_mins ?? ''} placeholder="30" onChange={(e) => set({ approval_timeout_mins: num(e.target.value) })} />
+          <Input aria-label={t('harness.timeout')} mono inputMode="numeric" value={h.approval_timeout_mins ?? ''} placeholder="30" onChange={(e) => set({ approval_timeout_mins: num(e.target.value) })} />
           <span className="text-[12px] text-fg-3">{t('harness.min')}</span>
         </div>
       </div>
@@ -266,10 +266,10 @@ function FallbacksPanel({ h, set }: PanelProps) {
       {list.map((f, i) => {
         const provider = providers.data?.find((p) => p.id === f.credential_id)
         return (
-          <div key={i} className="flex items-center gap-3 border-b border-line px-4 py-3">
+          <div key={i} className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3 md:flex-nowrap">
             <span className="w-3 font-mono text-[12px] text-fg-3">{i + 1}</span>
-            <div className="w-[190px] shrink-0">
-              <Select value={f.credential_id} onChange={(e) => edit(i, { credential_id: e.target.value, model: providers.data?.find((p) => p.id === e.target.value)?.models[0] ?? '' })}>
+            <div className="min-w-0 max-md:flex-1 md:w-[190px] md:shrink-0">
+              <Select aria-label={`${t('common.provider')} ${i + 1}`} value={f.credential_id} onChange={(e) => edit(i, { credential_id: e.target.value, model: providers.data?.find((p) => p.id === e.target.value)?.models[0] ?? '' })}>
                 {providers.data?.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -277,10 +277,10 @@ function FallbacksPanel({ h, set }: PanelProps) {
                 ))}
               </Select>
             </div>
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-1 max-md:order-last max-md:basis-full">
               <ModelSelect provider={provider} value={f.model} onChange={(model) => edit(i, { model })} />
             </div>
-            <button type="button" onClick={() => setList(list.filter((_, k) => k !== i))} className="cursor-pointer text-fg-3 hover:text-err" title={t('common.delete')}>
+            <button type="button" onClick={() => setList(list.filter((_, k) => k !== i))} className="hit cursor-pointer text-fg-3 hover:text-err" title={t('common.delete')}>
               <X size={14} />
             </button>
           </div>
@@ -307,7 +307,7 @@ function BudgetsPanel({ agent, h, set }: PanelProps) {
   return (
     <Panel title={t('harness.budgets')}>
       <div className="flex flex-col gap-4 p-4">
-        <div className="grid grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <Field label={t('harness.maxTurns')} hint={t('harness.turnsHint')}>
             <TurnsInput value={h.max_turns} placeholder={String(agent.harness_defaults.max_turns)} onChange={(v) => set({ max_turns: v })} />
           </Field>
@@ -351,7 +351,7 @@ function SubagentsPanel({ agent, h, set }: PanelProps) {
           <p className="text-[14px]">{t('harness.delegate')}</p>
           <p className="text-[12.5px] text-fg-3">{t('harness.delegateSub')}</p>
         </div>
-        <Toggle checked={on} onChange={(v) => set({ delegation: v ? {} : undefined })} />
+        <Toggle checked={on} label={t('harness.delegate')} onChange={(v) => set({ delegation: v ? {} : undefined })} />
       </div>
       {on && (
         <>
@@ -362,16 +362,17 @@ function SubagentsPanel({ agent, h, set }: PanelProps) {
                 <span key={id} className="flex items-center gap-1.5 rounded-[4px] border border-line-strong px-2 py-[3px] text-[12px]">
                   <AgentCharacter id={id} size={18} />
                   {name(id)}
-                  <button type="button" onClick={() => setD({ agents: chosen.filter((x) => x !== id) })} className="cursor-pointer text-fg-3 hover:text-err">
+                  <button type="button" aria-label={`${name(id)}: ${t('common.delete')}`} onClick={() => setD({ agents: chosen.filter((x) => x !== id) })} className="hit cursor-pointer text-fg-3 hover:text-err">
                     <X size={12} />
                   </button>
                 </span>
               ))}
               {others.length > 0 && (
                 <select
+                  aria-label={t('common.add')}
                   value=""
                   onChange={(e) => e.target.value && setD({ agents: [...chosen, e.target.value] })}
-                  className="h-[24px] cursor-pointer rounded-[4px] bg-transparent px-1 text-[12px] text-fg-2 outline-none hover:text-fg"
+                  className="h-[24px] cursor-pointer rounded-[4px] bg-transparent px-1 text-[12px] text-fg-2 hover:text-fg pointer-coarse:h-10"
                 >
                   <option value="">+ {t('common.add')}</option>
                   {others.map((a) => (
@@ -384,7 +385,7 @@ function SubagentsPanel({ agent, h, set }: PanelProps) {
               {chosen.length === 0 && others.length === 0 && <span className="text-[12px] text-fg-3">{t('harness.onlyItself')}</span>}
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3 border-b border-line px-4 py-3">
+          <div className="grid grid-cols-1 gap-3 border-b sm:grid-cols-2 border-line px-4 py-3">
             <Field label={t('harness.subTurns')} hint={t('harness.turnsHint')}>
               <TurnsInput value={d?.max_turns} placeholder="30" onChange={(v) => setD({ max_turns: v })} />
             </Field>
@@ -414,7 +415,7 @@ function MessagingPanel({ agent, h, set }: PanelProps) {
           <p className="text-[14px]">{t('harness.messageAgents')}</p>
           <p className="text-[12.5px] text-fg-3">{t('harness.messageAgentsSub')}</p>
         </div>
-        <Toggle checked={on} onChange={(v) => set({ messaging: v ? {} : undefined })} />
+        <Toggle checked={on} label={t('harness.messageAgents')} onChange={(v) => set({ messaging: v ? {} : undefined })} />
       </div>
       {on && (
         <div className="flex flex-col gap-2 border-b border-line px-4 py-3">
@@ -424,16 +425,17 @@ function MessagingPanel({ agent, h, set }: PanelProps) {
               <span key={id} className="flex items-center gap-1.5 rounded-[4px] border border-line-strong px-2 py-[3px] text-[12px]">
                 <AgentCharacter id={id} size={18} />
                 {name(id)}
-                <button type="button" onClick={() => set({ messaging: { agents: chosen.filter((x) => x !== id) } })} className="cursor-pointer text-fg-3 hover:text-err">
+                <button type="button" aria-label={`${name(id)}: ${t('common.delete')}`} onClick={() => set({ messaging: { agents: chosen.filter((x) => x !== id) } })} className="hit cursor-pointer text-fg-3 hover:text-err">
                   <X size={12} />
                 </button>
               </span>
             ))}
             {others.length > 0 && (
               <select
+                aria-label={t('common.add')}
                 value=""
                 onChange={(e) => e.target.value && set({ messaging: { agents: [...chosen, e.target.value] } })}
-                className="h-[24px] cursor-pointer rounded-[4px] bg-transparent px-1 text-[12px] text-fg-2 outline-none hover:text-fg"
+                className="h-[24px] cursor-pointer rounded-[4px] bg-transparent px-1 text-[12px] text-fg-2 hover:text-fg pointer-coarse:h-10"
               >
                 <option value="">+ {t('common.add')}</option>
                 {others.map((a) => (

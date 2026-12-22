@@ -106,7 +106,7 @@ export function InstallPluginModal({ repo, plugin: p, preselect, onClose, onDone
         )}
       </div>
       {isAdmin && (
-        <Field label={t('plugins.installFor')}>
+        <Field group label={t('plugins.installFor')}>
           <div className="flex flex-col gap-1.5">
             <Choice on={scope === 'org'} disabled={p.installed_for_org} title={t('plugins.forOrg')} sub={p.installed_for_org ? t('plugins.forOrgDone') : t('plugins.forOrgSub', { org: org.name })} onPick={() => setScope('org')} />
             <Choice on={scope === 'agents'} title={t('plugins.forAgents')} sub={t('plugins.forAgentsSub')} onPick={() => setScope('agents')} />
@@ -114,7 +114,7 @@ export function InstallPluginModal({ repo, plugin: p, preselect, onClose, onDone
         </Field>
       )}
       {scope === 'agents' && (
-        <Field label={t('nav.agents')}>
+        <Field group label={t('nav.agents')}>
           <div className="max-h-[220px] overflow-y-auto rounded-ui border border-line">
             {agents.isLoading && <p className="px-3 py-2 text-[13px] text-fg-3">{t('app.loading')}</p>}
             {agents.data && manageable.length === 0 && <p className="px-3 py-2 text-[13px] text-fg-3">{t('plugins.noAgents')}</p>}
@@ -122,7 +122,7 @@ export function InstallPluginModal({ repo, plugin: p, preselect, onClose, onDone
               const has = installed.has(a.id)
               return (
                 <label key={a.id} className={cx('flex items-center gap-3 border-b border-line px-3 py-2 last:border-b-0', has ? 'opacity-60' : 'cursor-pointer hover:bg-raised')}>
-                  {has ? <span className="size-[16px]" /> : <Checkbox checked={picked.has(a.id)} onChange={(v) => toggle(a.id, v)} />}
+                  {has ? <span className="size-[16px]" /> : <Checkbox checked={picked.has(a.id)} label={a.name} onChange={(v) => toggle(a.id, v)} />}
                   <span className="truncate font-mono text-[13px]">{a.name}</span>
                   <span className="ml-auto text-[12px] text-fg-3">{has ? t('plugins.alreadyInstalled') : a.description}</span>
                 </label>

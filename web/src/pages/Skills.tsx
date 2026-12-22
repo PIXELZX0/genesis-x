@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, del, patch, post, type Skill, type SkillDetail } from '../api'
 import { Page } from '../components/Page'
-import { Button, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Status, Tabs, Tag, Td, Textarea, Th } from '../components/ui'
+import { Button, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Status, Tabs, Tag, Td, Textarea, Th, Table, RowLink } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago, dateTime } from '../format'
 import { t } from '../i18n'
@@ -96,7 +96,7 @@ export default function Skills() {
         {q.data && rows.length === 0 ? (
           <Empty title={tab === 'drafts' ? t('skills.noDrafts') : tab === 'unused' ? t('skills.noUnused') : t('skills.none')}>{tab === 'all' && t('skills.noneBody')}</Empty>
         ) : (
-          <table className="w-full table-fixed">
+          <Table>
             <thead>
               <tr>
                 <Th>{t('skills.skill')}</Th>
@@ -110,7 +110,9 @@ export default function Skills() {
                 <tr key={s.id} className="cursor-pointer hover:bg-surface/50" onClick={() => nav(`/skills/${s.id}`)}>
                   <Td>
                     <span className="flex items-center gap-2">
-                      <span className="font-mono text-[13px] font-medium">{s.name}</span>
+                      <RowLink to={`/skills/${s.id}`} className="font-mono text-[13px] font-medium">
+                        {s.name}
+                      </RowLink>
                       {s.status === 'draft' && <Tag tone="warn">{t('skills.draft')}</Tag>}
                       {s.pending && <Tag tone="warn">{t('skills.changeProposed')}</Tag>}
                       {s.learned_from && <span title={t('skills.learnedTitle')}><Tag>{t('skills.learned')}</Tag></span>}
@@ -125,7 +127,7 @@ export default function Skills() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         )}
       </Panel>
       <p className="mt-4 text-[12.5px] text-fg-3">{tab === 'unused' ? t('skills.unusedHelp', { n: STALE_DAYS }) : t('skills.help')}</p>
@@ -253,7 +255,7 @@ export function SkillPage() {
         }
       />
       <ErrorText error={err} />
-      <div className="mt-6 grid grid-cols-[1fr_340px] items-start gap-6">
+      <div className="mt-6 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] items-start gap-6">
         <div className="flex flex-col gap-4">
           {review && (
             <div className="flex items-center gap-3 rounded-ui border border-warn/70 px-4 py-3 text-[13px] text-fg-2">
@@ -270,7 +272,7 @@ export function SkillPage() {
           )}
           <Panel title="SKILL.md">
             <div className="flex flex-col gap-3 p-4">
-              <div className="grid grid-cols-[220px_1fr] gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-[220px_1fr] gap-3">
                 <Field label={t('skills.name')}>
                   <Input mono value={f.name} disabled={!s.can_edit || !!s.pending} onChange={(e) => setF({ ...f, name: e.target.value })} />
                 </Field>

@@ -42,6 +42,9 @@ export function t(key: Key, vars?: Vars): string {
 }
 
 /** Translate a value known only at runtime (a status from the server); unknown values show as is. */
+/** Whether there are words for a key made at run time, like a tool's name. */
+export const known = (key: string): key is Key => key in en
+
 export function tr(prefix: string, value: string, vars?: Vars): string {
   const k = `${prefix}.${value}`
   const s = (DICTS[current] as Record<string, string>)[k] ?? (en as Record<string, string>)[k]

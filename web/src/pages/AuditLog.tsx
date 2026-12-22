@@ -3,7 +3,7 @@ import { Bot, KeyRound, Settings2, User } from 'lucide-react'
 import { useState } from 'react'
 import { api, type AuditEntry } from '../api'
 import { Page } from '../components/Page'
-import { Button, Empty, PageHeader, Panel, SearchBox, Tag, Td, Th } from '../components/ui'
+import { Button, Empty, PageHeader, Panel, SearchBox, Tag, Td, Th, Table } from '../components/ui'
 import { useOrg } from '../ctx'
 import { dateTime } from '../format'
 import { t } from '../i18n'
@@ -31,7 +31,7 @@ export default function AuditLog() {
         {log.data && rows.length === 0 ? (
           <Empty title={t('audit.empty')} />
         ) : (
-          <table className="w-full table-fixed">
+          <Table>
             <thead>
               <tr>
                 <Th className="w-[170px]">{t('col.time')}</Th>
@@ -59,7 +59,7 @@ export default function AuditLog() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         )}
       </Panel>
       {log.hasNextPage && (

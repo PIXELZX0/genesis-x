@@ -30,7 +30,7 @@ export default function Artifacts() {
         <div className="flex flex-wrap items-center gap-3">
           <Segmented value={scope} onChange={setScope} options={[{ id: 'mine', label: t('artifacts.mine') }, { id: 'shared', label: t('artifacts.shared') }]} />
           <SearchBox value={q} onChange={setQ} placeholder={t('artifacts.search')} className="w-[280px]" />
-          <Select value={kind} onChange={(e) => setKind(e.target.value)} className="w-[160px]">
+          <Select aria-label={t('artifacts.kind')} value={kind} onChange={(e) => setKind(e.target.value)} className="w-[160px]">
             <option value="">{t('artifacts.allKinds')}</option>
             {ARTIFACT_KINDS.map((k) => (
               <option key={k} value={k}>

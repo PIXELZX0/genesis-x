@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Camera, LoaderCircle, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { api, del, post, type Vm } from '../api'
-import { Button, Empty, ErrorText, Field, IconButton, Input, Modal, Td, Th } from '../components/ui'
+import { Button, Empty, ErrorText, Field, IconButton, Input, Modal, Td, Th, Table } from '../components/ui'
 import { ago } from '../format'
 import { t } from '../i18n'
 
@@ -63,7 +63,7 @@ export function Snapshots({ vm }: { vm: Vm }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <table className="w-full table-fixed">
+        <Table>
           <thead>
             <tr>
               <Th>{t('col.name')}</Th>
@@ -108,7 +108,7 @@ export function Snapshots({ vm }: { vm: Vm }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
         {(restore.error || remove.error) && (
           <div className="px-4 py-3">
             <ErrorText error={restore.error ?? remove.error} />
