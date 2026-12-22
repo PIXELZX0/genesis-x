@@ -89,7 +89,10 @@ jobs:
         run: tail -n 200 /tmp/gx/server.log /tmp/gx/node.log
 
   app:
-    runs-on: macos-26
+    # GitHub's runner, free for a public repository. When none is to be had, set the
+    # repository variable MACOS_RUNNER to blacksmith-6vcpu-macos-26 (paid; needs the
+    # Blacksmith app on the organization), and delete it to come back.
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-26' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
