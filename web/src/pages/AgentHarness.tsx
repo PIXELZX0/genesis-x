@@ -108,12 +108,19 @@ function ContextPanel({ agent, h, set }: PanelProps) {
         </div>
         <Toggle checked={h.compress_results ?? true} onChange={(v) => set({ compress_results: v ? undefined : false })} />
       </div>
+      <div className="flex items-center justify-between gap-4 border-t border-line pt-4">
+        <div>
+          <p className="text-[14px]">{t('harness.scripts')}</p>
+          <p className="text-[12.5px] leading-relaxed text-fg-3">{t('harness.scriptsSub')}</p>
+        </div>
+        <Toggle checked={h.scripts ?? true} onChange={(v) => set({ scripts: v ? undefined : false })} />
+      </div>
     </Panel>
   )
 }
 
 /** Tool names offered when writing a rule; any name can be typed. */
-const TOOLS = ['*', 'bash', 'read_file', 'write_file', 'edit_file', 'glob', 'grep', 'browser', 'computer', 'mcp', 'send_email', 'read_email', 'memory', 'long_term_memory', 'session_history', 'create_computer', 'destroy_computer']
+const TOOLS = ['*', 'bash', 'script', 'read_file', 'write_file', 'edit_file', 'glob', 'grep', 'browser', 'computer', 'mcp', 'send_email', 'read_email', 'memory', 'long_term_memory', 'session_history', 'create_computer', 'destroy_computer']
 const ACTIONS: PolicyAction[] = ['allow', 'ask', 'deny']
 const actionTone: Record<PolicyAction, string> = { allow: 'text-fg-2 border-line-strong', ask: 'text-warn border-warn/60', deny: 'text-err border-err/60' }
 

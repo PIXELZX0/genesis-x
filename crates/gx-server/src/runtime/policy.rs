@@ -108,6 +108,7 @@ pub fn subjects(tool: &str, input: &Value) -> Vec<String> {
     let s = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     match tool {
         "bash" => vec![s("command")],
+        "script" => vec![s("code")],
         "read_file" | "write_file" | "edit_file" | "send_file" => vec![s("path")],
         "glob" | "grep" => vec![s("path")],
         // Both ends: the path copied, and where it goes (`to_computer:to_path`).
@@ -174,6 +175,17 @@ pub fn subjects(tool: &str, input: &Value) -> Vec<String> {
     }
 }
 
+/// What a call is about, in one short line.
+pub fn about(tool: &str, input: &Value) -> String {
+    let s = subjects(tool, input).join(", ");
+    let line = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() > 200 {
+        line.chars().take(199).collect::<String>() + "…"
+    } else {
+        line
+    }
+}
+
 /// The decision for one subject: the first rule for this tool whose pattern matches.
 fn decide_one<'a>(rules: &'a [Rule], tool: &str, subject: &str) -> Option<&'a Rule> {
     rules.iter().find(|r| (r.tool == "*" || r.tool == tool) && (r.pattern.is_empty() || glob(&r.pattern, subject)))
@@ -196,6 +208,21 @@ pub fn check(rules: &[Rule], fallback: Action, tool: &str, input: &Value) -> Ver
         Some((Action::Ask, why)) => Verdict::Ask(why),
         _ => Verdict::Allow,
     }
+}
+
+/// The rule that may ask a person about some call of `tool`, whatever its input; None when
+/// every call is allowed or denied.
+pub fn may_ask(rules: &[Rule], fallback: Action, tool: &str) -> Option<String> {
+    for r in rules.iter().filter(|r| r.tool == "*" || r.tool == tool) {
+        if r.action == Action::Ask {
+            return Some(r.describe());
+        }
+        // It decides every call, so the rules after it do not matter.
+        if r.pattern.chars().all(|c| c == '*') {
+            return None;
+        }
+    }
+    (fallback == Action::Ask).then(|| "everything else → ask".into())
 }
 
 /// Commands refused on a whole-node computer whatever the rules say: they would wipe
@@ -270,6 +297,15 @@ mod tests {
         assert!(matches!(check(&rules, Action::Allow, "bash", &json!({"command": "rm x"})), Verdict::Deny(_)));
         // No rule for the tool: the fallback decides.
         assert!(matches!(check(&[], Action::Ask, "write_file", &json!({"path": "a"})), Verdict::Ask(_)));
+    }
+
+    #[test]
+    fn may_ask_looks_past_patterns_up_to_a_catch_all() {
+        let ask = r("bash", "git push*", Action::Ask);
+        assert!(may_ask(&[r("bash", "rm *", Action::Deny), ask.clone()], Action::Allow, "bash").is_some());
+        assert!(may_ask(std::slice::from_ref(&ask), Action::Allow, "grep").is_none());
+        assert!(may_ask(&[r("*", "", Action::Allow), ask], Action::Ask, "bash").is_none(), "shadowed");
+        assert!(may_ask(&[r("grep", "src/*", Action::Allow)], Action::Ask, "grep").is_some());
     }
 
     #[test]

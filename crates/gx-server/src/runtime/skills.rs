@@ -2,7 +2,7 @@
 //! disclosure). The system prompt lists each visible skill's name and description;
 //! the `skill` tool returns the body. Agents may also write skills, as drafts a
 //! person publishes or directly, as their harness allows.
-use super::{harness::SkillWrites, tools::AgentRow};
+use super::{harness::SkillWrites, script, tools::AgentRow};
 use crate::{audit, state::AppState};
 use gx_llm::ToolSpec;
 use gx_proto::vm::VmOutput;
@@ -37,6 +37,9 @@ pub fn validate(name: &str, description: &str, body: &str) -> Result<(), String>
     }
     if body.len() > MAX_BODY {
         return Err(format!("instructions are limited to {} KB", MAX_BODY / 1000));
+    }
+    if script::toolkit(body)?.is_some() && name.starts_with(|c: char| c.is_ascii_digit()) {
+        return Err("a skill with a toolkit is imported by name, so its name starts with a letter".into());
     }
     Ok(())
 }
@@ -94,16 +97,51 @@ pub fn to_skill_md(name: &str, description: &str, body: &str) -> String {
     format!("---\nname: {name}\ndescription: {desc}\n---\n\n{body}\n")
 }
 
+/// The toolkits of these skills, as the module names and code a script imports.
+pub async fn toolkits(st: &AppState, agent: &AgentRow, names: &[String]) -> Result<Vec<(String, String)>, String> {
+    let mut out = Vec::new();
+    for name in names {
+        let body: Option<String> = sqlx::query_scalar(
+            "SELECT body FROM skills WHERE org_id = $1 AND name = $2 AND status = 'active'
+             AND ($3::uuid[] IS NULL OR id = ANY($3))",
+        )
+        .bind(agent.org_id)
+        .bind(name)
+        .bind(agent.harness().skills)
+        .fetch_optional(&st.db)
+        .await
+        .map_err(|e| format!("skill store failed: {e}"))?;
+        let body = body.ok_or_else(|| format!("no published skill named {name:?} that you use"))?;
+        let code = script::toolkit(&body)?.ok_or_else(|| format!("skill {name} has no toolkit to import"))?;
+        out.push((script::module(name), code));
+    }
+    Ok(out)
+}
+
+/// Count a load of these skills.
+pub async fn used(st: &AppState, org: Uuid, names: &[String]) {
+    let _ = sqlx::query(
+        "UPDATE skills SET use_count = use_count + 1, last_used_at = now() WHERE org_id = $1 AND name = ANY($2)",
+    )
+    .bind(org)
+    .bind(names)
+    .execute(&st.db)
+    .await;
+}
+
 /// Name and description of the published skills this agent sees.
 pub async fn visible(st: &AppState, agent: &AgentRow) -> Vec<(String, String)> {
     let chosen = agent.harness().skills;
     sqlx::query_as(
-        "SELECT name, description FROM skills WHERE org_id = $1 AND status = 'active'
+        "SELECT name, description || CASE WHEN $4 AND position($5 in body) > 0 THEN ' (has a toolkit)' ELSE '' END
+         FROM skills WHERE org_id = $1 AND status = 'active'
          AND ($2::uuid[] IS NULL OR id = ANY($2)) ORDER BY name LIMIT $3",
     )
     .bind(agent.org_id)
     .bind(chosen)
     .bind(MAX_LISTED)
+    .bind(agent.scripts())
+    .bind(script::FENCE)
     .fetch_all(&st.db)
     .await
     .unwrap_or_default()
@@ -114,8 +152,8 @@ pub fn writes(agent: &AgentRow) -> SkillWrites {
 }
 
 /// The `skill` tool. With `plugins`, it also loads the skills of installed plugins, named
-/// `plugin:skill`.
-pub fn spec(writes: SkillWrites, plugins: bool) -> ToolSpec {
+/// `plugin:skill`; with `scripts`, the agent may save toolkits.
+pub fn spec(writes: SkillWrites, plugins: bool, scripts: bool) -> ToolSpec {
     let (actions, desc) = if writes == SkillWrites::Off {
         (json!(["view"]), "Load a skill: the full instructions for a kind of task. Skills are listed in the system prompt; load the one whose description matches before starting such a task, and follow it.")
     } else {
@@ -133,6 +171,12 @@ pub fn spec(writes: SkillWrites, plugins: bool) -> ToolSpec {
         "additionalProperties": false
     });
     let mut desc = desc.to_string();
+    if scripts && writes != SkillWrites::Off {
+        desc.push_str(&format!(
+            " A skill may hold a toolkit, tools of your own for scripts: put Python functions with docstrings in one block of the body that opens with {} and closes with ```, and say in the text which tools they call. The functions use `tools` as in a script. Test them in a script before you save them.",
+            script::FENCE
+        ));
+    }
     if plugins {
         desc.push_str(" Skills of installed plugins are named `plugin:skill`; their files are unpacked on the computer when loaded.");
         schema["properties"]["name"]["description"] =
@@ -186,7 +230,16 @@ pub async fn run(st: &AppState, agent: &AgentRow, args: &Value) -> Result<VmOutp
             .await
             .map_err(db_err)?;
             match row {
-                Some((desc, body)) => Ok(out(format!("# Skill: {name}\n{desc}\n\n{body}"))),
+                Some((desc, body)) => {
+                    let mut text = format!("# Skill: {name}\n{desc}\n\n{body}");
+                    if agent.scripts() && matches!(script::toolkit(&body), Ok(Some(_))) {
+                        text.push_str(&format!(
+                            "\n\n[To use its toolkit, call script with skills [\"{name}\"] and import it: from toolkits import {}]",
+                            script::module(&name)
+                        ));
+                    }
+                    Ok(out(text))
+                }
                 None => {
                     let names: Vec<String> = visible(st, agent).await.into_iter().map(|(n, _)| n).collect();
                     Err(format!(
@@ -327,6 +380,14 @@ mod tests {
     fn round_trips() {
         let md = to_skill_md("a-b", "Use when: things", "Body\ntext");
         assert_eq!(parse_skill_md(&md).unwrap(), ("a-b".into(), "Use when: things".into(), "Body\ntext".into()));
+    }
+
+    #[test]
+    fn toolkits_are_checked_when_saved() {
+        let body = "Text\n```python toolkit\ndef f(): pass\n```";
+        assert!(validate("a-b", "d", body).is_ok());
+        assert!(validate("3d", "d", body).is_err(), "not a module name");
+        assert!(validate("a", "d", "```python toolkit\ndef f(): pass").is_err());
     }
 
     #[test]

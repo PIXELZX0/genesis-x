@@ -195,6 +195,8 @@ export interface Harness {
   compact_at?: number
   /** Send the model long tool results compressed; unset means on. */
   compress_results?: boolean
+  /** Agents with the shell may run scripts that call their tools; unset means on. */
+  scripts?: boolean
   policy?: PolicyRule[]
   policy_default?: PolicyAction
   approval_timeout_mins?: number
@@ -511,6 +513,17 @@ export interface ChatMessage {
   content: Block[]
 }
 
+/** A tool call a script made; `parent` is the script's call. */
+export interface ScriptCall {
+  parent: string
+  id: string
+  name: string
+  about: string
+  is_error?: boolean
+  /** Null while it runs, or when the run stopped before it ended. */
+  duration_ms?: number | null
+}
+
 /** Where a message call went: an agent's conversation, or another session; `agent` names it. */
 export interface AgentMessageCall {
   tool_call_id: string
@@ -544,6 +557,7 @@ export interface SessionDetail {
   /** Set on a subagent's session: the session that started it. */
   parent: { id: string; agent: string; title: string; limits: { tools: string[]; max_turns: number; session_tokens?: number } | null } | null
   tool_calls: { id: string; vm: string | null; duration_ms: number | null; started_at: string }[]
+  script_calls?: ScriptCall[]
   /** Set on a fork: the session it was copied from (id null once that is deleted). */
   forked_from: { id: string | null; title: string | null; message_id: number; /** The last message it copied; its own start after it. */ copied_through?: number | null } | null
   /** Set when people talk to the agent in this session from Telegram, Slack or a plugin's channel. */

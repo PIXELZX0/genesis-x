@@ -110,6 +110,10 @@ async fn room_info(st: &AppState, session: Uuid) -> Option<RoomInfo> {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Caps {
     pub shell: bool,
+    /// It runs scripts that call its tools (`script`).
+    pub scripts: bool,
+    /// It may save skills, and with them toolkits for scripts.
+    pub skill_writes: bool,
     pub files: bool,
     pub browser: bool,
     pub desktop: bool,
@@ -135,6 +139,8 @@ impl Caps {
             || h.policy.iter().any(|r| r.action == super::policy::Action::Ask);
         Self {
             shell: agent.has("shell"),
+            scripts: agent.scripts(),
+            skill_writes: super::skills::writes(agent) != super::harness::SkillWrites::Off,
             files: agent.has("files"),
             browser: agent.has("browser"),
             desktop: agent.has("desktop"),
@@ -202,6 +208,14 @@ pub fn guidance(c: Caps) -> String {
     }
     if c.shell {
         s.push_str("\n- Each bash call starts a fresh shell in the home directory: use absolute paths or `cd dir && …`, and nothing interactive (pass -y, use non-interactive flags). Run something that outlasts the timeout in the background with its output sent to a log file, then check the log.\n- For a service that should keep running (a web server, a database, a bot), use systemd when the computer runs it (`/run/systemd/system` exists): install or write a unit, start it with `sudo systemctl enable --now`, and read its logs with `journalctl -u`. Never stop gx-vm.service: it is how your tools reach the computer.");
+    }
+    if c.scripts {
+        s.push_str("\n- When a step needs three or more tool calls whose results you would only filter, join or count (many files, the pages of an API, the same check on many items), write one script (the script tool) that makes the calls and prints the answer, instead of calling them turn by turn. Make a single call, or a few whose output you want to read, directly.");
+        if c.skill_writes {
+            s.push_str(
+                " When a script's functions will be useful again, save them as a toolkit in a skill once they work.",
+            );
+        }
     }
     if c.send_file {
         s.push_str("\n- When the person should get a file you made (a report, a spreadsheet, an image, an archive), send it with send_file rather than pasting its contents. Files and pictures they send you are saved under ~/Downloads on your main computer: the message says where, and you open them with your tools (read_file shows pictures).");

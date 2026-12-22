@@ -49,7 +49,7 @@ Parts that are the same for every session of an agent come first, so the prompt 
 
 ### Tool result compression
 
-Long command output, web pages and API replies fill a context window first, so the model gets a compressed copy of them. The stored message keeps the whole result, and the chat shows it. It applies to `bash`, `browser`, `grep`, `glob` and MCP tool calls whose result is 2 KB or longer:
+Long command output, web pages and API replies fill a context window first, so the model gets a compressed copy of them. The stored message keeps the whole result, and the chat shows it. It applies to `bash`, `script`, `browser`, `grep`, `glob` and MCP tool calls whose result is 2 KB or longer:
 
 - Terminal colours, progress bars drawn over themselves, trailing spaces, extra blank lines and the layout of JSON are removed, and a line repeated many times is shown once with a count.
 - What is still over 16 KB keeps its start and end; the middle is replaced with a note and the lines in it that mention errors.
@@ -57,6 +57,40 @@ Long command output, web pages and API replies fill a context window first, so t
 - Files opened with `read_file`, MCP tool schemas, skills, mail, memories and other agents' answers always arrive whole.
 
 A result is compressed the same way in every request, so the prompt cache keeps matching. **Compress tool results** on the Harness tab turns it off (`harness.compress_results`: `false`). **Context** in a chat's run context on the web panel shows how many tokens it saved (`compressed` in the session's `context`).
+
+### Scripts and toolkits
+
+One `script` call runs a Python script the agent wrote. The script calls the agent's other tools, works through what they return and prints what the agent should see: only that output enters the context. It saves turns and tokens when a step takes many calls, or when the results only need filtering, joining or counting.
+
+```python
+hits = tools.grep(pattern="TODO", path="src").splitlines()
+issues = tools.mcp(command="call github list_issues", args={"state": "open"}).json()
+known = {i["title"] for i in issues}
+print([h for h in hits if h.split("TODO", 1)[1].strip() not in known])
+```
+
+- `tools.<name>(…)` takes the tool's usual arguments by name and returns the text of its result, a `str` with `.json()` and `.images`. A failed or refused call raises `ToolError`. `parallel(fn, items)` runs a function on several items at a time.
+- The agent lists the tools a script calls in `tools`; a call to any other is refused. Tools that show or ask something in the chat (`send_file`, `artifact`, `widget`, `message`, `delegate_task`, `update_plan`, `tool_output`, `request_secret`, `request_takeover`) cannot be called from a script.
+- A script runs for up to 10 minutes (5 by default) and makes up to 1,000 calls, 8 at a time. Stopping the run ends it.
+- It runs on the agent's computer, which needs `python3` (the standard images have it). Nodes and computers need no update.
+
+Agents with the **Shell** tool group have it. **Scripts that call tools** on the Harness tab turns it off (`harness.scripts`: `false`).
+
+**Policy.** Every call a script makes follows the tool policy, the hooks and the vault's masking, and is logged; the chat lists the calls under the script. A script can do what a shell command can, so its code (with its toolkits') is checked as a `script` call and as a `bash` command. When one of those checks asks, or a tool it lists may need approval under some rule, a person approves the whole script before it starts, with its code in front of them; its calls then run without asking again. A call the policy denies is refused even in an approved script. As with `bash`, patterns match text, so they guide an agent rather than confine it: deny or ask for `bash` as a whole where that matters.
+
+**Toolkits** are tools an agent made for itself and others: Python functions in a skill. A skill's instructions may hold one block that opens with ` ```python toolkit `:
+
+````markdown
+Calls `grep`. Call `todos(path)` for the open TODOs under a folder.
+
+```python toolkit
+def todos(path):
+    """The TODO lines under path."""
+    return tools.grep(pattern="TODO", path=path).splitlines()
+```
+````
+
+A script names the skill in `skills` and imports the module: `from toolkits import repo_todos` for the skill `repo-todos`. Toolkits are saved, reviewed, published and chosen per agent like any [skill](#skills): an agent makes them when it may write skills, and as drafts nobody can import them until someone publishes them.
 
 ### Context compaction
 
@@ -79,6 +113,7 @@ The context window is guessed from the model id (Claude 200k, GPT-5 400k, GPT-4.
 | Tool | Pattern matches |
 |---|---|
 | `bash` | the command |
+| `script` | the code; it is also checked as a `bash` command (see [Scripts and toolkits](#scripts-and-toolkits)) |
 | `read_file`, `write_file`, `edit_file`, `glob`, `grep` | the path |
 | `send_email` | each recipient (to, cc, bcc); the strictest decision wins |
 | `read_email` | the action, with the folder and uid for `read` and `mark` (`read INBOX 42`) |
@@ -136,7 +171,7 @@ Each request of a session starts with the same bytes: the agent's instructions, 
 
 ### Skills
 
-**Skills** (sidebar) is the organization's library of instructions for kinds of tasks, in the SKILL.md format: a name, a description saying when to use the skill, and Markdown instructions. An agent's prompt lists only the name and description of each skill it sees (about 40 tokens each); when a task matches, the agent loads the full text with the `skill` tool. Org admins write skills, import a SKILL.md file (front matter with `name` and `description`), export them, and delete them. Skills are single files; put scripts they need on the agent's computers.
+**Skills** (sidebar) is the organization's library of instructions for kinds of tasks, in the SKILL.md format: a name, a description saying when to use the skill, and Markdown instructions. An agent's prompt lists only the name and description of each skill it sees (about 40 tokens each); when a task matches, the agent loads the full text with the `skill` tool. Org admins write skills, import a SKILL.md file (front matter with `name` and `description`), export them, and delete them. Skills are single files; Python functions agents call from scripts go in a [toolkit block](#scripts-and-toolkits), and other files they need on the agent's computers.
 
 On an agent's **Skills** tab, choose whether it sees **All** published skills or only the **Chosen** ones, and whether it may write skills:
 

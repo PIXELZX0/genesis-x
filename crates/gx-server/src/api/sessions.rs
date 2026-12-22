@@ -63,8 +63,18 @@ pub(crate) async fn load(
 pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     let (s, agent, created_by) = load(&st, &actor, id).await?;
     let history = runtime::load_history(&st, id).await?;
-    let calls: Vec<(String, Option<String>, Option<i32>, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
-        "SELECT t.id, v.name, t.duration_ms, t.started_at FROM tool_calls t LEFT JOIN vms v ON v.id = t.vm_id WHERE t.session_id = $1 ORDER BY t.started_at",
+    type CallRow = (String, Option<String>, Option<i32>, chrono::DateTime<chrono::Utc>);
+    let calls: Vec<CallRow> = sqlx::query_as(
+        "SELECT t.id, v.name, t.duration_ms, t.started_at FROM tool_calls t LEFT JOIN vms v ON v.id = t.vm_id
+         WHERE t.session_id = $1 AND t.parent_id IS NULL ORDER BY t.started_at",
+    )
+    .bind(id)
+    .fetch_all(&st.db)
+    .await?;
+    // The calls its scripts made, for the list under each script.
+    let script_calls: Vec<(String, String, String, Value, bool, Option<i32>)> = sqlx::query_as(
+        "SELECT parent_id, id, name, input, is_error, duration_ms FROM tool_calls
+         WHERE session_id = $1 AND parent_id IS NOT NULL ORDER BY started_at",
     )
     .bind(id)
     .fetch_all(&st.db)
@@ -182,6 +192,10 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
             "tokens_after": after, "fallback": fallback, "created_at": at,
         })).collect::<Vec<_>>(),
         "tool_calls": calls.into_iter().map(|(cid, vm, ms, at)| json!({ "id": cid, "vm": vm, "duration_ms": ms, "started_at": at })).collect::<Vec<_>>(),
+        "script_calls": script_calls.into_iter().map(|(parent, cid, name, input, is_error, ms)| json!({
+            "parent": parent, "id": cid, "name": name, "about": runtime::policy::about(&name, &input),
+            "is_error": is_error, "duration_ms": ms,
+        })).collect::<Vec<_>>(),
     })))
 }
 
@@ -445,9 +459,9 @@ pub async fn fork(
         ids.insert(*mid, new);
     }
     sqlx::query(
-        "INSERT INTO tool_calls (id, session_id, vm_id, name, input, output, is_error, started_at, duration_ms)
-         SELECT id, $2, vm_id, name, input, output, is_error, started_at, duration_ms FROM tool_calls
-         WHERE session_id = $1 AND id = ANY($3)",
+        "INSERT INTO tool_calls (id, session_id, vm_id, name, input, output, is_error, started_at, duration_ms, parent_id)
+         SELECT id, $2, vm_id, name, input, output, is_error, started_at, duration_ms, parent_id FROM tool_calls
+         WHERE session_id = $1 AND (id = ANY($3) OR parent_id = ANY($3))",
     )
     .bind(id)
     .bind(fid)

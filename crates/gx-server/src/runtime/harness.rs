@@ -109,6 +109,10 @@ pub struct Harness {
     /// Send the model long tool results compressed (`squeeze.rs`); on when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compress_results: Option<bool>,
+    /// Agents with the shell may run scripts that call their tools (`script.rs`); on when
+    /// unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scripts: Option<bool>,
     /// Tool policy rules, first match wins.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub policy: Vec<Rule>,
@@ -229,6 +233,10 @@ impl Harness {
 
     pub fn compress_results(&self) -> bool {
         self.compress_results.unwrap_or(true)
+    }
+
+    pub fn scripts(&self) -> bool {
+        self.scripts.unwrap_or(true)
     }
 
     pub fn compact_at(&self) -> f64 {

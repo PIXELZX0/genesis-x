@@ -28,6 +28,7 @@ pub mod prompt;
 pub mod review;
 pub mod rooms;
 pub mod schedules;
+pub mod script;
 pub mod skill_review;
 pub mod skills;
 pub mod squeeze;

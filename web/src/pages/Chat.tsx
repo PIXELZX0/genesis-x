@@ -1,8 +1,8 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, ArrowUpRight, Brain, CornerDownRight, Send, Circle, CircleAlert, CircleCheck, LoaderCircle, MessagesSquare, Copy, Download, Forward as ForwardIcon, GitBranch, GitFork, Hand, History, Hourglass, KeyRound, Layers, Check, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Reply, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench, LayoutDashboard } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, Brain, CornerDownRight, Send, Circle, CircleAlert, CircleCheck, LoaderCircle, MessagesSquare, Copy, Download, Forward as ForwardIcon, GitBranch, GitFork, Hand, History, Hourglass, KeyRound, Layers, Check, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileCode, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Monitor, Paperclip, Plug, Reply, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench, LayoutDashboard } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type AgentMessageCall, type ArtifactInfo, type Block, type Approval, type ChatMessage, type Compaction, type ContextBreakdown as ContextBreakdownData, type SessionDetail, type SessionListItem, type Plan, type PlanStatus, type SteerItem, type SubagentRun, type ThreadPage, type ToolResultPart } from '../api'
+import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type AgentMessageCall, type ArtifactInfo, type Block, type Approval, type ChatMessage, type Compaction, type ContextBreakdown as ContextBreakdownData, type SessionDetail, type SessionListItem, type Plan, type PlanStatus, type ScriptCall, type SteerItem, type SubagentRun, type ThreadPage, type ToolResultPart } from '../api'
 import { ArtifactCard, ArtifactView } from '../components/Artifact'
 import { AgentCharacter } from '../components/Character'
 import { ContextBreakdown } from '../components/ContextBreakdown'
@@ -163,6 +163,12 @@ function SessionStart({ first, forked, at }: { first: boolean; forked: SessionDe
   )
 }
 
+function byScript(calls: ScriptCall[] = []): Record<string, ScriptCall[]> {
+  const m: Record<string, ScriptCall[]> = {}
+  for (const c of calls) (m[c.parent] ??= []).push(c)
+  return m
+}
+
 /** Messages a fork copied from its origin: shown where they were first said, not again. */
 const ownMessages = (d: SessionDetail, threaded: boolean) => (threaded && d.forked_from?.copied_through ? d.messages.filter((m) => m.id > d.forked_from!.copied_through!) : d.messages)
 
@@ -185,6 +191,7 @@ function EarlierSession({ id, first, agentName, onReply, onForward, openArtifact
       children: Object.fromEntries((d?.children ?? []).map((c) => [c.tool_call_id ?? c.id, c])),
       messaged: Object.fromEntries((d?.agent_messages ?? []).map((m) => [m.tool_call_id, m])),
       durations: Object.fromEntries((d?.tool_calls ?? []).map((c) => [c.id, c.duration_ms ?? 0])),
+      scripted: byScript(d?.script_calls),
       artifacts: Object.fromEntries((arts.data ?? []).map((a) => [a.slug, a])),
       openArtifact,
       onArtifact,
@@ -208,6 +215,8 @@ function Conversation({ id }: { id: string }) {
   const [streaming, setStreaming] = useState('')
   const [thinking, setThinking] = useState('')
   const [live, setLive] = useState<Record<string, LiveTool>>({})
+  const [scriptCalls, setScriptCalls] = useState<ScriptCall[]>([])
+  const scripted = useMemo(() => byScript(scriptCalls), [scriptCalls])
   const [error, setError] = useState<string | null>(null)
   const [compactions, setCompactions] = useState<Compaction[]>([])
   const [compacting, setCompacting] = useState(false)
@@ -247,6 +256,7 @@ function Conversation({ id }: { id: string }) {
     if (!s.data) return
     setMessages(s.data.messages)
     setCompactions(s.data.compactions ?? [])
+    setScriptCalls(s.data.script_calls ?? [])
     setContext(s.data.context ?? null)
     setStatus(s.data.status)
     setError(s.data.error)
@@ -291,6 +301,12 @@ function Conversation({ id }: { id: string }) {
             break
           case 'tool_result':
             setLive((l) => ({ ...l, [ev.id]: { ...(l[ev.id] ?? { name: '' }), result: { text: ev.text, images: ev.images, files: ev.files, is_error: ev.is_error, duration_ms: ev.duration_ms } } }))
+            break
+          case 'script_call':
+            setScriptCalls((c) => [...c.filter((x) => x.id !== ev.id), { parent: ev.parent, id: ev.id, name: ev.name, about: ev.about }])
+            break
+          case 'script_result':
+            setScriptCalls((c) => c.map((x) => (x.id === ev.id ? { ...x, is_error: ev.is_error, duration_ms: ev.duration_ms } : x)))
             break
           case 'plan':
             setPlan(ev.plan)
@@ -514,7 +530,7 @@ function Conversation({ id }: { id: string }) {
               live={live}
               busy={busy}
               actions={!elsewhere || !!d?.channel}
-              ctx={{ results, live, approvals, children, messaged, durations, artifacts, openArtifact, onArtifact: showArtifact }}
+              ctx={{ results, live, approvals, children, messaged, durations, scripted, artifacts, openArtifact, onArtifact: showArtifact }}
               working={busy && !streaming && <p className="animate-pulse font-mono text-[12px] text-fg-3">{compacting ? t('chat.compacting') : status === 'queued' ? t('chat.queued') : t('chat.working')}</p>}
             />
             {inbox.map((q) => (
@@ -724,6 +740,8 @@ interface Ctx {
   children: Record<string, SubagentRun>
   messaged: Record<string, AgentMessageCall>
   durations: Record<string, number>
+  /** The calls each script made, by the script's call. */
+  scripted: Record<string, ScriptCall[]>
   /** The session's artifacts by the agent's name for them. */
   artifacts: Record<string, ArtifactInfo>
   openArtifact: string | null
@@ -920,7 +938,7 @@ function Steps({ items, active, ctx }: { items: (Step | { key: string; kind: 'te
                 <Markdown text={s.text} />
               </div>
             ) : (
-              <ToolCard key={s.key} name={s.tool.name} input={s.tool.input} result={ctx.results[s.tool.id]} live={s.live ?? ctx.live[s.tool.id]} approval={ctx.approvals[s.tool.id]} folded />
+              <ToolCard key={s.key} name={s.tool.name} input={s.tool.input} result={ctx.results[s.tool.id]} live={s.live ?? ctx.live[s.tool.id]} approval={ctx.approvals[s.tool.id]} calls={ctx.scripted[s.tool.id]} folded />
             ),
           )}
         </div>
@@ -1204,9 +1222,9 @@ function MessageAgentCard({ input, result, to }: { input: Record<string, unknown
 }
 
 const toolIcon = (name: string) =>
-  name === 'widget' ? <LayoutDashboard size={15} /> : name === 'request_secret' ? <KeyRound size={15} /> : name === 'request_takeover' ? <Hand size={15} /> : name === 'bash' ? <SquareTerminal size={15} /> : ['read_file', 'write_file', 'edit_file', 'glob', 'grep'].includes(name) ? <FileText size={15} /> : name === 'browser' ? <Globe size={15} /> : name === 'computer' ? <Monitor size={15} /> : name === 'mcp' || name.startsWith('mcp__') ? <Plug size={15} /> : name === 'memory' || name === 'long_term_memory' ? <Brain size={15} /> : name === 'session_history' ? <History size={15} /> : name.includes('vm') ? <Server size={15} /> : <Wrench size={15} />
+  name === 'widget' ? <LayoutDashboard size={15} /> : name === 'request_secret' ? <KeyRound size={15} /> : name === 'request_takeover' ? <Hand size={15} /> : name === 'bash' ? <SquareTerminal size={15} /> : name === 'script' ? <FileCode size={15} /> : ['read_file', 'write_file', 'edit_file', 'glob', 'grep'].includes(name) ? <FileText size={15} /> : name === 'browser' ? <Globe size={15} /> : name === 'computer' ? <Monitor size={15} /> : name === 'mcp' || name.startsWith('mcp__') ? <Plug size={15} /> : name === 'memory' || name === 'long_term_memory' ? <Brain size={15} /> : name === 'session_history' ? <History size={15} /> : name.includes('vm') ? <Server size={15} /> : <Wrench size={15} />
 
-function ToolCard({ name, input, result, live, approval, folded }: { name: string; input: Record<string, unknown>; result?: Extract<Block, { type: 'tool_result' }>; live?: LiveTool; approval?: Approval; folded?: boolean }) {
+function ToolCard({ name, input, result, live, approval, calls, folded }: { calls?: ScriptCall[]; name: string; input: Record<string, unknown>; result?: Extract<Block, { type: 'tool_result' }>; live?: LiveTool; approval?: Approval; folded?: boolean }) {
   const parts: ToolResultPart[] | undefined = result?.content ?? (live?.result ? [{ type: 'text', text: live.result.text }, ...live.result.images.map((i) => ({ type: 'image' as const, ...i }))] : undefined)
   const isError = result?.is_error ?? live?.result?.is_error
   const done = !!parts
@@ -1238,6 +1256,12 @@ function ToolCard({ name, input, result, live, approval, folded }: { name: strin
         <div className="flex flex-col gap-2 border-t border-line px-3 py-3 font-mono text-[12.5px] leading-relaxed">
           {name === 'bash' ? (
             <div className="whitespace-pre-wrap text-fg">$ {String(input.command ?? '')}</div>
+          ) : name === 'script' ? (
+            <>
+              {head && <div className="text-fg-3">{t('script.uses', { tools: head })}</div>}
+              <div className="max-h-[320px] overflow-auto whitespace-pre text-fg">{String(input.code ?? '')}</div>
+              {!!calls?.length && <ScriptCalls calls={calls} done={done} />}
+            </>
           ) : (
             <div className="break-all whitespace-pre-wrap text-fg-2">{head || JSON.stringify(input, null, 1)}</div>
           )}
@@ -1277,6 +1301,24 @@ function ToolCard({ name, input, result, live, approval, folded }: { name: strin
           )}
         </div>
       )}
+    </div>
+  )
+}
+
+/** The tool calls a script made, one line each. */
+function ScriptCalls({ calls, done }: { calls: ScriptCall[]; done: boolean }) {
+  return (
+    <div className="flex max-h-[200px] flex-col gap-1 overflow-y-auto border-y border-line py-2 text-[12px]">
+      {calls.map((c) => (
+        <div key={c.id} className="flex items-center gap-2">
+          <span className="shrink-0">
+            {c.duration_ms == null ? <Hourglass size={12} className={cx('text-fg-3', !done && 'animate-pulse')} /> : c.is_error ? <X size={12} className="text-err" /> : <Check size={12} className="text-ok" />}
+          </span>
+          <span className="shrink-0 text-fg-2">{c.name}</span>
+          <span className="min-w-0 flex-1 truncate text-fg-3" title={c.about}>{c.about}</span>
+          {c.duration_ms != null && <span className="shrink-0 text-fg-3">{duration(c.duration_ms)}</span>}
+        </div>
+      ))}
     </div>
   )
 }

@@ -2,6 +2,7 @@
 export function toolSummary(name: string, input: Record<string, unknown>): string {
   const s = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : '')
   if (name === 'bash') return s('command')
+  if (name === 'script') return ['tools', 'skills'].flatMap((k) => (Array.isArray(input[k]) ? (input[k] as string[]) : [])).join(', ')
   if (name === 'mcp') return [s('command'), input.args ? JSON.stringify(input.args) : ''].filter(Boolean).join(' ')
   if (name === 'memory') return [s('action'), s('name') || s('query')].filter(Boolean).join(' ')
   if (name === 'long_term_memory') return s('action')

@@ -85,6 +85,11 @@ impl AgentRow {
     pub fn has(&self, group: &str) -> bool {
         self.tools.iter().any(|t| t == group)
     }
+    /// Whether it gets the `script` tool. A script does what a command can, so it takes
+    /// the shell.
+    pub fn scripts(&self) -> bool {
+        self.has("shell") && self.harness().scripts()
+    }
 }
 
 pub struct Attached {
@@ -285,6 +290,11 @@ impl AgentCtx {
                 schema(props, &["command"]),
             ));
         }
+        if self.agent.scripts() {
+            let mut s = super::script::spec();
+            s.input_schema = with_vm(s.input_schema);
+            v.push(s);
+        }
         if self.agent.has("files") {
             v.push(spec("read_file", "Read a text file with line numbers (or an image). Paths are relative to the home directory unless absolute.",
                 schema(json!({ "path": {"type":"string"}, "offset": {"type":"integer","description":"1-based first line"}, "limit": {"type":"integer"} }), &["path"])));
@@ -404,7 +414,7 @@ impl AgentCtx {
         // One `skill` tool for the skill library and the skills of installed plugins.
         let writes = super::skills::writes(&self.agent);
         if !self.skills.is_empty() || writes != super::harness::SkillWrites::Off || self.plugins.has_skills() {
-            let mut s = super::skills::spec(writes, self.plugins.has_skills());
+            let mut s = super::skills::spec(writes, self.plugins.has_skills(), self.agent.scripts());
             if self.plugins.has_skills() {
                 s.input_schema = with_vm(s.input_schema);
             }
@@ -571,8 +581,6 @@ impl AgentCtx {
         }
     }
 
-    /// What the tool policy says about a call. On a whole-node computer a few commands
-    /// that would destroy the host are refused whatever the rules say.
     /// Whether a `skill` call loads a plugin's skill: a `plugin:skill` name, or a bare
     /// name that only a plugin has.
     fn plugins_skill(&self, input: &Value) -> bool {
@@ -581,8 +589,64 @@ impl AgentCtx {
         view && (name.contains(':') || !self.skills.iter().any(|(n, _)| n == name)) && self.plugins.knows(name)
     }
 
+    /// What the policy says about running a script. It can do what a bash command can, so
+    /// its code is checked as one too. Which calls it makes shows only as it runs: when a
+    /// tool it lists may need a person, the person decides on the whole script first. A
+    /// script that cannot run is refused here, before anyone is asked about it.
+    async fn script_verdict(&self, input: &Value) -> Verdict {
+        let source = async {
+            let s = super::script::parse(input)?;
+            let can: Vec<String> =
+                self.specs().await.into_iter().map(|t| t.name).filter(|t| super::script::callable(t)).collect();
+            if let Some(t) = s.tools.iter().find(|t| !can.contains(t)) {
+                return Err(format!("a script cannot call {t:?}. It can call: {}", can.join(", ")));
+            }
+            let mut source = s.code;
+            for (_, code) in super::skills::toolkits(&self.st, &self.agent, &s.skills).await? {
+                source.push_str(&format!("\n{code}"));
+            }
+            Ok((source, s.tools))
+        };
+        let (source, tools) = match source.await {
+            Ok(s) => s,
+            Err(why) => return Verdict::Deny(why),
+        };
+        if self.pick_vm(input).await.is_ok_and(|vm| vm.is_host()) {
+            if let Some(why) = policy::hardline(&source) {
+                return Verdict::Deny(format!("refused on a whole-node computer: this script means {why}"));
+            }
+        }
+        let h = self.agent.harness();
+        let fallback = h.policy_default.unwrap_or_default();
+        let mut asks = Vec::new();
+        for (tool, call) in [(super::script::TOOL, json!({ "code": &source })), ("bash", json!({ "command": &source }))]
+        {
+            match policy::check(&h.policy, fallback, tool, &call) {
+                Verdict::Allow => {}
+                Verdict::Ask(rule) => asks.push(rule),
+                deny => return deny,
+            }
+        }
+        for t in &tools {
+            if let Some(rule) = policy::may_ask(&h.policy, fallback, t) {
+                asks.push(format!("may call {t}: {rule}"));
+            }
+        }
+        asks.dedup();
+        if asks.is_empty() {
+            Verdict::Allow
+        } else {
+            Verdict::Ask(asks.join("; "))
+        }
+    }
+
+    /// What the tool policy says about a call. On a whole-node computer a few commands
+    /// that would destroy the host are refused whatever the rules say.
     pub async fn verdict(&self, name: &str, input: &Value) -> Verdict {
         let tool = computer_tool(name).unwrap_or(name);
+        if tool == super::script::TOOL && self.agent.scripts() && input.get(INVALID_JSON_KEY).is_none() {
+            return self.script_verdict(input).await;
+        }
         // Planning and artifacts touch nothing outside the session, so no rule holds them up.
         if tool == super::plan::TOOL || tool == super::artifacts::TOOL && self.makes_artifacts() {
             return Verdict::Allow;
@@ -614,6 +678,18 @@ impl AgentCtx {
     /// become `is_error` results the model can react to. With `refuse`, the call does
     /// not run and the reason is its result.
     pub async fn execute(&self, id: String, name: String, input: Value, refuse: Option<String>) -> ContentBlock {
+        self.execute_in(None, id, name, input, refuse).await
+    }
+
+    /// `execute`, for a call the script of call `parent` made when there is one.
+    async fn execute_in(
+        &self,
+        parent: Option<&str>,
+        id: String,
+        name: String,
+        input: Value,
+        refuse: Option<String>,
+    ) -> ContentBlock {
         let started = Instant::now();
         let st = &self.st;
         // Plugins' before-tool hooks may refuse the call or change its input; a changed
@@ -676,14 +752,19 @@ impl AgentCtx {
         };
         st.runtime.emit(
             self.session,
-            json!({ "type": "tool_call", "id": id, "name": name, "input": input, "vm": vm_for_log.as_ref().map(|v| v.name.clone()) }),
+            match parent {
+                // Its own event: clients show these under the script, not as steps of the chat.
+                Some(p) => json!({ "type": "script_call", "parent": p, "id": id, "name": name, "about": policy::about(&name, &input) }),
+                None => json!({ "type": "tool_call", "id": id, "name": name, "input": input, "vm": vm_for_log.as_ref().map(|v| v.name.clone()) }),
+            },
         );
-        let _ = sqlx::query("INSERT INTO tool_calls (id, session_id, vm_id, name, input) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING")
+        let _ = sqlx::query("INSERT INTO tool_calls (id, session_id, vm_id, name, input, parent_id) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING")
             .bind(&id)
             .bind(self.session)
             .bind(vm_for_log.as_ref().map(|v| v.id))
             .bind(&name)
             .bind(super::pg_json(&input).unwrap_or_default())
+            .bind(parent)
             .execute(&st.db)
             .await;
 
@@ -764,9 +845,94 @@ impl AgentCtx {
         super::hooks::after_tool(st, &self.agent, self.session, (&id, &name, &input), &text, is_error, ms);
         st.runtime.emit(
             self.session,
-            json!({ "type": "tool_result", "id": id, "text": text, "images": images, "files": files, "is_error": is_error, "duration_ms": ms }),
+            match parent {
+                Some(p) => json!({ "type": "script_result", "parent": p, "id": id, "is_error": is_error, "duration_ms": ms }),
+                None => json!({ "type": "tool_result", "id": id, "text": text, "images": images, "files": files, "is_error": is_error, "duration_ms": ms }),
+            },
         );
         ContentBlock::ToolResult { tool_use_id: id, content: parts, is_error }
+    }
+
+    /// `script`: run the model's Python on the computer, with its tool calls served here.
+    async fn run_script(&self, id: &str, input: &Value) -> Result<VmOutput, String> {
+        let s = super::script::parse(input)?;
+        let kits = super::skills::toolkits(&self.st, &self.agent, &s.skills).await?;
+        let vm = self.pick_vm(input).await?;
+        // Approved exactly as it is: then its calls that need a person have one's approval.
+        let approved: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM approvals WHERE session_id = $1 AND tool_call_id = $2 AND tool = $3
+                            AND input = $4 AND status = 'approved')",
+        )
+        .bind(self.session)
+        .bind(id)
+        .bind(super::script::TOOL)
+        .bind(super::pg_json(input).map_err(|e| e.to_string())?)
+        .fetch_one(&self.st.db)
+        .await
+        .map_err(|e| e.to_string())?;
+        // Its calls run on the script's computer unless they name another.
+        let placed: Vec<String> = self
+            .specs()
+            .await
+            .into_iter()
+            .filter(|t| {
+                t.input_schema["properties"].get(COMPUTER_ARG).is_some()
+                    && !t.input_schema["required"].as_array().is_some_and(|r| r.iter().any(|k| k == COMPUTER_ARG))
+            })
+            .map(|t| t.name)
+            .collect();
+        if !s.skills.is_empty() {
+            super::skills::used(&self.st, self.agent.org_id, &s.skills).await;
+        }
+        let (tools, vm_name) = (&s.tools, &vm.name);
+        super::script::run(&self.st, &vm, &s, &kits, |n, tool, mut args| {
+            if !tools.contains(&tool) {
+                let why =
+                    format!("{tool} is not in this script's `tools`; list every tool it calls, its toolkits' too");
+                return Box::pin(std::future::ready(super::script::Reply::error(why)));
+            }
+            if placed.contains(&tool) && computer_arg(&args).is_none() {
+                args[COMPUTER_ARG] = json!(vm_name);
+            }
+            self.script_call(id, n, tool, args, approved)
+        })
+        .await
+    }
+
+    /// The `n`th tool call of the script of call `parent`. Not an `async fn`: a named type
+    /// lets a call contain the calls of its script.
+    fn script_call<'a>(
+        &'a self,
+        parent: &'a str,
+        n: usize,
+        tool: String,
+        input: Value,
+        approved: bool,
+    ) -> futures::future::BoxFuture<'a, super::script::Reply> {
+        Box::pin(async move {
+            let refuse = match self.verdict(&tool, &input).await {
+                Verdict::Allow => None,
+                Verdict::Ask(_) if approved => None,
+                Verdict::Ask(rule) => Some(format!(
+                    "this call needs a person's approval ({rule}); call {tool} directly, not from a script"
+                )),
+                Verdict::Deny(why) => Some(why),
+            };
+            let block = self.execute_in(Some(parent), format!("{parent}.{n}"), tool, input, refuse).await;
+            let ContentBlock::ToolResult { content, is_error, .. } = block else {
+                return super::script::Reply::error("the call returned nothing");
+            };
+            let images = content
+                .iter()
+                .filter_map(|p| match p {
+                    ToolResultPart::Image { media_type, data } => {
+                        Some(json!({ "media_type": media_type, "data": data }))
+                    }
+                    _ => None,
+                })
+                .collect();
+            super::script::Reply { text: text_of(&content), is_error, images }
+        })
     }
 
     fn hook_call<'a>(&'a self, id: &'a str, name: &'a str, input: &'a Value) -> plugin_hooks::Call<'a> {
@@ -816,6 +982,7 @@ impl AgentCtx {
                 }
                 (req, Duration::from_millis(t + 30_000))
             }
+            super::script::TOOL if self.agent.scripts() => return self.run_script(id, input).await,
             "read_file" | "write_file" | "edit_file" | "glob" | "grep" if self.agent.has("files") => {
                 (vm_req(name, &args)?, Duration::from_secs(120))
             }

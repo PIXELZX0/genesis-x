@@ -96,7 +96,7 @@ impl Squeezer {
 /// Whether a call's result is output to look through rather than text to work from.
 fn compressible(tool: &str, input: &Value) -> bool {
     match tool {
-        "bash" | "browser" | "grep" | "glob" => true,
+        "bash" | "script" | "browser" | "grep" | "glob" => true,
         // Tool lists and schemas are needed whole to write the call.
         "mcp" => {
             let mut words = input["command"].as_str().unwrap_or("").split_whitespace();
