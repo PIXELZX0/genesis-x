@@ -14,12 +14,13 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -51,6 +52,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.collapse
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.expand
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -63,6 +72,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.genesisx.app.core.L
+import io.genesisx.app.core.runState
 import io.genesisx.app.core.t
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -73,9 +83,20 @@ fun mono(size: TextUnit, weight: FontWeight = FontWeight.Normal, color: Color = 
 fun sans(size: TextUnit, weight: FontWeight = FontWeight.Normal, color: Color = GX.text1) = TextStyle(fontFamily = GX.sans, fontSize = size, fontWeight = weight, color = color)
 
 @Composable
-fun StatusDot(status: String?, size: Dp = 7.dp, color: Color = GX.status(status)) {
-    Box(Modifier.size(size).clip(CircleShape).background(color))
+fun StatusDot(status: String?, size: Dp = 7.dp, color: Color = GX.status(status), label: String? = null) {
+    Box(Modifier.size(size).clip(CircleShape).background(color).then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier))
 }
+
+/** Where a run stands, in coloured words; the colour only repeats them. With `live`, a screen reader hears it change. */
+@Composable
+fun RunState(status: String, size: TextUnit = 13.sp, live: Boolean = false) {
+    Text(runState(status), style = sans(size, FontWeight.Medium, GX.runState(status)), maxLines = 1,
+        modifier = if (live) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier)
+}
+
+/** A row that shows or hides what is under it, for hands and for screen readers. */
+fun Modifier.expandable(open: Boolean, toggle: () -> Unit) = this.clickable(role = Role.Button, onClick = toggle)
+    .semantics { if (open) collapse { toggle(); true } else expand { toggle(); true } }
 
 /** "● running" in mono, as the panel's Status. */
 @Composable
@@ -124,7 +145,16 @@ fun IconTile(icon: ImageVector, size: Dp = 36.dp, tint: Color = GX.text2) {
 /** "ACTIVE RUNS": the mono caption above a group. */
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier) {
-    Text(text.uppercase(), style = mono(11.sp, color = GX.text3).copy(letterSpacing = 0.6.sp), modifier = modifier)
+    Text(text.uppercase(), style = mono(11.sp, color = GX.text3).copy(letterSpacing = 0.6.sp), modifier = modifier.semantics { heading() })
+}
+
+/** The title of a part of a screen, with what else belongs on its line. */
+@Composable
+fun SectionTitle(text: String, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null) {
+    Row(modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = sans(17.sp, FontWeight.SemiBold), modifier = Modifier.weight(1f).semantics { heading() })
+        trailing?.invoke()
+    }
 }
 
 @Composable
@@ -203,7 +233,7 @@ fun ListRow(
 fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, busy: Boolean = false, icon: ImageVector? = null, onClick: () -> Unit) {
     Button(
         onClick, modifier.heightIn(min = 48.dp), enabled = enabled && !busy, shape = CircleShape,
-        colors = ButtonDefaults.buttonColors(containerColor = GX.ink, contentColor = GX.onInk, disabledContainerColor = GX.ink.copy(alpha = 0.35f), disabledContentColor = GX.onInk),
+        colors = ButtonDefaults.buttonColors(containerColor = GX.ink, contentColor = GX.onInk, disabledContainerColor = GX.borderStrong, disabledContentColor = GX.text2),
         contentPadding = PaddingValues(horizontal = 16.dp),
     ) {
         if (busy) CircularProgressIndicator(Modifier.size(16.dp), color = GX.onInk, strokeWidth = 2.dp)
@@ -218,7 +248,7 @@ fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean 
 fun SecondaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, busy: Boolean = false, icon: ImageVector? = null, color: Color = GX.text1, onClick: () -> Unit) {
     OutlinedButton(
         onClick, modifier.heightIn(min = 48.dp), enabled = enabled && !busy, shape = CircleShape,
-        border = BorderStroke(1.dp, GX.borderStrong), colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.Transparent, contentColor = color),
+        border = BorderStroke(1.dp, GX.field), colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.Transparent, contentColor = color),
         contentPadding = PaddingValues(horizontal = 16.dp),
     ) {
         if (busy) CircularProgressIndicator(Modifier.size(16.dp), color = color, strokeWidth = 2.dp)
@@ -231,7 +261,7 @@ fun SecondaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolea
 
 @Composable
 fun SmallButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, color: Color = GX.text1, onClick: () -> Unit) {
-    TextButton(onClick, modifier.height(34.dp).border(1.dp, GX.borderStrong, CircleShape), enabled = enabled, shape = CircleShape,
+    TextButton(onClick, modifier.heightIn(min = 40.dp).border(1.dp, GX.field, CircleShape), enabled = enabled, shape = CircleShape,
         contentPadding = PaddingValues(horizontal = 10.dp)) {
         Text(text, style = sans(13.sp, FontWeight.Medium, color))
     }
@@ -269,7 +299,7 @@ fun Field(
             ),
             shape = RoundedCornerShape(10.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = GX.text2, unfocusedBorderColor = GX.borderStrong, focusedContainerColor = GX.bg, unfocusedContainerColor = GX.bg,
+                focusedBorderColor = GX.ink, unfocusedBorderColor = GX.field, focusedContainerColor = GX.bg, unfocusedContainerColor = GX.bg,
                 focusedLabelColor = GX.text2, cursorColor = GX.ink,
             ),
         )
@@ -281,10 +311,10 @@ fun Field(
 fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String = t("common.search"), modifier: Modifier = Modifier) {
     OutlinedTextField(
         value, onChange, modifier.fillMaxWidth().heightIn(min = 44.dp), singleLine = true, textStyle = sans(15.sp),
-        leadingIcon = { Icon(Icons.Outlined.Search, null, tint = GX.text3) },
+        leadingIcon = { Icon(Icons.Outlined.Search, null, tint = GX.text2) },
         placeholder = { Text(placeholder, style = sans(15.sp, color = GX.text3)) },
         shape = RoundedCornerShape(10.dp),
-        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = GX.text3, unfocusedBorderColor = GX.border, focusedContainerColor = GX.surface, unfocusedContainerColor = GX.surface, cursorColor = GX.ink),
+        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = GX.ink, unfocusedBorderColor = GX.field, focusedContainerColor = GX.surface, unfocusedContainerColor = GX.surface, cursorColor = GX.ink),
     )
 }
 
@@ -373,11 +403,11 @@ fun CountBadge(n: Int, color: Color = GX.brand) {
 @Composable
 fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(9.dp)
-    Row(modifier.clip(shape).background(GX.surface).border(1.dp, GX.border, shape).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+    Row(modifier.clip(shape).background(GX.surface).border(1.dp, GX.border, shape).padding(3.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         options.forEach { (v, label) ->
             val on = v == selected
             Box(
-                Modifier.weight(1f).clip(RoundedCornerShape(7.dp)).background(if (on) GX.raised else Color.Transparent).clickable { onSelect(v) }.padding(vertical = 7.dp),
+                Modifier.weight(1f).clip(RoundedCornerShape(7.dp)).background(if (on) GX.raised else Color.Transparent).selectable(on, role = Role.RadioButton) { onSelect(v) }.heightIn(min = 40.dp).padding(vertical = 7.dp),
                 contentAlignment = Alignment.Center,
             ) { Text(label, style = sans(13.sp, FontWeight.Medium, if (on) GX.text1 else GX.text2), maxLines = 1) }
         }

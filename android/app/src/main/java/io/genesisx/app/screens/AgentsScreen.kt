@@ -40,6 +40,7 @@ import io.genesisx.app.core.Agent
 import io.genesisx.app.core.Fmt
 import io.genesisx.app.core.L
 import io.genesisx.app.core.SessionSummary
+import io.genesisx.app.core.runState
 import io.genesisx.app.core.t
 import io.genesisx.app.ui.Card
 import io.genesisx.app.ui.CharacterView
@@ -56,6 +57,7 @@ import io.genesisx.app.ui.LocalApp
 import io.genesisx.app.ui.LocalNav
 import io.genesisx.app.ui.RemoteView
 import io.genesisx.app.ui.Route
+import io.genesisx.app.ui.RunState
 import io.genesisx.app.ui.SearchField
 import io.genesisx.app.ui.SectionLabel
 import io.genesisx.app.ui.StatusDot
@@ -97,8 +99,8 @@ private fun AgentRow(a: Agent, onClick: () -> Unit) {
         CharacterView(a.character, a.character_color, 46.dp, a.status == "running")
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                StatusDot(if (a.status == "running") "active" else "idle")
-                Text(a.name, style = sans(16.sp, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(a.name, style = sans(16.sp, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
+                if (a.status == "running") RunState("running")
             }
             if (a.description.isNotEmpty()) Text(a.description, style = sans(13.5.sp, color = GX.text2), maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text("${a.model} · ${if (a.vms.isEmpty()) t("agents.noVm") else a.vms.joinToString(", ") { it.name }}", style = mono(11.5.sp, color = if (a.vms.isEmpty()) GX.warn else GX.text3), maxLines = 1)
@@ -131,8 +133,8 @@ fun AgentScreen(id: String) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         CharacterView(a.character, a.character_color, 88.dp, a.status == "running")
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            StatusDot(if (a.status == "running") "active" else "idle", 9.dp)
                             Text(a.name, style = sans(26.sp, FontWeight.SemiBold))
+                            if (a.status == "running") RunState("running", 14.sp)
                         }
                         if (a.description.isNotEmpty()) Text(a.description, style = sans(15.sp, color = GX.text2))
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -157,7 +159,7 @@ fun AgentScreen(id: String) {
                             if (a.vms.isEmpty()) Text(t("agent.noVmAttached"), style = sans(14.sp, color = GX.warn), modifier = Modifier.padding(14.dp))
                             a.vms.forEachIndexed { i, v ->
                                 if (i > 0) Hairline(14.dp)
-                                ListRow(v.name, subtitle = v.node ?: t("agent.unplaced"), leading = { StatusDot(v.status) },
+                                ListRow(v.name, subtitle = v.node ?: t("agent.unplaced"), leading = { StatusDot(v.status, label = L.tr("status", v.status ?: "")) },
                                     trailing = { if (v.is_default) Tag(t("agent.default")) })
                             }
                         }
@@ -176,7 +178,7 @@ fun AgentScreen(id: String) {
                 items(list, key = { "r" + it.id }) { s ->
                     Card(onClick = { nav.push(Route.Conversation(s.id)) }) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            StatusDot(null, 7.dp, GX.session(s.status))
+                            StatusDot(null, 7.dp, GX.session(s.status), runState(s.status))
                             Text(s.title.ifEmpty { t("chat.new") }, style = sans(14.5.sp), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             Text(Fmt.ago(s.updated_at.ifEmpty { s.created_at }), style = mono(11.sp, color = GX.text3))
                         }

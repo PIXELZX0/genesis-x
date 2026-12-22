@@ -8,7 +8,10 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -34,9 +37,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.layout.Column
 import io.genesisx.app.core.t
 import io.genesisx.app.ui.GX
 import io.genesisx.app.ui.LocalApp
@@ -46,7 +52,6 @@ import io.genesisx.app.ui.Route
 import io.genesisx.app.ui.Tab
 import io.genesisx.app.ui.sans
 import io.genesisx.app.ui.toast
-import androidx.compose.ui.platform.LocalContext
 
 /** The signed-in app: five tabs, and the screens pushed over them. */
 @Composable
@@ -87,6 +92,8 @@ fun MainScreen() {
 @Composable
 private fun Tabs(tab: Tab, select: (Tab) -> Unit) {
     val app = LocalApp.current
+    // Five labels share the width: they grow with the text size only as far as they fit.
+    val small = (12f / (LocalDensity.current.fontScale / 1.25f).coerceAtLeast(1f)).sp
     Scaffold(
         containerColor = GX.bg,
         bottomBar = {
@@ -104,11 +111,17 @@ private fun Tabs(tab: Tab, select: (Tab) -> Unit) {
                         NavigationBarItem(
                             selected = tab == tb, onClick = { select(tb) },
                             icon = {
-                                BadgedBox(badge = { if (badge > 0) Badge(containerColor = GX.ink, contentColor = GX.onInk) { Text(if (badge > 99) "99+" else "$badge") } }) {
-                                    Icon(icon, label)
+                                val waits = tb == Tab.Approvals
+                                BadgedBox(badge = {
+                                    if (badge > 0) Badge(
+                                        Modifier.clearAndSetSemantics { contentDescription = t(if (waits) "nav.waiting" else "nav.unread", "n" to badge) },
+                                        containerColor = if (waits) GX.warn else GX.ink, contentColor = GX.onInk,
+                                    ) { Text(if (badge > 99) "99+" else "$badge", style = sans(small, color = GX.onInk)) }
+                                }) {
+                                    Icon(icon, null)
                                 }
                             },
-                            label = { Text(label, style = sans(12.sp), maxLines = 1) },
+                            label = { Text(label, style = sans(small, color = Color.Unspecified), maxLines = 1) },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = GX.text1, selectedTextColor = GX.text1, indicatorColor = GX.raised,
                                 unselectedIconColor = GX.text2, unselectedTextColor = GX.text2,
@@ -119,9 +132,9 @@ private fun Tabs(tab: Tab, select: (Tab) -> Unit) {
             }
         },
     ) { pad ->
-        Box(Modifier.fillMaxSize().padding(pad)) {
+        Box(Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad).imePadding()) {
             when (tab) {
-                Tab.Overview -> OverviewScreen()
+                Tab.Overview -> OverviewScreen { select(Tab.Approvals) }
                 Tab.Chat -> ChatsScreen()
                 Tab.Agents -> AgentsScreen()
                 Tab.Approvals -> ApprovalsScreen()

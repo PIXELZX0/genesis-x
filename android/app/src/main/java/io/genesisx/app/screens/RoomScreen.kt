@@ -14,19 +14,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
@@ -49,8 +46,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,6 +64,9 @@ import io.genesisx.app.ui.ListRow
 import io.genesisx.app.ui.LocalApp
 import io.genesisx.app.ui.LocalNav
 import io.genesisx.app.ui.MarkdownText
+import io.genesisx.app.ui.SendButton
+import io.genesisx.app.ui.MessageText
+import io.genesisx.app.ui.MessageBox
 import io.genesisx.app.ui.SectionLabel
 import io.genesisx.app.ui.TopBar
 import io.genesisx.app.ui.copy
@@ -132,7 +132,7 @@ fun RoomScreen(id: String) {
             r != null -> {
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (hasMore) item("older") {
-                        Box(Modifier.fillMaxWidth().clickable {
+                        Box(Modifier.fillMaxWidth().clickable(role = Role.Button) {
                             val first = messages.firstOrNull() ?: return@clickable
                             scope.launch {
                                 loadingOlder = true
@@ -140,7 +140,7 @@ fun RoomScreen(id: String) {
                                     .onSuccess { d -> messages = d.messages + messages; hasMore = d.has_more }
                                 loadingOlder = false
                             }
-                        }.padding(8.dp), contentAlignment = Alignment.Center) {
+                        }.heightIn(min = 48.dp).padding(8.dp), contentAlignment = Alignment.Center) {
                             if (loadingOlder) CircularProgressIndicator(Modifier.size(16.dp), color = GX.text3, strokeWidth = 2.dp)
                             else Text(t("rooms.older"), style = sans(13.sp, color = GX.text2))
                         }
@@ -189,7 +189,7 @@ private fun RoomMessageRow(m: RoomMessage, mine: Boolean, header: Boolean, onRep
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(16.dp)
-    Box(Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { menu = true })) {
+    Box(Modifier.fillMaxWidth().combinedClickable(role = Role.Button, onClickLabel = t("chat.messageActions"), onClick = { menu = true }, onLongClick = { menu = true })) {
         if (mine) Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Column(Modifier.widthIn(max = 300.dp).clip(shape).background(GX.ink).padding(horizontal = 13.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Extras(m, onInk = true)
@@ -250,28 +250,23 @@ private fun RoomComposer(room: RoomDetail, reply: RoomMessage?, clearReply: () -
         reply?.let { r ->
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(GX.surface).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(t("chat.reply") + " · " + (r.agent ?: r.user ?: "") + ": " + r.body.lines().firstOrNull().orEmpty(), style = sans(12.5.sp, color = GX.text2), maxLines = 1, modifier = Modifier.weight(1f))
-                Icon(Icons.Outlined.Close, null, tint = GX.text3, modifier = Modifier.size(16.dp).clickable(onClick = clearReply))
+                IconButton(clearReply, Modifier.size(40.dp)) { Icon(Icons.Outlined.Close, t("ios.chat.remove"), tint = GX.text2, modifier = Modifier.size(18.dp)) }
             }
         }
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(GX.surface).border(1.dp, GX.border, RoundedCornerShape(24.dp)).padding(start = 16.dp, end = 5.dp, top = 3.dp, bottom = 3.dp),
-            verticalAlignment = Alignment.Bottom) {
-            Box(Modifier.weight(1f).padding(vertical = 10.dp)) {
-                if (text.isEmpty()) Text(if (room.kind == "team") t("rooms.messageTeam", "name" to room.title) else t("chat.message", "name" to room.title), style = sans(15.sp, color = GX.text3), maxLines = 1)
-                BasicTextField(text, { text = it }, Modifier.fillMaxWidth(), textStyle = sans(15.sp), cursorBrush = SolidColor(GX.text1), maxLines = 6)
-            }
-            Box(Modifier.padding(start = 6.dp, bottom = 3.dp).size(34.dp).clip(CircleShape).background(GX.ink.copy(alpha = if (can) 1f else 0.4f)).clickable(enabled = can) {
-                val body = text.trim()
-                sending = true; error = null
-                scope.launch {
-                    try {
-                        val m: RoomMessage = app.api.post("/api/rooms/${room.id}/messages", mapOf("body" to body, "reply_to" to reply?.id))
-                        text = ""; clearReply(); sent(m)
-                    } catch (e: CancellationException) { throw e } catch (e: Exception) { app.check(e); error = e.message }
-                    sending = false
+        MessageBox {
+            MessageText(text, { text = it }, if (room.kind == "team") t("rooms.messageTeam", "name" to room.title) else t("chat.message", "name" to room.title), Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 4.dp))
+            Box(Modifier.align(Alignment.End).padding(8.dp)) {
+                SendButton(can, sending) {
+                    val body = text.trim()
+                    sending = true; error = null
+                    scope.launch {
+                        try {
+                            val m: RoomMessage = app.api.post("/api/rooms/${room.id}/messages", mapOf("body" to body, "reply_to" to reply?.id))
+                            text = ""; clearReply(); sent(m)
+                        } catch (e: CancellationException) { throw e } catch (e: Exception) { app.check(e); error = e.message }
+                        sending = false
+                    }
                 }
-            }, contentAlignment = Alignment.Center) {
-                if (sending) CircularProgressIndicator(Modifier.size(14.dp), color = GX.onInk, strokeWidth = 2.dp)
-                else Icon(Icons.Outlined.ArrowUpward, t("ios.chat.send"), tint = GX.onInk, modifier = Modifier.size(18.dp))
             }
         }
         error?.let { ErrorText(it, Modifier.padding(horizontal = 8.dp)) }

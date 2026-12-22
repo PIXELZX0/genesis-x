@@ -4,7 +4,8 @@ A native Jetpack Compose client for a Genesis X control plane, the Android sibli
 
 - **Chat with agents**: live events, the steps of a run folded into one line, approvals in the chat, pictures, files and photos to send, files the agent sends, artifacts, earlier conversations, `/new`, fork, steering and interrupting.
 - **Chat with people**: team chats, plus direct and group chats.
-- **Everything else in the app**: agents and their recent runs, approvals, the overview and the vault.
+- **Home**: what waits for you (approvals with everything the call would do, unread chats), what agents are working on, recent runs, and a box at the bottom that hands an agent its next task.
+- **Everything else in the app**: agents and their recent runs, approvals and the vault.
 
 Agent settings, computers and organization settings stay in the web panel; More › Open web panel opens it. It speaks to the same HTTP and WebSocket API as the panel and the iOS app.
 

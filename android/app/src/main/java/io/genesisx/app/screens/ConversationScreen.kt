@@ -6,11 +6,11 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -31,12 +32,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.outlined.AddComment
-import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CameraAlt
@@ -62,24 +60,26 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.genesisx.app.core.AppModel
-import io.genesisx.app.core.Block
 import io.genesisx.app.core.ConversationState
 import io.genesisx.app.core.FileLimits
 import io.genesisx.app.core.Fmt
 import io.genesisx.app.core.ImageData
 import io.genesisx.app.core.Images
+import io.genesisx.app.core.L
 import io.genesisx.app.core.SessionDetail
 import io.genesisx.app.core.SteerItem
 import io.genesisx.app.core.ThreadPage
@@ -94,10 +94,16 @@ import io.genesisx.app.ui.GX
 import io.genesisx.app.ui.LocalApp
 import io.genesisx.app.ui.LocalNav
 import io.genesisx.app.ui.MarkdownText
+import io.genesisx.app.ui.MessageBox
+import io.genesisx.app.ui.MessageText
 import io.genesisx.app.ui.Route
+import io.genesisx.app.ui.SecondaryButton
+import io.genesisx.app.ui.SendButton
+import io.genesisx.app.ui.StopButton
 import io.genesisx.app.ui.TopBar
 import io.genesisx.app.ui.copy
 import io.genesisx.app.ui.decodeImage
+import io.genesisx.app.ui.expandable
 import io.genesisx.app.ui.mono
 import io.genesisx.app.ui.sans
 import io.genesisx.app.ui.toast
@@ -118,6 +124,7 @@ fun ConversationScreen(sessionId: String) {
     var threadMore by remember { mutableStateOf(false) }
     var loadingEarlier by remember { mutableStateOf(false) }
     var replyTo by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var draft by rememberSaveable(id) { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(model) {
@@ -139,7 +146,7 @@ fun ConversationScreen(sessionId: String) {
     Column(Modifier.fillMaxSize().background(GX.bg).imePadding()) {
         TopBar(
             title = d?.agent?.name ?: "",
-            subtitle = listOfNotNull(model.agent?.model, d?.title).filter { it.isNotEmpty() }.joinToString(" · "),
+            subtitle = d?.title,
             status = model.state.status,
             leading = d?.let { { AgentAvatar(it.agent.id, it.agent.name, 30.dp, working = model.state.busy) } },
         ) {
@@ -153,7 +160,7 @@ fun ConversationScreen(sessionId: String) {
                 }
             }) { Icon(Icons.Outlined.AddComment, t("chat.new"), tint = GX.text1) }
             Box {
-                IconButton({ menu = true }) { Icon(Icons.Outlined.MoreVert, null, tint = GX.text1) }
+                IconButton({ menu = true }) { Icon(Icons.Outlined.MoreVert, t("common.more"), tint = GX.text1) }
                 DropdownMenu(menu, { menu = false }) {
                     d?.agent?.id?.let { aid -> DropdownMenuItem({ Text(t("android.chat.openAgent")) }, { menu = false; nav.push(Route.Agent(aid)) }) }
                     if (model.state.busy) DropdownMenuItem({ Text(t("vm.stop")) }, { menu = false; scope.launch { runCatching { model.cancel() }.onFailure(app::check) } })
@@ -174,8 +181,9 @@ fun ConversationScreen(sessionId: String) {
                         }
                     },
                     onReply = { replyTo = it },
-                    onFork = { nav.push(Route.Conversation(it)) })
-                if (d.parent == null && d.channel == null) Composer(model, d.agent.name, replyTo, { replyTo = null }) { next ->
+                    onFork = { nav.push(Route.Conversation(it)) },
+                    onStart = { draft = it })
+                if (d.parent == null && d.channel == null) Composer(model, d.agent.name, draft, { draft = it }, replyTo, { replyTo = null }) { next ->
                     if (d.threaded) id = next else nav.push(Route.Conversation(next))
                 }
             }
@@ -205,7 +213,7 @@ private suspend fun loadThread(app: AppModel, agent: String, target: String): Pa
 @Composable
 private fun Transcript(
     model: ConversationModel, d: SessionDetail, earlier: List<ThreadSession>, threadMore: Boolean, loadingEarlier: Boolean, modifier: Modifier,
-    onEarlier: () -> Unit, onReply: (Pair<Long, String>) -> Unit, onFork: (String) -> Unit,
+    onEarlier: () -> Unit, onReply: (Pair<Long, String>) -> Unit, onFork: (String) -> Unit, onStart: (String) -> Unit,
 ) {
     val nav = LocalNav.current
     val s = model.state
@@ -220,7 +228,7 @@ private fun Transcript(
     }
     LazyColumn(modifier.fillMaxWidth(), state = list, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (d.threaded && threadMore) item("earlier") {
-            Box(Modifier.fillMaxWidth().clickable(onClick = onEarlier).padding(8.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onEarlier).heightIn(min = 48.dp).padding(8.dp), contentAlignment = Alignment.Center) {
                 if (loadingEarlier) CircularProgressIndicator(Modifier.size(16.dp), color = GX.text3, strokeWidth = 2.dp)
                 else Text(t("rooms.older"), style = sans(13.sp, color = GX.text2))
             }
@@ -231,13 +239,21 @@ private fun Transcript(
         }
         item("start-${model.id}") { SessionStart(earlier.isEmpty() && !threadMore, d) }
         if (s.messages.isEmpty() && earlier.isEmpty()) item("empty") {
-            Text(t("chat.sendToStart", "name" to d.agent.name), style = sans(14.sp, color = GX.text3), modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp))
+            Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                AgentAvatar(d.agent.id, d.agent.name, 72.dp)
+                Text(t("chat.sendToStart", "name" to d.agent.name), style = sans(15.sp, color = GX.text2), textAlign = TextAlign.Center)
+                // A suggestion fills the box below; the person sends it, or changes it first.
+                if (d.parent == null && d.channel == null) listOf("chat.starter.1", "chat.starter.2", "chat.starter.3").forEach { k ->
+                    val said = L.t(k)
+                    SecondaryButton(said) { onStart(said) }
+                }
+            }
         }
         items(items, key = { "${model.id}-${it.key}" }) { TranscriptRow(model, s, it, d.agent.name, onReply, onFork) }
         items(s.inbox, key = { "q${it.id}" }) { Queued(it, model) }
         item("status") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (s.status == "waiting") Text(t("chat.waiting"), style = mono(12.sp, color = GX.warn))
+                if (s.status == "waiting") Text(t("chat.waiting"), style = sans(14.sp, FontWeight.Medium, GX.warn))
                 if (s.fallback != null && s.busy) Text(t("chat.fallback", "model" to s.fallback), style = mono(12.sp, color = GX.warn))
                 if (s.busy && s.streaming.isEmpty() && items.none { it is TranscriptItem.Steps && it.active }) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CircularProgressIndicator(Modifier.size(12.dp), color = GX.text3, strokeWidth = 1.5.dp)
@@ -300,7 +316,7 @@ private fun TranscriptRow(model: ConversationModel, s: ConversationState, item: 
         is TranscriptItem.User -> {
             var menu by remember { mutableStateOf(false) }
             val text = item.message.blocks.mapNotNull { it.text }.joinToString("\n")
-            Box(Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { menu = true })) {
+            Box(Modifier.fillMaxWidth().combinedClickable(role = Role.Button, onClickLabel = t("chat.messageActions"), onClick = { menu = true }, onLongClick = { menu = true })) {
                 UserBubble(item.message)
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem({ Text(t("common.copy")) }, { menu = false; ctx.copy(text) }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) })
@@ -313,15 +329,15 @@ private fun TranscriptRow(model: ConversationModel, s: ConversationState, item: 
         is TranscriptItem.Steps -> StepsGroup(item.steps, item.active, results, s.live, model.approvals) { a, ok -> model.decide(a, ok) }
         is TranscriptItem.Actions -> Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
             val text = s.turnText(item.index)
-            IconButton({ ctx.copy(text); ctx.toast(t("common.copied")) }, Modifier.size(32.dp)) { Icon(Icons.Outlined.ContentCopy, t("common.copy"), tint = GX.text3, modifier = Modifier.size(15.dp)) }
-            IconButton({ scope.launch { runCatching { model.fork(item.message.id) }.onSuccess(onFork).onFailure(app::check) } }, Modifier.size(32.dp)) {
-                Icon(Icons.AutoMirrored.Outlined.CallSplit, t("chat.fork"), tint = GX.text3, modifier = Modifier.size(15.dp))
+            IconButton({ ctx.copy(text); ctx.toast(t("common.copied")) }, Modifier.size(44.dp)) { Icon(Icons.Outlined.ContentCopy, t("common.copy"), tint = GX.text2, modifier = Modifier.size(18.dp)) }
+            IconButton({ scope.launch { runCatching { model.fork(item.message.id) }.onSuccess(onFork).onFailure(app::check) } }, Modifier.size(44.dp)) {
+                Icon(Icons.AutoMirrored.Outlined.CallSplit, t("chat.fork"), tint = GX.text2, modifier = Modifier.size(18.dp))
             }
         }
         is TranscriptItem.CompactionRow -> {
             val c = item.compaction
             var open by remember { mutableStateOf(false) }
-            Column(Modifier.fillMaxWidth().clickable { open = !open }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.fillMaxWidth().expandable(open) { open = !open }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     HorizontalDivider(Modifier.weight(1f), color = GX.border)
                     Text(t(if (c.fallback) "chat.compactionFallback" else "chat.compaction", "before" to Fmt.compact(c.tokens_before), "after" to Fmt.compact(c.tokens_after)), style = mono(11.sp, color = GX.text3))
@@ -375,7 +391,7 @@ private fun Queued(item: SteerItem, model: ConversationModel) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(Icons.Outlined.HourglassEmpty, null, tint = GX.text3, modifier = Modifier.size(12.dp))
             Text(if (now) t("chat.interrupting") else t("chat.queuedNext"), style = mono(11.sp, color = GX.text3))
-            if (!now) Text(t("chat.interruptNow"), style = mono(11.sp, color = GX.text1), modifier = Modifier.clickable {
+            if (!now) Text(t("chat.interruptNow"), style = sans(13.sp, FontWeight.Medium), modifier = Modifier.clickable(role = Role.Button) {
                 interrupting = true
                 scope.launch { runCatching { model.interrupt() }.onFailure { interrupting = false; app.check(it) } }
             })
@@ -390,11 +406,10 @@ private class PendingFile(val key: Int, val name: String, val type: String, val 
 }
 
 @Composable
-private fun Composer(model: ConversationModel, agentName: String, replyTo: Pair<Long, String>?, clearReply: () -> Unit, onNew: (String) -> Unit) {
+private fun Composer(model: ConversationModel, agentName: String, text: String, setText: (String) -> Unit, replyTo: Pair<Long, String>?, clearReply: () -> Unit, onNew: (String) -> Unit) {
     val app = LocalApp.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var text by remember { mutableStateOf("") }
     val images = remember { mutableStateListOf<ImageData>() }
     val files = remember { mutableStateListOf<PendingFile>() }
     var sending by remember { mutableStateOf(false) }
@@ -452,7 +467,7 @@ private fun Composer(model: ConversationModel, agentName: String, replyTo: Pair<
         scope.launch {
             try {
                 val next = model.send(body, imgs, ready.mapNotNull { it.uploaded?.id }, interrupt, replyTo?.first)
-                text = ""; images.clear(); files.removeAll(ready); clearReply()
+                setText(""); images.clear(); files.removeAll(ready); clearReply()
                 next?.let(onNew)
             } catch (e: CancellationException) { throw e } catch (e: Exception) { app.check(e); error = e.message ?: e.toString() }
             sending = false
@@ -465,7 +480,7 @@ private fun Composer(model: ConversationModel, agentName: String, replyTo: Pair<
                 Box {
                     val bmp = remember(img) { decodeImage(img.data)?.asImageBitmap() }
                     if (bmp != null) androidx.compose.foundation.Image(bmp, null, Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
-                    Icon(Icons.Outlined.Close, t("ios.chat.remove"), tint = GX.text1, modifier = Modifier.align(Alignment.TopEnd).size(18.dp).clip(CircleShape).background(GX.raised).clickable { images.removeAt(i) }.padding(2.dp))
+                    Icon(Icons.Outlined.Close, t("ios.chat.remove"), tint = GX.text1, modifier = Modifier.align(Alignment.TopEnd).size(24.dp).clip(CircleShape).background(GX.raised).clickable { images.removeAt(i) }.padding(4.dp))
                 }
             }
             files.forEach { f ->
@@ -474,48 +489,37 @@ private fun Composer(model: ConversationModel, agentName: String, replyTo: Pair<
                     Text(f.name, style = mono(11.5.sp, color = GX.text1), maxLines = 1, modifier = Modifier.widthIn(max = 160.dp))
                     if (f.uploaded == null && f.error == null) CircularProgressIndicator(Modifier.size(10.dp), color = GX.text3, strokeWidth = 1.5.dp)
                     else if (f.error == null && f.size >= 0) Text(Fmt.bytes(f.size), style = mono(11.sp, color = GX.text3))
-                    Icon(Icons.Outlined.Close, t("ios.chat.remove"), tint = GX.text3, modifier = Modifier.size(14.dp).clickable { files.remove(f) })
+                    IconButton({ files.remove(f) }, Modifier.size(32.dp)) { Icon(Icons.Outlined.Close, t("chat.removeFile", "name" to f.name), tint = GX.text2, modifier = Modifier.size(16.dp)) }
                 }
             }
         }
         replyTo?.let { (_, quote) ->
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(GX.surface).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(GX.surface).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(t("chat.reply") + " · " + quote.lines().firstOrNull().orEmpty(), style = sans(12.5.sp, color = GX.text2), maxLines = 1, modifier = Modifier.weight(1f))
-                Icon(Icons.Outlined.Close, null, tint = GX.text3, modifier = Modifier.size(16.dp).clickable(onClick = clearReply))
+                IconButton(clearReply, Modifier.size(40.dp)) { Icon(Icons.Outlined.Close, t("ios.chat.remove"), tint = GX.text2, modifier = Modifier.size(18.dp)) }
             }
         }
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(GX.surface).border(1.dp, GX.border, RoundedCornerShape(24.dp)).padding(start = 4.dp, end = 5.dp, top = 3.dp, bottom = 3.dp),
-            verticalAlignment = Alignment.Bottom) {
-            Box {
-                IconButton({ attach = true }, Modifier.size(40.dp)) { Icon(Icons.Outlined.AttachFile, t("chat.attach"), tint = GX.text3, modifier = Modifier.size(20.dp)) }
-                DropdownMenu(attach, { attach = false }) {
-                    DropdownMenuItem({ Text(t("ios.chat.photos")) }, { attach = false; photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, leadingIcon = { Icon(Icons.Outlined.Image, null) })
-                    DropdownMenuItem({ Text(t("ios.chat.camera")) }, { attach = false; runCatching { camera.launch(null) } }, leadingIcon = { Icon(Icons.Outlined.CameraAlt, null) })
-                    DropdownMenuItem({ Text(t("ios.chat.files")) }, { attach = false; docs.launch(arrayOf("*/*")) }, leadingIcon = { Icon(Icons.Outlined.Folder, null) })
+        MessageBox {
+            MessageText(text, setText, if (busy) t("chat.steerPlaceholder", "name" to agentName) else t("chat.message", "name" to agentName), Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 4.dp))
+            Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box {
+                    IconButton({ attach = true }) { Icon(Icons.Outlined.AttachFile, t("chat.attach"), tint = GX.text2, modifier = Modifier.size(22.dp)) }
+                    DropdownMenu(attach, { attach = false }) {
+                        DropdownMenuItem({ Text(t("ios.chat.photos")) }, { attach = false; photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, leadingIcon = { Icon(Icons.Outlined.Image, null) })
+                        DropdownMenuItem({ Text(t("ios.chat.camera")) }, { attach = false; runCatching { camera.launch(null) } }, leadingIcon = { Icon(Icons.Outlined.CameraAlt, null) })
+                        DropdownMenuItem({ Text(t("ios.chat.files")) }, { attach = false; docs.launch(arrayOf("*/*")) }, leadingIcon = { Icon(Icons.Outlined.Folder, null) })
+                    }
                 }
-            }
-            Box(Modifier.weight(1f).padding(vertical = 10.dp)) {
-                if (text.isEmpty()) Text(if (busy) t("chat.steerPlaceholder", "name" to agentName) else t("chat.message", "name" to agentName), style = sans(15.sp, color = GX.text3), maxLines = 1)
-                BasicTextField(text, { text = it }, Modifier.fillMaxWidth(), textStyle = sans(15.sp), cursorBrush = SolidColor(GX.text1), maxLines = 6,
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
-            }
-            Box(Modifier.padding(start = 6.dp, bottom = 3.dp)) {
-                if (stopMode) {
-                    Box(Modifier.size(34.dp).clip(CircleShape).background(GX.ink).clickable(enabled = !stopping) {
+                Spacer(Modifier.weight(1f))
+                Box(Modifier.padding(4.dp)) {
+                    if (stopMode) StopButton(stopping) {
                         stopping = true
                         scope.launch { runCatching { model.cancel() }.onFailure { error = it.message }; stopping = false }
-                    }, contentAlignment = Alignment.Center) {
-                        if (stopping) CircularProgressIndicator(Modifier.size(14.dp), color = GX.onInk, strokeWidth = 2.dp)
-                        else Box(Modifier.size(12.dp).clip(RoundedCornerShape(2.dp)).background(GX.onInk))
-                    }
-                } else {
-                    Box(Modifier.size(34.dp).clip(CircleShape).background(GX.ink.copy(alpha = if (canSend || uploading) 1f else 0.4f))
-                        .combinedClickableCompat(enabled = canSend, onClick = { send(false) }, onLongClick = { if (busy) interruptMenu = true }), contentAlignment = Alignment.Center) {
-                        if (sending || uploading) CircularProgressIndicator(Modifier.size(14.dp), color = GX.onInk, strokeWidth = 2.dp)
-                        else Icon(Icons.Outlined.ArrowUpward, t("ios.chat.send"), tint = GX.onInk, modifier = Modifier.size(18.dp))
-                    }
-                    DropdownMenu(interruptMenu, { interruptMenu = false }) {
-                        DropdownMenuItem({ Text(t("chat.interruptNow")) }, { interruptMenu = false; send(true) }, leadingIcon = { Icon(Icons.Outlined.Bolt, null) })
+                    } else {
+                        SendButton(canSend, sending || uploading, if (busy) t("chat.interruptNow") else null, if (busy) ({ interruptMenu = true }) else null) { send(false) }
+                        DropdownMenu(interruptMenu, { interruptMenu = false }) {
+                            DropdownMenuItem({ Text(t("chat.interruptNow")) }, { interruptMenu = false; send(true) }, leadingIcon = { Icon(Icons.Outlined.Bolt, null) })
+                        }
                     }
                 }
             }
@@ -530,7 +534,3 @@ private fun Composer(model: ConversationModel, agentName: String, replyTo: Pair<
 
 /** Pictures the model reads as images; other files go onto the agent's computer. */
 private val VISION = setOf("image/png", "image/jpeg", "image/gif", "image/webp", "image/heic")
-
-@OptIn(ExperimentalFoundationApi::class)
-private fun Modifier.combinedClickableCompat(enabled: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) =
-    this.combinedClickable(enabled = true, onClick = { if (enabled) onClick() }, onLongClick = onLongClick)

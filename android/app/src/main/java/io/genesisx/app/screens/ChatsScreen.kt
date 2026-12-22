@@ -53,7 +53,7 @@ import io.genesisx.app.ui.RemoteView
 import io.genesisx.app.ui.Route
 import io.genesisx.app.ui.SearchField
 import io.genesisx.app.ui.SectionLabel
-import io.genesisx.app.ui.StatusDot
+import io.genesisx.app.ui.RunState
 import io.genesisx.app.ui.mono
 import io.genesisx.app.ui.rememberRemote
 import io.genesisx.app.ui.sans
@@ -103,7 +103,8 @@ fun ChatsScreen() {
 @Composable
 private fun AgentChatRow(s: SessionListItem, onClick: () -> Unit) {
     ChatRow(onClick, { AgentAvatar(s.agent_id, s.agent, 44.dp, working = s.status == "running") }, s.agent, Fmt.clock(s.updated_at)) {
-        StatusDot(null, 6.dp, GX.session(s.status))
+        // Said in words only when there is something to say; most chats are simply done.
+        if (s.status in setOf("running", "queued", "waiting", "error", "failed")) RunState(s.status)
         Text(s.title.ifEmpty { t("chat.new") }, style = sans(14.sp, color = GX.text2), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

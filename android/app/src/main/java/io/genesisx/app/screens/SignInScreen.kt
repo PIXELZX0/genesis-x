@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -129,7 +130,7 @@ fun SignInScreen(url: HttpUrl, options: ServerOptions) {
         Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        Row(Modifier.clickable { app.notice = null; if (mode == Mode.Login) app.showConnect() else setMode(Mode.Login) }.padding(vertical = 8.dp),
+        Row(Modifier.clickable(role = Role.Button) { app.notice = null; if (mode == Mode.Login) app.showConnect() else setMode(Mode.Login) }.padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, tint = GX.text2)
             Text(if (mode == Mode.Login) t("ios.servers") else t("login.signIn"), style = sans(16.sp, color = GX.text2))
@@ -154,7 +155,7 @@ fun SignInScreen(url: HttpUrl, options: ServerOptions) {
             if (mode == Mode.Login || mode == Mode.Register || mode == Mode.Reset || mode == Mode.Invite) {
                 Field(if (mode == Mode.Reset) t("login.newPassword") else t("login.password"), password, { password = it }, password = true,
                     icon = Icons.Outlined.Lock, hint = if (mode == Mode.Login) null else t("login.passwordHint"), onDone = ::submit)
-                if (mode == Mode.Login && options.password_reset) Text(t("login.forgot"), style = sans(15.sp, color = GX.text2), modifier = Modifier.clickable { setMode(Mode.Forgot) }.padding(vertical = 4.dp))
+                if (mode == Mode.Login && options.password_reset) Text(t("login.forgot"), style = sans(15.sp, color = GX.text2), modifier = Modifier.clickable(role = Role.Button) { setMode(Mode.Forgot) }.padding(vertical = 4.dp))
             }
             if (mode == Mode.ApiKey) Field(t("ios.signIn.apiKey"), apiKey, { apiKey = it }, placeholder = "gx_…", password = true, icon = Icons.Outlined.Key,
                 hint = t("ios.signIn.apiKeyHint"), monoText = true, onDone = ::submit)
@@ -183,14 +184,14 @@ fun SignInScreen(url: HttpUrl, options: ServerOptions) {
             when (mode) {
                 Mode.Login -> if (options.signup) Row {
                     Text(t("login.newHere") + " ", style = sans(15.sp, color = GX.text2))
-                    Text(t("login.createAnAccount"), style = sans(15.sp, FontWeight.Medium), modifier = Modifier.clickable { setMode(Mode.Register) })
+                    Text(t("login.createAnAccount"), style = sans(15.sp, FontWeight.Medium), modifier = Modifier.clickable(role = Role.Button) { setMode(Mode.Register) })
                 }
                 Mode.Register, Mode.Invite -> Row {
                     Text(t("login.haveAccount") + " ", style = sans(15.sp, color = GX.text2))
-                    Text(t("login.signIn"), style = sans(15.sp, FontWeight.Medium), modifier = Modifier.clickable { setMode(Mode.Login) })
+                    Text(t("login.signIn"), style = sans(15.sp, FontWeight.Medium), modifier = Modifier.clickable(role = Role.Button) { setMode(Mode.Login) })
                 }
-                Mode.Forgot, Mode.Reset -> Text(t("login.remembered"), style = sans(15.sp, FontWeight.Medium), modifier = Modifier.clickable { setMode(Mode.Login) })
-                Mode.ApiKey -> Text(t("ios.signIn.usePassword"), style = sans(15.sp, FontWeight.Medium), modifier = Modifier.clickable { setMode(Mode.Login) })
+                Mode.Forgot, Mode.Reset -> Text(t("login.remembered"), style = sans(15.sp, FontWeight.Medium), modifier = Modifier.clickable(role = Role.Button) { setMode(Mode.Login) })
+                Mode.ApiKey -> Text(t("ios.signIn.usePassword"), style = sans(15.sp, FontWeight.Medium), modifier = Modifier.clickable(role = Role.Button) { setMode(Mode.Login) })
             }
         }
         Box(Modifier.height(8.dp).size(1.dp))

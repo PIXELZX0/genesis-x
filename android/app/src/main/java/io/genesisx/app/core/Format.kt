@@ -100,6 +100,23 @@ object Fmt {
     fun number(n: Long): String = java.text.NumberFormat.getIntegerInstance(L.locale).format(n)
 }
 
+/** Where a run stands, in words ("Working", "Needs approval"). */
+fun runState(status: String): String = if (L.has("run.$status")) L.tr("run", status) else L.tr("status", status)
+
+private val FIRST = listOf("to", "cc", "bcc", "subject", "name", "path", "url", "action")
+
+/** Everything a call would do, as named fields: who and what come first, the long text last. Empty ones are left out. */
+fun callFields(input: JsonObject): List<Pair<String, String>> {
+    fun words(v: kotlinx.serialization.json.JsonElement): String = when (v) {
+        is JsonNull -> ""
+        is JsonPrimitive -> v.content
+        is JsonArray -> if (v.all { it is JsonPrimitive }) v.joinToString(", ") { (it as JsonPrimitive).content } else v.toString()
+        is JsonObject -> if (v.isEmpty()) "" else v.toString()
+    }
+    fun rank(k: String) = FIRST.indexOf(k).takeIf { it >= 0 } ?: if (k == "body" || k == "content") 99 else 50
+    return input.map { (k, v) -> k to words(v) }.filter { it.second.isNotEmpty() }.sortedBy { rank(it.first) }
+}
+
 /** One line saying what a tool call does, for headers and lists (port of web/src/toolSummary.ts). */
 fun toolSummary(name: String, input: JsonObject): String {
     fun s(k: String) = input.str(k) ?: ""

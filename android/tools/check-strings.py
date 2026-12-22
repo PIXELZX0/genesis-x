@@ -35,6 +35,9 @@ for f in src.rglob("*.kt"):
         for m in lit.finditer(line):
             k = m.group(1)
             if k.split(".")[0] in spaces and not k.endswith(".json"):
+                # L.tr("a.b", value) looks up "a.b.<value>": the prefix is what must exist.
+                if re.search(r'\btr\(\s*' + re.escape(m.group(0)), line) and any(x.startswith(k + ".") for x in table("en")):
+                    continue
                 used.setdefault(k, f.relative_to(root))
 
 bad = 0

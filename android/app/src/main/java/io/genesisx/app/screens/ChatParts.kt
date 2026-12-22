@@ -13,8 +13,8 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,13 +23,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.CallMade
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material3.CircularProgressIndicator
@@ -66,12 +65,11 @@ import io.genesisx.app.ui.AgentAvatar
 import io.genesisx.app.ui.GX
 import io.genesisx.app.ui.LocalApp
 import io.genesisx.app.ui.MarkdownText
-import io.genesisx.app.ui.PrimaryButton
-import io.genesisx.app.ui.SecondaryButton
 import io.genesisx.app.ui.Tag
 import io.genesisx.app.ui.Tone
 import io.genesisx.app.ui.cachedFile
 import io.genesisx.app.ui.decodeImage
+import io.genesisx.app.ui.expandable
 import io.genesisx.app.ui.mono
 import io.genesisx.app.ui.openFile
 import io.genesisx.app.ui.rememberAction
@@ -79,7 +77,6 @@ import io.genesisx.app.ui.runner
 import io.genesisx.app.ui.sans
 import io.genesisx.app.ui.toolIcon
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 
 /** What a person wrote: a light bubble on the right, with its pictures and files. */
 @Composable
@@ -99,7 +96,7 @@ fun UserBubble(m: ChatMessage, pending: Boolean = false) {
 @Composable
 fun ImageBlock(b64: String, modifier: Modifier = Modifier) {
     val bmp = remember(b64) { decodeImage(b64)?.asImageBitmap() } ?: return
-    Image(bmp, null, modifier.widthIn(max = 260.dp).heightIn(max = 260.dp).clip(RoundedCornerShape(14.dp)), contentScale = ContentScale.Fit)
+    Image(bmp, t("chat.picture"), modifier.widthIn(max = 260.dp).heightIn(max = 260.dp).clip(RoundedCornerShape(14.dp)), contentScale = ContentScale.Fit)
 }
 
 /** A file in a message or sent by the agent: tap to download and open it. */
@@ -133,8 +130,8 @@ fun ToolCard(id: String, name: String, input: JsonObject, result: Pair<List<Tool
     val failed = result?.second ?: live?.result?.isError ?: false
     val waiting = approval?.status == "pending" && !done
     val shape = RoundedCornerShape(16.dp)
-    if (waiting && approval != null) return ApprovalInline(approval, onDecide)
-    Column(Modifier.fillMaxWidth().clip(shape).border(1.dp, GX.border, shape).clickable { open = !open }.animateContentSize()) {
+    if (waiting && approval != null) return ApprovalCard(approval, inChat = true, onDecide = onDecide)
+    Column(Modifier.fillMaxWidth().clip(shape).border(1.dp, GX.border, shape).expandable(open) { open = !open }.animateContentSize()) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(toolIcon(name), null, tint = GX.text2, modifier = Modifier.size(18.dp))
             Text(name, style = mono(14.sp, color = GX.text1))
@@ -143,8 +140,8 @@ fun ToolCard(id: String, name: String, input: JsonObject, result: Pair<List<Tool
             live?.result?.durationMs?.let { Text(Fmt.duration(it), style = mono(12.sp, color = GX.text3)) }
             when {
                 !done -> CircularProgressIndicator(Modifier.size(14.dp), color = GX.text3, strokeWidth = 2.dp)
-                failed -> Icon(Icons.Outlined.Close, null, tint = GX.err, modifier = Modifier.size(16.dp))
-                else -> Icon(Icons.Outlined.Check, null, tint = GX.ok, modifier = Modifier.size(16.dp))
+                failed -> Icon(Icons.Outlined.Close, L.tr("status", "failed"), tint = GX.err, modifier = Modifier.size(16.dp))
+                else -> Icon(Icons.Outlined.Check, L.tr("status", "done"), tint = GX.ok, modifier = Modifier.size(16.dp))
             }
         }
         if (open) {
@@ -155,46 +152,6 @@ fun ToolCard(id: String, name: String, input: JsonObject, result: Pair<List<Tool
                 result?.first?.filter { it.type == "image" && it.data != null }?.forEach { ImageBlock(it.data!!) }
                 live?.result?.images?.forEach { ImageBlock(it.data) }
                 (result?.first?.mapNotNull { it.file } ?: live?.result?.files ?: emptyList()).forEach { FileCard(it, live?.vm) }
-            }
-        }
-    }
-}
-
-/** A call waiting for a person's yes or no, in the chat (design 10-conversation). */
-@Composable
-fun ApprovalInline(a: Approval, onDecide: (suspend (Boolean) -> Unit)?) {
-    val act = rememberAction()
-    val run = act.runner()
-    val shape = RoundedCornerShape(18.dp)
-    Column(Modifier.fillMaxWidth().clip(shape).border(1.dp, GX.warn.copy(alpha = 0.7f), shape)) {
-        Row(Modifier.fillMaxWidth().background(GX.warn.copy(alpha = 0.08f)).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(toolIcon(a.tool), null, tint = GX.text2, modifier = Modifier.size(18.dp))
-            Text(a.tool, style = mono(14.sp, color = GX.text1))
-            Tag(t("approval.needs"), Tone.Warn)
-            Box(Modifier.weight(1f))
-            Icon(Icons.Outlined.HourglassEmpty, null, tint = GX.warn, modifier = Modifier.size(18.dp))
-        }
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            val fields = a.input.entries.take(6)
-            fields.forEach { (k, v) ->
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(k, style = mono(13.sp, color = GX.text3), modifier = Modifier.width(76.dp), maxLines = 1)
-                    val s = (v as? JsonPrimitive)?.content ?: v.toString()
-                    Text(if (s.length > 160) L.t("android.chars", "n" to Fmt.number(s.length.toLong())) else s, style = mono(13.sp, color = GX.text1), maxLines = 3, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            act.error?.let { Text(it, style = sans(13.sp, color = GX.err)) }
-        }
-        androidx.compose.material3.HorizontalDivider(color = GX.border)
-        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(t("ios.approvals.deniedIn", "when" to Fmt.until(a.expires_at)), style = mono(12.sp, color = GX.text3), modifier = Modifier.weight(1f))
-            when {
-                a.asksPerson -> Text(t("ios.human.inPanel"), style = sans(12.sp, color = GX.text3))
-                a.can_decide && onDecide != null -> {
-                    SecondaryButton(t("approval.deny"), enabled = !act.busy) { run { onDecide(false) } }
-                    PrimaryButton(t("approval.approve"), busy = act.busy) { run { onDecide(true) } }
-                }
-                else -> Text(t("approval.waitManager"), style = sans(12.sp, color = GX.text3))
             }
         }
     }
@@ -229,7 +186,7 @@ fun StepsGroup(
     ).joinToString(", ").replaceFirstChar { it.uppercase() }
     val ms = tools.sumOf { live[it.id]?.result?.durationMs ?: 0L }
     Column(Modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth().clickable { open = !expanded }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().expandable(expanded) { open = !expanded }.heightIn(min = 40.dp).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(if (expanded) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = GX.text3, modifier = Modifier.size(16.dp))
             Text(line, style = sans(14.sp, color = GX.text2), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
             if (waiting) Tag(t("approval.needs"), Tone.Warn)

@@ -22,16 +22,18 @@ object GX {
     val raised = Color(0xFF1F1F1F)
     val border = Color(0xFF262626)
     val borderStrong = Color(0xFF404040)
+    /** Around what can be typed in or pressed: 3:1 against the background, so its edge can be seen. */
+    val field = Color(0xFF6E6E6E)
     val ink = Color(0xFFFAFAFA)
     val onInk = Color(0xFF0A0A0A)
     val text1 = Color(0xFFFAFAFA)
-    val text2 = Color(0xFFA3A3A3)
-    val text3 = Color(0xFF6B6B6B)
+    val text2 = Color(0xFFB4B4B4)
+    val text3 = Color(0xFF8F8F8F)
     val ok = Color(0xFF22C55E)
-    val run = Color(0xFF3B82F6)
+    val run = Color(0xFF60A5FA)
     val warn = Color(0xFFF59E0B)
-    val err = Color(0xFFEF4444)
-    val idle = Color(0xFF6B6B6B)
+    val err = Color(0xFFF87171)
+    val idle = Color(0xFF8F8F8F)
     val brand = Color(0xFFF5402C)
     val terminal = Color(0xFF050505)
 
@@ -42,6 +44,15 @@ object GX {
         "creating", "pending", "waiting", "starting", "provisioning" -> warn
         "error", "failed", "denied", "expired", "offline" -> err
         else -> idle
+    }
+
+    /** The words of a run's state ([RunState]). */
+    fun runState(s: String): Color = when (s) {
+        "running", "queued" -> run
+        "waiting" -> warn
+        "error", "failed" -> err
+        "idle", "done", "completed" -> ok
+        else -> text2
     }
 
     /** A session's status: running or queued shows as working. */
