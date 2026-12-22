@@ -133,7 +133,7 @@ cd ios && xcodebuild test -project GenesisX.xcodeproj -scheme GenesisX \
 
 The UI test that signs in runs only when you pass a server and an account: prefix the variables with `TEST_RUNNER_`, for example `TEST_RUNNER_GX_UI_SERVER=http://… TEST_RUNNER_GX_UI_EMAIL=… TEST_RUNNER_GX_UI_PASSWORD=… xcodebuild test …`.
 
-CI (`.github/workflows/ios.yml`) runs the GXKit tests on Linux against a gx-server and gx-node built from the same commit, then builds the iOS and Mac apps without signing and runs the tests on an iPhone and an iPad simulator.
+CI (`.github/workflows/ios.yml`) runs the GXKit tests on Linux against a gx-server and gx-node built from the same commit. Xcode Cloud builds the apps and runs their tests (below). Started by hand, the workflow also builds the iOS and Mac apps without signing and runs the tests on an iPhone and an iPad simulator.
 
 ## Xcode Cloud
 
@@ -147,7 +147,7 @@ Set it up once:
 4. Edit the workflow:
    - **Environment:** Xcode 26 and the latest macOS. Under Environment Variables add `GX_BUNDLE_ID` (and `GX_TEAM_ID` if you are not on the team in `project.yml`) with the values from step 2, and an App Store Connect API key as three secrets: `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_PRIVATE_KEY` (the `.p8` file's contents). Make the key under Users and Access › Integrations › App Store Connect API, with the Admin or App Manager role.
    - **Start conditions:** Branch Changes on `main` for checks, and Tag Changes on `v*` for releases. You can use two workflows: one that builds and tests every change, one that archives tags.
-   - **Actions:** Test (scheme GenesisX, an iPhone and an iPad simulator) and Archive (iOS, deployment preparation TestFlight and App Store).
+   - **Actions:** Test (scheme GenesisX, an iPhone and an iPad simulator), Build (macOS, scheme GenesisXMac) and Archive (iOS, deployment preparation TestFlight and App Store).
    - **Post-actions:** TestFlight Internal Testing, with your testers' group.
 5. Save, then start a build (Product › Xcode Cloud › Start Build) or push.
 

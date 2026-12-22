@@ -2,7 +2,8 @@
 #   gxkit: the app's networking and models (GXKit) on Linux, including the live tests
 #          against a real gx-server + gx-node built from this commit, so an API change
 #          that would break the app fails here.
-#   app:   generates the Xcode project, builds the iOS app for devices and the Mac app
+#   strings: the generated translation tables match their sources.
+#   app:   by hand only (Xcode Cloud does this on every change): generates the Xcode project, builds the iOS app for devices and the Mac app
 #          without signing, and runs the unit and UI tests on an iPhone and an iPad simulator.
 name: ios
 
@@ -22,6 +23,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  strings:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node ios/scripts/gen-strings.mjs --check
+
   gxkit:
     runs-on: ubuntu-24.04
     container: swift:6.1-noble
@@ -89,10 +99,10 @@ jobs:
         run: tail -n 200 /tmp/gx/server.log /tmp/gx/node.log
 
   app:
-    # GitHub's runner, free for a public repository. When none is to be had, set the
-    # repository variable MACOS_RUNNER to blacksmith-6vcpu-macos-26 (paid; needs the
-    # Blacksmith app on the organization), and delete it to come back.
-    runs-on: ${{ vars.MACOS_RUNNER || 'macos-26' }}
+    # Only by hand: Xcode Cloud builds and tests the apps on every change (ios/README.md),
+    # and GitHub's macOS runners are sometimes out of capacity for longer than a job waits.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -101,9 +111,7 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate the project
-        run: |
-          node ios/scripts/gen-strings.mjs --check
-          ios/scripts/generate.sh
+        run: ios/scripts/generate.sh
       # As on Xcode Cloud, which resolves packages only from ios/Package.resolved.
       - name: Resolve packages from Package.resolved
         working-directory: ios
