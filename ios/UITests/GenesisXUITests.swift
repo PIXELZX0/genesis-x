@@ -56,7 +56,12 @@ final class GenesisXUITests: XCTestCase {
         let agents = app.buttons["Agents"]
         XCTAssertTrue(agents.waitForExistence(timeout: 20))
         agents.tap()
-        let computers = app.buttons["Computers"]
-        if computers.exists { computers.tap() }
+        app.buttons["Approvals"].firstMatch.tap()
+        // The iPhone keeps computers under More; the iPad's sidebar lists them.
+        let more = app.buttons["More"]
+        if more.exists { more.tap() }
+        let computers = app.buttons["Computers"].firstMatch
+        XCTAssertTrue(computers.waitForExistence(timeout: 10))
+        computers.tap()
     }
 }
