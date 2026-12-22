@@ -171,6 +171,12 @@ pub fn subjects(tool: &str, input: &Value) -> Vec<String> {
         "request_secret" => vec![format!("{} {}", s("kind"), s("name")).trim().to_string()],
         // The computer whose screen is handed over.
         "request_takeover" => vec![s("computer")],
+        // Each question it asks.
+        "ask_user" => input["questions"]
+            .as_array()
+            .map(|qs| qs.iter().filter_map(|q| q["question"].as_str()).map(str::to_string).collect::<Vec<_>>())
+            .filter(|qs| !qs.is_empty())
+            .unwrap_or_else(|| vec![String::new()]),
         _ => vec![input.to_string()],
     }
 }
@@ -269,6 +275,10 @@ mod tests {
         assert_eq!(subjects("credentials", &serde_json::json!({ "action": "passkey" })), vec!["passkey"]);
         let secret = serde_json::json!({ "kind": "api_key", "name": "OpenAI", "reason": "x" });
         assert_eq!(subjects("request_secret", &secret), vec!["api_key OpenAI"]);
+        let ask =
+            serde_json::json!({ "questions": [{ "question": "Which one?", "options": [] }, { "question": "When?" }] });
+        assert_eq!(subjects("ask_user", &ask), vec!["Which one?", "When?"]);
+        assert_eq!(subjects("ask_user", &serde_json::json!({})), vec![""]);
         assert_eq!(
             subjects("request_takeover", &serde_json::json!({ "computer": "web-01", "reason": "x" })),
             vec!["web-01"]

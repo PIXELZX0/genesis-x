@@ -56,6 +56,7 @@ import io.genesisx.app.core.FileRef
 import io.genesisx.app.core.Fmt
 import io.genesisx.app.core.L
 import io.genesisx.app.core.LiveTool
+import io.genesisx.app.core.Reply
 import io.genesisx.app.core.Step
 import io.genesisx.app.core.ToolResultPart
 import io.genesisx.app.core.str
@@ -124,7 +125,7 @@ fun FileCard(f: FileRef, vm: String? = null) {
 
 /** One tool call: its icon, name, computer, what it did and how it ended. Tap to see the input and the result. */
 @Composable
-fun ToolCard(id: String, name: String, input: JsonObject, result: Pair<List<ToolResultPart>, Boolean>?, live: LiveTool?, approval: Approval?, onDecide: (suspend (Boolean) -> Unit)?) {
+fun ToolCard(id: String, name: String, input: JsonObject, result: Pair<List<ToolResultPart>, Boolean>?, live: LiveTool?, approval: Approval?, onDecide: (suspend (Reply) -> Unit)?) {
     var open by remember { mutableStateOf(false) }
     val done = result != null || live?.result != null
     val failed = result?.second ?: live?.result?.isError ?: false
@@ -161,11 +162,12 @@ fun ToolCard(id: String, name: String, input: JsonObject, result: Pair<List<Tool
 @Composable
 fun StepsGroup(
     steps: List<Step>, active: Boolean, results: Map<String, Pair<List<ToolResultPart>, Boolean>>, live: Map<String, LiveTool>,
-    approvals: Map<String, Approval>, onDecide: suspend (Approval, Boolean) -> Unit,
+    approvals: Map<String, Approval>, onDecide: suspend (Approval, Reply) -> Unit,
 ) {
     val tools = steps.filterIsInstance<Step.Tool>()
     val failed = tools.count { results[it.id]?.second ?: live[it.id]?.result?.isError ?: false }
-    val waiting = tools.any { approvals[it.id]?.status == "pending" && results[it.id] == null && live[it.id]?.result == null }
+    val waitingOn = tools.firstOrNull { approvals[it.id]?.status == "pending" && results[it.id] == null && live[it.id]?.result == null }?.let { approvals[it.id] }
+    val waiting = waitingOn != null
     var open by remember { mutableStateOf<Boolean?>(null) }
     val expanded = open ?: (active || waiting)
     val reads = setOf("read_file", "glob", "grep"); val edits = setOf("write_file", "edit_file")
@@ -189,7 +191,7 @@ fun StepsGroup(
         Row(Modifier.fillMaxWidth().expandable(expanded) { open = !expanded }.heightIn(min = 40.dp).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(if (expanded) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = GX.text3, modifier = Modifier.size(16.dp))
             Text(line, style = sans(14.sp, color = GX.text2), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
-            if (waiting) Tag(t("approval.needs"), Tone.Warn)
+            if (waitingOn != null) Tag(if (waitingOn.isQuestion) t("human.needs.question") else t("approval.needs"), Tone.Warn)
             if (failed > 0) Text(t("chat.steps.failed", "n" to failed), style = mono(11.sp, color = GX.err))
             Box(Modifier.weight(1f))
             if (active) CircularProgressIndicator(Modifier.size(12.dp), color = GX.text3, strokeWidth = 1.5.dp)
@@ -205,7 +207,7 @@ fun StepsGroup(
                             Text(s.text.trim(), style = sans(13.5.sp, color = GX.text3).copy(lineHeight = 19.sp), maxLines = if (active && s == steps.last()) Int.MAX_VALUE else 12, overflow = TextOverflow.Ellipsis)
                         }
                         is Step.Text -> MarkdownText(s.text, size = 14.5f)
-                        is Step.Tool -> ToolCard(s.id, s.name, s.input, results[s.id], live[s.id], approvals[s.id]) { ok -> approvals[s.id]?.let { onDecide(it, ok) } }
+                        is Step.Tool -> ToolCard(s.id, s.name, s.input, results[s.id], live[s.id], approvals[s.id]) { reply -> approvals[s.id]?.let { onDecide(it, reply) } }
                     }
                 }
             }

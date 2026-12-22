@@ -124,6 +124,8 @@ pub struct Caps {
     pub vault: bool,
     /// It writes to people, chats and agents now (`message`).
     pub messages: bool,
+    /// Someone it can put questions to is talking with it (`ask_user`).
+    pub asks: bool,
 }
 
 impl Caps {
@@ -139,6 +141,7 @@ impl Caps {
             send_file: false,
             vault: false,
             messages: false,
+            asks: false,
         }
     }
 }
@@ -196,6 +199,9 @@ pub fn guidance(c: Caps) -> String {
     }
     if c.send_file {
         s.push_str("\n- Files and pictures people send you are saved under ~/Downloads on your main computer: the message says where, and you open them with your tools.");
+    }
+    if c.asks {
+        s.push_str("\n- When you do need the person to decide, ask with ask_user, which gives them options to pick from, instead of listing choices in your reply.");
     }
     if c.approvals {
         s.push_str("\n- Some calls wait for a person's approval. When a call is refused, do not retry the same thing another way; adapt the plan or explain what you need.");
@@ -347,9 +353,16 @@ mod tests {
         assert!(none.contains("Never end your turn with a promise") && none.contains("reporting a blocker honestly"));
         assert!(none.contains("Doubt a result that is empty"));
         // Nothing the agent does not have is mentioned.
-        for absent in
-            ["subagent", "delegate_task", "systemd", "AGENTS.md", "~/Downloads", "credentials", "message tool"]
-        {
+        for absent in [
+            "subagent",
+            "delegate_task",
+            "systemd",
+            "AGENTS.md",
+            "~/Downloads",
+            "credentials",
+            "message tool",
+            "ask_user",
+        ] {
             assert!(!none.contains(absent), "{absent}");
         }
         let all = guidance(Caps {
@@ -360,11 +373,12 @@ mod tests {
             send_file: true,
             vault: true,
             messages: true,
+            asks: true,
         });
         assert!(all.contains("message tool") && all.contains("<agent_message"));
         assert!(all.contains("delegate_task") && all.contains("Check what subagents report"));
         assert!(all.contains("AGENTS.md") && all.contains("gx-vm.service") && all.contains("~/Downloads"));
-        assert!(all.contains("approval") && all.contains("request_secret"));
+        assert!(all.contains("approval") && all.contains("request_secret") && all.contains("ask_user"));
         // How to use one tool is in its description, not here.
         for tool in ["read_file", "edit_file", "bash", "send_file", "artifact", "get_text", "send_email", "toolkit"] {
             assert!(!all.contains(tool), "{tool} belongs in its tool's description");

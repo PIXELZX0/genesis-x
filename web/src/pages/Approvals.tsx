@@ -6,6 +6,7 @@ import { ApprovalCard, CallPreview, callLine, decisionLabel, usePendingApprovals
 import { AgentCharacter } from '../components/Character'
 import { isHumanRequest, requestOutcome } from '../components/HumanRequest'
 import { Page } from '../components/Page'
+import { answerLine } from '../components/Question'
 import { Empty, PageHeader, Panel, Tabs, Tag, Td, Th, Table } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago } from '../format'
@@ -86,7 +87,7 @@ export default function Approvals() {
                         </details>
                       )}
                       <span className="block truncate font-mono text-[11px] text-fg-3" title={a.rule}>
-                        {isHumanRequest(a) ? (a.kind === 'takeover' ? a.vm?.name : (a.input.reason as string)) : a.rule}
+                        {isHumanRequest(a) ? (a.kind === 'takeover' ? a.vm?.name : a.kind === 'question' ? a.result?.answers?.map(answerLine).join(' · ') : (a.input.reason as string)) : a.rule}
                       </span>
                     </Td>
                     <Td className="font-mono text-[12px] text-fg-3">{ago(a.decided_at)}</Td>

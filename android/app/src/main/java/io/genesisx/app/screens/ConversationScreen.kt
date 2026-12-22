@@ -326,7 +326,7 @@ private fun TranscriptRow(model: ConversationModel, s: ConversationState, item: 
             }
         }
         is TranscriptItem.Text -> MarkdownText(item.text, size = 16f)
-        is TranscriptItem.Steps -> StepsGroup(item.steps, item.active, results, s.live, model.approvals) { a, ok -> model.decide(a, ok) }
+        is TranscriptItem.Steps -> StepsGroup(item.steps, item.active, results, s.live, model.approvals) { a, reply -> model.decide(a, reply) }
         is TranscriptItem.Actions -> Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
             val text = s.turnText(item.index)
             IconButton({ ctx.copy(text); ctx.toast(t("common.copied")) }, Modifier.size(44.dp)) { Icon(Icons.Outlined.ContentCopy, t("common.copy"), tint = GX.text2, modifier = Modifier.size(18.dp)) }

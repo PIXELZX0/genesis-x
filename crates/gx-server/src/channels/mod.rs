@@ -275,7 +275,7 @@ pub async fn inbound(st: &AppState, ch: &Channel, m: Inbound) -> anyhow::Result<
         return Ok(());
     }
     if status == "waiting" {
-        runtime::approvals::deny_pending(st, session, None, "The user replied instead of approving.").await?;
+        runtime::approvals::replied_instead(st, session, None).await?;
     }
     runtime::submit(st, session, content).await.map_err(|e| anyhow::anyhow!("{e:?}"))?;
     Ok(())
@@ -365,18 +365,32 @@ async fn reply_text(st: &AppState, session: Uuid) -> String {
 }
 
 /// What the chat is told while the run waits for a person: what it needs, and where
-/// to give it. Secrets and the screen are given in the panel, never in the chat.
+/// to give it. Questions are answered by replying; secrets and the screen are given in
+/// the panel, never in the chat.
 async fn waiting_text(st: &AppState, session: Uuid) -> String {
     let url = st.cfg.public_url.trim_end_matches('/');
-    let kinds: Vec<String> =
-        sqlx::query_scalar("SELECT DISTINCT kind FROM approvals WHERE session_id = $1 AND status = 'pending'")
-            .bind(session)
-            .fetch_all(&st.db)
-            .await
-            .unwrap_or_default();
-    if kinds.iter().any(|k| k == "secret") {
+    let asked: Vec<(String, Value)> = sqlx::query_as(
+        "SELECT kind, input FROM approvals WHERE session_id = $1 AND status = 'pending' ORDER BY created_at",
+    )
+    .bind(session)
+    .fetch_all(&st.db)
+    .await
+    .unwrap_or_default();
+    let has = |kind: &str| asked.iter().any(|(k, _)| k == kind);
+    if asked.iter().all(|(k, _)| k == "question") && !asked.is_empty() {
+        // What it said as it asked comes along: a reply starts a new turn, after which it
+        // is not sent any more.
+        let history = runtime::load_history(st, session).await.unwrap_or_default();
+        let said = history.last().filter(|(_, m)| m.role == Role::Assistant).map(|(_, m)| m.text());
+        said.map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .into_iter()
+            .chain(asked.iter().map(|(_, input)| runtime::question::chat_text(input)))
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    } else if has("secret") {
         format!("I need a login or key to go on. Do not send it here: enter it in Genesis X, {url}/chat/{session}")
-    } else if kinds.iter().any(|k| k == "takeover") {
+    } else if has("takeover") {
         format!("I need a person to take over the computer's screen for a step (signing in, a verification). Open it in Genesis X: {url}/chat/{session}")
     } else {
         format!("A tool call needs approval before I can go on. Decide in Genesis X: {url}/approvals")

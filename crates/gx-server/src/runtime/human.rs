@@ -9,7 +9,8 @@
 //!   gets the computer's live screen in the chat, does it, and hands it back.
 //!
 //! Both wait like approvals (see [`super::approvals`]): the run stops, the session waits
-//! without a worker, and the answer resumes it.
+//! without a worker, and the answer resumes it. So do the questions of `ask_user`
+//! (see [`super::question`]).
 use super::approvals::{Decision, Kind};
 use crate::{state::AppState, vault, vmops};
 use gx_llm::ToolSpec;
@@ -108,6 +109,7 @@ pub fn unattended(kind: Kind, session_kind: &str, rule: &str) -> String {
     let what = match kind {
         Kind::Secret => "Asking for a secret needs a person to answer".to_string(),
         Kind::Takeover(_) => "Handing over the screen needs a person to take it".to_string(),
+        Kind::Question => "A question needs a person to answer".to_string(),
         Kind::Tool => format!("This call needs a person's approval ({rule})"),
     };
     match session_kind {
@@ -119,7 +121,13 @@ pub fn unattended(kind: Kind, session_kind: &str, rule: &str) -> String {
 }
 
 /// The result of an answered request, for the agent.
-pub async fn answer(st: &AppState, session: Uuid, call: &str, vm: Option<vmops::Vm>) -> Result<VmOutput, String> {
+pub async fn answer(
+    st: &AppState,
+    session: Uuid,
+    call: &str,
+    input: &Value,
+    vm: Option<vmops::Vm>,
+) -> Result<VmOutput, String> {
     let d = super::approvals::for_call(st, session, call)
         .await
         .map_err(|e| e.to_string())?
@@ -127,6 +135,7 @@ pub async fn answer(st: &AppState, session: Uuid, call: &str, vm: Option<vmops::
         .ok_or("nobody answered this request")?;
     match d.kind.as_str() {
         "secret" => Ok(VmOutput::text(secret_text(&d))),
+        "question" => Ok(VmOutput::text(super::question::answer_text(input, &d))),
         "takeover" => {
             let mut out = VmOutput::text(takeover_text(&d, vm.as_ref().map(|v| v.name.as_str())));
             // Where things stand now, so the agent need not ask for it.

@@ -431,6 +431,9 @@ impl AgentCtx {
                 ),
             });
         }
+        if super::question::offered(&self.kind) {
+            v.push(super::question::spec());
+        }
         if self.agent.has("vault") {
             v.push(super::vault::spec(self.perms.vault_save));
             v.push(super::human::secret_spec());
@@ -507,6 +510,7 @@ impl AgentCtx {
         caps.send_file = self.sends_files();
         caps.vault = self.agent.has("vault");
         caps.messages = self.messages;
+        caps.asks = super::question::offered(&self.kind);
         s.push_str(&super::prompt::guidance(caps));
         parts.push(("system", std::mem::take(&mut s)));
         parts.push(("instructions", super::prompt::instructions(&self.agent.name, &self.agent.system_prompt)));
@@ -617,7 +621,7 @@ impl AgentCtx {
     }
 
     /// The request this call makes of a person, if it is one (`request_secret`,
-    /// `request_takeover`), or why it cannot be made.
+    /// `request_takeover`, `ask_user`), or why it cannot be made.
     pub async fn human_request(&self, name: &str, input: &Value) -> Option<Result<super::approvals::Kind, String>> {
         use super::{approvals::Kind, human};
         match name {
@@ -626,6 +630,7 @@ impl AgentCtx {
                 Ok(vm) => human::check_takeover(&self.st, &vm, input).await.map(|_| Kind::Takeover(vm.id)),
                 Err(e) => Err(e),
             }),
+            super::question::TOOL => Some(super::question::check(&self.kind, input).map(|_| Kind::Question)),
             _ => None,
         }
     }
@@ -787,6 +792,7 @@ impl AgentCtx {
             super::squeeze::TOOL,
             super::artifacts::TOOL,
             super::human::SECRET,
+            super::question::TOOL,
             super::widgets::TOOL,
         ]
         .contains(&name.as_str())
@@ -1151,11 +1157,14 @@ impl AgentCtx {
                 return super::device::run(&self.st, &self.agent, self.device_owner.as_ref(), name, &args).await;
             }
             super::human::SECRET if self.agent.has("vault") => {
-                return super::human::answer(&self.st, self.session, id, None).await;
+                return super::human::answer(&self.st, self.session, id, input, None).await;
+            }
+            super::question::TOOL => {
+                return super::human::answer(&self.st, self.session, id, input, None).await;
             }
             super::human::TAKEOVER if self.takes_over() => {
                 let vm = self.pick_vm(input).await.ok();
-                return super::human::answer(&self.st, self.session, id, vm).await;
+                return super::human::answer(&self.st, self.session, id, input, vm).await;
             }
             "credentials" if self.agent.has("vault") => {
                 let vm = if super::vault::needs_computer(&args) { Some(self.pick_vm(input).await?) } else { None };

@@ -12,6 +12,7 @@ import io.genesisx.app.core.Created
 import io.genesisx.app.core.Effect
 import io.genesisx.app.core.GXJson
 import io.genesisx.app.core.ImageData
+import io.genesisx.app.core.Reply
 import io.genesisx.app.core.SessionDetail
 import io.genesisx.app.core.SubagentRun
 import io.genesisx.app.core.Uploaded
@@ -115,8 +116,8 @@ class ConversationModel(val id: String, private val app: AppModel) {
     /** A new conversation with the messages up to `messageId`; returns its id. */
     suspend fun fork(messageId: Long): String = app.api.post<Created>("/api/sessions/$id/fork", mapOf("message_id" to messageId)).id
 
-    suspend fun decide(a: Approval, approve: Boolean) {
-        decide(app, a, approve)
+    suspend fun decide(a: Approval, reply: Reply) {
+        decide(app, a, reply)
         reload()
     }
 }

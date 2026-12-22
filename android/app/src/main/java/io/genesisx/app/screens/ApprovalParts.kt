@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.sp
 import io.genesisx.app.core.Approval
 import io.genesisx.app.core.Fmt
 import io.genesisx.app.core.L
+import io.genesisx.app.core.Reply
 import io.genesisx.app.core.callFields
 import io.genesisx.app.core.str
 import io.genesisx.app.core.t
@@ -52,7 +53,7 @@ fun approvalQuestion(a: Approval): String {
     val tool = a.tool.removePrefix("mcp__")
     val asked = L.tr("approval.ask", a.tool)
     return when {
-        a.asksPerson -> L.tr("human.needs", a.kind ?: "")
+        a.asksPerson || a.isQuestion -> L.tr("human.needs", a.kind ?: "")
         asked != a.tool -> asked
         else -> t("approval.ask", "tool" to tool)
     }
@@ -91,7 +92,7 @@ fun CallPreview(tool: String, input: JsonObject) {
  * agent and the conversation are already around it.
  */
 @Composable
-fun ApprovalCard(a: Approval, inChat: Boolean = false, onDecide: (suspend (Boolean) -> Unit)?) {
+fun ApprovalCard(a: Approval, inChat: Boolean = false, onDecide: (suspend (Reply) -> Unit)?) {
     val nav = LocalNav.current
     val view = LocalView.current
     val act = rememberAction()
@@ -100,10 +101,16 @@ fun ApprovalCard(a: Approval, inChat: Boolean = false, onDecide: (suspend (Boole
     val asked = t("time.ago", "t" to Fmt.ago(a.created_at))
     // With large text the time goes under the question, which then has the whole width.
     val large = LocalDensity.current.fontScale > 1.3f
-    fun answer(yes: Boolean) = run {
-        onDecide!!(yes)
+    fun answer(reply: Reply) = run {
+        onDecide!!(reply)
+        val said = when {
+            reply is Reply.Answers -> "human.question.sent"
+            a.isQuestion -> null
+            reply == Reply.Approve -> "approval.saidYes"
+            else -> "approval.saidNo"
+        }
         @Suppress("DEPRECATION")
-        view.announceForAccessibility(t(if (yes) "approval.saidYes" else "approval.saidNo", "agent" to a.agent.name))
+        if (said != null) view.announceForAccessibility(t(said, "agent" to a.agent.name))
     }
     Column(Modifier.fillMaxWidth().clip(shape).background(GX.surface).border(1.dp, if (inChat) GX.warn.copy(alpha = 0.7f) else GX.borderStrong, shape).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -118,14 +125,21 @@ fun ApprovalCard(a: Approval, inChat: Boolean = false, onDecide: (suspend (Boole
             }
             if (!large) Text(asked, style = sans(12.5.sp, color = GX.text3))
         }
-        if (a.asksPerson) a.input.str("reason")?.takeIf { it.isNotEmpty() }?.let { Text(it, style = sans(15.sp)) } else CallPreview(a.tool, a.input)
-        Text(t("approval.rule", "rule" to a.rule, "when" to Fmt.until(a.expires_at)), style = sans(12.5.sp, color = GX.text3))
+        val answers = a.isQuestion && a.can_decide && onDecide != null
+        when {
+            answers -> QuestionForm(a, act.busy, act.error) { answer(it) }
+            a.isQuestion -> a.questions.forEach { Text(it.question, style = sans(15.sp)) }
+            a.asksPerson -> a.input.str("reason")?.takeIf { it.isNotEmpty() }?.let { Text(it, style = sans(15.sp)) }
+            else -> CallPreview(a.tool, a.input)
+        }
+        if (answers) return@Column
+        Text(if (a.isQuestion) t("human.question.until", "when" to Fmt.until(a.expires_at)) else t("approval.rule", "rule" to a.rule, "when" to Fmt.until(a.expires_at)), style = sans(12.5.sp, color = GX.text3))
         act.error?.let { ErrorText(it) }
         when {
             a.asksPerson -> Text(t("ios.human.inPanel"), style = sans(13.5.sp, color = GX.text2))
             a.can_decide && onDecide != null -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SecondaryButton(t("approval.deny"), Modifier.weight(1f), enabled = !act.busy) { answer(false) }
-                PrimaryButton(t("approval.approve"), Modifier.weight(1f), busy = act.busy) { answer(true) }
+                SecondaryButton(t("approval.deny"), Modifier.weight(1f), enabled = !act.busy) { answer(Reply.Deny) }
+                PrimaryButton(t("approval.approve"), Modifier.weight(1f), busy = act.busy) { answer(Reply.Approve) }
             }
             else -> Text(t("approval.waitManager"), style = sans(13.5.sp, color = GX.text2))
         }

@@ -3,10 +3,11 @@
 //! worker. Deciding every pending call (or letting it expire) queues the session again,
 //! and the run executes the approved calls and answers the others with an error.
 //!
-//! Two kinds of call wait for a person to act rather than decide: `request_secret`
-//! (kind `secret`), answered by saving a secret to the vault for the agent, and
+//! Three kinds of call wait for a person to act rather than decide: `request_secret`
+//! (kind `secret`), answered by saving a secret to the vault for the agent,
 //! `request_takeover` (kind `takeover`), answered once the person has used the
-//! computer's screen. Answering one approves it, with what the person did as `result`.
+//! computer's screen, and `ask_user` (kind `question`), answered by picking options.
+//! Answering one approves it, with what the person did as `result`.
 use crate::{audit, state::AppState};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -16,7 +17,7 @@ pub struct Ask {
     pub tool_call_id: String,
     pub tool: String,
     pub input: Value,
-    /// The policy rule that asked; empty for a secret or takeover the policy allowed.
+    /// The policy rule that asked; empty for a request of a person the policy allowed.
     pub rule: String,
     pub kind: Kind,
 }
@@ -30,6 +31,8 @@ pub enum Kind {
     Secret,
     /// Use this computer's screen for the agent.
     Takeover(Uuid),
+    /// Answer the agent's questions.
+    Question,
 }
 
 impl Kind {
@@ -38,6 +41,7 @@ impl Kind {
             Kind::Tool => "tool",
             Kind::Secret => "secret",
             Kind::Takeover(_) => "takeover",
+            Kind::Question => "question",
         }
     }
     fn vm(&self) -> Option<Uuid> {
@@ -132,6 +136,8 @@ pub fn refusal(d: &Decision, timeout_mins: u32) -> String {
         ("secret", "expired") => format!("Nobody answered your request for a secret within {within}."),
         ("takeover", "denied") => format!("{by} did not take over the screen{note}"),
         ("takeover", "expired") => format!("Nobody took over the screen within {within}."),
+        ("question", "denied") => format!("{by} skipped your question{note}"),
+        ("question", "expired") => format!("Nobody answered your question within {within}."),
         (_, "denied") => format!("{by} denied this call{note}"),
         (_, "expired") => format!("Nobody approved this call within {within}, so it did not run."),
         _ => "This call was not approved.".into(),
@@ -188,7 +194,7 @@ pub async fn decide(
     Ok(row)
 }
 
-/// Answer a secret or takeover request: approved, with what the person did. Returns
+/// Answer a request of a person: approved, with what the person did. Returns
 /// its session and tool call, or None when it was no longer pending.
 pub async fn fulfil(
     st: &AppState,
@@ -217,7 +223,27 @@ pub async fn fulfil(
     Ok(row)
 }
 
-/// Deny every pending call of a session (the person sent a message or cancelled instead).
+/// A person wrote a message instead of deciding: that answers the agent's questions
+/// (the message follows) and denies the other calls waiting.
+pub async fn replied_instead(st: &AppState, session: Uuid, by: Option<Uuid>) -> anyhow::Result<()> {
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "UPDATE approvals SET status = 'approved', decided_by = $2, decided_at = now(), result = $3
+         WHERE session_id = $1 AND status = 'pending' AND kind = 'question' RETURNING id, tool_call_id",
+    )
+    .bind(session)
+    .bind(by)
+    .bind(super::question::answered_by_message())
+    .fetch_all(&st.db)
+    .await?;
+    for (id, call) in &rows {
+        st.runtime
+            .emit(session, json!({ "type": "approval_decided", "id": id, "tool_call_id": call, "status": "approved" }));
+    }
+    deny_pending(st, session, by, "The user replied instead of approving.").await?;
+    Ok(())
+}
+
+/// Deny every pending call of a session (the person cancelled, or the chat went on).
 pub async fn deny_pending(st: &AppState, session: Uuid, by: Option<Uuid>, note: &str) -> anyhow::Result<u64> {
     let rows: Vec<(Uuid, String)> = sqlx::query_as(
         "UPDATE approvals SET status = 'denied', decided_by = $2, decided_at = now(), note = $3

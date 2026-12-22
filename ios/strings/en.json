@@ -49,6 +49,7 @@
   "ios.approvals.deniedIn": "denied {when}",
   "ios.approvals.openChat": "Open chat",
   "ios.human.inPanel": "Answer in the web panel, which has the form and the screen.",
+  "ios.question.onPhone": "Answer this in the app on your iPhone.",
   "ios.newAgent.addProvider": "Add one in the web panel under Providers.",
   "ios.evals.check": "Check",
   "ios.vm.power": "Power",

@@ -50,6 +50,7 @@ const DIRECT_ONLY: &[&str] = &[
     super::message::TOOL,
     super::human::SECRET,
     super::human::TAKEOVER,
+    super::question::TOOL,
 ];
 
 pub fn callable(tool: &str) -> bool {

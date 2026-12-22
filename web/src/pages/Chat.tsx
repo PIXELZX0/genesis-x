@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUpRight, Brain, CornerDownRight, Send, Circle, CircleAlert, CircleCheck, LoaderCircle, MessagesSquare, Copy, Download, Forward as ForwardIcon, GitBranch, GitFork, Hand, History, Hourglass, KeyRound, Layers, Check, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileCode, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Info, Monitor, Paperclip, Plug, Reply, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench, LayoutDashboard } from 'lucide-react'
+import { ArrowUpRight, Brain, CornerDownRight, Send, Circle, CircleAlert, CircleCheck, CircleHelp, LoaderCircle, MessagesSquare, Copy, Download, Forward as ForwardIcon, GitBranch, GitFork, Hand, History, Hourglass, KeyRound, Layers, Check, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileCode, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Info, Monitor, Paperclip, Plug, Reply, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench, LayoutDashboard } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type AgentMessageCall, type ArtifactInfo, type Block, type Approval, type ChatMessage, type Compaction, type ContextBreakdown as ContextBreakdownData, type SessionDetail, type SessionListItem, type Plan, type PlanStatus, type ScriptCall, type SteerItem, type SubagentRun, type ThreadPage, type ToolResultPart } from '../api'
@@ -13,6 +13,7 @@ import { DictationStatus, MicButton, joinText, useDictation } from '../component
 import { ForwardModal, ForwardedBlock, QuoteCard, isSessionStart, parseFraming, parseSender, showMessage, type ForwardSource } from '../components/Forward'
 import { Markdown } from '../components/LazyMarkdown'
 import { HumanRequest, isHumanRequest, requestOutcome } from '../components/HumanRequest'
+import { QuestionCard } from '../components/Question'
 import { MessageText, SendButton, StopButton, messageBox, roundTool, sends } from '../components/MessageBox'
 import { RunState, runState } from '../components/RunState'
 import { Button, Dot, Empty, ErrorText, Modal, RowMenu, SearchBox, Tag, copyText, cx } from '../components/ui'
@@ -880,6 +881,9 @@ function Transcript({ sessionId, messages, compactions, streaming, thinking, liv
           if (b.text.trim()) nodes.push({ key, kind: 'text', text: b.text })
         } else if (b.type === 'tool_use' && b.name === 'delegate_task') {
           nodes.push({ key: b.id, kind: 'other', el: <DelegateCard input={b.input} result={ctx.results[b.id]} child={ctx.children[b.id]} /> })
+        } else if (b.type === 'tool_use' && b.name === 'ask_user' && (ctx.approvals[b.id] || !(ctx.results[b.id] ?? ctx.live[b.id]?.result))) {
+          // Questions stand on their own, with the answers; one that could not be asked is a step like any other.
+          nodes.push({ key: b.id, kind: 'other', el: <QuestionCard input={b.input} a={ctx.approvals[b.id]} /> })
         } else if (b.type === 'tool_use' && b.name === 'message' && isSaid(b, ctx)) {
           // Written to whoever the agent talks with here: it reads as what the agent says.
           nodes.push({ key: b.id, kind: 'other', el: <Markdown text={String(b.input.text ?? '')} /> })
@@ -1305,7 +1309,7 @@ function MessageAgentCard({ input, result, to }: { input: Record<string, unknown
 }
 
 const toolIcon = (name: string) =>
-  name === 'widget' ? <LayoutDashboard size={15} /> : name === 'request_secret' ? <KeyRound size={15} /> : name === 'request_takeover' ? <Hand size={15} /> : name === 'bash' ? <SquareTerminal size={15} /> : name === 'script' ? <FileCode size={15} /> : ['read_file', 'write_file', 'edit_file', 'glob', 'grep'].includes(name) ? <FileText size={15} /> : name === 'browser' ? <Globe size={15} /> : name === 'computer' ? <Monitor size={15} /> : name === 'mcp' || name.startsWith('mcp__') ? <Plug size={15} /> : name === 'memory' || name === 'long_term_memory' ? <Brain size={15} /> : name === 'session_history' ? <History size={15} /> : name.includes('vm') ? <Server size={15} /> : <Wrench size={15} />
+  name === 'widget' ? <LayoutDashboard size={15} /> : name === 'ask_user' ? <CircleHelp size={15} /> : name === 'request_secret' ? <KeyRound size={15} /> : name === 'request_takeover' ? <Hand size={15} /> : name === 'bash' ? <SquareTerminal size={15} /> : name === 'script' ? <FileCode size={15} /> : ['read_file', 'write_file', 'edit_file', 'glob', 'grep'].includes(name) ? <FileText size={15} /> : name === 'browser' ? <Globe size={15} /> : name === 'computer' ? <Monitor size={15} /> : name === 'mcp' || name.startsWith('mcp__') ? <Plug size={15} /> : name === 'memory' || name === 'long_term_memory' ? <Brain size={15} /> : name === 'session_history' ? <History size={15} /> : name.includes('vm') ? <Server size={15} /> : <Wrench size={15} />
 
 function ToolCard({ name, input, result, live, approval, calls, folded }: { calls?: ScriptCall[]; name: string; input: Record<string, unknown>; result?: Extract<Block, { type: 'tool_result' }>; live?: LiveTool; approval?: Approval; folded?: boolean }) {
   const parts: ToolResultPart[] | undefined = result?.content ?? (live?.result ? [{ type: 'text', text: live.result.text }, ...live.result.images.map((i) => ({ type: 'image' as const, ...i }))] : undefined)

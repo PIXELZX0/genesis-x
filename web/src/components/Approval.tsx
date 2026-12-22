@@ -9,6 +9,7 @@ import { toolSummary } from '../toolSummary'
 import { announce } from './a11y'
 import { AgentCharacter } from './Character'
 import { isHumanRequest } from './HumanRequest'
+import { QuestionForm } from './Question'
 import { Button, ErrorText } from './ui'
 
 export function usePendingApprovals() {
@@ -123,6 +124,7 @@ export function ApprovalCard({ a, level = 3 }: { a: Approval; level?: 2 | 3 }) {
     }, 50)
   let answer: ReactNode
   if (!a.can_decide) answer = <p className="text-[13px] text-fg-3">{t('approval.waitManager')}</p>
+  else if (a.kind === 'question') answer = <QuestionForm a={a} after={after} />
   else if (human)
     // Secrets and the screen are given in the chat, where the card has the form or the screen.
     answer = (

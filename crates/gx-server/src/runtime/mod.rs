@@ -25,6 +25,7 @@ pub mod plugin_hooks;
 pub mod plugins;
 pub mod policy;
 pub mod prompt;
+pub mod question;
 pub mod review;
 pub mod rooms;
 pub mod schedules;

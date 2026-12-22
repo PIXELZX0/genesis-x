@@ -147,6 +147,7 @@ fun toolSummary(name: String, input: JsonObject): String {
         }
         "delegate_task" -> s("task")
         "skill" -> s("name")
+        "ask_user" -> askedQuestions(input).joinToString(" · ") { it.question }
         "update_plan" -> {
             val steps = input.arr("steps") ?: JsonArray(emptyList())
             val done = steps.count { (it as? JsonObject)?.str("status") == "done" }

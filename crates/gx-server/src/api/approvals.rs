@@ -1,12 +1,14 @@
 //! Tool calls waiting for a person: the organization's inbox and decisions, the
-//! answers to agents' requests for a secret, and the screen of a computer handed over.
+//! answers to agents' questions and requests for a secret, and the screen of a computer
+//! handed over. The people who manage an agent decide, except for its questions: those
+//! are for whoever it talks with.
 use crate::{
-    api::{agents, vault as vault_api, vms},
+    api::{agents, sessions, vault as vault_api, vms},
     audit::{self, By},
     auth::Actor,
     error::{bad, ApiResult, AppError},
     rbac::org_access,
-    runtime::approvals,
+    runtime::{approvals, question},
     state::AppState,
     vault, vmops,
 };
@@ -73,7 +75,8 @@ fn row_json(r: Row, can_decide: bool) -> Value {
     })
 }
 
-/// Approvals the person may see: those of agents they manage, and those in sessions they started.
+/// Approvals the person may see: those of agents they manage, and those in sessions they
+/// started. A question in a chat is only for the person who started it.
 pub async fn list(
     State(st): State<AppState>,
     actor: Actor,
@@ -98,13 +101,18 @@ pub async fn visible(st: &AppState, actor: &Actor, org: Uuid, pending: bool, lim
     Ok(rows
         .into_iter()
         .filter_map(|r| {
+            let mine = r.session_created_by == Some(actor.user_id);
             let manage = acc.can_view(r.team_id) && acc.can_manage(r.team_id, r.agent_created_by);
-            (manage || r.session_created_by == Some(actor.user_id)).then(|| row_json(r, manage))
+            if r.request == "question" {
+                return (mine || (manage && r.kind != "chat")).then(|| row_json(r, true));
+            }
+            (manage || mine).then(|| row_json(r, manage))
         })
         .collect())
 }
 
-/// The approvals of one session, for its chat.
+/// The approvals of one session, for its chat. Whoever may see the chat may write in it,
+/// and so answer its questions.
 pub async fn for_session(st: &AppState, actor: &Actor, session: Uuid) -> ApiResult<Vec<Value>> {
     let rows: Vec<Row> = sqlx::query_as(&format!("{SELECT} WHERE a.session_id = $1 ORDER BY a.created_at"))
         .bind(session)
@@ -115,8 +123,8 @@ pub async fn for_session(st: &AppState, actor: &Actor, session: Uuid) -> ApiResu
     Ok(rows
         .into_iter()
         .map(|r| {
-            let manage = acc.can_manage(r.team_id, r.agent_created_by);
-            row_json(r, manage)
+            let decides = r.request == "question" || acc.can_manage(r.team_id, r.agent_created_by);
+            row_json(r, decides)
         })
         .collect())
 }
@@ -133,14 +141,21 @@ pub async fn decide(
     Path(id): Path<Uuid>,
     Json(b): Json<DecideBody>,
 ) -> ApiResult<Json<Value>> {
-    let (agent_id, tool, kind): (Uuid, String, String) =
-        sqlx::query_as("SELECT agent_id, tool, kind FROM approvals WHERE id = $1")
+    let (agent_id, session, tool, kind): (Uuid, Uuid, String, String) =
+        sqlx::query_as("SELECT agent_id, session_id, tool, kind FROM approvals WHERE id = $1")
             .bind(id)
             .fetch_optional(&st.db)
             .await?
             .ok_or_else(|| AppError::NotFound("approval".into()))?;
     let (agent, acc) = agents::load(&st, &actor, agent_id).await?;
-    acc.require_manage(agent.team_id, agent.created_by)?;
+    if kind == "question" {
+        sessions::load(&st, &actor, session).await?;
+        if b.approve {
+            return Err(bad("answer a question by picking an option or writing an answer"));
+        }
+    } else {
+        acc.require_manage(agent.team_id, agent.created_by)?;
+    }
     if kind == "secret" && b.approve {
         return Err(bad("answer a request for a secret by saving one to the vault, or choosing one"));
     }
@@ -153,6 +168,7 @@ pub async fn decide(
         ("takeover", true) => "takeover.done",
         ("takeover", false) => "takeover.decline",
         ("secret", _) => "secret.decline",
+        ("question", _) => "question.skip",
         (_, true) => "approval.approve",
         (_, false) => "approval.deny",
     };
@@ -183,6 +199,37 @@ async fn pending_request(
         return Err(AppError::Conflict("this request was already answered".into()));
     }
     Ok((agent, acc, input, vm))
+}
+
+#[derive(Deserialize)]
+pub struct AnswerBody {
+    /// One for each question, in the order they were asked.
+    answers: Vec<question::Answer>,
+}
+
+/// `POST /api/approvals/{id}/answer`: answer an agent's questions, and the run goes on.
+/// For whoever may write in the session.
+pub async fn answer_question(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+    Json(b): Json<AnswerBody>,
+) -> ApiResult<Json<Value>> {
+    let (session, status, input): (Uuid, String, Value) =
+        sqlx::query_as("SELECT session_id, status, input FROM approvals WHERE id = $1 AND kind = 'question'")
+            .bind(id)
+            .fetch_optional(&st.db)
+            .await?
+            .ok_or_else(|| AppError::NotFound("question".into()))?;
+    let (_, agent, _) = sessions::load(&st, &actor, session).await?;
+    let answered = || AppError::Conflict("this question was already answered".into());
+    if status != "pending" {
+        return Err(answered());
+    }
+    let result = question::result(&input, &b.answers).map_err(bad)?;
+    approvals::fulfil(&st, id, actor.user_id, &result, None).await?.ok_or_else(answered)?;
+    audit::record(&st.db, Some(agent.org_id), By::User(&actor), "question.answer", &agent.name).await;
+    Ok(Json(json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]

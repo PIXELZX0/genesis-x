@@ -134,7 +134,7 @@ fun OverviewScreen(openApprovals: () -> Unit) {
                     }
                 }
                 itemsIndexed(waiting.take(2), key = { _, a -> "a${a.id}" }) { _, a ->
-                    Box(part.animateItem().padding(bottom = 12.dp)) { ApprovalCard(a) { yes -> decide(app, a, yes); approvals.fetch(app::check) } }
+                    Box(part.animateItem().padding(bottom = 12.dp)) { ApprovalCard(a) { reply -> decide(app, a, reply); approvals.fetch(app::check) } }
                 }
                 itemsIndexed(unread, key = { _, x -> "u${x.id}" }) { i, room -> Box(part.rows(i, unread.size)) { RoomRow(room, app.me?.id ?: "") { nav.push(Route.Room(room.id)) } } }
                 if (working.isNotEmpty()) item("working") { SectionTitle(t("home.working"), part.padding(start = 4.dp, top = 20.dp)) }

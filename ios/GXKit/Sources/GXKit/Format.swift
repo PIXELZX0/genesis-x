@@ -123,7 +123,7 @@ public func runState(_ status: String) -> String {
 
 /// What the agent wants, as the question the person answers ("Send this email?").
 public func approvalQuestion(_ a: Approval) -> String {
-    if a.asksPerson { return L.tr("human.needs", a.kind ?? "") }
+    if a.asksPerson || a.isQuestion { return L.tr("human.needs", a.kind ?? "") }
     if L.has("approval.ask.\(a.tool)") { return L.tr("approval.ask", a.tool) }
     return t("approval.ask", ["tool": a.tool.hasPrefix("mcp__") ? String(a.tool.dropFirst(5)) : a.tool])
 }
@@ -182,6 +182,7 @@ public func toolSummary(_ name: String, _ input: [String: JSONValue]) -> String 
         return join([s("action"), target])
     case "delegate_task": return s("task")
     case "skill": return s("name")
+    case "ask_user": return join(AskedQuestion.all(in: input).map(\.question), " · ")
     case "update_plan":
         let steps = input["steps"]?.array ?? []
         let done = steps.filter { $0["status"]?.string == "done" }.count

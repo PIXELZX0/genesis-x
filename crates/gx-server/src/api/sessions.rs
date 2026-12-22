@@ -291,7 +291,7 @@ pub async fn send(
 
 /// Hands a person's message to a session: read at the run's next step while one is
 /// going (or now, with `interrupt`), else it starts the next run. Replying while
-/// calls wait for approval denies them. Says which: "steering" or "queued".
+/// calls wait for approval denies them, and answers the agent's questions. Says which: "steering" or "queued".
 pub(crate) async fn deliver(
     st: &AppState,
     actor: &Actor,
@@ -312,8 +312,9 @@ pub(crate) async fn deliver(
         return Ok("steering");
     }
     if status == "waiting" {
-        // Replying instead of deciding denies what waits; the agent sees the reply next.
-        runtime::approvals::deny_pending(st, id, Some(actor.user_id), "The user replied instead of approving.").await?;
+        // Replying instead of deciding answers its questions and denies the rest that
+        // waits; the agent sees the reply next.
+        runtime::approvals::replied_instead(st, id, Some(actor.user_id)).await?;
     }
     runtime::submit(st, id, content).await?;
     Ok("queued")

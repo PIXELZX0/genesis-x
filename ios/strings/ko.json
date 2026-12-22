@@ -49,6 +49,7 @@
   "ios.approvals.deniedIn": "{when} 자동 거부",
   "ios.approvals.openChat": "대화 열기",
   "ios.human.inPanel": "웹 패널에서 응답하세요. 입력 양식과 화면이 거기 있어요.",
+  "ios.question.onPhone": "iPhone 앱에서 답변해 주세요.",
   "ios.newAgent.addProvider": "웹 패널의 프로바이더에서 추가하세요.",
   "ios.evals.check": "검사",
   "ios.vm.power": "전원",

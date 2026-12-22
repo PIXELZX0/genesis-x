@@ -450,7 +450,7 @@ struct ApprovalView: View {
     let a: Approval
     @Environment(WatchModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var answering: Bool?
+    @State private var answering: ApprovalReply?
     @State private var answered = 0
     @State private var error: String?
 
@@ -459,18 +459,20 @@ struct ApprovalView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(approvalQuestion(a)).font(.gx(17, .semibold, relativeTo: .headline)).foregroundStyle(W.text1).accessibilityAddTraits(.isHeader)
                 Text(a.agent.name).font(.gx(13.5, relativeTo: .footnote)).foregroundStyle(W.text2)
-                if a.asksPerson {
+                if a.isQuestion {
+                    questions
+                } else if a.asksPerson {
                     if let reason = a.input["reason"]?.string, !reason.isEmpty { Text(reason).font(.gx(14)).foregroundStyle(W.text1) }
                     Text(t("ios.human.inPanel")).font(.gx(13, relativeTo: .footnote)).foregroundStyle(W.text2)
                 } else {
                     preview
                 }
                 if let error { Text(error).font(.gx(13, relativeTo: .footnote)).foregroundStyle(W.err) }
-                if !a.asksPerson {
+                if !a.asksPerson && !a.isQuestion {
                     answer(true).buttonStyle(.filled(W.ink, words: W.onInk)).accessibilityIdentifier("approve")
                 }
                 answer(false).buttonStyle(.pill).accessibilityIdentifier("deny")
-                Text(t("ios.approvals.deniedIn", ["when": Fmt.until(a.expires_at)])).font(.gx(12, relativeTo: .caption2)).foregroundStyle(W.text3)
+                Text(t(a.isQuestion ? "human.question.until" : "ios.approvals.deniedIn", ["when": Fmt.until(a.expires_at)])).font(.gx(12, relativeTo: .caption2)).foregroundStyle(W.text3)
             }
             .padding(.horizontal, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -478,6 +480,32 @@ struct ApprovalView: View {
         .navigationTitle(t("nav.approvals"))
         .sensoryFeedback(.success, trigger: answered)
         .sensoryFeedback(.error, trigger: error) { _, now in now != nil }
+    }
+
+    /// What the agent asks. One question with one answer is picked here; more are easier
+    /// on the phone.
+    @ViewBuilder var questions: some View {
+        let asked = a.questions
+        ForEach(asked, id: \.self) { Text($0.question).font(.gx(14)).foregroundStyle(W.text1) }
+        if asked.count == 1, let q = asked.first, !q.multiple {
+            ForEach(q.options, id: \.label) { o in
+                Button {
+                    var d = AnswerDraft()
+                    d.pick(o.label, multiple: false)
+                    send(.answers([d]))
+                } label: {
+                    Text(o.label).multilineTextAlignment(.center)
+                }
+                .buttonStyle(.pill)
+                .disabled(answering != nil)
+                .accessibilityHint(o.description ?? "")
+                if let sub = o.description, !sub.isEmpty {
+                    Text(sub).font(.gx(12, relativeTo: .caption2)).foregroundStyle(W.text2).accessibilityHidden(true)
+                }
+            }
+        } else {
+            Text(t("ios.question.onPhone")).font(.gx(13, relativeTo: .footnote)).foregroundStyle(W.text2)
+        }
     }
 
     /// The call, none of it cut off: people approve only what they can read.
@@ -502,23 +530,28 @@ struct ApprovalView: View {
     }
 
     func answer(_ yes: Bool) -> some View {
-        Button { decide(yes) } label: {
-            if answering == yes { ProgressView().frame(width: 18, height: 18) } else { Label(t(yes ? "approval.approve" : "approval.deny"), systemImage: yes ? "checkmark" : "xmark") }
+        let reply: ApprovalReply = yes ? .approve : .deny
+        return Button { send(reply) } label: {
+            if answering == reply { ProgressView().frame(width: 18, height: 18) } else { Label(t(yes ? "approval.approve" : a.isQuestion ? "human.question.skip" : "approval.deny"), systemImage: yes ? "checkmark" : "xmark") }
         }
         .disabled(answering != nil)
     }
 
-    func decide(_ yes: Bool) {
+    func send(_ reply: ApprovalReply) {
         guard let c = model.client, answering == nil else { return }
-        answering = yes
+        answering = reply
         error = nil
         Task {
             defer { answering = nil }
             do {
-                struct Body: Encodable { let approve: Bool; let note: String? }
-                let _: JSONValue = try await c.post("/api/approvals/\(a.id)", Body(approve: yes, note: nil))
+                try await c.answer(a, reply)
                 answered += 1
-                AccessibilityNotification.Announcement(t(yes ? "approval.saidYes" : "approval.saidNo", ["agent": a.agent.name])).post()
+                let said: String? = switch reply {
+                case .answers: "human.question.sent"
+                case .approve: "approval.saidYes"
+                case .deny: a.isQuestion ? nil : "approval.saidNo"
+                }
+                if let said { AccessibilityNotification.Announcement(t(said, ["agent": a.agent.name])).post() }
                 await model.refresh()
                 dismiss()
             } catch {

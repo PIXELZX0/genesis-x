@@ -136,8 +136,8 @@ struct OverviewView: View {
             .padding(.top, 12)
             VStack(spacing: 12) {
                 ForEach(waiting.prefix(2)) { a in
-                    ApprovalCard(a: a) { yes in
-                        try await Approvals.decide(app.api, a, approve: yes)
+                    ApprovalCard(a: a) { reply in
+                        try await app.api.answer(a, reply)
                         await reload()
                         await app.refreshApprovalCount()
                     }

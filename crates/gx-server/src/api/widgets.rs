@@ -7,7 +7,7 @@ use crate::{
     auth::Actor,
     error::{bad, ApiResult, AppError},
     rbac::org_access,
-    runtime::{pg_json, tools::AGENT_COLS},
+    runtime::{pg_json, question, tools::AGENT_COLS},
     state::AppState,
     widgets::{self, Row},
 };
@@ -119,6 +119,9 @@ pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uui
 
 /// One line for an approval: the tool and what it would do.
 fn approval_line(tool: &str, input: &Value) -> String {
+    if let Some(q) = (tool == question::TOOL).then(|| question::line(input)).flatten() {
+        return q.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
+    }
     let first = ["command", "url", "path", "to", "action", "name"]
         .iter()
         .find_map(|k| input.get(*k).and_then(Value::as_str))
@@ -215,5 +218,7 @@ mod tests {
         assert_eq!(approval_line("bash", &json!({ "command": "rm  -rf\n/tmp/x" })), "bash · rm -rf /tmp/x");
         assert_eq!(approval_line("calendar", &json!({ "action": "delete_event" })), "calendar · delete_event");
         assert_eq!(approval_line("mcp", &json!({ "args": {} })), "mcp");
+        let ask = json!({ "questions": [{ "question": "Which\ndatabase?", "options": [] }] });
+        assert_eq!(approval_line("ask_user", &ask), "Which database?");
     }
 }

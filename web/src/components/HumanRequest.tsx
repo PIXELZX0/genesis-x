@@ -6,12 +6,13 @@ import { useOrg } from '../ctx'
 import { until } from '../format'
 import { t } from '../i18n'
 import { useVault } from '../pages/Vault'
+import { QuestionForm, questionOutcome } from './Question'
 import { Button, ErrorText, Field, Input, Segmented, Select } from './ui'
 import { VaultGate } from './VaultGate'
 import { VncView } from './VncView'
 
-/** Whether an approval is a request for a person to act (a secret, the screen) rather than decide. */
-export const isHumanRequest = (a?: Approval) => a?.kind === 'secret' || a?.kind === 'takeover'
+/** Whether an approval is a request for a person to act (a secret, the screen, an answer) rather than decide. */
+export const isHumanRequest = (a?: Approval) => a?.kind === 'secret' || a?.kind === 'takeover' || a?.kind === 'question'
 
 function useAnswered(a: Approval) {
   const qc = useQueryClient()
@@ -23,6 +24,7 @@ function useAnswered(a: Approval) {
 
 /** The line a request shows once answered. */
 export function requestOutcome(a: Approval): string {
+  if (a.kind === 'question') return questionOutcome(a)
   const by = a.decided_by ?? '—'
   if (a.status === 'expired') return t('human.expired')
   if (a.status === 'denied') return t('human.declined', { by })
@@ -38,6 +40,8 @@ export function HumanRequest({ a }: { a: Approval }) {
       {reason && <p className="text-[14px] leading-relaxed text-fg">{reason}</p>}
       {!a.can_decide ? (
         <span className="text-[12.5px] text-fg-3">{t('approval.waitManager')}</span>
+      ) : a.kind === 'question' ? (
+        <QuestionForm a={a} />
       ) : a.kind === 'secret' ? (
         <SecretForm a={a} />
       ) : (

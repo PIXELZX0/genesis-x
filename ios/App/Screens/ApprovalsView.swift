@@ -31,8 +31,8 @@ struct ApprovalsView: View {
                             if tab == .decided {
                                 DecidedCard(a: a)
                             } else {
-                                ApprovalCard(a: a) { yes in
-                                    try await Approvals.decide(app.api, a, approve: yes)
+                                ApprovalCard(a: a) { reply in
+                                    try await app.api.answer(a, reply)
                                     await reload()
                                     await app.refreshApprovalCount()
                                 }

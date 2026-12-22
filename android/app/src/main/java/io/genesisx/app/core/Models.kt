@@ -84,7 +84,7 @@ data class Approval(
     val created_at: String = "",
     val expires_at: String = "",
     val can_decide: Boolean = false,
-    /** `tool`, or a request for a person to act: `secret` or `takeover`. */
+    /** `tool`, or a request for a person to act: `secret`, `takeover` or `question`. */
     val kind: String? = null,
 ) {
     @Serializable
@@ -92,6 +92,45 @@ data class Approval(
 
     /** A secret or the screen, answered in the web panel rather than approved. */
     val asksPerson get() = kind == "secret" || kind == "takeover"
+
+    /** Questions with options (`ask_user`), answered in the card. */
+    val isQuestion get() = kind == "question"
+
+    val questions: List<AskedQuestion> get() = askedQuestions(input)
+}
+
+/** One question of an `ask_user` call. */
+@Serializable
+data class AskedQuestion(val question: String, val options: List<Option>, val multiple: Boolean? = null) {
+    @Serializable
+    data class Option(val label: String, val description: String? = null)
+}
+
+fun askedQuestions(input: JsonObject): List<AskedQuestion> =
+    input.arr("questions")?.mapNotNull { runCatching { GXJson.decodeFromJsonElement(AskedQuestion.serializer(), it) }.getOrNull() } ?: emptyList()
+
+/** What a person picks or writes for one question. */
+data class AnswerDraft(val selected: List<String> = emptyList(), val other: Boolean = false, val text: String = "") {
+    val given get() = selected.isNotEmpty() || (other && text.isNotBlank())
+
+    /** Picks an option: another one too when the question allows several, else this one instead. */
+    fun pick(label: String, multiple: Boolean) = when {
+        !multiple -> copy(selected = listOf(label), other = false)
+        label in selected -> copy(selected = selected - label)
+        else -> copy(selected = selected + label)
+    }
+
+    /** Answers in one's own words: besides the options when several may be picked, else instead of one. */
+    fun pickOther(multiple: Boolean) = if (multiple) copy(other = !other) else copy(other = true, selected = emptyList())
+
+    fun body(): Map<String, Any?> = if (other && text.isNotBlank()) mapOf("selected" to selected, "text" to text.trim()) else mapOf("selected" to selected)
+}
+
+/** How a person answers what waits: a call, or an agent's questions. */
+sealed interface Reply {
+    data object Approve : Reply
+    data object Deny : Reply
+    data class Answers(val drafts: List<AnswerDraft>) : Reply
 }
 
 @Serializable

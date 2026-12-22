@@ -72,7 +72,7 @@ print([h for h in hits if h.split("TODO", 1)[1].strip() not in known])
 ```
 
 - `tools.<name>(…)` takes the tool's usual arguments by name and returns the text of its result, a `str` with `.json()` and `.images`. A failed or refused call raises `ToolError`. `parallel(fn, items)` runs a function on several items at a time.
-- The agent lists the tools a script calls in `tools`; a call to any other is refused. Tools that show or ask something in the chat (`send_file`, `artifact`, `widget`, `message`, `delegate_task`, `update_plan`, `tool_output`, `request_secret`, `request_takeover`) cannot be called from a script.
+- The agent lists the tools a script calls in `tools`; a call to any other is refused. Tools that show or ask something in the chat (`send_file`, `artifact`, `widget`, `message`, `delegate_task`, `update_plan`, `tool_output`, `ask_user`, `request_secret`, `request_takeover`) cannot be called from a script.
 - A script runs for up to 10 minutes (5 by default) and makes up to 1,000 calls, 8 at a time. Stopping the run ends it.
 - It runs on the agent's computer, which needs `python3` (the standard images have it). Nodes and computers need no update.
 
@@ -129,10 +129,11 @@ The context window is guessed from the model id (Claude 200k, GPT-5 400k, GPT-4.
 | `message` | where it goes: the agent's name or the session's id. A message to whoever the agent talks with (no `to`) and the session list are allowed whatever the rules say, like a reply |
 | `request_secret` | the kind and the name asked for, e.g. `api_key OpenAI`, `login GitHub` |
 | `request_takeover` | the computer's name (empty for the default computer) |
+| `ask_user` | each question it asks |
 
 On a whole-node computer, commands that would wipe the host (`rm -rf /`, `mkfs`, writing to a disk device, a fork bomb) are refused whatever the rules say.
 
-A call that asks stops its turn before any of the turn's calls run. The session becomes **waiting** and gives its worker back; the call shows in the chat with **Approve** and **Deny**, and in **Approvals**, the organization's inbox (the sidebar counts what you can decide). People who manage the agent decide; every decision goes to the audit log. Once every waiting call is decided the run continues: approved calls run, and the agent is told about the others. Replying in the chat instead denies what waits, and so does **Stop**. Calls nobody decides within **Wait for a decision** (default 30 minutes) are denied. **Unattended runs** set to **Deny** refuses such calls right away in schedules, webhooks and API tasks.
+A call that asks stops its turn before any of the turn's calls run. The session becomes **waiting** and gives its worker back; the call shows in the chat with **Approve** and **Deny**, and in **Approvals**, the organization's inbox (the sidebar counts what you can decide). People who manage the agent decide; every decision goes to the audit log. Once every waiting call is decided the run continues: approved calls run, and the agent is told about the others. Replying in the chat instead denies what waits (and answers the agent's questions, below), and so does **Stop**. Calls nobody decides within **Wait for a decision** (default 30 minutes) are denied. **Unattended runs** set to **Deny** refuses such calls right away in schedules, webhooks and API tasks.
 
 ### Asking a person: secrets and the screen
 
@@ -142,6 +143,17 @@ Some things an agent cannot do alone. Two tools let it ask the person it works f
 - **`request_takeover`** (the **Browser** or **Desktop** tool group): for a step only a person can do, such as signing in when the agent has no login, a CAPTCHA, a code sent to a phone or an approval on another device. The agent opens the page, then hands over the computer's screen with a reason. The chat shows the computer's live desktop, which you use with your mouse and keyboard (full screen from its corner), then press **Done, hand it back**, with a note for the agent if you like. The agent gets the note and a screenshot of the desktop as it is now, and goes on in the same browser, signed in. The computer needs a desktop (a desktop image); on one without, the call fails at once and the agent is told so.
 
 People who manage the agent answer these requests; while a takeover waits, they get its computer's screen through `/api/approvals/{id}/vnc` even without managing the computer. Answers go to the audit log (`secret.give`, `secret.decline`, `takeover.screen`, `takeover.done`, `takeover.decline`). Subagents, agents written to by other agents, evaluation runs, and unattended runs set to **Deny** cannot wait, so these calls fail there with a reason. The policy can still deny either tool, and a rule that asks about one is answered by answering the request. Over the API, decline with `POST /api/approvals/{id}` (`{"approve": false}`), finish a takeover with `{"approve": true}`, and answer a secret with `POST /api/approvals/{id}/secret` (`{"secret", "username", "totp", "sites", "env_name", "name", "scope", "team_id"}`, or `{"item_id"}`).
+
+### Asking a person: questions with options
+
+When a decision is the person's to make, the agent asks with **`ask_user`**: one to four questions, each with two to six options, an optional line on what each option means, and `multiple` when several may be picked. The run waits like a call waiting for approval, and the questions show in the chat and in **Approvals**.
+
+- **Answering**: pick an option, or **Something else** to answer in your own words, then **Answer**. Writing a message in the chat instead also answers: the agent reads your message and takes the answer from it. **Skip** leaves the choice to the agent, and so does not answering within **Wait for a decision** (default 30 minutes).
+- **Who answers**: whoever may write in the session, not the people who manage the agent. In **Approvals** a chat's questions show only to the person who started it.
+- **Where**: chats and channels. In Telegram, Slack and plugin channels the questions arrive as a message with the options listed, and the reply is the answer. Tasks, schedules, webhooks, API runs, chat rooms, subagents and evaluations do not have the tool: there the agent takes the most sensible option and says what it assumed, or, in a chat room, asks in its message.
+- The iPhone, iPad, Mac and Android apps show the same form. The Apple Watch answers a single question with one choice and sends you to the phone for the rest.
+
+The answers show under the questions in the chat, and `question.answer` and `question.skip` go to the audit log. A policy rule can deny the tool. Over the API, answer with `POST /api/approvals/{id}/answer` (`{"answers": [{"selected": ["Postgres"]}, {"selected": ["Seoul"], "text": "and Paris"}]}`, one for each question in order) and skip with `POST /api/approvals/{id}` (`{"approve": false}`).
 
 ### Model fallbacks and budgets
 

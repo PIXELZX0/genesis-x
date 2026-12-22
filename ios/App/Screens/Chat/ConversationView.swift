@@ -521,7 +521,8 @@ private struct StepsView: View {
         let live = model.state.live
         let tools: [(id: String, name: String)] = steps.compactMap { if case .tool(let id, let name, _) = $0 { return (id, name) } else { return nil } }
         let failed = tools.filter { results[$0.id]?.isError ?? live[$0.id]?.result?.isError ?? false }.count
-        let waiting = tools.contains { model.approvals[$0.id]?.status == "pending" && results[$0.id] == nil && live[$0.id]?.result == nil }
+        let waitingOn = tools.first { model.approvals[$0.id]?.status == "pending" && results[$0.id] == nil && live[$0.id]?.result == nil }.flatMap { model.approvals[$0.id] }
+        let waiting = waitingOn != nil
         let expanded = open ?? (active || waiting)
         let commands = tools.filter { $0.name == "bash" }.count
         let read = tools.filter { Self.reads.contains($0.name) }.count
@@ -547,7 +548,7 @@ private struct StepsView: View {
                 HStack(spacing: 8) {
                     Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(GX.text3).frame(width: 12)
                     Text(line.prefix(1).uppercased() + line.dropFirst()).font(.gx(13.5)).foregroundStyle(GX.text2).lineLimit(1)
-                    if waiting { TagView(t("approval.needs"), tone: .warn) }
+                    if let waitingOn { TagView(t(waitingOn.isQuestion ? "human.needs.question" : "approval.needs"), tone: .warn) }
                     if failed > 0 { Text(t("chat.steps.failed", ["n": failed])).font(.mono(11)).foregroundStyle(GX.err) }
                     if active {
                         ProgressView().controlSize(.mini).tint(GX.text3)
@@ -664,6 +665,7 @@ func toolIcon(_ name: String) -> String {
     case "send_email": return "envelope"
     case "read_email": return "tray"
     case "skill": return "book"
+    case "ask_user": return "questionmark.circle"
     case "artifact": return "square.on.circle"
     default:
         if name == "mcp" || name.hasPrefix("mcp__") { return "powerplug" }
@@ -686,7 +688,7 @@ struct ToolCard: View {
     var body: some View {
         if let a = approval, a.status == "pending", result == nil, live?.result == nil {
             // A call that waits is a question, with all of what it would do.
-            ApprovalCard(a: a, inChat: true, decide: model.map { m in { try await m.decide(a, approve: $0) } })
+            ApprovalCard(a: a, inChat: true, decide: model.map { m in { try await m.decide(a, $0) } })
         } else {
             card
         }

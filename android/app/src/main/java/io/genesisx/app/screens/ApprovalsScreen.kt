@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.genesisx.app.core.Approval
 import io.genesisx.app.core.Fmt
+import io.genesisx.app.core.Reply
 import io.genesisx.app.core.t
 import io.genesisx.app.core.toolSummary
 import io.genesisx.app.ui.AgentAvatar
@@ -45,16 +46,17 @@ import io.genesisx.app.ui.mono
 import io.genesisx.app.ui.rememberRemote
 import io.genesisx.app.ui.sans
 
-suspend fun decide(app: io.genesisx.app.core.AppModel, a: Approval, approve: Boolean, note: String? = null) {
-    app.api.post<kotlinx.serialization.json.JsonElement>("/api/approvals/${a.id}", mapOf("approve" to approve, "note" to note))
+suspend fun decide(app: io.genesisx.app.core.AppModel, a: Approval, reply: Reply) {
+    if (reply is Reply.Answers) app.api.post<kotlinx.serialization.json.JsonElement>("/api/approvals/${a.id}/answer", mapOf("answers" to reply.drafts.map { it.body() }))
+    else app.api.post<kotlinx.serialization.json.JsonElement>("/api/approvals/${a.id}", mapOf("approve" to (reply == Reply.Approve)))
     app.refreshApprovalCount()
     app.reloadWidgets()
 }
 
 fun decision(a: Approval) = when (a.status) {
-    "approved" -> t("approval.approved", "by" to (a.decided_by ?: "—"))
-    "denied" -> t("approval.denied", "by" to (a.decided_by ?: "—"))
-    else -> t("approval.expired")
+    "approved" -> if (a.isQuestion) t("human.question.answered", "by" to (a.decided_by ?: "—")) else t("approval.approved", "by" to (a.decided_by ?: "—"))
+    "denied" -> if (a.isQuestion) t("human.question.skipped", "by" to (a.decided_by ?: "—")) else t("approval.denied", "by" to (a.decided_by ?: "—"))
+    else -> t(if (a.isQuestion) "human.expired" else "approval.expired")
 }
 
 /** Tool calls waiting for the person, and those decided (design 07-approvals). */
@@ -78,7 +80,7 @@ fun ApprovalsScreen() {
         RemoteView(r) { list ->
             LazyColumn(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (list.isEmpty()) item { EmptyState(if (decided) t("approvals.noneDecided") else t("approvals.none"), icon = Icons.Outlined.VerifiedUser) }
-                items(list, key = { it.id }) { a -> if (decided) DecidedRow(a) else ApprovalCard(a) { yes -> decide(app, a, yes); r.fetch(app::check) } }
+                items(list, key = { it.id }) { a -> if (decided) DecidedRow(a) else ApprovalCard(a) { reply -> decide(app, a, reply); r.fetch(app::check) } }
                 if (list.isNotEmpty()) item { Text(t("approvals.who"), style = sans(13.sp, color = GX.text3)) }
             }
         }

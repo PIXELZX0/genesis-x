@@ -75,7 +75,7 @@ struct ApprovalCard: View {
     let a: Approval
     var inChat = false
     /// Answers and brings the screen up to date; nil where the call cannot be decided.
-    let decide: ((Bool) async throws -> Void)?
+    let decide: ((ApprovalReply) async throws -> Void)?
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
@@ -100,17 +100,30 @@ struct ApprovalCard: View {
                 Spacer(minLength: 4)
                 if !large { asked }
             }
-            if a.asksPerson {
+            if a.isQuestion {
+                if a.can_decide, let decide {
+                    QuestionForm(a: a) { reply in
+                        try await decide(reply)
+                        if case .answers = reply { AccessibilityNotification.Announcement(t("human.question.sent", ["agent": a.agent.name])).post() }
+                    }
+                    .id(a.id)
+                } else {
+                    ForEach(a.questions, id: \.self) { Text($0.question).font(.gx(15)).foregroundStyle(GX.text1) }
+                }
+            } else if a.asksPerson {
                 if let reason = a.input["reason"]?.string, !reason.isEmpty { Text(reason).font(.gx(15)).foregroundStyle(GX.text1) }
             } else {
                 CallPreview(tool: a.tool, input: a.input)
             }
-            Text(t("approval.rule", ["rule": a.rule, "when": Fmt.until(a.expires_at)])).font(.gx(12.5)).foregroundStyle(GX.text3)
-            if a.asksPerson {
+            Text(a.isQuestion ? t("human.question.until", ["when": Fmt.until(a.expires_at)]) : t("approval.rule", ["rule": a.rule, "when": Fmt.until(a.expires_at)]))
+                .font(.gx(12.5)).foregroundStyle(GX.text3)
+            if a.isQuestion && a.can_decide && decide != nil {
+                EmptyView()
+            } else if a.asksPerson {
                 Text(t("ios.human.inPanel")).font(.gx(13.5)).foregroundStyle(GX.text2)
             } else if a.can_decide, let decide {
                 DecideButtons { yes in
-                    try await decide(yes)
+                    try await decide(yes ? .approve : .deny)
                     AccessibilityNotification.Announcement(t(yes ? "approval.saidYes" : "approval.saidNo", ["agent": a.agent.name])).post()
                 }
             } else {

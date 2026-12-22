@@ -23,6 +23,7 @@ export function toolSummary(name: string, input: Record<string, unknown>): strin
   if (name === 's3') return [s('action'), [s('bucket'), s('key') || s('prefix')].filter(Boolean).join('/'), s('path') && `· ${s('path')}`].filter(Boolean).join(' ')
   if (name === 'request_secret') return [s('kind') === 'api_key' ? 'API key' : 'login', s('name'), Array.isArray(input.sites) ? (input.sites as string[]).join(', ') : ''].filter(Boolean).join(' · ')
   if (name === 'request_takeover') return s('reason')
+  if (name === 'ask_user') return Array.isArray(input.questions) ? (input.questions as { question?: string }[]).map((q) => q?.question).filter(Boolean).join(' · ') : ''
   if (name === 'widget') return [s('action'), s('name') || s('id')].filter(Boolean).join(' · ')
   if (name === 'update_plan') {
     const steps = Array.isArray(input.steps) ? (input.steps as { status?: string }[]) : []

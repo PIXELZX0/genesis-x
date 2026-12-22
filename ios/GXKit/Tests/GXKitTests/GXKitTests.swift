@@ -56,6 +56,41 @@ final class GXKitTests: XCTestCase {
         XCTAssertEqual(runState("offline"), t("status.offline"))
     }
 
+    func testQuestionsAndTheirAnswers() throws {
+        L.current = .en
+        let json = #"{"id":"a","agent":{"id":"g","name":"Ops"},"session":{"id":"s","kind":"chat","title":"","started_by":null},"tool_call_id":"c","tool":"ask_user","input":{"questions":[{"question":"Which?","options":[{"label":"A","description":"first"},{"label":"B"}]},{"question":"When?","options":[{"label":"Now"},{"label":"Later"}],"multiple":true}]},"rule":"","status":"pending","note":null,"decided_by":null,"decided_at":null,"created_at":"","expires_at":"","can_decide":true,"kind":"question"}"#
+        let a = try JSONDecoder().decode(Approval.self, from: Data(json.utf8))
+        XCTAssertTrue(a.isQuestion)
+        XCTAssertFalse(a.asksPerson)
+        XCTAssertEqual(approvalQuestion(a), t("human.needs.question"))
+        XCTAssertEqual(a.questions.map(\.question), ["Which?", "When?"])
+        XCTAssertEqual(a.questions[0].options.map(\.description), ["first", nil])
+        XCTAssertEqual(a.questions.map(\.multiple), [false, true])
+        XCTAssertEqual(toolSummary("ask_user", a.input), "Which? · When?")
+
+        func sent(_ d: AnswerDraft) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(d)) }
+        // One answer replaces the other, and one's own words an option.
+        var one = AnswerDraft()
+        XCTAssertFalse(one.given)
+        one.pick("A", multiple: false)
+        one.pick("B", multiple: false)
+        XCTAssertEqual(try sent(one), ["selected": ["B"]])
+        one.pickOther(multiple: false)
+        XCTAssertFalse(one.given)
+        one.text = " C "
+        XCTAssertEqual(try sent(one), ["selected": [], "text": "C"])
+        one.pick("A", multiple: false)
+        XCTAssertEqual(try sent(one), ["selected": ["A"]])
+        // Several add up.
+        var many = AnswerDraft()
+        many.pick("Now", multiple: true)
+        many.pick("Later", multiple: true)
+        many.pick("Now", multiple: true)
+        many.pickOther(multiple: true)
+        many.text = "Sunday"
+        XCTAssertEqual(try sent(many), ["selected": ["Later"], "text": "Sunday"])
+    }
+
     func testErrorText() {
         XCTAssertEqual(GXClient.error(400, Data(#"{"error":"enter your name"}"#.utf8)).message, "enter your name")
         XCTAssertEqual(GXClient.error(502, Data("bad gateway".utf8)).message, "bad gateway")

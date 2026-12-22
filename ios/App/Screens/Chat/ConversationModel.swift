@@ -127,19 +127,21 @@ final class ConversationModel {
         return r.id
     }
 
-    func decide(_ a: Approval, approve: Bool) async throws {
-        try await Approvals.decide(app!.api, a, approve: approve)
+    func decide(_ a: Approval, _ reply: ApprovalReply) async throws {
+        try await app!.api.answer(a, reply)
         await reload()
     }
 }
 
 enum Approvals {
-    static func decide(_ api: GXClient, _ a: Approval, approve: Bool, note: String? = nil) async throws {
-        struct Body: Encodable { let approve: Bool; let note: String? }
-        let _: JSONValue = try await api.post("/api/approvals/\(a.id)", Body(approve: approve, note: note))
-    }
-
     static func decision(_ a: Approval) -> String {
+        if a.isQuestion {
+            switch a.status {
+            case "approved": return t("human.question.answered", ["by": a.decided_by ?? "—"])
+            case "denied": return t("human.question.skipped", ["by": a.decided_by ?? "—"])
+            default: return t("human.expired")
+            }
+        }
         switch a.status {
         case "approved": return t("approval.approved", ["by": a.decided_by ?? "—"])
         case "denied": return t("approval.denied", ["by": a.decided_by ?? "—"])
