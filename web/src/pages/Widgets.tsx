@@ -118,11 +118,11 @@ function EmptyWidgets({ onMake }: { onMake: (idea: string) => void }) {
   return (
     <div className="flex flex-col items-center gap-6 pt-16 text-center">
       <div className="pointer-events-none flex items-center gap-4" aria-hidden>
-        <div className="opacity-50">
+        <div className="opacity-80">
           <WidgetView {...SAMPLES[0]} family="small" />
         </div>
         <WidgetView {...SAMPLES[1]} family="medium" />
-        <div className="opacity-50">
+        <div className="opacity-80">
           <WidgetView {...SAMPLES[2]} family="small" />
         </div>
       </div>

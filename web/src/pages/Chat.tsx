@@ -74,7 +74,7 @@ export default function Chat() {
               avatar={<AgentCharacter id={s.agent_id} working={s.status === 'running'} />}
               title={s.agent}
               time={clock(s.updated_at)}
-              dot={<Dot status={s.status === 'running' || s.status === 'queued' ? 'active' : s.status} label={runState(s.status)} />}
+              state={['running', 'queued', 'waiting', 'error', 'failed'].includes(s.status) && <RunState status={s.status} className="shrink-0 font-medium" />}
               sub={s.title || t('chat.new')}
             />
           ))}

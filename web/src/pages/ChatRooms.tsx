@@ -693,7 +693,7 @@ function RoomComposer({ room, reply, onReplyDone, onSent }: { room: RoomDetail; 
 }
 
 /** One line in the chat list. */
-export function ListRow({ active, avatar, title, time, sub, dot, unread, onClick }: { active: boolean; avatar: React.ReactNode; title: string; time: string; sub: string; dot?: React.ReactNode; unread?: number; onClick: () => void }) {
+export function ListRow({ active, avatar, title, time, sub, state, unread, onClick }: { active: boolean; avatar: React.ReactNode; title: string; time: string; sub: string; state?: React.ReactNode; unread?: number; onClick: () => void }) {
   return (
     <button type="button" onClick={onClick} aria-current={active ? 'page' : undefined} className={cx('flex w-full cursor-pointer gap-3 border-b border-line px-4 py-3 text-left focus-visible:outline-offset-[-2px]', active ? 'bg-surface' : 'hover:bg-surface/50')}>
       {avatar}
@@ -703,7 +703,7 @@ export function ListRow({ active, avatar, title, time, sub, dot, unread, onClick
           <span className="shrink-0 font-mono text-[11px] text-fg-3">{time}</span>
         </span>
         <span className="mt-0.5 flex items-center gap-1.5 text-[12.5px]">
-          {dot}
+          {state}
           <span className={cx('min-w-0 flex-1 truncate', unread ? 'text-fg' : 'text-fg-2')}>{sub}</span>
           {!!unread && <span className="shrink-0 rounded-full bg-ink px-1.5 font-mono text-[10.5px] leading-[17px] font-medium text-on-ink">{unread}<span className="sr-only"> {t('home.unreadMessages')}</span></span>}
         </span>

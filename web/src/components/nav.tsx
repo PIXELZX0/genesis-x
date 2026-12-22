@@ -29,8 +29,8 @@ export function useNavEntries() {
   const primary: NavEntry[] = [
     { to: '/', end: true, icon: LayoutGrid, label: t('nav.overview') },
     { to: '/chat', icon: MessageCircle, label: t('nav.chat'), badge: unread, badgeLabel: t('nav.unread', { n: unread ?? 0 }), tone: 'ink' },
-    { to: '/approvals', icon: ShieldCheck, label: t('nav.approvals'), badge: waiting, badgeLabel: t('nav.waiting', { n: waiting ?? 0 }), tone: 'warn' },
     { to: '/agents', icon: Bot, label: t('nav.agents') },
+    { to: '/approvals', icon: ShieldCheck, label: t('nav.approvals'), badge: waiting, badgeLabel: t('nav.waiting', { n: waiting ?? 0 }), tone: 'warn' },
   ]
   const build: NavEntry[] = [
     { to: '/skills', icon: BookOpen, label: t('nav.skills') },
