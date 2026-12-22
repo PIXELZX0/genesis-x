@@ -23,6 +23,8 @@ struct ConversationView: View {
     @State private var anchor: String?
     @State private var reply: ReplyTarget?
     @State private var forwarding: ForwardItem?
+    /// What is written in the message box; a suggestion fills it.
+    @State private var draft = ""
 
     init(id: String) {
         self.id = id
@@ -44,14 +46,18 @@ struct ConversationView: View {
         .inlineTitle()
         .toolbar {
             ToolbarItem(placement: .principal) {
-                VStack(spacing: 2) {
-                    HStack(spacing: 7) {
-                        StatusDot(color: GX.session(model.state.status))
-                        Text(model.detail?.agent.name ?? "").font(.gx(16, .semibold)).foregroundStyle(GX.text1)
+                HStack(spacing: 9) {
+                    if let a = model.detail?.agent { AgentAvatar(id: a.id, name: a.name, size: 30, working: model.state.busy) }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(model.detail?.agent.name ?? "").font(.gx(16, .semibold)).foregroundStyle(GX.text1).lineLimit(1)
+                        HStack(spacing: 0) {
+                            if model.detail != nil { RunState(model.state.status, size: 12.5) }
+                            if let title = model.detail?.title, !title.isEmpty { Text(" · " + title).font(.gx(12.5)).foregroundStyle(GX.text2).lineLimit(1) }
+                        }
                     }
-                    Text([model.detail?.agent.model, model.detail?.title].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(.mono(11)).foregroundStyle(GX.text3).lineLimit(1)
                 }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits([.isHeader, .updatesFrequently])
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 // Chats you can write in stop from the message box; these have none.
@@ -83,6 +89,10 @@ struct ConversationView: View {
             SheetStack { ArtifactSheet(ref: ref) }
         }
         .errorAlert($error)
+        // The state is only words at the top: say it when it changes while someone listens.
+        .onChange(of: model.state.status) { old, new in
+            if model.detail != nil, old != new { AccessibilityNotification.Announcement(runState(new)).post() }
+        }
     }
 
     /// Loads the session; a person's chat joins the conversation, which opens at its
@@ -154,8 +164,8 @@ struct ConversationView: View {
                             Button { Task { await loadEarlier() } } label: {
                                 if loadingEarlier { ProgressView().controlSize(.small).tint(GX.text3) } else { Text(t("rooms.older")) }
                             }
-                            .font(.gx(13)).foregroundStyle(GX.text2)
-                            .frame(maxWidth: .infinity)
+                            .font(.gx(14)).foregroundStyle(GX.text2)
+                            .frame(maxWidth: .infinity, minHeight: 44)
                         }
                         ForEach(Array(earlier.enumerated()), id: \.element.id) { i, e in
                             EarlierSessionView(id: e.id, first: i == 0 && !threadMore, agentName: d.agent.name,
@@ -172,20 +182,30 @@ struct ConversationView: View {
                         SessionStart(first: earlier.isEmpty && !threadMore, forked: d.forked_from, at: d.created_at)
                             .id("session-\(model.id)")
                         if s.messages.isEmpty && earlier.isEmpty {
-                            Text(t("chat.sendToStart", ["name": d.agent.name])).font(.gx(14)).foregroundStyle(GX.text3)
-                                .frame(maxWidth: .infinity).padding(.vertical, 40)
+                            VStack(spacing: 10) {
+                                AgentAvatar(id: d.agent.id, name: d.agent.name, size: 72)
+                                Text(t("chat.sendToStart", ["name": d.agent.name])).font(.gx(15)).foregroundStyle(GX.text2).multilineTextAlignment(.center)
+                                // A suggestion fills the box below; the person sends it, or changes it first.
+                                if canReply {
+                                    ForEach(1...3, id: \.self) { i in
+                                        let said = L.tr("chat.starter", String(i))
+                                        Button(said) { draft = said }.buttonStyle(SecondaryButtonStyle())
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: .infinity).padding(.vertical, 32)
                         }
                         TranscriptRows(model: model, actions: d.parent == nil, canReply: canReply, after: d.threaded ? d.forked_from?.copied_through : nil,
                                        agentName: d.agent.name, onFork: { opened = $0 }, onReply: { reply = $0 }, onForward: { forwarding = $0 }, onError: { error = $0 })
                         ForEach(s.inbox) { QueuedView(item: $0, model: model) }
-                        if s.status == "waiting" { Text(t("chat.waiting")).font(.mono(12)).foregroundStyle(GX.warn) }
+                        if s.status == "waiting" { Text(t("chat.waiting")).font(.gx(14, .medium)).foregroundStyle(GX.warn) }
                         if let f = s.fallback, s.busy { Text(t("chat.fallback", ["model": f])).font(.mono(12)).foregroundStyle(GX.warn) }
                         // An open group says it is working in its own header.
                         if s.busy && s.streaming.isEmpty && !s.transcript(actions: false).contains(where: { if case .steps(_, _, true) = $0 { return true } else { return false } }) {
                             HStack(spacing: 8) {
                                 ProgressView().controlSize(.mini).tint(GX.text3)
                                 Text(s.compacting ? t("chat.compacting") : s.status == "queued" ? t("chat.queued") : t("chat.working"))
-                                    .font(.mono(12)).foregroundStyle(GX.text3)
+                                    .font(.gx(14)).foregroundStyle(GX.text2)
                             }
                         }
                         if let e = s.error, !s.busy { ErrorText(e) }
@@ -211,7 +231,7 @@ struct ConversationView: View {
             } else if let c = d.channel {
                 Footnote(text: t("chat.channelNoReply", ["kind": c.service ?? (c.kind == "slack" ? "Slack" : "Telegram"), "name": c.name]))
             } else {
-                Composer(model: model, agentName: d.agent.name, reply: $reply) { newSession($0) }
+                Composer(model: model, agentName: d.agent.name, text: $draft, reply: $reply) { newSession($0) }
             }
         }
     }
@@ -535,9 +555,11 @@ private struct StepsView: View {
                         Text(Fmt.duration(ms)).font(.mono(11)).foregroundStyle(GX.text3)
                     }
                 }
+                .frame(minHeight: 40)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .opens(expanded)
             .accessibilityIdentifier("steps")
 
             if expanded {
@@ -568,7 +590,7 @@ private struct ThinkingView: View {
     var body: some View {
         let long = text.count > 600
         VStack(alignment: .leading, spacing: 4) {
-            Label(t("chat.steps.thinking"), systemImage: "brain").font(.gx(12)).foregroundStyle(GX.text3)
+            Label(t("chat.steps.thinking"), systemImage: "brain").font(.gx(13)).foregroundStyle(GX.text2)
             Text(text.trimmingCharacters(in: .whitespacesAndNewlines)).font(.gx(13.5)).foregroundStyle(GX.text3)
                 .lineLimit(long && !all ? 6 : nil)
                 .textSelection(.enabled)
@@ -594,13 +616,14 @@ private struct TurnActions: View {
             row(compact: false)
             row(compact: true)
         }
-        .font(.gx(12.5))
-        .foregroundStyle(GX.text3)
-        .buttonStyle(.plain)
+        .font(.gx(13))
+        .foregroundStyle(GX.text2)
+        .buttonStyle(QuietButtonStyle())
+        .padding(.leading, -8)
     }
 
     func row(compact: Bool) -> some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 4) {
             if !text.isEmpty { CopyButton(text: text) }
             if let reply {
                 Button(action: reply) {
@@ -661,14 +684,22 @@ struct ToolCard: View {
     @State private var open: Bool?
 
     var body: some View {
+        if let a = approval, a.status == "pending", result == nil, live?.result == nil {
+            // A call that waits is a question, with all of what it would do.
+            ApprovalCard(a: a, inChat: true, decide: model.map { m in { try await m.decide(a, approve: $0) } })
+        } else {
+            card
+        }
+    }
+
+    @ViewBuilder var card: some View {
         let parts: [ToolResultPart]? = result?.content ?? live?.result.map { r in
             [ToolResultPart(type: "text", text: r.text, media_type: nil, data: nil)] + r.images.map { ToolResultPart(type: "image", text: nil, media_type: $0.media_type, data: $0.data) }
         }
         let isError = result?.isError ?? live?.result?.isError ?? false
         let done = parts != nil
         let images = (parts ?? []).filter { $0.type == "image" }.compactMap { $0.data.flatMap(decodeImage) }
-        let waiting = approval?.status == "pending" && !done
-        let expanded = open ?? (!images.isEmpty || (name == "bash" && !folded) || isError || waiting)
+        let expanded = open ?? (!images.isEmpty || (name == "bash" && !folded) || isError)
         let text = (parts ?? []).compactMap { $0.type == "text" ? $0.text : nil }.joined(separator: "\n")
         let head = toolSummary(name, input)
 
@@ -678,25 +709,24 @@ struct ToolCard: View {
                     Image(systemName: toolIcon(name)).font(.system(size: 13)).foregroundStyle(GX.text2).frame(width: 18)
                     Text(name.hasPrefix("mcp__") ? String(name.dropFirst(5)) : name).font(.mono(13)).foregroundStyle(GX.text1)
                     if let vm = live?.vm { TagView(vm) }
-                    if waiting { TagView(t("approval.needs"), tone: .warn) }
                     if !expanded && !head.isEmpty { Text(head).font(.mono(12)).foregroundStyle(GX.text3).lineLimit(1) }
                     Spacer(minLength: 4)
                     if let ms = live?.result?.durationMs { Text(Fmt.duration(ms)).font(.mono(11)).foregroundStyle(GX.text3) }
-                    if waiting {
-                        Image(systemName: "hourglass").font(.system(size: 12)).foregroundStyle(GX.warn)
-                    } else if !done {
+                    if !done {
                         ProgressView().controlSize(.mini).tint(GX.text3)
                     } else {
                         Image(systemName: isError ? "xmark" : "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(isError ? GX.err : GX.ok)
+                            .accessibilityLabel(L.tr("status", isError ? "failed" : "done"))
                     }
                     Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 10)).foregroundStyle(GX.text3)
                 }
                 .padding(.horizontal, 12)
-                .frame(minHeight: 38)
-                .background(waiting ? GX.warn.opacity(0.08) : GX.surface.opacity(0.6))
+                .frame(minHeight: 44)
+                .background(GX.surface.opacity(0.6))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .opens(expanded)
 
             if expanded {
                 VStack(alignment: .leading, spacing: 8) {
@@ -737,46 +767,16 @@ struct ToolCard: View {
             }
 
             if let a = approval {
-                HStack(spacing: 8) {
-                    if waiting {
-                        Text(t("approval.rule", ["rule": a.rule, "when": Fmt.until(a.expires_at)])).font(.mono(11.5)).foregroundStyle(GX.text3).lineLimit(2)
-                        Spacer(minLength: 4)
-                        if a.asksPerson {
-                            Text(t("ios.human.inPanel")).font(.gx(12)).foregroundStyle(GX.text3)
-                        } else if a.can_decide, let model {
-                            DecideButtons { approve in try await model.decide(a, approve: approve) }
-                        } else {
-                            Text(t("approval.waitManager")).font(.gx(12)).foregroundStyle(GX.text3)
-                        }
-                    } else {
-                        Text([a.rule, a.status == "pending" ? t("approval.needs") : Approvals.decision(a), a.note].compactMap { $0 }.joined(separator: " · "))
-                            .font(.mono(11.5)).foregroundStyle(GX.text3).lineLimit(2)
-                        Spacer()
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .overlay(alignment: .top) { Rectangle().fill(GX.border).frame(height: 1) }
+                Text([a.rule, Approvals.decision(a), a.note].compactMap { $0 }.joined(separator: " · "))
+                    .font(.gx(12.5)).foregroundStyle(GX.text2).lineLimit(2)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .top) { Rectangle().fill(GX.border).frame(height: 1) }
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(waiting ? GX.warn.opacity(0.7) : GX.borderStrong, lineWidth: 1))
-    }
-}
-
-/// Deny and Approve, for a call waiting on a person.
-struct DecideButtons: View {
-    let decide: (Bool) async throws -> Void
-
-    var body: some View {
-        HStack(spacing: 8) {
-            ActionButton(action: { try await decide(false) }) { Text(t("approval.deny")) }
-                .buttonStyle(SmallButtonStyle())
-                .accessibilityIdentifier("deny")
-            ActionButton(action: { try await decide(true) }) { Text(t("approval.approve")) }
-                .buttonStyle(SmallButtonStyle(primary: true))
-                .accessibilityIdentifier("approve")
-        }
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(GX.borderStrong, lineWidth: 1))
     }
 }
 
@@ -1091,12 +1091,12 @@ private struct PendingFile: Identifiable {
 private struct Composer: View {
     let model: ConversationModel
     let agentName: String
+    @Binding var text: String
     /// The message the next one replies to.
     @Binding var reply: ReplyTarget?
     /// `/new` started the next session of the conversation: open it.
     var onNew: (String) -> Void = { _ in }
     @Environment(AppModel.self) private var app
-    @State private var text = ""
     @State private var images: [ImageData] = []
     @State private var files: [PendingFile] = []
     @State private var picks: [PhotosPickerItem] = []
@@ -1129,8 +1129,10 @@ private struct Composer: View {
                                     Image(platformImage: ui).resizable().scaledToFill().frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 6))
                                 }
                                 Button { images.remove(at: i) } label: {
-                                    Image(systemName: "xmark.circle.fill").foregroundStyle(GX.text1, GX.raised)
+                                    Image(systemName: "xmark.circle.fill").font(.system(size: 20)).foregroundStyle(GX.text1, GX.raised)
+                                        .frame(width: 32, height: 32).contentShape(Rectangle())
                                 }
+                                .accessibilityLabel(t("ios.chat.remove"))
                                 .offset(x: 6, y: -6)
                             }
                         }
@@ -1150,69 +1152,53 @@ private struct Composer: View {
                     send(interrupt: false)
                 }
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                Menu {
-                    Button { showPhotos = true } label: { Label(t("ios.chat.photos"), systemImage: "photo.on.rectangle") }
-                    #if os(iOS)
-                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                        Button { showCamera = true } label: { Label(t("ios.chat.camera"), systemImage: "camera") }
-                    }
-                    #endif
-                    Button { showFiles = true } label: { Label(t("ios.chat.files"), systemImage: "folder") }
-                } label: {
-                    Image(systemName: "paperclip").font(.system(size: 17)).foregroundStyle(GX.text3).frame(width: 32, height: 34)
-                }
-                .accessibilityLabel(t("chat.attach"))
-                .accessibilityIdentifier("attach")
+            MessageBox(focused: focused) {
                 TextField(busy ? t("chat.steerPlaceholder", ["name": agentName]) : t("chat.message", ["name": agentName]), text: $text, axis: .vertical)
-                    .font(.gx(15))
-                    .foregroundStyle(GX.text1)
-                    .tint(GX.text1)
-                    .lineLimit(1...6)
+                    .messageText()
                     .focused($focused)
-                    .padding(.vertical, 8)
                     .accessibilityIdentifier("composer")
                     #if os(macOS)
                     // Return sends, as in the panel; Option-Return starts a new line.
                     .onSubmit { send(interrupt: false) }
                     #endif
-                MicButton(dictation: dictation) { text = LiveDictation.join(text, $0) }
-                if stopMode {
-                    // While the agent works, the button stops it until something is written.
-                    Button(action: stop) {
-                        Group {
-                            if stopping { ProgressView().controlSize(.small).tint(GX.onInk) } else { RoundedRectangle(cornerRadius: 2).fill(GX.onInk).frame(width: 12, height: 12) }
+                HStack(spacing: 0) {
+                    Menu {
+                        Button { showPhotos = true } label: { Label(t("ios.chat.photos"), systemImage: "photo.on.rectangle") }
+                        #if os(iOS)
+                        if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                            Button { showCamera = true } label: { Label(t("ios.chat.camera"), systemImage: "camera") }
                         }
-                        .frame(width: 32, height: 32)
-                        .background(Circle().fill(GX.ink))
+                        #endif
+                        Button { showFiles = true } label: { Label(t("ios.chat.files"), systemImage: "folder") }
+                    } label: {
+                        Image(systemName: "paperclip").font(.system(size: 18)).foregroundStyle(GX.text2).frame(width: 44, height: 44).contentShape(Rectangle())
                     }
-                    .disabled(stopping)
-                    .accessibilityIdentifier("stop")
-                    .accessibilityLabel(t("vm.stop"))
-                } else {
-                    Button { send(interrupt: false) } label: {
-                        Group {
-                            if sending || uploading { ProgressView().controlSize(.small).tint(GX.onInk) } else { Image(systemName: "arrow.up").font(.system(size: 15, weight: .semibold)) }
-                        }
-                        .foregroundStyle(GX.onInk)
-                        .frame(width: 32, height: 32)
-                        .background(Circle().fill(GX.ink.opacity(canSend || uploading ? 1 : 0.4)))
+                    .accessibilityLabel(t("chat.attach"))
+                    .accessibilityIdentifier("attach")
+                    Spacer(minLength: 8)
+                    MicButton(dictation: dictation) { text = LiveDictation.join(text, $0) }
+                    if stopMode {
+                        // While the agent works, the button stops it until something is written.
+                        Button(action: stop) { RoundAction(look: .stop, busy: stopping) }
+                            .buttonStyle(.plain)
+                            .disabled(stopping)
+                            .accessibilityIdentifier("stop")
+                            .accessibilityLabel(t("vm.stop"))
+                    } else {
+                        Button { send(interrupt: false) } label: { RoundAction(busy: sending || uploading, enabled: canSend) }
+                            .buttonStyle(.plain)
+                            .disabled(!canSend)
+                            .contextMenu {
+                                if busy {
+                                    Button(t("chat.interruptNow"), systemImage: "bolt") { send(interrupt: true) }
+                                }
+                            }
+                            .accessibilityIdentifier("send")
+                            .accessibilityLabel(uploading ? t("chat.uploading") : busy ? t("chat.queueTitle") : t("ios.chat.send"))
                     }
-                    .disabled(!canSend)
-                    .contextMenu {
-                        if busy {
-                            Button(t("chat.interruptNow"), systemImage: "bolt") { send(interrupt: true) }
-                        }
-                    }
-                    .accessibilityIdentifier("send")
-                    .accessibilityLabel(uploading ? t("chat.uploading") : busy ? t("chat.queueTitle") : t("ios.chat.send"))
                 }
+                .padding(4)
             }
-            .padding(.leading, 6)
-            .padding(.trailing, 5)
-            .padding(.vertical, 3)
-            .background(RoundedRectangle(cornerRadius: 20).fill(GX.surface))
-            .overlay(RoundedRectangle(cornerRadius: 20).stroke(GX.border, lineWidth: 1))
 
             if busy || !model.state.inbox.isEmpty {
                 HStack(spacing: 6) {
@@ -1220,7 +1206,7 @@ private struct Composer: View {
                     if busy { Text(t("ios.chat.steerHint")) }
                     if !model.state.inbox.isEmpty { Text(t("chat.queuedCount", ["n": model.state.inbox.count])) }
                 }
-                .font(.mono(11)).foregroundStyle(GX.text3).padding(.horizontal, 8)
+                .font(.gx(12.5)).foregroundStyle(GX.text2).padding(.horizontal, 8)
             }
             if let error = error ?? dictation.error { ErrorText(error).padding(.horizontal, 8) }
         }
@@ -1279,12 +1265,13 @@ private struct Composer: View {
                 Text(Fmt.bytes(f.size)).font(.mono(11)).foregroundStyle(GX.text3)
             }
             Button { files.removeAll { $0.id == f.id } } label: {
-                Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(GX.text3)
+                Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(GX.text2)
+                    .frame(width: 32, height: 38).contentShape(Rectangle())
             }
-            .accessibilityLabel(t("ios.chat.remove"))
+            .accessibilityLabel(t("chat.removeFile", ["name": f.name]))
         }
-        .padding(.horizontal, 8)
-        .frame(height: 30)
+        .padding(.leading, 10)
+        .frame(minHeight: 38)
         .background(RoundedRectangle(cornerRadius: 8).fill(GX.surface))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(f.error == nil ? GX.border : GX.err.opacity(0.6), lineWidth: 1))
         .onTapGesture { if let e = f.error { error = e } }

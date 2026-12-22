@@ -41,9 +41,9 @@ private struct AgentRow: View {
         HStack(alignment: .top, spacing: 12) {
             CharacterView(character: agent.character, color: agent.character_color, size: 44, working: agent.status == "running")
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 7) {
-                    StatusDot(agent.status == "running" ? "active" : "idle")
+                HStack(spacing: 8) {
                     Text(agent.name).font(.gx(16, .medium)).foregroundStyle(GX.text1).lineLimit(1)
+                    if agent.status == "running" { RunState("running") }
                 }
                 if !agent.description.isEmpty {
                     Text(agent.description).font(.gx(13.5)).foregroundStyle(GX.text2).lineLimit(2)
@@ -53,6 +53,7 @@ private struct AgentRow: View {
             }
         }
         .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
     }
 }
 

@@ -37,6 +37,25 @@ final class GXKitTests: XCTestCase {
         XCTAssertThrowsError(try GXClient.sessionToken(none))
     }
 
+    func testApprovalsAskAQuestionAndShowTheWholeCall() throws {
+        func approval(_ tool: String, _ input: String, kind: String = "tool") throws -> Approval {
+            let json = #"{"id":"a","agent":{"id":"g","name":"Ops"},"session":{"id":"s","kind":"chat","title":"","started_by":null},"tool_call_id":"c","tool":"\#(tool)","input":\#(input),"rule":"r","status":"pending","note":null,"decided_by":null,"decided_at":null,"created_at":"","expires_at":"","can_decide":true,"kind":"\#(kind)"}"#
+            return try JSONDecoder().decode(Approval.self, from: Data(json.utf8))
+        }
+        L.current = .en
+        let mail = try approval("send_email", #"{"body":"Hello","subject":"Q3","to":["a@x.io","b@x.io"],"cc":[],"reply_to":null,"urgent":true}"#)
+        XCTAssertEqual(approvalQuestion(mail), "Send this email?")
+        XCTAssertEqual(callFields(mail.input).map(\.name), ["to", "subject", "urgent", "body"])
+        XCTAssertEqual(callFields(mail.input).first?.value, "a@x.io, b@x.io")
+        XCTAssertNil(callCode(mail.tool, mail.input))
+        XCTAssertEqual(callCode("bash", ["command": "ls -la"]), "ls -la")
+        // Tools without words of their own are named; people's own steps say what is needed.
+        XCTAssertEqual(approvalQuestion(try approval("mcp__linear__create_issue", "{}")), "Allow linear__create_issue?")
+        XCTAssertEqual(approvalQuestion(try approval("request_secret", "{}", kind: "secret")), L.tr("human.needs", "secret"))
+        XCTAssertEqual(runState("waiting"), t("run.waiting"))
+        XCTAssertEqual(runState("offline"), t("status.offline"))
+    }
+
     func testErrorText() {
         XCTAssertEqual(GXClient.error(400, Data(#"{"error":"enter your name"}"#.utf8)).message, "enter your name")
         XCTAssertEqual(GXClient.error(502, Data("bad gateway".utf8)).message, "bad gateway")

@@ -74,7 +74,7 @@ struct ReplyBar: View {
                 Text(target.text).font(.gx(12.5)).foregroundStyle(GX.text3).lineLimit(1)
             }
             Spacer(minLength: 4)
-            Button(action: cancel) { Image(systemName: "xmark").font(.system(size: 13, weight: .medium)).foregroundStyle(GX.text3).frame(width: 28, height: 28) }
+            Button(action: cancel) { Image(systemName: "xmark").font(.system(size: 13, weight: .medium)).foregroundStyle(GX.text2).frame(width: 40, height: 40).contentShape(Rectangle()) }
                 .buttonStyle(.plain)
                 .accessibilityLabel(t("common.cancel"))
         }

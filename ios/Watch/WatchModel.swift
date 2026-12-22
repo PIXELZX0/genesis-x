@@ -37,7 +37,8 @@ final class WatchModel {
     /// Why the last request for a sign-in failed.
     var linkError: String?
     private(set) var speech: SpeechConfig = .off
-    var pendingApprovals = 0
+    /// Requests the person can answer, newest first.
+    private(set) var waiting: [Approval] = []
 
     @ObservationIgnored private let phone = PhoneLink()
 
@@ -56,6 +57,7 @@ final class WatchModel {
         link = l
         client = l.map { GXClient(baseURL: $0.server, auth: $0.auth) }
         speech = .off
+        waiting = []
         if l != nil { Task { await refresh() } }
     }
 
@@ -102,7 +104,12 @@ final class WatchModel {
     func refresh() async {
         guard let c = client, let org else { return }
         if let s = try? await c.speechConfig(org: org) { speech = s }
-        if let a: [Approval] = try? await c.get("/api/orgs/\(org)/approvals") { pendingApprovals = a.filter { $0.status == "pending" && $0.can_decide }.count }
+        await refreshApprovals()
+    }
+
+    func refreshApprovals() async {
+        guard let c = client, let org else { return }
+        if let a: [Approval] = try? await c.get("/api/orgs/\(org)/approvals") { waiting = a.filter { $0.status == "pending" && $0.can_decide } }
     }
 
     /// Call with any error from the API: a sign-in that stopped working asks the iPhone

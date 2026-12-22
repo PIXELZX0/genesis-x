@@ -7,16 +7,18 @@ enum GX {
     static let raised = Color(hex: 0x1F1F1F)
     static let border = Color(hex: 0x262626)
     static let borderStrong = Color(hex: 0x404040)
+    /// Around what can be typed in or pressed: 3:1 against the background, so its edge can be seen.
+    static let field = Color(hex: 0x6E6E6E)
     static let ink = Color(hex: 0xFAFAFA)
     static let onInk = Color(hex: 0x0A0A0A)
     static let text1 = Color(hex: 0xFAFAFA)
-    static let text2 = Color(hex: 0xA3A3A3)
-    static let text3 = Color(hex: 0x6B6B6B)
+    static let text2 = Color(hex: 0xB4B4B4)
+    static let text3 = Color(hex: 0x8F8F8F)
     static let ok = Color(hex: 0x22C55E)
-    static let run = Color(hex: 0x3B82F6)
+    static let run = Color(hex: 0x60A5FA)
     static let warn = Color(hex: 0xF59E0B)
-    static let err = Color(hex: 0xEF4444)
-    static let idle = Color(hex: 0x6B6B6B)
+    static let err = Color(hex: 0xF87171)
+    static let idle = Color(hex: 0x8F8F8F)
     static let brand = Color(hex: 0xF5402C)
     static let terminal = Color(hex: 0x050505)
 
@@ -36,6 +38,17 @@ enum GX {
     /// A conversation's dot: running sessions show as active.
     static func session(_ s: String) -> Color {
         s == "running" || s == "queued" ? run : status(s)
+    }
+
+    /// The words of a run's state (`RunState`).
+    static func runState(_ s: String) -> Color {
+        switch s {
+        case "running", "queued": return run
+        case "waiting": return warn
+        case "error", "failed": return err
+        case "idle", "done", "completed": return ok
+        default: return text2
+        }
     }
 }
 
@@ -93,8 +106,8 @@ enum Appearance {
         tab.backgroundColor = UIColor(GX.bg).withAlphaComponent(0.95)
         tab.shadowColor = UIColor(GX.border)
         for item in [tab.stackedLayoutAppearance, tab.inlineLayoutAppearance, tab.compactInlineLayoutAppearance] {
-            item.normal.iconColor = UIColor(GX.text3)
-            item.normal.titleTextAttributes = [.foregroundColor: UIColor(GX.text3)]
+            item.normal.iconColor = UIColor(GX.text2)
+            item.normal.titleTextAttributes = [.foregroundColor: UIColor(GX.text2)]
             item.selected.iconColor = UIColor(GX.text1)
             item.selected.titleTextAttributes = [.foregroundColor: UIColor(GX.text1)]
         }

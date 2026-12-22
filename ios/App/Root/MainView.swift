@@ -61,7 +61,7 @@ extension AppModel {
 }
 
 private struct TabMain: View {
-    enum Tab: Hashable { case overview, chat, agents, computers, more }
+    enum Tab: Hashable { case overview, chat, agents, approvals, more }
 
     @Environment(AppModel.self) private var app
     @State private var tab: Tab = .overview
@@ -75,11 +75,12 @@ private struct TabMain: View {
                 .badge(app.unreadRooms)
             Stack { AgentsView() }
                 .tabItem { Label(t("nav.agents"), systemImage: "cpu") }.tag(Tab.agents)
-            Stack { ComputersView() }
-                .tabItem { Label(t("nav.vms"), systemImage: "server.rack") }.tag(Tab.computers)
+            // What waits for the person is one tap away; computers are under More.
+            Stack { ApprovalsView() }
+                .tabItem { Label(t("nav.approvals"), systemImage: "checkmark.shield") }.tag(Tab.approvals)
+                .badge(app.pendingApprovals)
             Stack { MoreView() }
                 .tabItem { Label(t("ios.more"), systemImage: "ellipsis") }.tag(Tab.more)
-                .badge(app.pendingApprovals)
         }
     }
 }
@@ -250,7 +251,6 @@ struct MoreView: View {
     func row(_ s: AppSection) -> some View {
         NavigationLink(value: Route.section(s)) {
             Label(s.title, systemImage: s.icon).font(.gx(15.5)).foregroundStyle(GX.text1)
-                .badge(s == .approvals ? app.pendingApprovals : 0)
         }
         .listRowBackground(GX.surface)
     }

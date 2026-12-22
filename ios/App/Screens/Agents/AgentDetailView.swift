@@ -74,8 +74,8 @@ struct AgentDetailView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     CharacterView(character: a.character, color: a.character_color, size: 88, working: a.status == "running")
                     HStack(spacing: 10) {
-                        StatusDot(a.status == "running" ? "active" : "idle", size: 9)
-                        Text(a.name).font(.gx(26, .semibold)).foregroundStyle(GX.text1)
+                        Text(a.name).font(.gx(26, .semibold)).foregroundStyle(GX.text1).accessibilityAddTraits(.isHeader)
+                        if a.status == "running" { RunState("running", size: 14) }
                     }
                     if !a.description.isEmpty { Text(a.description).font(.gx(15)).foregroundStyle(GX.text2) }
                     FlowTags(tags: [a.model, a.provider?.name, teamName(a)].compactMap { $0 })

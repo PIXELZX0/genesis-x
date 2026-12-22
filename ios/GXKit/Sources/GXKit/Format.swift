@@ -116,6 +116,43 @@ public enum Fmt {
     }
 }
 
+/// Where a run stands, in words ("Working", "Needs approval").
+public func runState(_ status: String) -> String {
+    L.has("run.\(status)") ? L.tr("run", status) : L.tr("status", status)
+}
+
+/// What the agent wants, as the question the person answers ("Send this email?").
+public func approvalQuestion(_ a: Approval) -> String {
+    if a.asksPerson { return L.tr("human.needs", a.kind ?? "") }
+    if L.has("approval.ask.\(a.tool)") { return L.tr("approval.ask", a.tool) }
+    return t("approval.ask", ["tool": a.tool.hasPrefix("mcp__") ? String(a.tool.dropFirst(5)) : a.tool])
+}
+
+/// The code a call would run, when that is all there is to it.
+public func callCode(_ tool: String, _ input: [String: JSONValue]) -> String? {
+    switch tool {
+    case "bash": return input["command"]?.string
+    case "script": return input["code"]?.string
+    default: return nil
+    }
+}
+
+/// Everything a call would do, as named fields: who and what come first, the long text
+/// last. Empty ones are left out; nothing is cut off.
+public func callFields(_ input: [String: JSONValue]) -> [(name: String, value: String)] {
+    let first = ["to", "cc", "bcc", "subject", "name", "path", "url", "action"]
+    func rank(_ k: String) -> Int { first.firstIndex(of: k) ?? (k == "body" || k == "content" ? 99 : 50) }
+    func words(_ v: JSONValue) -> String {
+        if v.isNull { return "" }
+        if let a = v.array { return a.contains { $0.array != nil || $0.object != nil } ? v.compactText : a.map(\.display).joined(separator: ", ") }
+        if let o = v.object { return o.isEmpty ? "" : v.compactText }
+        return v.display
+    }
+    return input.map { (name: $0.key, value: words($0.value)) }
+        .filter { !$0.value.isEmpty }
+        .sorted { (rank($0.name), $0.name) < (rank($1.name), $1.name) }
+}
+
 /// One line saying what a tool call does, for headers and lists (port of web/src/toolSummary.ts).
 public func toolSummary(_ name: String, _ input: [String: JSONValue]) -> String {
     func s(_ k: String) -> String { input[k]?.string ?? "" }

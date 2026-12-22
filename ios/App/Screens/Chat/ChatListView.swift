@@ -125,12 +125,14 @@ private struct AgentChatRow: View {
                     Text(Fmt.clock(s.updated_at)).font(.mono(12)).foregroundStyle(GX.text3)
                 }
                 HStack(spacing: 7) {
-                    StatusDot(color: GX.session(s.status), size: 6)
+                    // Said in words only when there is something to say; most chats are simply done.
+                    if ["running", "queued", "waiting", "error", "failed"].contains(s.status) { RunState(s.status) }
                     Text(s.title.isEmpty ? t("chat.new") : s.title).font(.gx(14)).foregroundStyle(GX.text2).lineLimit(1)
                 }
             }
         }
         .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -192,6 +194,7 @@ struct UnreadBadge: View {
             .padding(.horizontal, 6)
             .frame(minWidth: 18, minHeight: 18)
             .background(Capsule().fill(GX.ink))
+            .accessibilityLabel(t("nav.unread", ["n": count]))
     }
 }
 
@@ -356,6 +359,7 @@ struct PeoplePicker: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(picked.contains(m.user_id) ? .isSelected : [])
                     .gxRow()
                 }
             }

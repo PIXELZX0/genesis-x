@@ -27,8 +27,18 @@ struct ApprovalsView: View {
                         if rows.isEmpty {
                             EmptyState(title: tab == .pending ? t("approvals.none") : t("approvals.noneDecided"), systemImage: "checkmark.shield")
                         }
-                        ForEach(rows) { a in ApprovalCard(a: a, decided: tab == .decided) { await reload() } }
-                        Text(t("approvals.who")).font(.gx(12.5)).foregroundStyle(GX.text3).frame(maxWidth: .infinity, alignment: .leading)
+                        ForEach(rows) { a in
+                            if tab == .decided {
+                                DecidedCard(a: a)
+                            } else {
+                                ApprovalCard(a: a) { yes in
+                                    try await Approvals.decide(app.api, a, approve: yes)
+                                    await reload()
+                                    await app.refreshApprovalCount()
+                                }
+                            }
+                        }
+                        Text(t("approvals.who")).font(.gx(13)).foregroundStyle(GX.text2).frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.horizontal, 16)
                     .padding(.bottom, 20)
@@ -44,65 +54,32 @@ struct ApprovalsView: View {
     }
 }
 
-private struct ApprovalCard: View {
+/// A call someone decided: what it was, by whom, and the way to its chat.
+private struct DecidedCard: View {
     let a: Approval
-    let decided: Bool
-    let changed: () async -> Void
-    @Environment(AppModel.self) private var app
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: toolIcon(a.tool)).font(.system(size: 13)).foregroundStyle(GX.text2)
-                Text(a.tool).font(.mono(13)).foregroundStyle(GX.text1)
-                Spacer()
-                if decided {
-                    TagView(Approvals.decision(a), tone: a.status == "approved" ? .ok : a.status == "denied" ? .err : .warn)
-                } else {
-                    Text(t("ios.approvals.deniedIn", ["when": Fmt.until(a.expires_at)])).font(.mono(11)).foregroundStyle(GX.warn)
-                }
-            }
-            .padding(.horizontal, 12).padding(.vertical, 10)
-            .background(GX.surface)
-
-            VStack(alignment: .leading, spacing: 6) {
-                let summary = toolSummary(a.tool, a.input)
-                Text(summary.isEmpty ? JSONValue.object(a.input).prettyText : summary).font(.mono(12.5)).foregroundStyle(GX.text1).textSelection(.enabled)
-                HStack(spacing: 6) {
-                    AgentAvatar(id: a.agent.id, name: a.agent.name, size: 20)
-                    Text("\(a.agent.name) · \(a.rule)")
-                }
-                .font(.mono(11.5)).foregroundStyle(GX.text3)
-                Text([a.session.title.isEmpty ? t("chat.new") : a.session.title, L.tr("trigger", a.session.kind), a.session.started_by, Fmt.ago(decided ? a.decided_at : a.created_at)].compactMap { $0 }.joined(separator: " · "))
-                    .font(.gx(12)).foregroundStyle(GX.text3)
-                if let n = a.note { Text(n).font(.gx(12.5)).foregroundStyle(GX.text2) }
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            HStack(spacing: 8) {
-                NavigationLink(value: Route.session(a.session.id)) {
-                    Label(t("ios.approvals.openChat"), systemImage: "arrow.up.right").font(.gx(14)).foregroundStyle(GX.text2)
-                }
-                Spacer()
-                if !decided {
-                    if a.asksPerson {
-                        Text(t("ios.human.inPanel")).font(.gx(12)).foregroundStyle(GX.text3)
-                    } else if a.can_decide {
-                        DecideButtons { approve in
-                            try await Approvals.decide(app.api, a, approve: approve)
-                            await changed()
-                            await app.refreshApprovalCount()
-                        }
-                    } else {
-                        Text(t("approval.waitManager")).font(.gx(12)).foregroundStyle(GX.text3)
+        let summary = toolSummary(a.tool, a.input)
+        NavigationLink(value: Route.session(a.session.id)) {
+            HStack(alignment: .top, spacing: 12) {
+                AgentAvatar(id: a.agent.id, name: a.agent.name, size: 34)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("\(a.agent.name) · \(a.tool)").font(.gx(15, .medium)).foregroundStyle(GX.text1).lineLimit(1)
+                        Spacer(minLength: 8)
+                        Text(Fmt.ago(a.decided_at)).font(.gx(12.5)).foregroundStyle(GX.text3)
                     }
+                    Text(summary.isEmpty ? JSONValue.object(a.input).compactText : summary).font(.mono(12.5)).foregroundStyle(GX.text2).lineLimit(2)
+                    if let n = a.note { Text(n).font(.gx(13)).foregroundStyle(GX.text2) }
+                    TagView(Approvals.decision(a), tone: a.status == "approved" ? .ok : a.status == "denied" ? .err : .warn)
                 }
             }
-            .padding(.horizontal, 12).padding(.vertical, 10)
-            .overlay(alignment: .top) { Rectangle().fill(GX.border).frame(height: 1) }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 16).fill(GX.surface))
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(decided ? GX.border : GX.warn.opacity(0.5), lineWidth: 1))
+        .buttonStyle(.plain)
+        .accessibilityHint(t("ios.approvals.openChat"))
     }
 }

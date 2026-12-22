@@ -89,8 +89,8 @@ struct RoomView: View {
                             } label: {
                                 if loadingOlder { ProgressView().controlSize(.small).tint(GX.text3) } else { Text(t("rooms.older")) }
                             }
-                            .font(.gx(13)).foregroundStyle(GX.text2)
-                            .frame(maxWidth: .infinity).padding(.bottom, 12)
+                            .font(.gx(14)).foregroundStyle(GX.text2)
+                            .frame(maxWidth: .infinity, minHeight: 44).padding(.bottom, 4)
                         }
                         if messages.isEmpty {
                             Text(room.isTeam ? t("rooms.teamEmptyBody", ["team": room.title]) : t("rooms.emptyBody"))
@@ -289,36 +289,24 @@ private struct RoomComposer: View {
             if let r = reply {
                 ReplyBar(target: r) { reply = nil }
             }
-            HStack(alignment: .bottom, spacing: 8) {
+            MessageBox(focused: focused) {
                 TextField(room.isTeam ? t("rooms.messageTeam", ["name": room.title]) : t("chat.message", ["name": room.title]), text: $text, axis: .vertical)
-                    .font(.gx(15))
-                    .foregroundStyle(GX.text1)
-                    .tint(GX.text1)
-                    .lineLimit(1...6)
+                    .messageText()
                     .focused($focused)
-                    .padding(.vertical, 8)
-                    .padding(.leading, 8)
                     .accessibilityIdentifier("room-composer")
                     #if os(macOS)
                     .onSubmit { if canSend { send() } }
                     #endif
-                MicButton(dictation: dictation) { text = LiveDictation.join(text, $0) }
-                Button(action: send) {
-                    Group {
-                        if sending { ProgressView().controlSize(.small).tint(GX.onInk) } else { Image(systemName: "arrow.up").font(.system(size: 15, weight: .semibold)) }
-                    }
-                    .foregroundStyle(GX.onInk)
-                    .frame(width: 32, height: 32)
-                    .background(Circle().fill(GX.ink.opacity(canSend ? 1 : 0.4)))
+                HStack(spacing: 0) {
+                    Spacer()
+                    MicButton(dictation: dictation) { text = LiveDictation.join(text, $0) }
+                    Button(action: send) { RoundAction(busy: sending, enabled: canSend) }
+                        .buttonStyle(.plain)
+                        .disabled(!canSend)
+                        .accessibilityLabel(t("ios.chat.send"))
                 }
-                .disabled(!canSend)
-                .accessibilityLabel(t("ios.chat.send"))
+                .padding(4)
             }
-            .padding(.leading, 6)
-            .padding(.trailing, 5)
-            .padding(.vertical, 3)
-            .background(RoundedRectangle(cornerRadius: 20).fill(GX.surface))
-            .overlay(RoundedRectangle(cornerRadius: 20).stroke(GX.border, lineWidth: 1))
             if let error = error ?? dictation.error { ErrorText(error).padding(.horizontal, 8) }
         }
         .padding(.horizontal, 12)

@@ -20,10 +20,10 @@ struct LinkView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 8) {
-                Image(systemName: "iphone").font(.system(size: 26)).foregroundStyle(W.text2)
+                Image(systemName: "iphone").font(.system(size: 26)).foregroundStyle(W.text2).accessibilityHidden(true)
                 Text(t("watch.link.title")).font(.gx(15, .semibold, relativeTo: .headline)).foregroundStyle(W.text1)
-                Text(t("watch.link.body")).font(.gx(12.5, relativeTo: .footnote)).foregroundStyle(W.text2)
-                if let e = model.linkError { Text(e).font(.gx(12.5, relativeTo: .footnote)).foregroundStyle(W.err) }
+                Text(t("watch.link.body")).font(.gx(13.5, relativeTo: .footnote)).foregroundStyle(W.text2)
+                if let e = model.linkError { Text(e).font(.gx(13.5, relativeTo: .footnote)).foregroundStyle(W.err) }
                 Button {
                     model.askPhone()
                 } label: {
@@ -38,7 +38,7 @@ struct LinkView: View {
     }
 }
 
-/// Agents, and approvals waiting for a decision.
+/// What waits for you first, then the agents and what each is doing.
 struct HomeView: View {
     @Environment(WatchModel.self) private var model
     @State private var agents: [Agent]?
@@ -46,45 +46,57 @@ struct HomeView: View {
 
     var body: some View {
         List {
-            if model.pendingApprovals > 0 {
-                NavigationLink {
-                    ApprovalsView()
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "checkmark.shield").foregroundStyle(W.warn)
-                        Text(t("nav.approvals")).font(.gx(15)).foregroundStyle(W.text1)
-                        Spacer()
-                        Text("\(model.pendingApprovals)").font(.mono(15)).foregroundStyle(W.warn)
+            if !model.waiting.isEmpty {
+                Section {
+                    ForEach(model.waiting.prefix(2)) { a in
+                        NavigationLink { ApprovalView(a: a) } label: { WaitingRow(a: a) }.raisedRow()
                     }
-                }
-                .raisedRow()
-            }
-            Section {
-                if let agents {
-                    if agents.isEmpty { Text(t("watch.noAgents")).font(.gx(12.5, relativeTo: .footnote)).foregroundStyle(W.text2).listRowBackground(Color.clear) }
-                    ForEach(agents) { a in
-                        NavigationLink {
-                            AgentChatView(agent: a)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(a.name).font(.gx(15, .semibold, relativeTo: .headline)).foregroundStyle(W.text1).lineLimit(1)
-                                if !a.description.isEmpty { Text(a.description).font(.gx(12, relativeTo: .caption2)).foregroundStyle(W.text3).lineLimit(2) }
-                            }
+                    if model.waiting.count > 2 {
+                        NavigationLink { ApprovalsView() } label: {
+                            Text(t("home.seeAll", ["n": model.waiting.count])).font(.gx(14, .medium)).foregroundStyle(W.text1).frame(minHeight: 32)
                         }
                         .raisedRow()
                     }
+                } header: { header(t("home.needsYou")) }
+            }
+            Section {
+                if let agents {
+                    if agents.isEmpty { note(t("watch.noAgents")) }
+                    // Whoever works comes first.
+                    ForEach(Self.ordered(agents)) { a in
+                        NavigationLink { AgentChatView(agent: a) } label: { AgentRow(agent: a, waits: model.waiting.contains { $0.agent.id == a.id }) }.raisedRow()
+                    }
                 } else if let error {
-                    Text(error).font(.gx(12.5, relativeTo: .footnote)).foregroundStyle(W.err).listRowBackground(Color.clear)
+                    note(error, W.err)
                 } else {
                     ProgressView().listRowBackground(Color.clear)
                 }
-            } header: {
-                Text(model.link?.label ?? t("nav.agents")).font(.gx(12, .medium, relativeTo: .caption)).foregroundStyle(W.text2).textCase(nil)
+            } header: { header(t("nav.agents")) } footer: {
+                if let label = model.link?.label { Text(label).font(.gx(12, relativeTo: .caption2)).foregroundStyle(W.text3) }
             }
         }
         .navigationTitle("Genesis X")
-        .task { await load() }
+        .task {
+            // Current while it is on the wrist, without a pull.
+            while !Task.isCancelled {
+                await load()
+                try? await Task.sleep(for: .seconds(15))
+            }
+        }
         .refreshable { await load() }
+    }
+
+    static func ordered(_ all: [Agent]) -> [Agent] {
+        let working = all.filter { $0.status == "running" }
+        return working + all.filter { $0.status != "running" }
+    }
+
+    func header(_ text: String) -> some View {
+        Text(text).font(.gx(13, .semibold, relativeTo: .headline)).foregroundStyle(W.text1).textCase(nil).accessibilityAddTraits(.isHeader)
+    }
+
+    func note(_ text: String, _ color: Color = W.text2) -> some View {
+        Text(text).font(.gx(13, relativeTo: .footnote)).foregroundStyle(color).listRowBackground(Color.clear)
     }
 
     func load() async {
@@ -92,11 +104,50 @@ struct HomeView: View {
         do {
             agents = try await c.get("/api/orgs/\(org)/agents")
             error = nil
+        } catch is CancellationError {
         } catch {
             model.check(error)
-            self.error = error.localizedDescription
+            // A failed refresh keeps what is shown.
+            if agents == nil { self.error = error.localizedDescription }
         }
         await model.refresh()
+    }
+}
+
+/// An agent, and what it is doing in words.
+private struct AgentRow: View {
+    let agent: Agent
+    let waits: Bool
+
+    var body: some View {
+        let status = waits ? "waiting" : agent.status == "running" ? "running" : ""
+        VStack(alignment: .leading, spacing: 2) {
+            Text(agent.name).font(.gx(16, .semibold, relativeTo: .headline)).foregroundStyle(W.text1).lineLimit(1)
+            if !status.isEmpty {
+                Text(runState(status)).font(.gx(13, .medium, relativeTo: .footnote)).foregroundStyle(W.runState(status))
+            } else if !agent.description.isEmpty {
+                Text(agent.description).font(.gx(13, relativeTo: .footnote)).foregroundStyle(W.text2).lineLimit(2)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A request in a list: the question, who asks and the start of what it would do.
+private struct WaitingRow: View {
+    let a: Approval
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(approvalQuestion(a)).font(.gx(15, .semibold, relativeTo: .headline)).foregroundStyle(W.text1)
+            Text(a.agent.name).font(.gx(13, relativeTo: .footnote)).foregroundStyle(W.warn)
+            let what = toolSummary(a.tool, a.input)
+            if !what.isEmpty { Text(what).font(.mono(12, relativeTo: .caption)).foregroundStyle(W.text2).lineLimit(2) }
+        }
+        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -157,28 +208,41 @@ struct AgentChatView: View {
                 if !loaded {
                     ProgressView().listRowBackground(Color.clear)
                 } else if lines.isEmpty {
-                    Text(t("watch.chat.empty", ["name": agent.name])).font(.gx(12.5, relativeTo: .footnote)).foregroundStyle(W.text2)
-                        .listRowBackground(Color.clear)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(t("watch.chat.empty", ["name": agent.name])).font(.gx(13.5, relativeTo: .footnote)).foregroundStyle(W.text2)
+                        // Something to say with one press, for a wrist with no keyboard.
+                        ForEach([1, 2], id: \.self) { i in
+                            let said = L.tr("chat.starter", String(i))
+                            Button(said) { send(said) }.buttonStyle(.pill).disabled(sending)
+                        }
+                    }
+                    .listRowBackground(Color.clear)
                 }
                 ForEach(lines.suffix(30)) { l in
                     Text(markdown(l.text))
-                        .font(.gx(13, relativeTo: .footnote))
+                        .font(.gx(14.5))
                         .lineSpacing(2)
-                        .foregroundStyle(l.mine ? W.text2 : W.text1)
+                        .foregroundStyle(W.text1)
                         .frame(maxWidth: .infinity, alignment: l.mine ? .trailing : .leading)
                         .multilineTextAlignment(l.mine ? .trailing : .leading)
                         .listRowBackground(RoundedRectangle(cornerRadius: 10).fill(l.mine ? W.raised : Color.clear))
+                        // The side it is on says whose it is; VoiceOver says the name.
+                        .accessibilityLabel("\(l.mine ? t("rooms.you") : agent.name): \(l.text)")
                         .id(l.id)
+                }
+                // A request of this chat is answered from here.
+                ForEach(model.waiting.filter { $0.session.id == sessionId }) { a in
+                    NavigationLink { ApprovalView(a: a) } label: { WaitingRow(a: a) }.raisedRow()
                 }
                 if busy {
                     HStack(spacing: 6) {
                         ProgressView().frame(width: 14, height: 14)
-                        Text(t("watch.chat.working", ["name": agent.name])).font(.gx(11.5, relativeTo: .caption2)).foregroundStyle(W.text3)
+                        Text(t("watch.chat.working", ["name": agent.name])).font(.gx(13, relativeTo: .footnote)).foregroundStyle(W.text2)
                     }
                     .listRowBackground(Color.clear)
                     .id("busy")
                 }
-                if let runError { Text(runError).font(.gx(11.5, relativeTo: .caption2)).foregroundStyle(W.err).listRowBackground(Color.clear) }
+                if let runError { Text(runError).font(.gx(13, relativeTo: .footnote)).foregroundStyle(W.err).listRowBackground(Color.clear) }
                 composer.id("composer")
             }
             .onChange(of: lines.count) { proxy.scrollTo("composer", anchor: .bottom) }
@@ -232,12 +296,12 @@ struct AgentChatView: View {
                 .font(.gx(14))
                 .foregroundStyle(W.text1)
                 .padding(.horizontal, 14)
-                .frame(minHeight: 38)
-                .overlay(Capsule().stroke(W.borderStrong, lineWidth: 1))
+                .frame(minHeight: 44)
+                .overlay(Capsule().stroke(W.field, lineWidth: 1))
                 .onSubmit { send(draft) }
                 .disabled(sending)
             if sending { ProgressView() }
-            if let e = error ?? recorder.error { Text(e).font(.gx(11.5, relativeTo: .caption2)).foregroundStyle(W.err) }
+            if let e = error ?? recorder.error { Text(e).font(.gx(13, relativeTo: .footnote)).foregroundStyle(W.err) }
         }
         .listRowBackground(Color.clear)
     }
@@ -277,6 +341,7 @@ struct AgentChatView: View {
                 lines = s.messages.compactMap(Line.from)
                 status = s.status
                 runError = s.status == "failed" ? s.error : nil
+                if s.status == "waiting" || !model.waiting.isEmpty { await model.refreshApprovals() }
             } catch {
                 model.check(error)
                 if (error as? GXError)?.isNetwork != true { self.error = error.localizedDescription }
@@ -340,7 +405,7 @@ struct ConfirmView: View {
                     dismiss()
                     onSend()
                 } label: { Label(t("ios.chat.send"), systemImage: "arrow.up.circle") }
-                .buttonStyle(.filled(W.run))
+                .buttonStyle(.filled(W.ink, words: W.onInk))
                 .accessibilityIdentifier("send")
                 Button {
                     dismiss()
@@ -352,74 +417,112 @@ struct ConfirmView: View {
     }
 }
 
-/// Tool calls waiting for a person: approve or deny from the wrist.
+/// Tool calls waiting for a person; each opens on its own page.
 struct ApprovalsView: View {
     @Environment(WatchModel.self) private var model
-    @State private var items: [Approval]?
-    @State private var error: String?
+    @State private var loaded = false
 
     var body: some View {
         List {
-            if let items {
-                if items.isEmpty { Text(t("watch.approvals.none")).font(.gx(12.5, relativeTo: .footnote)).foregroundStyle(W.text2).listRowBackground(Color.clear) }
-                ForEach(items) { a in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(a.agent.name).font(.gx(15, .semibold, relativeTo: .headline)).foregroundStyle(W.text1)
-                        Text(a.tool).font(.mono(12, relativeTo: .caption)).foregroundStyle(W.text2)
-                        if let what = summary(a) { Text(what).font(.mono(11, relativeTo: .caption2)).foregroundStyle(W.text3).lineLimit(4) }
-                        HStack(spacing: 6) {
-                            if !a.asksPerson {
-                                Button { decide(a, true) } label: { Image(systemName: "checkmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(W.ok) }
-                                    .buttonStyle(.filled(W.ok.opacity(0.18), height: 34))
-                                    .accessibilityLabel(t("approval.approve"))
-                            }
-                            Button { decide(a, false) } label: { Image(systemName: "xmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(W.err) }
-                                .buttonStyle(.filled(W.err.opacity(0.18), height: 34))
-                                .accessibilityLabel(t("approval.deny"))
-                        }
-                        .padding(.top, 5)
-                    }
-                    .padding(.vertical, 4)
-                    .raisedRow()
+            if model.waiting.isEmpty {
+                if loaded {
+                    Text(t("watch.approvals.none")).font(.gx(13, relativeTo: .footnote)).foregroundStyle(W.text2).listRowBackground(Color.clear)
+                } else {
+                    ProgressView().listRowBackground(Color.clear)
                 }
-            } else if let error {
-                Text(error).font(.gx(12.5, relativeTo: .footnote)).foregroundStyle(W.err).listRowBackground(Color.clear)
-            } else {
-                ProgressView().listRowBackground(Color.clear)
+            }
+            ForEach(model.waiting) { a in
+                NavigationLink { ApprovalView(a: a) } label: { WaitingRow(a: a) }.raisedRow()
             }
         }
         .navigationTitle(t("nav.approvals"))
-        .task { await load() }
-    }
-
-    /// The part of the call a person decides on: the command, path, URL or recipients.
-    func summary(_ a: Approval) -> String? {
-        for k in ["command", "path", "url", "to", "action", "line", "name"] {
-            if let s = a.input[k]?.string, !s.isEmpty { return s }
+        .task {
+            await model.refresh()
+            loaded = true
         }
-        return nil
+        .refreshable { await model.refresh() }
+    }
+}
+
+/// One request: the question, all of what the call would do, and the two answers under
+/// it. They say what they do in words, so neither rests on a colour or a small icon.
+struct ApprovalView: View {
+    let a: Approval
+    @Environment(WatchModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var answering: Bool?
+    @State private var answered = 0
+    @State private var error: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(approvalQuestion(a)).font(.gx(17, .semibold, relativeTo: .headline)).foregroundStyle(W.text1).accessibilityAddTraits(.isHeader)
+                Text(a.agent.name).font(.gx(13.5, relativeTo: .footnote)).foregroundStyle(W.text2)
+                if a.asksPerson {
+                    if let reason = a.input["reason"]?.string, !reason.isEmpty { Text(reason).font(.gx(14)).foregroundStyle(W.text1) }
+                    Text(t("ios.human.inPanel")).font(.gx(13, relativeTo: .footnote)).foregroundStyle(W.text2)
+                } else {
+                    preview
+                }
+                if let error { Text(error).font(.gx(13, relativeTo: .footnote)).foregroundStyle(W.err) }
+                if !a.asksPerson {
+                    answer(true).buttonStyle(.filled(W.ink, words: W.onInk)).accessibilityIdentifier("approve")
+                }
+                answer(false).buttonStyle(.pill).accessibilityIdentifier("deny")
+                Text(t("ios.approvals.deniedIn", ["when": Fmt.until(a.expires_at)])).font(.gx(12, relativeTo: .caption2)).foregroundStyle(W.text3)
+            }
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .navigationTitle(t("nav.approvals"))
+        .sensoryFeedback(.success, trigger: answered)
+        .sensoryFeedback(.error, trigger: error) { _, now in now != nil }
     }
 
-    func load() async {
-        guard let c = model.client, let org = model.org else { return }
-        do {
-            let all: [Approval] = try await c.get("/api/orgs/\(org)/approvals")
-            items = all.filter { $0.status == "pending" && $0.can_decide }
-            model.pendingApprovals = items?.count ?? 0
-        } catch {
-            model.check(error)
-            self.error = error.localizedDescription
+    /// The call, none of it cut off: people approve only what they can read.
+    @ViewBuilder var preview: some View {
+        let code = callCode(a.tool, a.input)
+        let fields = code == nil ? callFields(a.input) : []
+        if code != nil || !fields.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                if let code { Text(code).font(.mono(13, relativeTo: .footnote)).foregroundStyle(W.text1) }
+                ForEach(fields.indices, id: \.self) { i in
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(L.tr("approval.field", fields[i].name)).font(.gx(12, relativeTo: .caption2)).foregroundStyle(W.text2)
+                        Text(fields[i].value).font(.gx(14)).foregroundStyle(W.text1)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: W.rowRadius).fill(W.raised))
         }
     }
 
-    func decide(_ a: Approval, _ approve: Bool) {
-        guard let c = model.client else { return }
+    func answer(_ yes: Bool) -> some View {
+        Button { decide(yes) } label: {
+            if answering == yes { ProgressView().frame(width: 18, height: 18) } else { Label(t(yes ? "approval.approve" : "approval.deny"), systemImage: yes ? "checkmark" : "xmark") }
+        }
+        .disabled(answering != nil)
+    }
+
+    func decide(_ yes: Bool) {
+        guard let c = model.client, answering == nil else { return }
+        answering = yes
+        error = nil
         Task {
+            defer { answering = nil }
             do {
                 struct Body: Encodable { let approve: Bool; let note: String? }
-                let _: JSONValue = try await c.post("/api/approvals/\(a.id)", Body(approve: approve, note: nil))
-                await load()
+                let _: JSONValue = try await c.post("/api/approvals/\(a.id)", Body(approve: yes, note: nil))
+                answered += 1
+                AccessibilityNotification.Announcement(t(yes ? "approval.saidYes" : "approval.saidNo", ["agent": a.agent.name])).post()
+                await model.refresh()
+                dismiss()
             } catch {
+                model.check(error)
                 self.error = error.localizedDescription
             }
         }

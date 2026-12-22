@@ -213,11 +213,12 @@ struct MicButton: View {
                     switch dictation.state {
                     case .starting, .transcribing: ProgressView().controlSize(.small)
                     case .listening: Image(systemName: "mic.fill").foregroundStyle(GX.err).symbolEffect(.pulse)
-                    case .idle: Image(systemName: "mic").foregroundStyle(GX.text3)
+                    case .idle: Image(systemName: "mic").foregroundStyle(GX.text2)
                     }
                 }
                 .font(.system(size: 17))
-                .frame(width: 30, height: 34)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(dictation.state == .starting || dictation.state == .transcribing)

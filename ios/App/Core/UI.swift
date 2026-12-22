@@ -22,6 +22,21 @@ struct StatusDot: View {
     }
 }
 
+/// Where a run stands, in coloured words; the colour only repeats them.
+struct RunState: View {
+    let status: String
+    var size: CGFloat
+
+    init(_ status: String, size: CGFloat = 13) {
+        self.status = status
+        self.size = size
+    }
+
+    var body: some View {
+        Text(runState(status)).font(.gx(size, .medium)).foregroundStyle(GX.runState(status)).lineLimit(1).fixedSize()
+    }
+}
+
 /// "● running" in mono, as the panel's Status.
 struct StatusLabel: View {
     let status: String
@@ -104,6 +119,38 @@ struct SectionLabel: View {
             .font(.mono(11))
             .tracking(0.6)
             .foregroundStyle(GX.text3)
+            .accessibilityLabel(text)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// The title of a part of a page.
+struct SectionTitle: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text).font(.gx(17, .semibold, relativeTo: .headline)).foregroundStyle(GX.text1)
+            .frame(minHeight: 40)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Rows on one rounded card, with a hairline between them.
+struct RowGroup<Item: Identifiable, Row: View>: View {
+    let items: [Item]
+    @ViewBuilder let row: (Item) -> Row
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(items) { item in
+                row(item)
+                if item.id != items.last?.id { Rectangle().fill(GX.border).frame(height: 1).padding(.leading, 64) }
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 16).fill(GX.surface))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 }
 
@@ -132,7 +179,7 @@ struct ErrorText: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: "exclamationmark.circle").font(.system(size: 12))
+            Image(systemName: "exclamationmark.circle").font(.system(size: 12)).accessibilityHidden(true)
             Text(message).font(.gx(13)).textSelection(.enabled)
         }
         .foregroundStyle(GX.err)
@@ -169,15 +216,17 @@ struct Card<Content: View>: View {
 
 struct PrimaryButtonStyle: ButtonStyle {
     var full = false
+    @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.gx(15, .medium))
-            .foregroundStyle(GX.onInk)
+            .foregroundStyle(enabled ? GX.onInk : GX.text2)
             .padding(.horizontal, 16)
             .padding(.vertical, 11)
-            .frame(maxWidth: full ? .infinity : nil)
-            .background(RoundedRectangle(cornerRadius: 9).fill(GX.ink.opacity(configuration.isPressed ? 0.8 : 1)))
+            .frame(maxWidth: full ? .infinity : nil, minHeight: 46)
+            .background(Capsule().fill(enabled ? GX.ink.opacity(configuration.isPressed ? 0.8 : 1) : GX.borderStrong))
+            .contentShape(Capsule())
     }
 }
 
@@ -191,13 +240,14 @@ struct SecondaryButtonStyle: ButtonStyle {
             .foregroundStyle(tone)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .frame(maxWidth: full ? .infinity : nil)
-            .background(RoundedRectangle(cornerRadius: 9).fill(configuration.isPressed ? GX.raised : Color.clear))
-            .overlay(RoundedRectangle(cornerRadius: 9).stroke(GX.borderStrong, lineWidth: 1))
+            .frame(maxWidth: full ? .infinity : nil, minHeight: 46)
+            .background(Capsule().fill(configuration.isPressed ? GX.raised : Color.clear))
+            .overlay(Capsule().stroke(GX.field, lineWidth: 1))
+            .contentShape(Capsule())
     }
 }
 
-/// A smaller button for rows and cards ("Deny", "Approve").
+/// A smaller button for rows and cards ("Show code").
 struct SmallButtonStyle: ButtonStyle {
     var primary = false
 
@@ -208,7 +258,20 @@ struct SmallButtonStyle: ButtonStyle {
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .background(RoundedRectangle(cornerRadius: 7).fill(primary ? GX.ink.opacity(configuration.isPressed ? 0.8 : 1) : (configuration.isPressed ? GX.raised : Color.clear)))
-            .overlay(RoundedRectangle(cornerRadius: 7).stroke(primary ? Color.clear : GX.borderStrong, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(primary ? Color.clear : GX.field, lineWidth: 1))
+            // Looks small, presses like the others.
+            .contentShape(Rectangle().inset(by: -6))
+    }
+}
+
+/// A button that is only its words or icon, with room around them for a thumb.
+struct QuietButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 8)
+            .frame(minWidth: 40, minHeight: 40)
+            .background(RoundedRectangle(cornerRadius: 8).fill(configuration.isPressed ? GX.raised : .clear))
+            .contentShape(Rectangle())
     }
 }
 
@@ -229,7 +292,7 @@ struct FieldBox<Field: View>: View {
             .padding(.horizontal, 14)
             .frame(minHeight: 46)
             .background(RoundedRectangle(cornerRadius: GX.radius).fill(GX.surface))
-            .overlay(RoundedRectangle(cornerRadius: GX.radius).stroke(GX.border, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: GX.radius).stroke(GX.field, lineWidth: 1))
             if let hint { Text(hint).font(.gx(12.5)).foregroundStyle(GX.text3) }
         }
     }
@@ -244,6 +307,11 @@ extension View {
     /// A list row on the dark background with the panel's separators.
     func gxRow() -> some View {
         listRowBackground(GX.bg).listRowSeparatorTint(GX.border)
+    }
+
+    /// A button that shows or hides what is under it: VoiceOver says which it is.
+    func opens(_ open: Bool) -> some View {
+        accessibilityValue(t(open ? "ios.expanded" : "ios.collapsed"))
     }
 
     /// Runs `action` and shows its error in an alert; expired sessions sign out.
@@ -373,12 +441,14 @@ struct SearchField: View {
             TextField(placeholder, text: $text).font(.gx(15)).foregroundStyle(GX.text1).tint(GX.text1)
                 .noCapitalization().autocorrectionDisabled()
             if !text.isEmpty {
-                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(GX.text3) }
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(GX.text2).frame(width: 32, height: 40).contentShape(Rectangle()) }
+                    .accessibilityLabel(t("ios.clear"))
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: 38)
-        .background(RoundedRectangle(cornerRadius: 10).fill(GX.surface))
+        .frame(minHeight: 44)
+        .background(RoundedRectangle(cornerRadius: 12).fill(GX.surface))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(GX.field, lineWidth: 1))
     }
 }
 
@@ -460,5 +530,5 @@ enum AppSection: String, Hashable, CaseIterable, Identifiable {
     /// (members, providers, plugins, email, API keys, nodes, audit log) are only in the web panel.
     static let main: [AppSection] = [.overview, .agents, .chat, .computers, .automation, .approvals, .skills, .widgets, .vault]
     /// The iPhone's More tab: what the tab bar has no room for.
-    static let more: [AppSection] = [.approvals, .automation, .skills, .widgets, .vault]
+    static let more: [AppSection] = [.computers, .automation, .skills, .widgets, .vault]
 }
