@@ -76,8 +76,11 @@ struct ApprovalCard: View {
     var inChat = false
     /// Answers and brings the screen up to date; nil where the call cannot be decided.
     let decide: ((Bool) async throws -> Void)?
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
+        // With large type the time goes under the question, which then has the whole width.
+        let large = type.isAccessibilitySize
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 12) {
                 if !inChat { AgentAvatar(id: a.agent.id, name: a.agent.name, size: 42) }
@@ -92,9 +95,10 @@ struct ApprovalCard: View {
                         .buttonStyle(.plain)
                         .accessibilityHint(t("ios.approvals.openChat"))
                     }
+                    if large { asked }
                 }
                 Spacer(minLength: 4)
-                Text(t("time.ago", ["t": Fmt.ago(a.created_at)])).font(.gx(12.5)).foregroundStyle(GX.text3)
+                if !large { asked }
             }
             if a.asksPerson {
                 if let reason = a.input["reason"]?.string, !reason.isEmpty { Text(reason).font(.gx(15)).foregroundStyle(GX.text1) }
@@ -117,6 +121,10 @@ struct ApprovalCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 20).fill(GX.surface))
         .overlay(RoundedRectangle(cornerRadius: 20).stroke(inChat ? GX.warn.opacity(0.7) : GX.borderStrong, lineWidth: 1))
+    }
+
+    var asked: some View {
+        Text(t("time.ago", ["t": Fmt.ago(a.created_at)])).font(.gx(12.5)).foregroundStyle(GX.text3)
     }
 }
 
