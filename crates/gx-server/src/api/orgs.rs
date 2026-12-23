@@ -34,14 +34,23 @@ pub struct NameBody {
     name: String,
 }
 
+/// An organization's name as people gave it, without the spaces around it.
+fn org_name(name: &str) -> ApiResult<&str> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(bad("name is required"));
+    }
+    if name.chars().count() > 100 {
+        return Err(bad("the name is too long (100 characters at most)"));
+    }
+    Ok(name)
+}
+
 pub async fn create(State(st): State<AppState>, actor: Actor, Json(b): Json<NameBody>) -> ApiResult<Json<Value>> {
     if actor.key.is_some() {
         return Err(forbidden());
     }
-    let name = b.name.trim();
-    if name.is_empty() {
-        return Err(bad("name is required"));
-    }
+    let name = org_name(&b.name)?;
     let id = Uuid::new_v4();
     let mut tx = st.db.begin().await?;
     sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, $2)").bind(id).bind(name).execute(&mut *tx).await?;
@@ -55,6 +64,7 @@ pub async fn create(State(st): State<AppState>, actor: Actor, Json(b): Json<Name
     Ok(Json(json!({ "id": id, "name": name, "role": "owner" })))
 }
 
+/// `PATCH /api/orgs/{org}`: rename the organization (owners and admins).
 pub async fn rename(
     State(st): State<AppState>,
     actor: Actor,
@@ -62,12 +72,19 @@ pub async fn rename(
     Json(b): Json<NameBody>,
 ) -> ApiResult<Json<Value>> {
     org_access(&st.db, &actor, org).await?.require_admin()?;
-    sqlx::query("UPDATE organizations SET name = $2 WHERE id = $1")
-        .bind(org)
-        .bind(b.name.trim())
-        .execute(&st.db)
-        .await?;
-    Ok(Json(json!({ "ok": true })))
+    let name = org_name(&b.name)?;
+    let (old,): (String,) = sqlx::query_as(
+        "UPDATE organizations n SET name = $2 FROM (SELECT name FROM organizations WHERE id = $1) o
+         WHERE n.id = $1 RETURNING o.name",
+    )
+    .bind(org)
+    .bind(name)
+    .fetch_one(&st.db)
+    .await?;
+    if old != name {
+        audit::record(&st.db, Some(org), By::User(&actor), "org.rename", &format!("{old} → {name}")).await;
+    }
+    Ok(Json(json!({ "ok": true, "name": name })))
 }
 
 pub async fn members(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid>) -> ApiResult<Json<Value>> {
@@ -602,4 +619,17 @@ pub async fn sessions(
             "mine": mine,
         }))
         .collect::<Vec<_>>())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn org_names() {
+        assert_eq!(org_name("  Acme 연구소 ").ok(), Some("Acme 연구소"));
+        assert!(org_name(" \t ").is_err());
+        // Characters, not bytes: Hangul takes three bytes each.
+        assert!(org_name(&"가".repeat(100)).is_ok() && org_name(&"가".repeat(101)).is_err());
+    }
 }

@@ -394,6 +394,8 @@ export const ko: Record<Key, string> = {
 
   'members.subtitle': '{org}의 사람들이에요. 소유자와 관리자는 모든 것을 관리하고, 팀 멤버는 자기 팀의 에이전트와 컴퓨터를 써요.',
   'members.newTeam': '새 팀',
+  'members.renameOrg': '조직 이름 변경',
+  'members.renameOrgHint': '조직의 모든 사람과 에이전트, 초대 메일에 새 이름이 보여요.',
   'members.add': '멤버 추가',
   'members.you': '(나)',
   'members.leave': '조직 나가기',

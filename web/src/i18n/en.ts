@@ -392,6 +392,8 @@ export const en = {
 
   'members.subtitle': 'People in {org}. Owners and admins manage everything; team members use their team\'s agents and computers.',
   'members.newTeam': 'New team',
+  'members.renameOrg': 'Rename organization',
+  'members.renameOrgHint': 'Everyone in the organization sees the new name, and so do its agents and invitations.',
   'members.add': 'Add member',
   'members.you': '(you)',
   'members.leave': 'Leave organization',

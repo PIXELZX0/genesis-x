@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link2, MailCheck, Plus, Trash2, UserPlus, X } from 'lucide-react'
+import { Link2, MailCheck, Pencil, Plus, Trash2, UserPlus, X } from 'lucide-react'
 import { useState } from 'react'
 import { api, del, patch, post, put, type Invite, type Member, type Team } from '../api'
 import { Page } from '../components/Page'
@@ -13,6 +13,7 @@ export default function Members() {
   const qc = useQueryClient()
   const [inviting, setInviting] = useState(false)
   const [newTeam, setNewTeam] = useState(false)
+  const [renaming, setRenaming] = useState(false)
   const members = useQuery({ queryKey: ['members', org.id], queryFn: () => api<Member[]>(`/api/orgs/${org.id}/members`) })
   const teams = useQuery({ queryKey: ['teams', org.id], queryFn: () => api<Team[]>(`/api/orgs/${org.id}/teams`) })
   const invites = useQuery({ queryKey: ['invites', org.id], queryFn: () => api<Invite[]>(`/api/orgs/${org.id}/invites`), enabled: isAdmin })
@@ -38,6 +39,9 @@ export default function Members() {
         actions={
           isAdmin && (
             <>
+              <Button icon={<Pencil size={16} />} onClick={() => setRenaming(true)}>
+                {t('members.renameOrg')}
+              </Button>
               <Button icon={<Plus size={16} />} onClick={() => setNewTeam(true)}>
                 {t('members.newTeam')}
               </Button>
@@ -198,6 +202,7 @@ export default function Members() {
         </div>
       </div>
       {inviting && <AddMember onClose={() => setInviting(false)} onDone={refresh} />}
+      {renaming && <RenameOrg onClose={() => setRenaming(false)} />}
       {newTeam && <NewTeam onClose={() => setNewTeam(false)} onDone={refresh} />}
     </Page>
   )
@@ -280,6 +285,39 @@ function AddMember({ onClose, onDone }: { onClose: () => void; onDone: () => voi
         </Select>
       </Field>
       <ErrorText error={add.error} />
+    </Modal>
+  )
+}
+
+function RenameOrg({ onClose }: { onClose: () => void }) {
+  const { org } = useOrg()
+  const qc = useQueryClient()
+  const [name, setName] = useState(org.name)
+  const save = useMutation({
+    mutationFn: () => patch(`/api/orgs/${org.id}`, { name: name.trim() }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['me'] })
+      onClose()
+    },
+  })
+  const ready = name.trim() !== '' && name.trim() !== org.name && !save.isPending
+  return (
+    <Modal
+      title={t('members.renameOrg')}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>{t('common.cancel')}</Button>
+          <Button variant="primary" disabled={!ready} onClick={() => save.mutate()}>
+            {t('common.save')}
+          </Button>
+        </>
+      }
+    >
+      <Field label={t('menu.orgNamePrompt')} hint={t('members.renameOrgHint')}>
+        <Input autoFocus maxLength={100} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && ready && save.mutate()} />
+      </Field>
+      <ErrorText error={save.error} />
     </Modal>
   )
 }

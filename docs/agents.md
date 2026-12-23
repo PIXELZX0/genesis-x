@@ -27,7 +27,7 @@ What an agent is, the rules it runs under, and how its runs are managed.
 - Ways to run an agent: web chat, Task, cron schedule, webhook, external API (API key). All of them go through the same "session + task queue" path.
 - Tool calls follow the agent's tool policy: allowed, refused, or held for a person's approval (see [Tool policy and approvals](#tool-policy-and-approvals)).
 - Roles:
-  - Organization owners/admins manage the whole organization.
+  - Organization owners/admins manage the whole organization, and rename it under **Members › Rename organization**.
   - Team maintainers manage team resources.
   - Members use and view resources, and manage the ones they created.
   - Nodes are managed only by the system administrator (the first account).
