@@ -486,6 +486,10 @@ pub(crate) mod tests {
         assert!(r.starts_with("POST /v1/chat/completions") && r.contains(r#""reasoning_effort":"high""#), "{r}");
         let r = sent(ProviderKind::Coralbricks, "", "coralbricks/deepseek-v4.1-flash", None).await;
         assert!(!r.contains("reasoning_effort"), "{r}");
+        // Its DeepSeek reasons in agents' turns without an effort set; the rest reason anyway.
+        assert_eq!(ProviderKind::Coralbricks.default_effort("coralbricks/deepseek-v4.1-flash"), Some("high"));
+        assert_eq!(ProviderKind::Coralbricks.default_effort("coralbricks/qwen4-35b-a3b"), None);
+        assert_eq!(ProviderKind::Deepseek.default_effort("deepseek-flash"), None);
         // Ergo takes no other effort than high.
         let r = sent(ProviderKind::Coralbricks, "", "coralbricks/amazon-ergo-1.0", Some("low")).await;
         assert!(r.contains(r#""reasoning_effort":"high""#), "{r}");

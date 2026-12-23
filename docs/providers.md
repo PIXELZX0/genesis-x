@@ -26,7 +26,7 @@ Pick one under **Providers › Add provider**; keys and credentials are stored e
 | Moonshot (Kimi) | `moonshot` | API key | Chat Completions; `reasoning_content` is shown and sent back; effort → `reasoning_effort` low/high/max |
 | Z.ai (GLM) | `zai` | API key | Chat Completions; `reasoning_content` is shown and sent back; effort → `reasoning_effort` low/high/max. For the GLM Coding Plan set the custom endpoint to `https://api.z.ai/api/coding/paas/v4` |
 | Canopy Wave | `canopywave` | Model API key | Chat Completions; model ids are `vendor/model`. `reasoning_content` is shown and sent back; effort is not sent. Limits from its model list |
-| Coral Bricks | `coralbricks` | API key | Chat Completions; `reasoning_content` is shown and sent back; effort → `reasoning_effort` low/high/max (Ergo: high). DeepSeek V4.1 Flash reasons only when an effort is set |
+| Coral Bricks | `coralbricks` | API key | Chat Completions; `reasoning_content` is shown and sent back; effort → `reasoning_effort` low/high/max (Ergo: high). Its DeepSeek does not reason unless asked, so agents that set no effort send high |
 | OpenAI-compatible | `openai_compat` | API key (optional) | Base URL required (vLLM, Ollama, …) |
 | Voyage AI | `voyage` | API key | Embeddings only; agents cannot chat with it |
 | ElevenLabs | `elevenlabs` | API key with Speech to Text access | Speech to text only (Scribe, live and recorded); agents cannot chat with it |

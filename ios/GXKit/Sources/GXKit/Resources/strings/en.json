@@ -1430,7 +1430,7 @@
  "prov.compat.effort": "Not sent to OpenAI-compatible servers.",
  "prov.compat.models": "Comma separated. Leave empty to load the list when it is short.",
  "prov.compat.name": "Local vLLM",
- "prov.coralbricks.effort": "Sent as low, high or max (medium → high, xhigh → max; Ergo always high). DeepSeek V4.1 Flash reasons only when an effort is set.",
+ "prov.coralbricks.effort": "Sent as low, high or max (medium → high, xhigh → max; Ergo always high). DeepSeek gets high when none is set, so it always reasons.",
  "prov.coralbricks.models": "Ids ending in -value are cheaper but can wait or be refused when busy; -fast ones are quicker.",
  "prov.coralbricks.secretHint": "An API key from coralbricks.ai › API keys.",
  "prov.credentials": "Credentials",

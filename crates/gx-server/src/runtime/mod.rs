@@ -927,7 +927,11 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
                 tools: specs.clone(),
                 // Within what the model allows, when its provider says.
                 max_tokens: lim.max_output.map_or(MAX_TOKENS, |m| m.min(u64::from(MAX_TOKENS)) as u32),
-                effort: ctx.agent.effort.clone(),
+                effort: ctx
+                    .agent
+                    .effort
+                    .clone()
+                    .or_else(|| provider.kind.default_effort(&chain[active].1).map(String::from)),
                 session_id: Some(session.to_string()),
                 long_cache: harness.long_cache(),
             };

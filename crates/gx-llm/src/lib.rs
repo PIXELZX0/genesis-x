@@ -166,6 +166,13 @@ impl ProviderKind {
             _ => true,
         }
     }
+    /// The effort an agent's turn is sent with when the agent sets none, for models that
+    /// would otherwise not reason at all: Coral Bricks' DeepSeek. Everything else starts
+    /// at the model's own default. Short utility calls (summaries, checks) do not use it:
+    /// reasoning could use up their few output tokens.
+    pub fn default_effort(&self, model: &str) -> Option<&'static str> {
+        (*self == Self::Coralbricks && model.to_ascii_lowercase().contains("deepseek")).then_some("high")
+    }
     /// Whether the `region` setting means anything for this provider.
     pub fn uses_region(&self) -> bool {
         matches!(self, Self::Vertex | Self::Bedrock)

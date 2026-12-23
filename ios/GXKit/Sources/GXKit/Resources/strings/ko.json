@@ -1430,7 +1430,7 @@
  "prov.compat.effort": "OpenAI 호환 서버에는 보내지 않아요.",
  "prov.compat.models": "쉼표로 구분해요. 비워 두면 목록이 짧을 때 불러와요.",
  "prov.compat.name": "로컬 vLLM",
- "prov.coralbricks.effort": "low, high, max로 보내요(medium → high, xhigh → max, Ergo는 항상 high). DeepSeek V4.1 Flash는 추론 강도를 정해야만 추론해요.",
+ "prov.coralbricks.effort": "low, high, max로 보내요(medium → high, xhigh → max, Ergo는 항상 high). DeepSeek은 추론 강도를 정하지 않으면 high로 보내서 항상 추론해요.",
  "prov.coralbricks.models": "-value로 끝나는 모델은 더 싸지만 붐빌 때 기다리거나 거절될 수 있고, -fast는 더 빨라요.",
  "prov.coralbricks.secretHint": "coralbricks.ai › API keys에서 만든 API 키예요.",
  "prov.credentials": "자격 증명",

@@ -778,7 +778,7 @@ export const en = {
   'prov.canopywave.secretHint': 'A Model API key from cloud.canopywave.io › Model API › Model API Key.',
   'prov.coralbricks.secretHint': 'An API key from coralbricks.ai › API keys.',
   'prov.coralbricks.models': 'Ids ending in -value are cheaper but can wait or be refused when busy; -fast ones are quicker.',
-  'prov.coralbricks.effort': 'Sent as low, high or max (medium → high, xhigh → max; Ergo always high). DeepSeek V4.1 Flash reasons only when an effort is set.',
+  'prov.coralbricks.effort': 'Sent as low, high or max (medium → high, xhigh → max; Ergo always high). DeepSeek gets high when none is set, so it always reasons.',
   'prov.toolModels': 'Pick models that support tool calling: agents call tools.',
   'prov.reasoningBack': 'The model\'s reasoning is shown and sent back on later turns, as the API asks.',
   'prov.effortLowHighMax': 'Sent as low, high or max (medium → high, xhigh → max).',
