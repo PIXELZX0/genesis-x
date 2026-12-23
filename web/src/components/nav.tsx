@@ -21,7 +21,7 @@ export interface NavEntry {
 }
 
 export function useNavEntries() {
-  const { me, org } = useOrg()
+  const { me, can } = useOrg()
   const waiting = usePendingApprovals().data?.filter((a) => a.can_decide).length
   const unread = useRooms().data?.reduce((n, r) => n + r.unread, 0)
 
@@ -51,7 +51,7 @@ export function useNavEntries() {
   ]
   const admin: NavEntry[] = [
     ...(me.is_superadmin ? [{ to: '/nodes', icon: HardDrive, label: t('nav.nodes') }] : []),
-    ...(org.role !== 'member' ? [{ to: '/audit', icon: FileClock, label: t('nav.audit') }] : []),
+    ...(can('audit.view') ? [{ to: '/audit', icon: FileClock, label: t('nav.audit') }] : []),
     ...(me.is_superadmin ? [{ to: '/settings', icon: Settings, label: t('nav.settings') }] : []),
   ]
   return { primary, build, workspace, admin }

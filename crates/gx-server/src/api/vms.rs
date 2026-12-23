@@ -3,7 +3,7 @@ use crate::{
     auth::Actor,
     error::{bad, ApiResult, AppError},
     hub::StreamOut,
-    rbac::{org_access, Access},
+    rbac::{org_access, Access, Res},
     state::AppState,
     vmops::{self, Vm},
 };
@@ -44,7 +44,7 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid
         vmops::FROM
     ))
     .bind(org)
-    .bind(a.is_admin())
+    .bind(a.all(Res::Computers))
     .bind(&teams)
     .fetch_all(&st.db)
     .await?;
@@ -53,7 +53,7 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid
         .iter()
         .map(|v| {
             let mut j = vm_json(v, &agents);
-            j["can_manage"] = json!(a.can_manage(v.team_id, v.creator()));
+            j["can_manage"] = json!(a.can_manage(Res::Computers, v.team_id, v.creator()));
             j
         })
         .collect::<Vec<_>>())))
@@ -75,8 +75,8 @@ pub struct CreateVm {
 /// Create + provision in the background. Shared with agent creation.
 pub async fn create_vm(st: &AppState, actor: &Actor, org: Uuid, b: CreateVm) -> ApiResult<Vm> {
     let a = org_access(&st.db, actor, org).await?;
-    a.require_create(b.team_id)?;
-    if b.node_id.is_some() && !actor.is_superadmin && !a.is_admin() {
+    a.require_create(Res::Computers, b.team_id)?;
+    if b.node_id.is_some() && !actor.is_superadmin && !a.all(Res::Computers) {
         return Err(AppError::Forbidden("only admins can pin a computer to a node".into()));
     }
     let host = match b.kind.as_deref().unwrap_or(vmops::KIND_CONTAINER) {
@@ -139,7 +139,7 @@ pub async fn create(
 pub async fn load(st: &AppState, actor: &Actor, id: Uuid) -> ApiResult<(Vm, Access)> {
     let vm = vmops::get(st, id).await?;
     let a = org_access(&st.db, actor, vm.org_id).await?;
-    a.require_view(vm.team_id)?;
+    a.require_view(Res::Computers, vm.team_id)?;
     Ok((vm, a))
 }
 
@@ -147,7 +147,7 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
     let (vm, a) = load(&st, &actor, id).await?;
     let agents = agents_of(&st, &[vm.id]).await?;
     let mut v = vm_json(&vm, &agents);
-    v["can_manage"] = json!(a.can_manage(vm.team_id, vm.creator()));
+    v["can_manage"] = json!(a.can_manage(Res::Computers, vm.team_id, vm.creator()));
     let recent: Vec<(String, String, Option<String>, bool, chrono::DateTime<chrono::Utc>, Option<i32>, Uuid)> =
         sqlx::query_as(
             "SELECT t.name, a.name, t.output, t.is_error, t.started_at, t.duration_ms, t.session_id
@@ -179,7 +179,7 @@ pub async fn power(
     Json(b): Json<PowerBody>,
 ) -> ApiResult<Json<Value>> {
     let (vm, a) = load(&st, &actor, id).await?;
-    a.require_manage(vm.team_id, vm.creator())?;
+    a.require_manage(Res::Computers, vm.team_id, vm.creator())?;
     match b.action.as_str() {
         "start" => vmops::power(&st, &vm, true).await?,
         "stop" => vmops::power(&st, &vm, false).await?,
@@ -195,7 +195,7 @@ pub async fn power(
 
 pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     let (vm, a) = load(&st, &actor, id).await?;
-    a.require_manage(vm.team_id, vm.creator())?;
+    a.require_manage(Res::Computers, vm.team_id, vm.creator())?;
     // An agent must keep at least one computer.
     let blocked: Vec<(String,)> = sqlx::query_as(
         "SELECT a.name FROM agent_vms av JOIN agents a ON a.id = av.agent_id
@@ -262,7 +262,7 @@ pub async fn set_agents(
     }
     let mut alone = Vec::new();
     for (aid, name, team, created_by, computers) in &rows {
-        acc.require_manage(*team, *created_by)?;
+        acc.require_manage(Res::Agents, *team, *created_by)?;
         if added.contains(aid) && vm.team_id.is_some() && vm.team_id != *team {
             return Err(bad(format!("{name} is not in this computer's team, so it cannot use it")));
         }
@@ -351,7 +351,7 @@ pub async fn read_file(
 ) -> ApiResult<Json<Value>> {
     let (vm, a) = load(&st, &actor, id).await?;
     // Reading files can expose secrets on the computer; require manage rights.
-    a.require_manage(vm.team_id, vm.creator())?;
+    a.require_manage(Res::Computers, vm.team_id, vm.creator())?;
     let path = q.path.ok_or_else(|| bad("path is required"))?;
     let out =
         vmops::call(&st, &vm, VmRequest::ReadFile { path, offset: None, limit: Some(5000) }, Duration::from_secs(30))
@@ -407,7 +407,7 @@ pub async fn terminal(
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
     let (vm, a) = load(&st, &actor, id).await?;
-    a.require_manage(vm.team_id, vm.creator())?;
+    a.require_manage(Res::Computers, vm.team_id, vm.creator())?;
     audit::record(&st.db, Some(vm.org_id), By::User(&actor), "vm.terminal", &vm.name).await;
     let target = StreamTarget::Pty { cols: q.cols.unwrap_or(120), rows: q.rows.unwrap_or(32) };
     Ok(ws.on_upgrade(move |socket| bridge(st, socket, vm, target)))
@@ -420,7 +420,7 @@ pub async fn vnc(
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
     let (vm, a) = load(&st, &actor, id).await?;
-    a.require_manage(vm.team_id, vm.creator())?;
+    a.require_manage(Res::Computers, vm.team_id, vm.creator())?;
     Ok(ws.protocols(["binary"]).on_upgrade(move |socket| bridge(st, socket, vm, StreamTarget::Vnc)))
 }
 
@@ -449,7 +449,7 @@ pub async fn list_snapshots(State(st): State<AppState>, actor: Actor, Path(id): 
     .await?;
     Ok(Json(json!({
         "supported": snapshots_supported(&st, &vm).await?,
-        "can_manage": a.can_manage(vm.team_id, vm.creator()),
+        "can_manage": a.can_manage(Res::Computers, vm.team_id, vm.creator()),
         "snapshots": rows.into_iter().map(|(sid, name, status, error, size, by, at)| json!({
             "id": sid, "name": name, "status": status, "error": error, "size_bytes": size, "created_by": by, "created_at": at,
         })).collect::<Vec<_>>(),
@@ -468,7 +468,7 @@ pub async fn take_snapshot(
     Json(b): Json<SnapshotBody>,
 ) -> ApiResult<Json<Value>> {
     let (vm, a) = load(&st, &actor, id).await?;
-    a.require_manage(vm.team_id, vm.creator())?;
+    a.require_manage(Res::Computers, vm.team_id, vm.creator())?;
     if !snapshots_supported(&st, &vm).await? {
         return Err(bad(if vm.is_host() {
             "a whole-node computer cannot be snapshotted"
@@ -545,7 +545,7 @@ pub async fn restore_snapshot(
     Path((id, sid)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<Json<Value>> {
     let (vm, a) = load(&st, &actor, id).await?;
-    a.require_manage(vm.team_id, vm.creator())?;
+    a.require_manage(Res::Computers, vm.team_id, vm.creator())?;
     let (name, status) = load_snapshot(&st, id, sid).await?;
     if status != "ready" {
         return Err(bad("the snapshot is not ready"));
@@ -572,7 +572,7 @@ pub async fn delete_snapshot(
     Path((id, sid)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<Json<Value>> {
     let (vm, a) = load(&st, &actor, id).await?;
-    a.require_manage(vm.team_id, vm.creator())?;
+    a.require_manage(Res::Computers, vm.team_id, vm.creator())?;
     let (name, status) = load_snapshot(&st, id, sid).await?;
     if status == "creating" {
         return Err(bad("the snapshot is still being taken"));

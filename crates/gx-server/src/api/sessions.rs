@@ -335,7 +335,7 @@ pub async fn cancel(State(st): State<AppState>, actor: Actor, Path(id): Path<Uui
 pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     let (s, agent, created_by) = load(&st, &actor, id).await?;
     let acc = crate::rbac::org_access(&st.db, &actor, s.org_id).await?;
-    if created_by != Some(actor.user_id) && !acc.can_manage(agent.team_id, agent.created_by) {
+    if created_by != Some(actor.user_id) && !acc.can_manage(crate::rbac::Res::Agents, agent.team_id, agent.created_by) {
         return Err(crate::error::forbidden());
     }
     st.runtime.cancel(id);

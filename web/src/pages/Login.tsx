@@ -14,6 +14,7 @@ interface Invitation {
   email: string
   org: string
   role: string
+  role_name: string | null
   invited_by: string | null
 }
 
@@ -123,7 +124,7 @@ export default function Login() {
     reset: [t('login.resetTitle'), t('login.resetSub')],
     invite: [
       invite.data ? t('login.inviteTitle', { org: invite.data.org }) : t('login.registerTitle'),
-      invite.data ? t(invite.data.invited_by ? 'login.inviteSub' : 'login.inviteSubAnon', { name: invite.data.invited_by ?? '', role: tr('role', invite.data.role) }) : t('login.tagline'),
+      invite.data ? t(invite.data.invited_by ? 'login.inviteSub' : 'login.inviteSubAnon', { name: invite.data.invited_by ?? '', role: invite.data.role_name ?? tr('role', invite.data.role) }) : t('login.tagline'),
     ],
   }
   const [title, sub] = titles[mode]

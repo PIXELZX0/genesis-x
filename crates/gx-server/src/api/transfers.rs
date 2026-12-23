@@ -4,7 +4,7 @@ use crate::{
     audit::{self, By},
     auth::Actor,
     error::{bad, ApiResult, AppError},
-    rbac::org_access,
+    rbac::{org_access, Res},
     state::AppState,
     transfer::{Job, Who},
 };
@@ -37,9 +37,9 @@ pub async fn start(
     Json(b): Json<StartBody>,
 ) -> ApiResult<Json<Value>> {
     let (from, acc) = super::vms::load(&st, &actor, id).await?;
-    acc.require_manage(from.team_id, from.creator())?;
+    acc.require_manage(Res::Computers, from.team_id, from.creator())?;
     let (to, acc) = super::vms::load(&st, &actor, b.to_vm).await?;
-    acc.require_manage(to.team_id, to.creator())?;
+    acc.require_manage(Res::Computers, to.team_id, to.creator())?;
     let job = Job::new(&st, &from, &b.path, &to, &b.to_path, Who::User(actor.user_id)).await.map_err(bad)?;
     audit::record(
         &st.db,
@@ -96,7 +96,9 @@ async fn row(st: &AppState, actor: &Actor, id: Uuid) -> ApiResult<Value> {
         Some(vm) => {
             super::vms::load(st, actor, vm).await?;
         }
-        None => acc.require_admin()?,
+        // The computer is gone, and its team with it.
+        None if !acc.all(Res::Computers) => return Err(crate::error::forbidden()),
+        None => {}
     }
     Ok(json!({
         "id": id, "from": r.2, "to": r.3, "from_path": r.4, "to_path": r.5, "is_dir": r.6, "size": r.7,

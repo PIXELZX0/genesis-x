@@ -12,7 +12,7 @@ import { useOrg } from '../ctx'
 import { t, tr } from '../i18n'
 
 export default function Agents() {
-  const { org } = useOrg()
+  const { org, can } = useOrg()
   const nav = useNavigate()
   const [q, setQ] = useState('')
   const [team, setTeam] = useState('all')
@@ -27,9 +27,11 @@ export default function Agents() {
         title={t('nav.agents')}
         subtitle={t('agents.subtitle', { org: org.name })}
         actions={
-          <Button variant="primary" icon={<Plus size={16} />} onClick={() => setModal(true)}>
-            {t('common.newAgent')}
-          </Button>
+          can('agents.create') && (
+            <Button variant="primary" icon={<Plus size={16} />} onClick={() => setModal(true)}>
+              {t('common.newAgent')}
+            </Button>
+          )
         }
       />
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3">

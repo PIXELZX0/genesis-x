@@ -5,7 +5,7 @@ use crate::{
     audit::{self, By},
     auth::Actor,
     error::{bad, ApiResult, AppError},
-    rbac::org_access,
+    rbac::{org_access, Res},
     runtime::approvals,
     state::AppState,
     vault, vmops,
@@ -98,7 +98,8 @@ pub async fn visible(st: &AppState, actor: &Actor, org: Uuid, pending: bool, lim
     Ok(rows
         .into_iter()
         .filter_map(|r| {
-            let manage = acc.can_view(r.team_id) && acc.can_manage(r.team_id, r.agent_created_by);
+            let manage =
+                acc.can_view(Res::Agents, r.team_id) && acc.can_manage(Res::Agents, r.team_id, r.agent_created_by);
             (manage || r.session_created_by == Some(actor.user_id)).then(|| row_json(r, manage))
         })
         .collect())
@@ -115,7 +116,7 @@ pub async fn for_session(st: &AppState, actor: &Actor, session: Uuid) -> ApiResu
     Ok(rows
         .into_iter()
         .map(|r| {
-            let manage = acc.can_manage(r.team_id, r.agent_created_by);
+            let manage = acc.can_manage(Res::Agents, r.team_id, r.agent_created_by);
             row_json(r, manage)
         })
         .collect())
@@ -140,7 +141,7 @@ pub async fn decide(
             .await?
             .ok_or_else(|| AppError::NotFound("approval".into()))?;
     let (agent, acc) = agents::load(&st, &actor, agent_id).await?;
-    acc.require_manage(agent.team_id, agent.created_by)?;
+    acc.require_manage(Res::Agents, agent.team_id, agent.created_by)?;
     if kind == "secret" && b.approve {
         return Err(bad("answer a request for a secret by saving one to the vault, or choosing one"));
     }
@@ -178,7 +179,7 @@ async fn pending_request(
         return Err(AppError::NotFound("request".into()));
     }
     let (agent, acc) = agents::load(st, actor, agent_id).await?;
-    acc.require_manage(agent.team_id, agent.created_by)?;
+    acc.require_manage(Res::Agents, agent.team_id, agent.created_by)?;
     if status != "pending" {
         return Err(AppError::Conflict("this request was already answered".into()));
     }

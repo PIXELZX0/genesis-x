@@ -41,7 +41,7 @@ export default function More() {
     ))
   return (
     <Page>
-      <PageHeader title={t('nav.more')} subtitle={`${me.name} · ${org.name} · ${tr('role', org.role)}`} />
+      <PageHeader title={t('nav.more')} subtitle={`${me.name} · ${org.name} · ${org.role_name ?? tr('role', org.role)}`} />
       <Group id="more-build" title={t('nav.build')}>
         {links(build)}
       </Group>

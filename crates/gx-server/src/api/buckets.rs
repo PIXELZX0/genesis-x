@@ -10,7 +10,7 @@ use crate::{
     audit::{self, By},
     auth::Actor,
     error::{bad, ApiResult, AppError},
-    rbac::{org_access, Access},
+    rbac::{org_access, Access, Res},
     s3,
     state::AppState,
 };
@@ -80,7 +80,7 @@ pub async fn connection(st: &AppState, id: Uuid) -> anyhow::Result<s3::Bucket> {
 async fn visible(st: &AppState, actor: &Actor, id: Uuid) -> ApiResult<(Row, Access)> {
     let r = row(st, id).await?;
     let acc = org_access(&st.db, actor, r.org_id).await?;
-    if !acc.can_view(r.team_id) {
+    if !acc.can_view(Res::Storage, r.team_id) {
         return Err(AppError::NotFound("bucket".into()));
     }
     Ok((r, acc))
@@ -88,7 +88,7 @@ async fn visible(st: &AppState, actor: &Actor, id: Uuid) -> ApiResult<(Row, Acce
 
 async fn managed(st: &AppState, actor: &Actor, id: Uuid) -> ApiResult<(Row, Access)> {
     let (r, acc) = visible(st, actor, id).await?;
-    acc.require_manage(r.team_id, r.created_by)?;
+    acc.require_manage(Res::Storage, r.team_id, r.created_by)?;
     Ok((r, acc))
 }
 
@@ -98,7 +98,7 @@ fn row_json(r: &Row, acc: &Access) -> Value {
         "bucket": r.bucket, "prefix": r.prefix, "path_style": r.path_style, "access_key_id": r.access_key_id,
         "created_at": r.created_at, "checked_at": r.checked_at, "last_error": r.last_error,
         "agents_access": r.agents_access,
-        "can_manage": acc.can_manage(r.team_id, r.created_by),
+        "can_manage": acc.can_manage(Res::Storage, r.team_id, r.created_by),
     })
 }
 
@@ -121,7 +121,7 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid
     .await?;
     Ok(Json(json!(rows
         .iter()
-        .filter(|r| acc.can_view(r.team_id))
+        .filter(|r| acc.can_view(Res::Storage, r.team_id))
         .map(|r| {
             let (agents, stored) = counts.iter().find(|c| c.0 == r.id).map(|c| (c.1, c.2)).unwrap_or_default();
             let mut v = row_json(r, &acc);
@@ -234,7 +234,7 @@ pub async fn create(
             return Err(bad("unknown team"));
         }
     }
-    acc.require_create(b.team_id)?;
+    acc.require_create(Res::Storage, b.team_id)?;
     let c = check(&b, None)?;
     let secret = secret(&b)?.ok_or_else(|| bad("enter the secret access key"))?;
     let id = Uuid::new_v4();
@@ -490,7 +490,7 @@ pub async fn recent(
     let limit = q.limit.unwrap_or(20).clamp(1, 100) as usize;
     Ok(Json(json!(rows
         .into_iter()
-        .filter(|r| acc.can_view(r.1))
+        .filter(|r| acc.can_view(Res::Storage, r.1))
         .take(limit)
         .map(|(bid, _, bucket, key, agent_id, agent, note, size, at)| json!({
             "bucket_id": bid, "bucket": bucket, "key": key, "agent_id": agent_id, "agent": agent,
@@ -529,10 +529,10 @@ pub async fn agent_buckets(State(st): State<AppState>, actor: Actor, Path(id): P
         "all_agents": everyone.iter().map(|r| json!({
             "id": r.id, "name": r.name, "bucket": r.bucket, "access": r.agents_access, "team_id": r.team_id,
         })).collect::<Vec<_>>(),
-        "available": rows.iter().filter(|r| acc.can_manage(r.team_id, r.created_by)).map(|r| json!({
+        "available": rows.iter().filter(|r| acc.can_manage(Res::Storage, r.team_id, r.created_by)).map(|r| json!({
             "id": r.id, "name": r.name, "bucket": r.bucket, "prefix": r.prefix, "team_id": r.team_id,
         })).collect::<Vec<_>>(),
-        "can_manage": acc.can_manage(agent.team_id, agent.created_by),
+        "can_manage": acc.can_manage(Res::Agents, agent.team_id, agent.created_by),
     })))
 }
 
@@ -557,7 +557,7 @@ pub async fn put_agent_buckets(
     Json(b): Json<GrantsBody>,
 ) -> ApiResult<Json<Value>> {
     let (agent, acc) = super::agents::load(&st, &actor, id).await?;
-    acc.require_manage(agent.team_id, agent.created_by)?;
+    acc.require_manage(Res::Agents, agent.team_id, agent.created_by)?;
     let have: Vec<(Uuid, String)> = sqlx::query_as("SELECT bucket_id, access FROM agent_buckets WHERE agent_id = $1")
         .bind(id)
         .fetch_all(&st.db)
@@ -570,7 +570,7 @@ pub async fn put_agent_buckets(
             continue;
         }
         let r = row(&st, g.id).await?;
-        if r.org_id != agent.org_id || !acc.can_manage(r.team_id, r.created_by) {
+        if r.org_id != agent.org_id || !acc.can_manage(Res::Storage, r.team_id, r.created_by) {
             return Err(AppError::Forbidden(format!("you cannot give {} to agents", r.name)));
         }
         if r.team_id.is_some() && r.team_id != agent.team_id {

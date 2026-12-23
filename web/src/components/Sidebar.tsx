@@ -167,8 +167,8 @@ export function Sidebar() {
           <span aria-hidden className="flex size-7 shrink-0 items-center justify-center rounded-full bg-raised text-[12px] font-medium">{me.name.slice(0, 1).toUpperCase()}</span>
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[13px] font-medium">{me.name}</span>
-            <span className="block truncate font-mono text-[11px] text-fg-3 capitalize">
-              {org.name} · {tr('role', org.role)}
+            <span className="block truncate font-mono text-[11px] text-fg-3">
+              {org.name} · <span className={cx(!org.role_name && 'capitalize')}>{org.role_name ?? tr('role', org.role)}</span>
             </span>
           </span>
           <ChevronsUpDown size={14} aria-hidden className="shrink-0 text-fg-3" />

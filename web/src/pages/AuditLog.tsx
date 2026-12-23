@@ -11,16 +11,17 @@ import { t } from '../i18n'
 const actorIcon: Record<string, React.ReactNode> = { user: <User size={14} />, agent: <Bot size={14} />, key: <KeyRound size={14} />, system: <Settings2 size={14} /> }
 
 export default function AuditLog() {
-  const { org, isAdmin } = useOrg()
+  const { org, can } = useOrg()
+  const allowed = can('audit.view')
   const [q, setQ] = useState('')
   const log = useInfiniteQuery({
     queryKey: ['audit', org.id],
     queryFn: ({ pageParam }) => api<AuditEntry[]>(`/api/orgs/${org.id}/audit?limit=100${pageParam ? `&before=${pageParam}` : ''}`),
     initialPageParam: 0,
     getNextPageParam: (last) => (last.length === 100 ? last[last.length - 1].id : undefined),
-    enabled: isAdmin,
+    enabled: allowed,
   })
-  if (!isAdmin) return <Page><Empty title={t('audit.adminsOnly')}>{t('audit.adminsOnlyBody')}</Empty></Page>
+  if (!allowed) return <Page><Empty title={t('audit.notAllowed')}>{t('audit.adminsOnlyBody')}</Empty></Page>
   const rows = (log.data?.pages.flat() ?? []).filter((e) => `${e.actor} ${e.action} ${e.target}`.toLowerCase().includes(q.toLowerCase()))
 
   return (

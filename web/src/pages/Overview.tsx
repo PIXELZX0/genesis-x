@@ -68,7 +68,7 @@ function RunRow({ run, agent }: { run: Run; agent?: Agent }) {
 
 /** The home page: what waits for you, what is being worked on, what is done, and a place to hand out the next task. */
 export default function Overview() {
-  const { org, me } = useOrg()
+  const { org, me, can } = useOrg()
   const [modal, setModal] = useState<'vm' | 'agent' | null>(null)
   usePageTitle(t('nav.overview'))
   const q = useQuery({ queryKey: ['overview', org.id], queryFn: () => api<O>(`/api/orgs/${org.id}/overview`), refetchInterval: 5000 })
@@ -100,12 +100,16 @@ export default function Overview() {
           subtitle={d ? summary || t('home.allQuiet') : t('app.loading')}
           actions={
             <div className="hidden gap-2 md:flex">
-              <Button icon={<Plus size={16} />} onClick={() => setModal('vm')}>
-                {t('common.newVm')}
-              </Button>
-              <Button variant="primary" icon={<Plus size={16} />} onClick={() => setModal('agent')}>
-                {t('common.newAgent')}
-              </Button>
+              {can('computers.create') && (
+                <Button icon={<Plus size={16} />} onClick={() => setModal('vm')}>
+                  {t('common.newVm')}
+                </Button>
+              )}
+              {can('agents.create') && (
+                <Button variant="primary" icon={<Plus size={16} />} onClick={() => setModal('agent')}>
+                  {t('common.newAgent')}
+                </Button>
+              )}
             </div>
           }
         />
@@ -164,7 +168,7 @@ export default function Overview() {
                   <div className={list}>
                     <Empty title={d.runs.length ? t('home.nothingElse') : t('overview.noRuns')}>
                       {!d.runs.length && t('overview.noRunsBody')}
-                      {agents.length === 0 && (
+                      {agents.length === 0 && can('agents.create') && (
                         <Button variant="primary" className="mt-4" icon={<Plus size={16} />} onClick={() => setModal('agent')}>
                           {t('common.newAgent')}
                         </Button>

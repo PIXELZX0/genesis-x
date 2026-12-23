@@ -1,12 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
-import { api, ApiError, type Me } from './api'
+import { api, ApiError, type Me, type Perm } from './api'
 
 interface Ctx {
   me: Me
   org: Me['orgs'][number]
   setOrg: (id: string) => void
-  isAdmin: boolean
+  /** Whether your role here allows it; the server checks again. */
+  can: (p: Perm) => boolean
 }
 
 const C = createContext<Ctx | null>(null)
@@ -30,7 +31,7 @@ export function OrgProvider({ me, children }: { me: Me; children: ReactNode }) {
         localStorage.setItem('gx.org', id)
         setOrgId(id)
       },
-      isAdmin: org?.role === 'owner' || org?.role === 'admin',
+      can: (p: Perm) => !!org?.permissions.includes(p),
     }
   }, [me, orgId])
   return <C.Provider value={value}>{children}</C.Provider>

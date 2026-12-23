@@ -5,7 +5,7 @@ use crate::{
     auth::Actor,
     crypto::{sha256_hex, token},
     error::{bad, ApiResult, AppError},
-    rbac::org_access,
+    rbac::{org_access, Res},
     runtime,
     state::AppState,
 };
@@ -64,7 +64,7 @@ pub async fn org_schedules(State(st): State<AppState>, actor: Actor, Path(org): 
     let teams: Vec<Uuid> = acc.teams.keys().copied().collect();
     let rows: Vec<SchedRow> = sqlx::query_as(&format!("{SCHED_SQL} WHERE a.org_id = $1 AND ($2 OR a.team_id IS NULL OR a.team_id = ANY($3)) ORDER BY s.next_run_at NULLS LAST"))
         .bind(org)
-        .bind(acc.is_admin())
+        .bind(acc.all(Res::Agents))
         .bind(&teams)
         .fetch_all(&st.db)
         .await?;
@@ -73,7 +73,7 @@ pub async fn org_schedules(State(st): State<AppState>, actor: Actor, Path(org): 
          WHERE a.org_id = $1 AND ($2 OR a.team_id IS NULL OR a.team_id = ANY($3)) ORDER BY w.created_at",
     )
     .bind(org)
-    .bind(acc.is_admin())
+    .bind(acc.all(Res::Agents))
     .bind(&teams)
     .fetch_all(&st.db)
     .await?;
@@ -82,7 +82,7 @@ pub async fn org_schedules(State(st): State<AppState>, actor: Actor, Path(org): 
          WHERE s.org_id = $1 AND s.kind NOT IN ('chat', 'room', 'agent') AND ($2 OR a.team_id IS NULL OR a.team_id = ANY($3)) ORDER BY s.updated_at DESC LIMIT 30",
     )
     .bind(org)
-    .bind(acc.is_admin())
+    .bind(acc.all(Res::Agents))
     .bind(&teams)
     .fetch_all(&st.db)
     .await?;
@@ -108,7 +108,7 @@ pub async fn create_schedule(
     Json(b): Json<SchedBody>,
 ) -> ApiResult<Json<Value>> {
     let (a, acc) = agents::load(&st, &actor, agent).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     let cron = b.cron.as_deref().map(str::trim).ok_or_else(|| bad("cron is required"))?;
     parse_cron(cron).map_err(bad)?;
     let prompt = b.prompt.as_deref().filter(|p| !p.trim().is_empty()).ok_or_else(|| bad("prompt is required"))?;
@@ -140,7 +140,7 @@ async fn sched_agent(
         .await?
         .ok_or_else(|| AppError::NotFound("schedule".into()))?;
     let (a, acc) = agents::load(st, actor, agent).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     Ok((a, acc))
 }
 
@@ -206,7 +206,7 @@ pub async fn create_webhook(
     Json(b): Json<HookBody>,
 ) -> ApiResult<Json<Value>> {
     let (a, acc) = agents::load(&st, &actor, agent).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     let tpl = b.prompt_template.unwrap_or_else(|| "A webhook was received with this payload:\n\n{{body}}".into());
     let secret = token("gxw_");
     let id = Uuid::new_v4();
@@ -234,7 +234,7 @@ pub async fn delete_webhook(State(st): State<AppState>, actor: Actor, Path(id): 
         .await?
         .ok_or_else(|| AppError::NotFound("webhook".into()))?;
     let (a, acc) = agents::load(&st, &actor, agent).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     sqlx::query("DELETE FROM webhooks WHERE id = $1").bind(id).execute(&st.db).await?;
     audit::record(&st.db, Some(a.org_id), By::User(&actor), "webhook.delete", &a.name).await;
     Ok(Json(json!({ "ok": true })))

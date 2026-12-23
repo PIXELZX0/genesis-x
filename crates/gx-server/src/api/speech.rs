@@ -5,7 +5,7 @@ use crate::{
     audit::{self, By},
     auth::Actor,
     error::{bad, ApiResult, AppError},
-    rbac::org_access,
+    rbac::{org_access, Perm},
     state::AppState,
 };
 use axum::{
@@ -102,7 +102,7 @@ pub async fn set_config(
     Path(org): Path<Uuid>,
     Json(b): Json<ConfigBody>,
 ) -> ApiResult<Json<Value>> {
-    org_access(&st.db, &actor, org).await?.require_admin()?;
+    org_access(&st.db, &actor, org).await?.require(Perm::ProvidersManage)?;
     let Some(cred) = b.credential_id else {
         sqlx::query(
             "UPDATE organizations SET speech_credential_id = NULL, speech_model = NULL, speech_live_model = NULL,
@@ -363,7 +363,7 @@ pub async fn provider_models(
         .fetch_optional(&st.db)
         .await?
         .ok_or_else(|| AppError::NotFound("provider".into()))?;
-    org_access(&st.db, &actor, org).await?.require_admin()?;
+    org_access(&st.db, &actor, org).await?.require(Perm::ProvidersManage)?;
     let p = crate::runtime::provider_for(&st, Some(id)).await.map_err(|e| bad(e.to_string()))?;
     let speech = q.r#for.as_deref() == Some("speech");
     let list = async {

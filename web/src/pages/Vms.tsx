@@ -13,7 +13,7 @@ import { mem } from '../format'
 import { t } from '../i18n'
 
 export default function Vms() {
-  const { org, me } = useOrg()
+  const { org, me, can } = useOrg()
   const nav = useNavigate()
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState('all')
@@ -28,9 +28,11 @@ export default function Vms() {
         title={t('nav.vms')}
         subtitle={t('vms.subtitle')}
         actions={
-          <Button variant="primary" icon={<Plus size={16} />} onClick={() => setModal(true)}>
-            {t('common.newVm')}
-          </Button>
+          can('computers.create') && (
+            <Button variant="primary" icon={<Plus size={16} />} onClick={() => setModal(true)}>
+              {t('common.newVm')}
+            </Button>
+          )
         }
       />
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3">

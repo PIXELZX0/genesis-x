@@ -12,6 +12,7 @@ use crate::{
     auth::{own_origin, Actor},
     error::{bad, ApiResult, AppError},
     mcp_oauth::{self as oauth, AuthServer, Client, Grant, Net, Probe},
+    rbac::Res,
     runtime::mcp::{McpRow, McpSet, ROW_COLS},
     state::AppState,
     vmops,
@@ -86,7 +87,7 @@ pub async fn test(
     Json(b): Json<TestBody>,
 ) -> ApiResult<Json<Value>> {
     let (a, acc) = load(&st, &actor, id).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     match b.transport.as_str() {
         "http" => {
             let url = b.url.as_deref().map(str::trim).filter(|u| u.starts_with("http://") || u.starts_with("https://"));
@@ -142,7 +143,7 @@ pub async fn test_saved(
     req: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let (a, acc) = load(&st, &actor, id).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     let row: McpRow = sqlx::query_as(&format!("SELECT {ROW_COLS} FROM mcp_servers WHERE id = $1 AND agent_id = $2"))
         .bind(mid)
         .bind(id)
@@ -226,7 +227,7 @@ pub async fn oauth_start(
     Json(b): Json<OAuthBody>,
 ) -> ApiResult<Json<Value>> {
     let (a, acc) = load(&st, &actor, id).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     if let Some(r) = &b.return_to {
         if !oauth::allowed_return(r) {
             return Err(bad("return_to must be a genesisx:// address"));
@@ -507,7 +508,7 @@ async fn finish(
         .and_then(|b| serde_json::from_slice(&b).ok())
         .ok_or("this sign-in can no longer be read")?;
     let (a, acc) = load(st, actor, agent).await.map_err(|e| e.to_string())?;
-    acc.require_manage(a.team_id, a.created_by).map_err(|e| e.to_string())?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by).map_err(|e| e.to_string())?;
     let net = Net::for_server(&flow.url, false).await?;
     let redirect = flow.redirect_uri.clone().unwrap_or_else(|| oauth::redirect_uri(&st.cfg.public_url));
     let public = redirect.strip_suffix("/api/mcp/oauth/callback").unwrap_or(&st.cfg.public_url).to_string();

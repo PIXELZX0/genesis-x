@@ -7,7 +7,7 @@ use crate::{
     auth::Actor,
     channels::{self, plugin, slack, telegram, Secrets},
     error::{bad, forbidden, ApiResult, AppError},
-    rbac::{org_access, Access},
+    rbac::{org_access, Access, Perm, Res},
     runtime::tools::AgentRow,
     state::AppState,
 };
@@ -160,8 +160,8 @@ async fn refused_rows(st: &AppState, org: Uuid, agents: &[Uuid], unattached: boo
 /// organization's admins and the person who added it.
 fn may_manage(acc: &Access, agent: Option<&AgentRow>, created_by: Option<Uuid>) -> bool {
     match agent {
-        Some(a) => acc.can_manage(a.team_id, a.created_by),
-        None => acc.is_admin() || created_by == Some(acc.user_id),
+        Some(a) => acc.can_manage(Res::Agents, a.team_id, a.created_by),
+        None => acc.all(Res::Agents) || created_by == Some(acc.user_id),
     }
 }
 
@@ -238,12 +238,12 @@ pub async fn org_list(State(st): State<AppState>, actor: Actor, Path(org): Path<
         "SELECT id, team_id, created_by FROM agents WHERE org_id = $1 AND ($2 OR team_id IS NULL OR team_id = ANY($3))",
     )
     .bind(org)
-    .bind(acc.is_admin())
+    .bind(acc.all(Res::Agents))
     .bind(&teams)
     .fetch_all(&st.db)
     .await?;
     let ids: Vec<Uuid> = agents.iter().map(|a| a.0).collect();
-    let managed: Vec<Uuid> = agents.iter().filter(|a| acc.can_manage(a.1, a.2)).map(|a| a.0).collect();
+    let managed: Vec<Uuid> = agents.iter().filter(|a| acc.can_manage(Res::Agents, a.1, a.2)).map(|a| a.0).collect();
     // (agent, plugin name, channel) for the plugin accounts the managed agents could run.
     let offers: Vec<(Uuid, String, String)> = sqlx::query_as(
         "SELECT DISTINCT a.id, p.name, k FROM agents a
@@ -260,7 +260,7 @@ pub async fn org_list(State(st): State<AppState>, actor: Actor, Path(org): Path<
         let created_by: Option<Uuid> = serde_json::from_value(c["created_by"].clone()).unwrap_or(None);
         c["can_manage"] = json!(match owner {
             Some(o) => managed.contains(&o),
-            None => acc.is_admin() || created_by == Some(acc.user_id),
+            None => acc.all(Res::Agents) || created_by == Some(acc.user_id),
         });
         c["movable_to"] = match c["plugin"].as_object() {
             Some(p) => {
@@ -305,7 +305,7 @@ pub async fn assign(
             if to.org_id != c.org_id {
                 return Err(AppError::NotFound("agent".into()));
             }
-            to_acc.require_manage(to.team_id, to.created_by)?;
+            to_acc.require_manage(Res::Agents, to.team_id, to.created_by)?;
             Some(to)
         }
         None if c.kind == "plugin" => {
@@ -525,7 +525,7 @@ pub async fn create(
     Json(b): Json<ChannelBody>,
 ) -> ApiResult<Json<Value>> {
     let (a, acc) = agents::load(&st, &actor, id).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     add(&st, &actor, a.org_id, Some(a), b).await
 }
 
@@ -537,17 +537,20 @@ pub async fn org_create(
     Path(org): Path<Uuid>,
     Json(b): Json<ChannelBody>,
 ) -> ApiResult<Json<Value>> {
-    org_access(&st.db, &actor, org).await?;
+    let acc = org_access(&st.db, &actor, org).await?;
     let agent = match b.agent_id {
         Some(id) => {
             let (a, acc) = agents::load(&st, &actor, id).await?;
             if a.org_id != org {
                 return Err(AppError::NotFound("agent".into()));
             }
-            acc.require_manage(a.team_id, a.created_by)?;
+            acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
             Some(a)
         }
-        None => None,
+        None => {
+            acc.require(Perm::AgentsCreate)?;
+            None
+        }
     };
     add(&st, &actor, org, agent, b).await
 }

@@ -135,7 +135,7 @@ function RunTaskModal({ agent, onClose }: { agent: Agent; onClose: () => void })
 
 /** The organization mail server the Email tool sends through. */
 function MailServerSelect({ value, onChange, agentName }: { value: string | null; onChange: (id: string | null) => void; agentName: string }) {
-  const { org, isAdmin } = useOrg()
+  const { org, can } = useOrg()
   const hosts = useMailHosts()
   const [creating, setCreating] = useState(false)
   const slug = agentName.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '')
@@ -162,7 +162,7 @@ function MailServerSelect({ value, onChange, agentName }: { value: string | null
           ))}
         </Select>
       </Field>
-      {isAdmin && !!hosts.data?.length && (
+      {can('email.manage') && !!hosts.data?.length && (
         <div className="flex items-end pb-[1px]">
           <Button icon={<Plus size={14} />} onClick={() => setCreating(true)}>
             {t('mailhost.newMailboxFor')}
@@ -175,7 +175,7 @@ function MailServerSelect({ value, onChange, agentName }: { value: string | null
 }
 
 function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
-  const { org, isAdmin } = useOrg()
+  const { org, can } = useOrg()
   const qc = useQueryClient()
   const nav = useNavigate()
   const providers = useQuery({ queryKey: ['providers', org.id], queryFn: () => api<Provider[]>(`/api/orgs/${org.id}/providers`), select: chatProviders })
@@ -236,7 +236,7 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
               <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
             </Field>
             <Field label={t('common.team')}>
-              <TeamSelect value={f.team_id ?? ''} onChange={(id) => setF({ ...f, team_id: id || null })} allowNone={isAdmin} />
+              <TeamSelect value={f.team_id ?? ''} onChange={(id) => setF({ ...f, team_id: id || null })} allowNone={can('agents.manage')} />
             </Field>
             <Field label={t('common.provider')}>
               <Select value={f.credential_id ?? ''} onChange={(e) => setF({ ...f, credential_id: e.target.value })}>
@@ -327,7 +327,7 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
 }
 
 function AgentVms({ agent }: { agent: Agent }) {
-  const { org } = useOrg()
+  const { org, can } = useOrg()
   const qc = useQueryClient()
   const nav = useNavigate()
   const [attach, setAttach] = useState(false)
@@ -388,9 +388,11 @@ function AgentVms({ agent }: { agent: Agent }) {
             <Button size="sm" variant="ghost" icon={<Plus size={14} />} onClick={() => setAttach(!attach)}>
               {t('agent.attachVm')}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setNewVm(true)}>
-              {t('common.newVm')}
-            </Button>
+            {can('computers.create') && (
+              <Button size="sm" variant="ghost" onClick={() => setNewVm(true)}>
+                {t('common.newVm')}
+              </Button>
+            )}
           </div>
           <span className="font-mono text-[11.5px] text-fg-3">{t('agent.minMax')}</span>
         </div>

@@ -2,7 +2,7 @@ use crate::{
     audit::{self, By},
     auth::Actor,
     error::{bad, ApiResult, AppError},
-    rbac::org_access,
+    rbac::{org_access, Perm},
     state::AppState,
 };
 use axum::{
@@ -174,7 +174,7 @@ pub async fn create(
     Path(org): Path<Uuid>,
     Json(b): Json<Body>,
 ) -> ApiResult<Json<Value>> {
-    org_access(&st.db, &actor, org).await?.require_admin()?;
+    org_access(&st.db, &actor, org).await?.require(Perm::ProvidersManage)?;
     let name = trimmed(b.name.as_deref()).ok_or_else(|| bad("name is required"))?;
     let kind = ProviderKind::parse(b.kind.as_deref().unwrap_or(""))
         .ok_or_else(|| bad(format!("kind must be one of: {}", ProviderKind::all().collect::<Vec<_>>().join(", "))))?;
@@ -225,7 +225,7 @@ pub async fn update(
     Json(b): Json<Body>,
 ) -> ApiResult<Json<Value>> {
     let (org, _, kind) = org_of(&st, id).await?;
-    org_access(&st.db, &actor, org).await?.require_admin()?;
+    org_access(&st.db, &actor, org).await?.require(Perm::ProvidersManage)?;
     let kind = ProviderKind::parse(&kind).ok_or_else(|| bad(format!("unknown provider kind {kind}")))?;
     let new_key = trimmed(b.api_key.as_deref());
     if let Some(k) = &new_key {
@@ -253,7 +253,7 @@ pub async fn update(
 
 pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     let (org, name, _) = org_of(&st, id).await?;
-    org_access(&st.db, &actor, org).await?.require_admin()?;
+    org_access(&st.db, &actor, org).await?.require(Perm::ProvidersManage)?;
     sqlx::query("DELETE FROM provider_credentials WHERE id = $1").bind(id).execute(&st.db).await?;
     audit::record(&st.db, Some(org), By::User(&actor), "provider.delete", &name).await;
     Ok(Json(json!({ "ok": true })))
@@ -262,7 +262,7 @@ pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uui
 /// Check the credential works: list models where supported, else a one-token request.
 pub async fn test(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     let (org, _, _) = org_of(&st, id).await?;
-    org_access(&st.db, &actor, org).await?.require_admin()?;
+    org_access(&st.db, &actor, org).await?.require(Perm::ProvidersManage)?;
     let p: Provider = match crate::runtime::provider_for(&st, Some(id)).await {
         Ok(p) => p,
         Err(e) => return Ok(Json(json!({ "ok": false, "error": e.to_string() }))),
@@ -309,7 +309,7 @@ pub async fn chatgpt_device_start(
     actor: Actor,
     Path(org): Path<Uuid>,
 ) -> ApiResult<Json<Value>> {
-    org_access(&st.db, &actor, org).await?.require_admin()?;
+    org_access(&st.db, &actor, org).await?.require(Perm::ProvidersManage)?;
     let code = codex::device_start().await.map_err(|e| bad(format!("could not start ChatGPT sign-in: {e}")))?;
     Ok(Json(json!(code)))
 }
@@ -331,7 +331,7 @@ pub async fn chatgpt_device_poll(
     Path(org): Path<Uuid>,
     Json(b): Json<DevicePoll>,
 ) -> ApiResult<Json<Value>> {
-    org_access(&st.db, &actor, org).await?.require_admin()?;
+    org_access(&st.db, &actor, org).await?.require(Perm::ProvidersManage)?;
     let tokens = match codex::device_poll(&b.device_auth_id, &b.user_code).await {
         Ok(None) => return Ok(Json(json!({ "status": "pending" }))),
         Ok(Some(t)) => t,
@@ -399,7 +399,7 @@ pub async fn set_embedding(
     Path(org): Path<Uuid>,
     Json(b): Json<EmbeddingBody>,
 ) -> ApiResult<Json<Value>> {
-    org_access(&st.db, &actor, org).await?.require_admin()?;
+    org_access(&st.db, &actor, org).await?.require(Perm::ProvidersManage)?;
     let Some(cred) = b.credential_id else {
         sqlx::query("UPDATE organizations SET embedding_credential_id = NULL, embedding_model = NULL WHERE id = $1")
             .bind(org)

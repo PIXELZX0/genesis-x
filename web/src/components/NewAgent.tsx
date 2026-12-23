@@ -27,17 +27,20 @@ export function ModelSelect({ provider, value, onChange }: { provider?: Provider
 }
 
 export function NewAgentModal({ onClose }: { onClose: () => void }) {
-  const { org, me, isAdmin } = useOrg()
+  const { org, me, can } = useOrg()
   const qc = useQueryClient()
   const nav = useNavigate()
   const providers = useQuery({ queryKey: ['providers', org.id], queryFn: () => api<Provider[]>(`/api/orgs/${org.id}/providers`), select: chatProviders })
   const vms = useQuery({ queryKey: ['vms', org.id], queryFn: () => api<Vm[]>(`/api/orgs/${org.id}/vms`) })
   const [name, setName] = useState('')
-  const [team, setTeam] = useState(isAdmin ? '' : (org.teams[0]?.id ?? ''))
+  const [team, setTeam] = useState(can('agents.manage') ? '' : (org.teams[0]?.id ?? ''))
   const [providerId, setProviderId] = useState('')
   const [model, setModel] = useState('')
   const [prompt, setPrompt] = useState('')
-  const [source, setSource] = useState<'new' | 'existing'>('new')
+  const [chosen, setSource] = useState<'new' | 'existing'>('new')
+  // A new computer goes where the agent is, so making one there must be allowed.
+  const canNewVm = can('computers.manage') || (can('computers.create') && !!team)
+  const source = canNewVm ? chosen : 'existing'
   const [picked, setPicked] = useState<string[]>([])
 
   const provider = providers.data?.find((p) => p.id === (providerId || providers.data?.[0]?.id))
@@ -68,7 +71,7 @@ export function NewAgentModal({ onClose }: { onClose: () => void }) {
       <Modal title={t('common.newAgent')} onClose={onClose} footer={<Button onClick={onClose}>{t('common.close')}</Button>}>
         <p className="text-[14px] text-fg-2">
           {t('newAgent.needProvider')}{' '}
-          {isAdmin ? (
+          {can('providers.manage') ? (
             <Link className="text-fg underline underline-offset-4" to="/providers" onClick={onClose}>
               {t('newAgent.addProvider')}
             </Link>
@@ -100,7 +103,7 @@ export function NewAgentModal({ onClose }: { onClose: () => void }) {
           <Input mono value={name} onChange={(e) => setName(e.target.value.replace(/\s/g, '-'))} placeholder="triage-bot" autoFocus />
         </Field>
         <Field label={t('common.team')}>
-          <TeamSelect value={team} onChange={(id) => (setTeam(id), setPicked([]))} allowNone={isAdmin} />
+          <TeamSelect value={team} onChange={(id) => (setTeam(id), setPicked([]))} allowNone={can('agents.manage')} />
         </Field>
         <Field label={t('common.provider')}>
           <Select value={provider?.id ?? ''} onChange={(e) => (setProviderId(e.target.value), setModel(''))}>
@@ -120,7 +123,7 @@ export function NewAgentModal({ onClose }: { onClose: () => void }) {
       </Field>
       <Field group label={t('newAgent.where')}>
         <div className="flex gap-3">
-          <Choice title={t('newAgent.newVm')} sub={`${shortImage(null, me.default_image)} · ${t('size.small')}`} active={source === 'new'} onClick={() => setSource('new')} />
+          {canNewVm && <Choice title={t('newAgent.newVm')} sub={`${shortImage(null, me.default_image)} · ${t('size.small')}`} active={source === 'new'} onClick={() => setSource('new')} />}
           <Choice title={t('newAgent.existing')} sub={picked.length ? t('newAgent.selected', { n: picked.length }) : t('newAgent.available', { n: teamVms.length })} active={source === 'existing'} onClick={() => setSource('existing')} />
         </div>
       </Field>

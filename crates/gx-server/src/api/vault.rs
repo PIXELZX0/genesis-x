@@ -4,7 +4,7 @@ use crate::{
     audit::{self, By},
     auth::Actor,
     error::{bad, forbidden, ApiResult, AppError},
-    rbac::{org_access, Access},
+    rbac::{org_access, Access, Res},
     state::AppState,
     vault::{self, Item, Totp, ITEM_COLS},
     webauthn::from_b64url,
@@ -156,11 +156,11 @@ fn placement(acc: &Access, scope: &str, team: Option<Uuid>) -> ApiResult<(Option
         "personal" => Ok((None, Some(acc.user_id))),
         "team" => {
             let t = team.ok_or_else(|| bad("choose the team the item belongs to"))?;
-            acc.require_create(Some(t))?;
+            acc.require_create(Res::Vault, Some(t))?;
             Ok((Some(t), None))
         }
         "org" => {
-            acc.require_create(None)?;
+            acc.require_create(Res::Vault, None)?;
             Ok((None, None))
         }
         _ => Err(bad("scope must be personal, team or org")),
@@ -265,7 +265,13 @@ pub async fn update(
 ) -> ApiResult<Json<Value>> {
     let (it, acc) = load_managed(&st, &actor, id).await?;
     let name = b.name.as_deref().map(clean_name).transpose()?;
-    let place = b.scope.as_deref().map(|s| placement(&acc, s, b.team_id)).transpose()?;
+    // Only moving an item needs the right to put one where it goes.
+    let place = b
+        .scope
+        .as_deref()
+        .filter(|s| *s != it.scope() || (*s == "team" && b.team_id != it.team_id))
+        .map(|s| placement(&acc, s, b.team_id))
+        .transpose()?;
     let secret = b.secret.as_deref().map(clean_secret).transpose()?;
     if it.kind == "api_key" && matches!(secret, Some(None)) {
         return Err(bad("an API key item needs its key"));
@@ -370,7 +376,7 @@ async fn set_grants(st: &AppState, actor: &Actor, acc: &Access, it: &Item, want:
                 .fetch_optional(&st.db)
                 .await?;
         let (org, team, by, name) = row.ok_or_else(|| AppError::NotFound("agent".into()))?;
-        if org != it.org_id || !acc.can_manage(team, by) {
+        if org != it.org_id || !acc.can_manage(Res::Agents, team, by) {
             return Err(AppError::Forbidden(format!("you cannot give vault items to {name}")));
         }
         sqlx::query(
@@ -446,7 +452,7 @@ pub async fn put_agent_items(
     Json(b): Json<AgentItemsBody>,
 ) -> ApiResult<Json<Value>> {
     let (agent, acc) = super::agents::load(&st, &actor, id).await?;
-    acc.require_manage(agent.team_id, agent.created_by)?;
+    acc.require_manage(Res::Agents, agent.team_id, agent.created_by)?;
     vault::require_unlocked(&st, &actor).await?;
     let have: Vec<Uuid> = sqlx::query_scalar("SELECT item_id FROM agent_vault_items WHERE agent_id = $1")
         .bind(id)

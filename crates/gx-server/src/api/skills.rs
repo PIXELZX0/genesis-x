@@ -5,7 +5,7 @@ use crate::{
     audit::{self, By},
     auth::Actor,
     error::{bad, forbidden, ApiResult, AppError},
-    rbac::{org_access, Access},
+    rbac::{org_access, Access, Perm, Res},
     runtime::{harness::Harness, skills},
     state::AppState,
 };
@@ -63,7 +63,7 @@ async fn agent_choices(st: &AppState, org: Uuid) -> ApiResult<Vec<(Uuid, String,
 /// Whether the person may edit this skill: admins and its author, and for agent
 /// writing (a draft or a proposed change) people who manage the agent.
 async fn can_edit(st: &AppState, acc: &Access, r: &Row) -> ApiResult<bool> {
-    if acc.is_admin() || (r.created_by.is_some() && r.created_by == Some(acc.user_id)) {
+    if acc.can(Perm::SkillsManage) || (r.created_by.is_some() && r.created_by == Some(acc.user_id)) {
         return Ok(true);
     }
     let agent: Option<Uuid> = sqlx::query_scalar("SELECT COALESCE(pending_agent, CASE WHEN status = 'draft' THEN created_by_agent END) FROM skills WHERE id = $1")
@@ -76,7 +76,7 @@ async fn can_edit(st: &AppState, acc: &Access, r: &Row) -> ApiResult<bool> {
             .bind(agent)
             .fetch_optional(&st.db)
             .await?;
-    Ok(a.is_some_and(|(team, by)| acc.can_manage(team, by)))
+    Ok(a.is_some_and(|(team, by)| acc.can_manage(Res::Agents, team, by)))
 }
 
 fn row_json(r: &Row, agents: &[(Uuid, String, Option<Vec<Uuid>>)], full: bool, can_edit: bool) -> Value {
@@ -112,7 +112,7 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid
     let agents = agent_choices(&st, org).await?;
     Ok(Json(json!({
         "skills": rows.iter().map(|r| row_json(r, &agents, false, false)).collect::<Vec<_>>(),
-        "can_create": acc.is_admin(),
+        "can_create": acc.can(Perm::SkillsManage),
     })))
 }
 
@@ -149,7 +149,7 @@ pub async fn create(
     Json(b): Json<CreateBody>,
 ) -> ApiResult<Json<Value>> {
     let acc = org_access(&st.db, &actor, org).await?;
-    acc.require_admin()?;
+    acc.require(Perm::SkillsManage)?;
     let (name, desc, body, source) = match b.skill_md {
         Some(md) => {
             let (n, d, b) = skills::parse_skill_md(&md).map_err(bad)?;
@@ -278,7 +278,7 @@ pub async fn discard(State(st): State<AppState>, actor: Actor, Path(id): Path<Uu
 
 pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     let (r, acc) = load(&st, &actor, id).await?;
-    if !(acc.is_admin() || r.created_by == Some(actor.user_id)) {
+    if !(acc.can(Perm::SkillsManage) || r.created_by == Some(actor.user_id)) {
         return Err(forbidden());
     }
     sqlx::query("DELETE FROM skills WHERE id = $1").bind(id).execute(&st.db).await?;

@@ -9,7 +9,7 @@ use crate::{
     audit::{self, By},
     auth::Actor,
     error::{bad, forbidden, ApiResult, AppError},
-    rbac::{org_access, Access},
+    rbac::{org_access, Access, Res},
     state::AppState,
 };
 use axum::{
@@ -355,7 +355,7 @@ async fn usable_agents(
         return Err(bad("unknown agent"));
     }
     for (_, name, t) in &rows {
-        if !acc.can_view(*t) {
+        if !acc.can_view(Res::Agents, *t) {
             return Err(bad("unknown agent"));
         }
         if t.is_some() && team.is_some() && *t != team {

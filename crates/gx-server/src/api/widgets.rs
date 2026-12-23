@@ -6,7 +6,7 @@ use crate::{
     audit::{self, By},
     auth::Actor,
     error::{bad, ApiResult, AppError},
-    rbac::org_access,
+    rbac::{org_access, Res},
     runtime::{pg_json, tools::AGENT_COLS},
     state::AppState,
     widgets::{self, Row},
@@ -142,7 +142,7 @@ pub async fn home(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid
         "SELECT {AGENT_COLS} FROM agents WHERE org_id = $1 AND ($2 OR team_id IS NULL OR team_id = ANY($3)) ORDER BY name"
     ))
     .bind(org)
-    .bind(acc.is_admin())
+    .bind(acc.all(Res::Agents))
     .bind(&teams)
     .fetch_all(&st.db)
     .await?;

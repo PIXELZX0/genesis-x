@@ -4,6 +4,7 @@ use crate::{
     crypto::{hash_password, sha256_hex, token, verify_password},
     error::{bad, ApiResult, AppError},
     mail::{self, Outgoing},
+    rbac::{OrgRole, Perms},
     state::AppState,
 };
 use axum::{
@@ -131,9 +132,10 @@ pub async fn register(State(st): State<AppState>, Json(r): Json<Register>) -> Ap
     let joined: Vec<(Uuid, String)> = if invite.is_some() {
         // Every organization that invited this address, not only the link's.
         sqlx::query_as(
-            "WITH i AS (DELETE FROM org_invites WHERE email = $1 AND expires_at > now() RETURNING org_id, role)
-             INSERT INTO org_members (org_id, user_id, role) SELECT org_id, $2, role FROM i
-             ON CONFLICT DO NOTHING RETURNING org_id, role",
+            "WITH i AS (DELETE FROM org_invites WHERE email = $1 AND expires_at > now() RETURNING org_id, role, role_id)
+             INSERT INTO org_members (org_id, user_id, role, role_id) SELECT org_id, $2, role, role_id FROM i
+             ON CONFLICT DO NOTHING
+             RETURNING org_id, COALESCE((SELECT name FROM org_roles r WHERE r.id = role_id), role)",
         )
         .bind(&email)
         .bind(id)
@@ -242,16 +244,17 @@ pub struct TokenQuery {
 
 /// `GET /api/auth/invite?token=`: who invited the holder of an invitation link.
 pub async fn invite_info(State(st): State<AppState>, Query(q): Query<TokenQuery>) -> ApiResult<Json<Value>> {
-    let row: Option<(String, String, String, Option<String>)> = sqlx::query_as(
-        "SELECT i.email, i.role, o.name, u.name FROM org_invites i JOIN organizations o ON o.id = i.org_id
+    let row: Option<(String, String, Option<String>, String, Option<String>)> = sqlx::query_as(
+        "SELECT i.email, i.role, r.name, o.name, u.name FROM org_invites i JOIN organizations o ON o.id = i.org_id
+         LEFT JOIN org_roles r ON r.id = i.role_id
          LEFT JOIN users u ON u.id = i.invited_by WHERE i.token_hash = $1 AND i.expires_at > now()",
     )
     .bind(sha256_hex(q.token.trim()))
     .fetch_optional(&st.db)
     .await?;
-    let (email, role, org, by) =
+    let (email, role, role_name, org, by) =
         row.ok_or_else(|| bad("this invitation has expired or was withdrawn; ask for a new one"))?;
-    Ok(Json(json!({ "email": email, "role": role, "org": org, "invited_by": by })))
+    Ok(Json(json!({ "email": email, "role": role, "role_name": role_name, "org": org, "invited_by": by })))
 }
 
 #[derive(Deserialize)]
@@ -370,8 +373,10 @@ pub async fn logout(State(st): State<AppState>, headers: HeaderMap) -> ApiResult
 }
 
 pub async fn me(State(st): State<AppState>, actor: Actor) -> ApiResult<Json<Value>> {
-    let orgs: Vec<(Uuid, String, String)> = sqlx::query_as(
-        "SELECT o.id, o.name, m.role FROM org_members m JOIN organizations o ON o.id = m.org_id WHERE m.user_id = $1 ORDER BY o.created_at",
+    type Row = (Uuid, String, String, Option<String>, Option<Vec<String>>);
+    let orgs: Vec<Row> = sqlx::query_as(
+        "SELECT o.id, o.name, m.role, r.name, r.permissions FROM org_members m JOIN organizations o ON o.id = m.org_id
+         LEFT JOIN org_roles r ON r.id = m.role_id WHERE m.user_id = $1 ORDER BY o.created_at",
     )
     .bind(actor.user_id)
     .fetch_all(&st.db)
@@ -384,11 +389,13 @@ pub async fn me(State(st): State<AppState>, actor: Actor) -> ApiResult<Json<Valu
     .await?;
     let orgs: Vec<Value> = orgs
         .into_iter()
-        .filter(|(id, _, _)| actor.key.as_ref().is_none_or(|k| k.org_id == *id))
-        .map(|(id, name, role)| {
+        .filter(|o| actor.key.as_ref().is_none_or(|k| k.org_id == o.0))
+        .map(|(id, name, role, role_name, custom)| {
             let t: Vec<Value> =
                 teams.iter().filter(|t| t.1 == id).map(|t| json!({ "id": t.0, "name": t.2, "role": t.3 })).collect();
-            json!({ "id": id, "name": name, "role": role, "teams": t })
+            // What the panel offers follows from these; the routes check them again.
+            let perms = Perms::for_member(OrgRole::parse(&role).unwrap_or(OrgRole::Member), custom.as_deref());
+            json!({ "id": id, "name": name, "role": role, "role_name": role_name, "permissions": perms.names(), "teams": t })
         })
         .collect();
     Ok(Json(json!({

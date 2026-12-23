@@ -11,7 +11,7 @@ import { t, tr } from '../i18n'
 
 
 export default function ApiKeys() {
-  const { org } = useOrg()
+  const { org, can } = useOrg()
   const qc = useQueryClient()
   const [creating, setCreating] = useState(false)
   const keys = useQuery({ queryKey: ['keys', org.id], queryFn: () => api<ApiKey[]>(`/api/orgs/${org.id}/keys`) })
@@ -23,9 +23,11 @@ export default function ApiKeys() {
         title={t('nav.keys')}
         subtitle={t('keys.subtitle')}
         actions={
-          <Button variant="primary" icon={<Plus size={16} />} onClick={() => setCreating(true)}>
-            {t('keys.new')}
-          </Button>
+          can('keys.create') && (
+            <Button variant="primary" icon={<Plus size={16} />} onClick={() => setCreating(true)}>
+              {t('keys.new')}
+            </Button>
+          )
         }
       />
       <ErrorText error={revoke.error} />

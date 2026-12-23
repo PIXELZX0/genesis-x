@@ -5,7 +5,7 @@ use crate::{
     auth::Actor,
     error::{bad, ApiResult, AppError},
     mail::{self, Outgoing, Smtp, SmtpInput},
-    rbac::org_access,
+    rbac::{org_access, Perm},
     state::AppState,
 };
 use axum::{
@@ -225,7 +225,7 @@ pub async fn create(
     Path(org): Path<Uuid>,
     Json(b): Json<ServerBody>,
 ) -> ApiResult<Json<Value>> {
-    org_access(&st.db, &actor, org).await?.require_admin()?;
+    org_access(&st.db, &actor, org).await?.require(Perm::EmailManage)?;
     let name = b.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).ok_or_else(|| bad("name is required"))?;
     let c = b.smtp.check()?;
     let allowed = allowed_list(&b)?.unwrap_or_default();
@@ -280,7 +280,7 @@ pub async fn update(
     Json(b): Json<ServerBody>,
 ) -> ApiResult<Json<Value>> {
     let (org, old) = org_of(&st, id).await?;
-    org_access(&st.db, &actor, org).await?.require_admin()?;
+    org_access(&st.db, &actor, org).await?.require(Perm::EmailManage)?;
     let name = b.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&old).to_string();
     let c = b.smtp.check()?;
     let allowed = allowed_list(&b)?;
@@ -336,7 +336,7 @@ pub async fn delete(
     Query(q): Query<DeleteQuery>,
 ) -> ApiResult<Json<Value>> {
     let (org, name, mailbox, host) = org_mailbox(&st, id).await?;
-    org_access(&st.db, &actor, org).await?.require_admin()?;
+    org_access(&st.db, &actor, org).await?.require(Perm::EmailManage)?;
     if let (true, Some(address)) = (q.mailbox, &mailbox) {
         super::mail_hosts::delete_mailbox(&st, host, address).await?;
         audit::record(&st.db, Some(org), By::User(&actor), "mail_host.mailbox.delete", address).await;
@@ -355,7 +355,7 @@ pub async fn test(
     Json(b): Json<TestBody>,
 ) -> ApiResult<Json<Value>> {
     let (org, _) = org_of(&st, id).await?;
-    org_access(&st.db, &actor, org).await?.require_admin()?;
+    org_access(&st.db, &actor, org).await?.require(Perm::EmailManage)?;
     let s = mail::server(&st, id).await?.ok_or_else(|| AppError::NotFound("mail server".into()))?;
     let to = test_to(&actor, &b)?;
     Ok(Json(send_test(&s.smtp, &to, &s.name, &headers).await))
@@ -365,7 +365,7 @@ pub async fn test(
 /// (a failure is a result, not an error).
 pub async fn test_reading(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     let (org, _) = org_of(&st, id).await?;
-    org_access(&st.db, &actor, org).await?.require_admin()?;
+    org_access(&st.db, &actor, org).await?.require(Perm::EmailManage)?;
     let s = mail::server(&st, id).await?.ok_or_else(|| AppError::NotFound("mail server".into()))?;
     let imap = s.imap.ok_or_else(|| bad("reading is not turned on for this mail server"))?;
     let started = Instant::now();

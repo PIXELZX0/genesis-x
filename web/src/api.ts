@@ -102,6 +102,39 @@ export function wsUrl(path: string) {
 
 export type OrgRole = 'owner' | 'admin' | 'member'
 
+/** What a role can allow, as the server names it (`Perm` in rbac.rs). */
+export type Perm =
+  | 'org.manage'
+  | 'members.manage'
+  | 'teams.manage'
+  | 'audit.view'
+  | 'providers.manage'
+  | 'email.manage'
+  | 'plugins.manage'
+  | 'skills.manage'
+  | 'keys.create'
+  | 'keys.manage'
+  | `${'agents' | 'computers' | 'storage' | 'vault'}.${'create' | 'manage'}`
+
+/** A role in the organization: a built-in one (its id is an OrgRole) or one it made. */
+export interface Role {
+  id: string
+  builtin: boolean
+  name: string
+  description: string
+  permissions: Perm[]
+  /** Whether you may give it to someone. */
+  assignable: boolean
+  member_count: number
+  invite_count: number
+}
+
+export interface Roles {
+  permissions: Perm[]
+  can_edit: boolean
+  roles: Role[]
+}
+
 export interface Me {
   id: string
   name: string
@@ -111,7 +144,7 @@ export interface Me {
   desktop_image: string
   kali_image: string
   kali_desktop_image: string
-  orgs: { id: string; name: string; role: OrgRole; teams: { id: string; name: string; role: string }[] }[]
+  orgs: { id: string; name: string; role: OrgRole; role_name: string | null; permissions: Perm[]; teams: { id: string; name: string; role: string }[] }[]
 }
 
 export interface Vm {
@@ -408,6 +441,8 @@ export interface Invite {
   id: string
   email: string
   role: OrgRole
+  role_id: string | null
+  role_name: string | null
   invited_by: string | null
   created_at: string
   expires_at: string
@@ -471,6 +506,10 @@ export interface Member {
   name: string
   email: string
   role: OrgRole
+  role_id: string | null
+  role_name: string | null
+  /** Whether you may give them another role, or remove them. */
+  can_change: boolean
   teams: { id: string; name: string; role: string }[]
   last_active: string | null
 }

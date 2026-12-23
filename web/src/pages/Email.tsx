@@ -11,7 +11,8 @@ import { t } from '../i18n'
 
 /** The organization's mail servers, which agents send email through. */
 export default function Email() {
-  const { org, isAdmin } = useOrg()
+  const { org, can } = useOrg()
+  const canManage = can('email.manage')
   const qc = useQueryClient()
   const [editing, setEditing] = useState<MailServer | 'new' | null>(null)
   const [deleting, setDeleting] = useState<MailServer | null>(null)
@@ -39,7 +40,7 @@ export default function Email() {
         title={t('nav.email')}
         subtitle={t('email.subtitle', { org: org.name })}
         actions={
-          isAdmin && (
+          canManage && (
             <>
               <Button icon={<Plug size={15} />} onClick={() => setConnecting(true)}>
                 {t('mailhost.connect')}
@@ -56,7 +57,7 @@ export default function Email() {
       <Panel className="mt-6" title={t('email.servers')} action={list.data && list.data.length > 0 && <span className="font-mono text-[11px] text-fg-3">{list.data.length === 1 ? t('email.countOne') : t('email.count', { n: list.data.length })}</span>}>
         {list.data?.length === 0 ? (
           <Empty icon={<Mail size={26} />} title={t('email.none')}>
-            {isAdmin ? t('email.noneBody') : t('email.noneMember')}
+            {canManage ? t('email.noneBody') : t('email.noneMember')}
           </Empty>
         ) : (
           <Table>
@@ -106,7 +107,7 @@ export default function Email() {
                   </Td>
                   <Td className="font-mono text-[12.5px]">{m.agent_count}</Td>
                   <Td>
-                    {isAdmin && (
+                    {canManage && (
                       <span className="flex items-center justify-end gap-3">
                         <Button size="sm" icon={<Send size={12} />} disabled={testing} onClick={() => test.mutate(m)}>
                           {t('email.sendTest')}
@@ -157,7 +158,8 @@ export default function Email() {
 
 /** Mail hosts: servers Genesis X creates mailboxes on. */
 function MailHostsPanel() {
-  const { org, isAdmin } = useOrg()
+  const { org, can } = useOrg()
+  const canManage = can('email.manage')
   const qc = useQueryClient()
   const hosts = useMailHosts()
   const [editing, setEditing] = useState<MailHost | null>(null)
@@ -181,7 +183,7 @@ function MailHostsPanel() {
         </thead>
         <tbody>
           {hosts.data.map((h) => (
-            <HostRow key={h.id} host={h} admin={isAdmin} onNew={() => setCreating(h)} onEdit={() => setEditing(h)} onDisconnect={() => confirm(t('mailhost.disconnectConfirm', { name: h.name })) && disconnect.mutate(h.id)} />
+            <HostRow key={h.id} host={h} admin={canManage} onNew={() => setCreating(h)} onEdit={() => setEditing(h)} onDisconnect={() => confirm(t('mailhost.disconnectConfirm', { name: h.name })) && disconnect.mutate(h.id)} />
           ))}
         </tbody>
       </Table>

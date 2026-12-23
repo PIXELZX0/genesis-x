@@ -3,7 +3,7 @@ use crate::{
     audit::{self, By},
     auth::Actor,
     error::{bad, ApiResult, AppError},
-    rbac::{org_access, Access},
+    rbac::{org_access, Access, Res},
     runtime::{
         self,
         harness::Harness,
@@ -122,7 +122,7 @@ pub async fn load(st: &AppState, actor: &Actor, id: Uuid) -> ApiResult<(AgentRow
         .await?
         .ok_or_else(|| AppError::NotFound("agent".into()))?;
     let acc = org_access(&st.db, actor, a.org_id).await?;
-    acc.require_view(a.team_id)?;
+    acc.require_view(Res::Agents, a.team_id)?;
     Ok((a, acc))
 }
 
@@ -133,14 +133,14 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid
         "SELECT {AGENT_COLS} FROM agents WHERE org_id = $1 AND ($2 OR team_id IS NULL OR team_id = ANY($3)) ORDER BY name"
     ))
     .bind(org)
-    .bind(acc.is_admin())
+    .bind(acc.all(Res::Agents))
     .bind(&teams)
     .fetch_all(&st.db)
     .await?;
     let mut out = Vec::with_capacity(rows.len());
     for r in &rows {
         let mut v = agent_json(&st, r).await?;
-        v["can_manage"] = json!(acc.can_manage(r.team_id, r.created_by));
+        v["can_manage"] = json!(acc.can_manage(Res::Agents, r.team_id, r.created_by));
         out.push(v);
     }
     Ok(Json(json!(out)))
@@ -240,7 +240,7 @@ async fn check_delegates(st: &AppState, acc: &Access, org: Uuid, h: &Option<Harn
             .fetch_optional(&st.db)
             .await?;
         match team {
-            Some((t,)) if acc.can_view(t) => {}
+            Some((t,)) if acc.can_view(Res::Agents, t) => {}
             _ => return Err(bad("unknown agent to delegate or write to")),
         }
     }
@@ -278,6 +278,20 @@ async fn check_credential(st: &AppState, org: Uuid, cred: Uuid) -> ApiResult<()>
     }
 }
 
+/// An agent makes computers and vault items on its own once allowed to, so only someone
+/// who may make them where the agent is can allow it.
+fn check_permissions(acc: &Access, team: Option<Uuid>, had: &Perms, want: &Option<Perms>) -> ApiResult<()> {
+    let Some(want) = want else { return Ok(()) };
+    let refuse = |what: &str| Err(AppError::Forbidden(format!("your role does not let you allow an agent to {what}")));
+    if want.vm_create && !had.vm_create && !acc.can_create(Res::Computers, team) {
+        return refuse("create computers");
+    }
+    if want.vault_save && !had.vault_save && !acc.can_create(Res::Vault, team) {
+        return refuse("save to the vault");
+    }
+    Ok(())
+}
+
 /// Computers an agent may be attached to: same org, visible to the user, and in the agent's team
 /// (or org-wide).
 async fn check_vms(st: &AppState, acc: &Access, team: Option<Uuid>, ids: &[Uuid]) -> ApiResult<()> {
@@ -291,7 +305,7 @@ async fn check_vms(st: &AppState, acc: &Access, team: Option<Uuid>, ids: &[Uuid]
         return Err(bad("unknown computer"));
     }
     for (_, vt) in rows {
-        if !acc.can_view(vt) || (vt.is_some() && vt != team) {
+        if !acc.can_view(Res::Computers, vt) || (vt.is_some() && vt != team) {
             return Err(bad("a computer from another team cannot be attached to this agent"));
         }
     }
@@ -307,7 +321,7 @@ pub async fn create(
     validate(&b)?;
     let acc = org_access(&st.db, &actor, org).await?;
     let team = b.team_id.flatten();
-    acc.require_create(team)?;
+    acc.require_create(Res::Agents, team)?;
     let name = b.name.as_deref().map(str::trim).ok_or_else(|| bad("name is required"))?.to_string();
     let model = b
         .model
@@ -321,6 +335,7 @@ pub async fn create(
     check_fallbacks(&st, org, &b.harness).await?;
     check_delegates(&st, &acc, org, &b.harness).await?;
     check_mail_server(&st, org, b.mail_server_id).await?;
+    check_permissions(&acc, team, &Perms::default(), &b.permissions)?;
     if let Some(t) = team {
         let q: (Option<i32>, i64) = sqlx::query_as("SELECT t.max_agents, (SELECT COUNT(*) FROM agents WHERE team_id = t.id) FROM teams t WHERE t.id = $1 AND t.org_id = $2")
             .bind(t)
@@ -412,7 +427,7 @@ pub async fn create(
 pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     let (a, acc) = load(&st, &actor, id).await?;
     let mut v = agent_json(&st, &a).await?;
-    v["can_manage"] = json!(acc.can_manage(a.team_id, a.created_by));
+    v["can_manage"] = json!(acc.can_manage(Res::Agents, a.team_id, a.created_by));
     Ok(Json(v))
 }
 
@@ -424,7 +439,7 @@ pub async fn update(
 ) -> ApiResult<Json<Value>> {
     validate(&b)?;
     let (a, acc) = load(&st, &actor, id).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     if let Some(c) = b.credential_id {
         check_credential(&st, a.org_id, c).await?;
     }
@@ -433,11 +448,12 @@ pub async fn update(
     check_mail_server(&st, a.org_id, b.mail_server_id).await?;
     let team = match b.team_id {
         Some(t) if t != a.team_id => {
-            acc.require_create(t)?;
+            acc.require_create(Res::Agents, t)?;
             Some(t)
         }
         _ => None,
     };
+    check_permissions(&acc, team.unwrap_or(a.team_id), &a.perms(), &b.permissions)?;
     let effort_set = b.effort.is_some();
     sqlx::query(
         "UPDATE agents SET name = COALESCE($2, name), description = COALESCE($3, description),
@@ -477,7 +493,7 @@ pub async fn update(
 
 pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     let (a, acc) = load(&st, &actor, id).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     sqlx::query("DELETE FROM agents WHERE id = $1").bind(id).execute(&st.db).await?;
     audit::record(&st.db, Some(a.org_id), By::User(&actor), "agent.delete", &a.name).await;
     Ok(Json(json!({ "ok": true })))
@@ -496,14 +512,18 @@ pub async fn set_vms(
     Json(b): Json<SetVms>,
 ) -> ApiResult<Json<Value>> {
     let (a, acc) = load(&st, &actor, id).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     let mut ids = b.vm_ids;
     ids.sort();
     ids.dedup();
     if ids.is_empty() {
         return Err(bad("an agent needs at least one computer"));
     }
-    check_vms(&st, &acc, a.team_id, &ids).await?;
+    // Those it has already stay, whether or not the person sees them.
+    let had: Vec<Uuid> =
+        sqlx::query_scalar("SELECT vm_id FROM agent_vms WHERE agent_id = $1").bind(id).fetch_all(&st.db).await?;
+    let new: Vec<Uuid> = ids.iter().filter(|v| !had.contains(v)).copied().collect();
+    check_vms(&st, &acc, a.team_id, &new).await?;
     let default = b.default.filter(|d| ids.contains(d)).unwrap_or(ids[0]);
     let mut tx = st.db.begin().await?;
     sqlx::query("DELETE FROM agent_vms WHERE agent_id = $1").bind(id).execute(&mut *tx).await?;
@@ -584,7 +604,7 @@ pub async fn add_mcp(
     Json(b): Json<McpBody>,
 ) -> ApiResult<Json<Value>> {
     let (a, acc) = load(&st, &actor, id).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     let name = b.name.trim();
     if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return Err(bad("MCP server names use letters, digits, '-' or '_'"));
@@ -624,7 +644,7 @@ pub async fn delete_mcp(
     Path((id, mid)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<Json<Value>> {
     let (a, acc) = load(&st, &actor, id).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     sqlx::query("DELETE FROM mcp_servers WHERE id = $1 AND agent_id = $2").bind(mid).bind(id).execute(&st.db).await?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -718,7 +738,7 @@ pub async fn set_long_term_memory(
     Json(b): Json<LongTermBody>,
 ) -> ApiResult<Json<Value>> {
     let (a, acc) = load(&st, &actor, id).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     runtime::memory::set_long_term(&st, id, None, &b.content).await.map_err(bad)?;
     audit::record(&st.db, Some(a.org_id), By::User(&actor), "agent.long_term_memory.edit", &a.name).await;
     let (content, at) = runtime::memory::get_long_term(&st, id).await.map_err(anyhow::Error::msg)?;
@@ -731,7 +751,7 @@ pub async fn delete_memory(
     Path((id, name)): Path<(Uuid, String)>,
 ) -> ApiResult<Json<Value>> {
     let (a, acc) = load(&st, &actor, id).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     let r = sqlx::query("DELETE FROM agent_memories WHERE agent_id = $1 AND name = $2")
         .bind(id)
         .bind(&name)
@@ -916,7 +936,7 @@ pub async fn add_hook(
     Json(b): Json<HookBody>,
 ) -> ApiResult<Json<Value>> {
     let (a, acc) = load(&st, &actor, id).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     let event = b.event.unwrap_or_default();
     let url = b.url.unwrap_or_default().trim().to_string();
     let tools: Vec<String> = b.tools.unwrap_or_default().into_iter().map(|t| t.trim().to_string()).collect();
@@ -952,7 +972,7 @@ pub async fn update_hook(
     Json(b): Json<HookBody>,
 ) -> ApiResult<Json<Value>> {
     let (a, acc) = load(&st, &actor, id).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     let cur: (String, String, Vec<String>, bool, i32, bool) = sqlx::query_as(
         "SELECT event, url, tools, blocking, timeout_ms, enabled FROM agent_hooks WHERE id = $1 AND agent_id = $2",
     )
@@ -995,7 +1015,7 @@ pub async fn delete_hook(
     Path((id, hid)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<Json<Value>> {
     let (a, acc) = load(&st, &actor, id).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     let url: Option<String> =
         sqlx::query_scalar("DELETE FROM agent_hooks WHERE id = $1 AND agent_id = $2 RETURNING url")
             .bind(hid)
@@ -1016,7 +1036,7 @@ pub async fn rotate_hook(
     Path((id, hid)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<Json<Value>> {
     let (a, acc) = load(&st, &actor, id).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     let secret = crate::crypto::token("gxhook_");
     let n = sqlx::query("UPDATE agent_hooks SET secret_enc = $3 WHERE id = $1 AND agent_id = $2")
         .bind(hid)
@@ -1039,7 +1059,7 @@ pub async fn test_hook(
     Path((id, hid)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<Json<Value>> {
     let (a, acc) = load(&st, &actor, id).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM agent_hooks WHERE id = $1 AND agent_id = $2)")
         .bind(hid)
         .bind(id)
@@ -1104,7 +1124,7 @@ pub async fn decide_suggestion(
     Json(b): Json<DecideSuggestion>,
 ) -> ApiResult<Json<Value>> {
     let (a, acc) = load(&st, &actor, id).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     let status: Option<String> =
         sqlx::query_scalar("SELECT status FROM memory_suggestions WHERE id = $1 AND agent_id = $2")
             .bind(sid)

@@ -5,7 +5,7 @@ use crate::{
     error::{bad, ApiResult, AppError},
     mail,
     mailhost::{self, Host, Kind},
-    rbac::org_access,
+    rbac::{org_access, Perm},
     state::AppState,
 };
 use axum::{
@@ -119,7 +119,7 @@ pub async fn create(
     Path(org): Path<Uuid>,
     Json(b): Json<HostBody>,
 ) -> ApiResult<Json<Value>> {
-    org_access(&st.db, &actor, org).await?.require_admin()?;
+    org_access(&st.db, &actor, org).await?.require(Perm::EmailManage)?;
     let c = check(b, None).await?;
     let id = Uuid::new_v4();
     sqlx::query(
@@ -159,7 +159,7 @@ pub async fn update(
     Json(b): Json<HostBody>,
 ) -> ApiResult<Json<Value>> {
     let (org, old) = load(&st, id).await?;
-    org_access(&st.db, &actor, org).await?.require_admin()?;
+    org_access(&st.db, &actor, org).await?.require(Perm::EmailManage)?;
     let old_name: String =
         sqlx::query_scalar("SELECT name FROM mail_hosts WHERE id = $1").bind(id).fetch_one(&st.db).await?;
     let c = check(b, Some((old_name, old))).await?;
@@ -192,7 +192,7 @@ pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uui
         .fetch_optional(&st.db)
         .await?
         .ok_or_else(|| AppError::NotFound("mail host".into()))?;
-    org_access(&st.db, &actor, org).await?.require_admin()?;
+    org_access(&st.db, &actor, org).await?.require(Perm::EmailManage)?;
     sqlx::query("DELETE FROM mail_hosts WHERE id = $1").bind(id).execute(&st.db).await?;
     audit::record(&st.db, Some(org), By::User(&actor), "mail_host.disconnect", &name).await;
     Ok(Json(json!({ "ok": true })))
@@ -201,7 +201,7 @@ pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uui
 /// `GET /api/mail-hosts/{id}/domains`
 pub async fn domains(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     let (org, host) = load(&st, id).await?;
-    org_access(&st.db, &actor, org).await?.require_admin()?;
+    org_access(&st.db, &actor, org).await?.require(Perm::EmailManage)?;
     Ok(Json(json!(host.domains().await.map_err(bad)?)))
 }
 
@@ -230,7 +230,7 @@ pub async fn create_mailbox(
     Json(b): Json<MailboxBody>,
 ) -> ApiResult<Json<Value>> {
     let (org, host) = load(&st, host_id).await?;
-    org_access(&st.db, &actor, org).await?.require_admin()?;
+    org_access(&st.db, &actor, org).await?.require(Perm::EmailManage)?;
     let local = mailhost::local_part(&b.local_part).map_err(bad)?;
     let domain = b.domain.trim().trim_start_matches('@').to_lowercase();
     if domain.is_empty() {

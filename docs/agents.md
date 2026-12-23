@@ -30,6 +30,8 @@ What an agent is, the rules it runs under, and how its runs are managed.
   - Organization owners/admins manage the whole organization, and rename it under **Members › Rename organization**.
   - Team maintainers manage team resources.
   - Members use and view resources, and manage the ones they created.
+  - Owners and admins make further roles under **Members › Roles** (`/api/orgs/{org}/roles`), each with its own permissions, and give one to a member in place of the plain member role. A role can allow the organization's name, members, teams, the audit log, model providers, email, plugins, skills and API keys; and for agents, computers, storage and the vault, `create` (in the person's own teams) and `manage` (all of them, in every team). It can also take away what members usually have, such as making API keys. Changes apply at once.
+  - Whoever may manage members gives only roles that allow no more than their own, and cannot change people who have more. Defining roles and reading other people's chats stay with owners and admins, and a role someone has cannot be deleted.
   - Nodes are managed only by the system administrator (the first account).
 
 ## Agent harness

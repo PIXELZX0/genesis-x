@@ -61,7 +61,7 @@ function Decline({ a, note }: { a: Approval; note?: string }) {
 }
 
 function SecretForm({ a }: { a: Approval }) {
-  const { org, isAdmin } = useOrg()
+  const { org, can } = useOrg()
   const answered = useAnswered(a)
   const s = (k: string) => (typeof a.input[k] === 'string' ? (a.input[k] as string) : '')
   const kind = s('kind') === 'api_key' ? 'api_key' : 'login'
@@ -73,7 +73,7 @@ function SecretForm({ a }: { a: Approval }) {
   const [sites, setSites] = useState((Array.isArray(a.input.sites) ? (a.input.sites as string[]) : []).join(', '))
   const [env, setEnv] = useState(s('env_name'))
   // Where the agent's team keeps things, when it has one; otherwise the person's own.
-  const teamOk = !!a.agent.team_id && org.teams.some((tm) => tm.id === a.agent.team_id)
+  const teamOk = can('vault.create') && !!a.agent.team_id && org.teams.some((tm) => tm.id === a.agent.team_id)
   const [scope, setScope] = useState<'personal' | 'team' | 'org'>('personal')
   const [itemId, setItemId] = useState('')
   const give = useMutation({
@@ -99,7 +99,7 @@ function SecretForm({ a }: { a: Approval }) {
   const scopes = [
     { id: 'personal' as const, label: t('vault.scope.personal') },
     ...(teamOk ? [{ id: 'team' as const, label: t('vault.scope.team') }] : []),
-    ...(isAdmin ? [{ id: 'org' as const, label: t('vault.scope.org') }] : []),
+    ...(can('vault.manage') ? [{ id: 'org' as const, label: t('vault.scope.org') }] : []),
   ]
 
   return (

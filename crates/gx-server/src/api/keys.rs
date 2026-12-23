@@ -3,7 +3,7 @@ use crate::{
     auth::Actor,
     crypto::{sha256_hex, token},
     error::{bad, forbidden, ApiResult},
-    rbac::org_access,
+    rbac::{org_access, Perm},
     state::AppState,
 };
 use axum::{
@@ -21,7 +21,7 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid
          FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.org_id = $1 AND ($2 OR k.user_id = $3) ORDER BY k.created_at DESC",
     )
     .bind(org)
-    .bind(acc.is_admin())
+    .bind(acc.can(Perm::KeysManage))
     .bind(actor.user_id)
     .fetch_all(&st.db)
     .await?;
@@ -48,7 +48,7 @@ pub async fn create(
     if actor.key.is_some() {
         return Err(forbidden());
     }
-    org_access(&st.db, &actor, org).await?;
+    org_access(&st.db, &actor, org).await?.require(Perm::KeysCreate)?;
     let name = b.name.trim();
     if name.is_empty() {
         return Err(bad("name is required"));
@@ -85,7 +85,7 @@ pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uui
         .await?;
     let (org, owner, name) = row.ok_or_else(|| crate::error::AppError::NotFound("API key".into()))?;
     let acc = org_access(&st.db, &actor, org).await?;
-    if owner != actor.user_id && !acc.is_admin() {
+    if owner != actor.user_id && !acc.can(Perm::KeysManage) {
         return Err(forbidden());
     }
     sqlx::query("DELETE FROM api_keys WHERE id = $1").bind(id).execute(&st.db).await?;

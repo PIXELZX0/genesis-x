@@ -18,6 +18,7 @@ pub mod orgs;
 pub mod passkeys;
 pub mod plugins;
 pub mod providers;
+pub mod roles;
 pub mod rooms;
 pub mod sessions;
 pub mod skills;
@@ -65,6 +66,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/orgs/{org}/sessions", get(orgs::sessions))
         .route("/api/orgs/{org}/members", get(orgs::members).post(orgs::add_member))
         .route("/api/orgs/{org}/members/{user}", put(orgs::set_role).delete(orgs::remove_member))
+        .route("/api/orgs/{org}/roles", get(roles::list).post(roles::create))
+        .route("/api/orgs/{org}/roles/{id}", axum::routing::patch(roles::update).delete(roles::delete))
         .route("/api/orgs/{org}/invites", get(orgs::invites))
         .route("/api/orgs/{org}/invites/{id}", delete(orgs::delete_invite))
         .route("/api/orgs/{org}/teams", get(orgs::teams).post(orgs::create_team))

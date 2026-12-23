@@ -29,7 +29,8 @@ function matches(p: CatalogPlugin, q: string) {
 }
 
 export default function Plugins() {
-  const { org, isAdmin } = useOrg()
+  const { org, can } = useOrg()
+  const canManage = can('plugins.manage')
   const qc = useQueryClient()
   const [params, setParams] = useSearchParams()
   const forAgent = params.get('agent') ?? undefined
@@ -59,8 +60,8 @@ export default function Plugins() {
           {repos.data?.map((r) => <RepoSection key={r.id} repo={r} q={q} onInstall={(plugin) => setInstalling({ repo: r, plugin })} />)}
         </div>
         <div className="sticky top-0 flex flex-col gap-4">
-          <OrgPlugins isAdmin={isAdmin} onChange={refresh} />
-          <Repositories repos={repos.data ?? []} isAdmin={isAdmin} onChange={refresh} />
+          <OrgPlugins canManage={canManage} onChange={refresh} />
+          <Repositories repos={repos.data ?? []} canManage={canManage} onChange={refresh} />
         </div>
       </div>
       {installing && (
@@ -162,7 +163,7 @@ function PluginCard({ plugin: p, onInstall }: { plugin: CatalogPlugin; onInstall
   )
 }
 
-function Repositories({ repos, isAdmin, onChange }: { repos: PluginRepo[]; isAdmin: boolean; onChange: () => void }) {
+function Repositories({ repos, canManage, onChange }: { repos: PluginRepo[]; canManage: boolean; onChange: () => void }) {
   const { org } = useOrg()
   const [source, setSource] = useState('')
   const add = useMutation({
@@ -186,7 +187,7 @@ function Repositories({ repos, isAdmin, onChange }: { repos: PluginRepo[]; isAdm
               {r.is_default ? t('plugins.official') : t('plugins.community')} · {r.error ? t('plugins.syncFailed') : t('plugins.synced', { ago: ago(r.synced_at) })}
             </p>
           </div>
-          {isAdmin && (
+          {canManage && (
             <button title={t('plugins.sync')} disabled={sync.isPending} onClick={() => sync.mutate(r.id)} className="hit cursor-pointer text-fg-3 hover:text-fg disabled:opacity-50">
               <RefreshCw size={14} className={cx(sync.isPending && sync.variables === r.id && 'animate-spin')} />
             </button>
@@ -196,7 +197,7 @@ function Repositories({ repos, isAdmin, onChange }: { repos: PluginRepo[]; isAdm
               <Lock size={14} />
             </span>
           ) : (
-            isAdmin && (
+            canManage && (
               <button
                 title={t('common.delete')}
                 onClick={() => confirm(t('plugins.removeConfirm', { repo: r.source })) && remove.mutate(r.id)}
@@ -210,7 +211,7 @@ function Repositories({ repos, isAdmin, onChange }: { repos: PluginRepo[]; isAdm
       ))}
       <div className="flex flex-col gap-3 p-4">
         <ErrorText error={sync.error ?? remove.error} />
-        {isAdmin ? (
+        {canManage ? (
           <form
             className="flex flex-col gap-3"
             onSubmit={(e) => {
@@ -239,7 +240,7 @@ function Repositories({ repos, isAdmin, onChange }: { repos: PluginRepo[]; isAdm
 }
 
 /** Plugins installed for the whole organization: every agent has them. Admins change them. */
-function OrgPlugins({ isAdmin, onChange }: { isAdmin: boolean; onChange: () => void }) {
+function OrgPlugins({ canManage, onChange }: { canManage: boolean; onChange: () => void }) {
   const { org } = useOrg()
   const list = useQuery({ queryKey: ['org-plugins', org.id], queryFn: () => api<InstalledPlugin[]>(`/api/orgs/${org.id}/plugins`) })
   const toggle = useMutation({ mutationFn: (p: InstalledPlugin) => patch(`/api/org-plugins/${p.id}`, { enabled: !p.enabled }), onSuccess: onChange })
@@ -254,7 +255,7 @@ function OrgPlugins({ isAdmin, onChange }: { isAdmin: boolean; onChange: () => v
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <div className="flex min-w-0 items-center gap-2">
                 <span className={cx('truncate font-mono text-[13px]', !p.enabled && 'text-fg-3')}>{p.name}</span>
-                {p.update && isAdmin && (
+                {p.update && canManage && (
                   <button title={t('agentPlugins.update')} disabled={upgrade.isPending} onClick={() => upgrade.mutate(p)} className="flex shrink-0 cursor-pointer items-center gap-1 rounded-[4px] border border-run/50 px-1.5 py-[1px] font-mono text-[11px] text-run disabled:opacity-50">
                     <CircleArrowUp size={11} />
                     {upgrade.isPending && upgrade.variables?.id === p.id ? t('agentPlugins.updating') : p.update.version ? `v${p.update.version}` : t('agentPlugins.update')}
@@ -263,15 +264,15 @@ function OrgPlugins({ isAdmin, onChange }: { isAdmin: boolean; onChange: () => v
               </div>
               <span className="truncate text-[12px] text-fg-3">{[p.version && `v${p.version}`, ...offerTags(p)].filter(Boolean).join(' · ')}</span>
             </div>
-            <Toggle checked={p.enabled} label={p.name} disabled={!isAdmin || toggle.isPending} onChange={() => toggle.mutate(p)} />
-            {isAdmin && (
+            <Toggle checked={p.enabled} label={p.name} disabled={!canManage || toggle.isPending} onChange={() => toggle.mutate(p)} />
+            {canManage && (
               <button title={t('common.delete')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('plugins.orgRemoveConfirm', { name: p.name })) && remove.mutate(p)}>
                 <Trash2 size={14} />
               </button>
             )}
           </div>
           {p.vars.map((v) => (
-            <VarRow key={v.name} path={`/api/org-plugins/${p.id}`} canEdit={isAdmin} name={v.name} set={v.set} required={v.required} onSaved={onChange} />
+            <VarRow key={v.name} path={`/api/org-plugins/${p.id}`} canEdit={canManage} name={v.name} set={v.set} required={v.required} onSaved={onChange} />
           ))}
         </div>
       ))}

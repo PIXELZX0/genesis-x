@@ -21,7 +21,7 @@ const testText = (r: BucketTest) =>
 
 /** S3-compatible buckets: storage agents share. What one agent saves, the others with the bucket find and use. */
 export default function Storage() {
-  const { org, isAdmin } = useOrg()
+  const { org, can } = useOrg()
   const qc = useQueryClient()
   const list = useBuckets()
   const [editing, setEditing] = useState<Bucket | 'new' | null>(null)
@@ -37,7 +37,7 @@ export default function Storage() {
     },
     onError: (e, b) => setResult({ name: b.name, r: { ok: false, read: false, write: false, entries: 0, latency_ms: 0, error: (e as Error).message } }),
   })
-  const canAdd = isAdmin || org.teams.length > 0
+  const canAdd = can('storage.manage') || (can('storage.create') && org.teams.length > 0)
 
   return (
     <Page>
@@ -223,12 +223,12 @@ const PRESETS: Record<Preset, { endpoint: string; region: string; path_style: bo
 const presetOf = (b: Bucket | null): Preset => (!b ? 'aws' : b.endpoint.includes('amazonaws.com') ? 'aws' : b.endpoint.includes('r2.cloudflarestorage.com') ? 'r2' : 'other')
 
 function BucketModal({ bucket, onClose }: { bucket: Bucket | null; onClose: () => void }) {
-  const { org, isAdmin } = useOrg()
+  const { org, can } = useOrg()
   const qc = useQueryClient()
   const [preset, setPreset] = useState<Preset>(presetOf(bucket))
   const [f, setF] = useState({
     name: bucket?.name ?? '',
-    team_id: bucket?.team_id ?? (isAdmin ? '' : org.teams[0]?.id ?? ''),
+    team_id: bucket?.team_id ?? (can('storage.manage') ? '' : org.teams[0]?.id ?? ''),
     endpoint: bucket?.endpoint ?? PRESETS.aws.endpoint,
     region: bucket?.region ?? PRESETS.aws.region,
     bucket: bucket?.bucket ?? '',
@@ -287,7 +287,7 @@ function BucketModal({ bucket, onClose }: { bucket: Bucket | null; onClose: () =
         </Field>
         {!bucket ? (
           <Field label={t('common.team')} hint={t('storage.teamHint')}>
-            <TeamSelect value={f.team_id} onChange={(team_id) => setF({ ...f, team_id })} allowNone={isAdmin} />
+            <TeamSelect value={f.team_id} onChange={(team_id) => setF({ ...f, team_id })} allowNone={can('storage.manage')} />
           </Field>
         ) : (
           <div />

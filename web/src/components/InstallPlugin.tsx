@@ -9,11 +9,12 @@ import { Button, Checkbox, ErrorText, Field, Input, Modal, Tag, cx } from './ui'
 /** Install a repository's plugin on one or more agents, or (admins) for the whole organization.
  *  Plugins with accounts, such as Matrix, start on the whole organization: no agent to pick. */
 export function InstallPluginModal({ repo, plugin: p, preselect, onClose, onDone }: { repo: PluginRepo; plugin: CatalogPlugin; preselect?: string; onClose: () => void; onDone: () => void }) {
-  const { org, isAdmin } = useOrg()
+  const { org, can } = useOrg()
+  const canManage = can('plugins.manage')
   const agents = useQuery({ queryKey: ['agents', org.id], queryFn: () => api<Agent[]>(`/api/orgs/${org.id}/agents`) })
   const installed = new Set(p.installed_on.map((a) => a.id))
   const [picked, setPicked] = useState<Set<string>>(() => new Set(preselect && !installed.has(preselect) ? [preselect] : []))
-  const [scope, setScope] = useState<'org' | 'agents'>(() => (isAdmin && !preselect && !p.installed_for_org && (p.channels ?? []).length > 0 ? 'org' : 'agents'))
+  const [scope, setScope] = useState<'org' | 'agents'>(() => (canManage && !preselect && !p.installed_for_org && (p.channels ?? []).length > 0 ? 'org' : 'agents'))
   const [env, setEnv] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
@@ -105,7 +106,7 @@ export function InstallPluginModal({ repo, plugin: p, preselect, onClose, onDone
           </p>
         )}
       </div>
-      {isAdmin && (
+      {canManage && (
         <Field group label={t('plugins.installFor')}>
           <div className="flex flex-col gap-1.5">
             <Choice on={scope === 'org'} disabled={p.installed_for_org} title={t('plugins.forOrg')} sub={p.installed_for_org ? t('plugins.forOrgDone') : t('plugins.forOrgSub', { org: org.name })} onPick={() => setScope('org')} />

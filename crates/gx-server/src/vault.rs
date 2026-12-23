@@ -9,7 +9,7 @@
 //!   and signs for agents' browsers and for the iOS app's AutoFill; nothing else ever
 //!   holds the key.
 //! * One-time codes (TOTP, RFC 6238) are computed here from the sealed seed.
-use crate::rbac::Access;
+use crate::rbac::{Access, Res};
 use crate::webauthn::{b64url, ES256};
 use hmac::{Hmac, Mac};
 use p256::ecdsa::{signature::Signer, DerSignature, SigningKey};
@@ -66,14 +66,14 @@ impl Item {
 pub fn can_see(acc: &Access, it: &Item) -> bool {
     match it.owner_id {
         Some(owner) => owner == acc.user_id,
-        None => acc.can_view(it.team_id),
+        None => acc.can_view(Res::Vault, it.team_id),
     }
 }
 
 pub fn can_manage(acc: &Access, it: &Item) -> bool {
     match it.owner_id {
         Some(owner) => owner == acc.user_id,
-        None => acc.can_manage(it.team_id, it.created_by),
+        None => acc.can_manage(Res::Vault, it.team_id, it.created_by),
     }
 }
 

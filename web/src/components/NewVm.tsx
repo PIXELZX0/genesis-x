@@ -34,11 +34,11 @@ function Unit({ unit, children }: { unit: string; children: ReactNode }) {
 }
 
 export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachTo?: string }) {
-  const { org, me, isAdmin } = useOrg()
+  const { org, me, can } = useOrg()
   const qc = useQueryClient()
   const nav = useNavigate()
   const [name, setName] = useState('')
-  const [team, setTeam] = useState(isAdmin ? '' : (org.teams[0]?.id ?? ''))
+  const [team, setTeam] = useState(can('computers.manage') ? '' : (org.teams[0]?.id ?? ''))
   const [desktop, setDesktop] = useState(false)
   const [kali, setKali] = useState(false)
   const [size, setSize] = useState<(typeof SIZES)[number]['id'] | 'custom'>('medium')
@@ -116,7 +116,7 @@ export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachT
           <Input mono value={name} onChange={(e) => setName(e.target.value.replace(/\s/g, '-'))} placeholder="dev-01" autoFocus />
         </Field>
         <Field label={t('common.team')}>
-          <TeamSelect value={team} onChange={setTeam} allowNone={isAdmin} />
+          <TeamSelect value={team} onChange={setTeam} allowNone={can('computers.manage')} />
         </Field>
       </div>
       {me.is_superadmin && (

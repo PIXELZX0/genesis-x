@@ -11,7 +11,8 @@ import { kindInfo, kindLabel, kinds, type ProviderKind } from '../providers'
 import { t } from '../i18n'
 
 export default function Providers() {
-  const { org, isAdmin } = useOrg()
+  const { org, can } = useOrg()
+  const canManage = can('providers.manage')
   const qc = useQueryClient()
   const [adding, setAdding] = useState(false)
   const [tests, setTests] = useState<Record<string, string | { ok: boolean; text: string }>>({})
@@ -33,7 +34,7 @@ export default function Providers() {
         title={t('nav.providers')}
         subtitle={t('providers.subtitle')}
         actions={
-          isAdmin && (
+          canManage && (
             <Button variant="primary" icon={<Plus size={16} />} onClick={() => setAdding(true)}>
               {t('providers.add')}
             </Button>
@@ -87,7 +88,7 @@ export default function Providers() {
                   </Td>
                   <Td className="font-mono text-[12.5px]">{p.agent_count}</Td>
                   <Td>
-                    {isAdmin && (
+                    {canManage && (
                       <span className="flex items-center justify-end gap-2">
                         {tests[p.id] && <TestResult r={tests[p.id]} />}
                         <Button size="sm" onClick={() => test(p.id)}>
@@ -106,14 +107,14 @@ export default function Providers() {
         )}
       </Panel>
       {list.data && list.data.length > 0 && <ProviderUsage providers={list.data} />}
-      {list.data && list.data.length > 0 && <Embeddings providers={list.data} isAdmin={isAdmin} />}
-      {list.data && list.data.length > 0 && <Speech providers={list.data} isAdmin={isAdmin} />}
+      {list.data && list.data.length > 0 && <Embeddings providers={list.data} canManage={canManage} />}
+      {list.data && list.data.length > 0 && <Speech providers={list.data} canManage={canManage} />}
       {adding && <AddProvider onClose={() => setAdding(false)} />}
     </Page>
   )
 }
 
-function Embeddings({ providers, isAdmin }: { providers: Provider[]; isAdmin: boolean }) {
+function Embeddings({ providers, canManage }: { providers: Provider[]; canManage: boolean }) {
   const { org } = useOrg()
   const qc = useQueryClient()
   const cfg = useQuery({ queryKey: ['embedding', org.id], queryFn: () => api<EmbeddingConfig>(`/api/orgs/${org.id}/embedding`) })
@@ -143,7 +144,7 @@ function Embeddings({ providers, isAdmin }: { providers: Provider[]; isAdmin: bo
           }}
         >
           <Field label={t('embeddings.provider')}>
-            <Select value={f.credential_id} disabled={!isAdmin} onChange={(e) => setF({ credential_id: e.target.value, model: '' })}>
+            <Select value={f.credential_id} disabled={!canManage} onChange={(e) => setF({ credential_id: e.target.value, model: '' })}>
               <option value="">{t('embeddings.off')}</option>
               {eligible.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -153,10 +154,10 @@ function Embeddings({ providers, isAdmin }: { providers: Provider[]; isAdmin: bo
             </Select>
           </Field>
           <Field label={t('embeddings.model')}>
-            <Input mono list="embedding-models" value={f.model} disabled={!isAdmin || !f.credential_id} onChange={(e) => setF({ ...f, model: e.target.value })} placeholder={f.credential_id ? placeholder : ''} />
-            <Suggestions id="embedding-models" provider={isAdmin ? f.credential_id : ''} use="embedding" />
+            <Input mono list="embedding-models" value={f.model} disabled={!canManage || !f.credential_id} onChange={(e) => setF({ ...f, model: e.target.value })} placeholder={f.credential_id ? placeholder : ''} />
+            <Suggestions id="embedding-models" provider={canManage ? f.credential_id : ''} use="embedding" />
           </Field>
-          {isAdmin && (
+          {canManage && (
             <Button variant="primary" type="submit" disabled={save.isPending}>
               {save.isPending ? t('embeddings.checking') : t('common.save')}
             </Button>
@@ -188,7 +189,7 @@ function Suggestions({ id, provider, use }: { id: string; provider: string; use:
   )
 }
 
-function Speech({ providers, isAdmin }: { providers: Provider[]; isAdmin: boolean }) {
+function Speech({ providers, canManage }: { providers: Provider[]; canManage: boolean }) {
   const { org } = useOrg()
   const qc = useQueryClient()
   const cfg = useQuery({ queryKey: ['speech', org.id], queryFn: () => api<SpeechConfig>(`/api/orgs/${org.id}/speech`) })
@@ -224,7 +225,7 @@ function Speech({ providers, isAdmin }: { providers: Provider[]; isAdmin: boolea
           }}
         >
           <Field label={t('speech.provider')}>
-            <Select value={f.credential_id} disabled={!isAdmin} onChange={(e) => setF({ ...f, credential_id: e.target.value, model: '', live_model: '' })}>
+            <Select value={f.credential_id} disabled={!canManage} onChange={(e) => setF({ ...f, credential_id: e.target.value, model: '', live_model: '' })}>
               <option value="">{t('speech.off')}</option>
               {eligible.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -234,16 +235,16 @@ function Speech({ providers, isAdmin }: { providers: Provider[]; isAdmin: boolea
             </Select>
           </Field>
           <Field label={t('speech.model')}>
-            <Input mono list="speech-models" value={f.model} disabled={!isAdmin || !f.credential_id} onChange={(e) => setF({ ...f, model: e.target.value })} placeholder={f.credential_id ? defaults?.model || t('speech.modelPh') : ''} />
-            <Suggestions id="speech-models" provider={isAdmin ? f.credential_id : ''} use="speech" />
+            <Input mono list="speech-models" value={f.model} disabled={!canManage || !f.credential_id} onChange={(e) => setF({ ...f, model: e.target.value })} placeholder={f.credential_id ? defaults?.model || t('speech.modelPh') : ''} />
+            <Suggestions id="speech-models" provider={canManage ? f.credential_id : ''} use="speech" />
           </Field>
           <Field label={t('speech.liveModel')}>
-            <Input mono list="speech-models" value={f.live_model} disabled={!isAdmin || !picked?.transcribes_live} onChange={(e) => setF({ ...f, live_model: e.target.value })} placeholder={picked?.transcribes_live ? defaults?.live_model || '' : '—'} />
+            <Input mono list="speech-models" value={f.live_model} disabled={!canManage || !picked?.transcribes_live} onChange={(e) => setF({ ...f, live_model: e.target.value })} placeholder={picked?.transcribes_live ? defaults?.live_model || '' : '—'} />
           </Field>
           <Field label={t('speech.language')}>
-            <Input mono value={f.language} disabled={!isAdmin || !f.credential_id} onChange={(e) => setF({ ...f, language: e.target.value })} placeholder={t('speech.languagePh')} maxLength={8} />
+            <Input mono value={f.language} disabled={!canManage || !f.credential_id} onChange={(e) => setF({ ...f, language: e.target.value })} placeholder={t('speech.languagePh')} maxLength={8} />
           </Field>
-          {isAdmin && (
+          {canManage && (
             <Button variant="primary" type="submit" disabled={save.isPending}>
               {save.isPending ? t('embeddings.checking') : t('common.save')}
             </Button>

@@ -12,7 +12,7 @@ use crate::{
     auth::Actor,
     error::{bad, ApiResult, AppError},
     plugins::{self, Plugin, Source, Var},
-    rbac::org_access,
+    rbac::{org_access, Perm, Res},
     state::AppState,
 };
 use axum::{
@@ -159,7 +159,7 @@ async fn installed_by_repo(st: &AppState, org: Uuid, acc: &crate::rbac::Access) 
     .await?;
     let mut out = Installed::default();
     for (repo, name, agent, agent_name, team) in rows {
-        if acc.can_view(team) {
+        if acc.can_view(Res::Agents, team) {
             out.agents.entry((repo, name)).or_default().push(json!({ "id": agent, "name": agent_name }));
         }
     }
@@ -229,7 +229,7 @@ pub async fn add_repo(
     Json(b): Json<AddRepo>,
 ) -> ApiResult<Json<Value>> {
     let acc = org_access(&st.db, &actor, org).await?;
-    acc.require_admin()?;
+    acc.require(Perm::PluginsManage)?;
     let src = plugins::parse_source(&b.source).map_err(bad)?;
     let source = src.to_string();
     let id = Uuid::new_v4();
@@ -257,7 +257,7 @@ pub async fn add_repo(
 pub async fn sync_repo(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     let (_, org) = load_repo(&st, id).await?;
     let acc = org_access(&st.db, &actor, org).await?;
-    acc.require_admin()?;
+    acc.require(Perm::PluginsManage)?;
     sync(&st, id).await.map_err(bad)?;
     let (r, _) = load_repo(&st, id).await?;
     Ok(Json(repo_json(r, &installed_by_repo(&st, org, &acc).await?)))
@@ -267,7 +267,7 @@ pub async fn sync_repo(State(st): State<AppState>, actor: Actor, Path(id): Path<
 /// installed from it stay installed but can no longer be updated.
 pub async fn delete_repo(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
     let (r, org) = load_repo(&st, id).await?;
-    org_access(&st.db, &actor, org).await?.require_admin()?;
+    org_access(&st.db, &actor, org).await?.require(Perm::PluginsManage)?;
     if r.2 {
         return Err(bad("the official plugin repository cannot be removed"));
     }
@@ -501,7 +501,7 @@ pub async fn install(
     Json(b): Json<Install>,
 ) -> ApiResult<Json<Value>> {
     let (a, acc) = agents::load(&st, &actor, id).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     let (exists,): (bool,) =
         sqlx::query_as("SELECT EXISTS (SELECT 1 FROM agent_plugins WHERE agent_id = $1 AND name = $2)")
             .bind(a.id)
@@ -546,7 +546,7 @@ pub async fn org_install(
     Path(org): Path<Uuid>,
     Json(b): Json<Install>,
 ) -> ApiResult<Json<Value>> {
-    org_access(&st.db, &actor, org).await?.require_admin()?;
+    org_access(&st.db, &actor, org).await?.require(Perm::PluginsManage)?;
     let (exists,): (bool,) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM agent_plugins WHERE org_id = $1 AND agent_id IS NULL AND name = $2)",
     )
@@ -590,7 +590,7 @@ impl Owned {
 
 async fn load_installed(st: &AppState, actor: &Actor, id: Uuid, pid: Uuid) -> ApiResult<Owned> {
     let (a, acc) = agents::load(st, actor, id).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     let row: Option<(Option<Uuid>, String, Value, Option<Vec<u8>>)> =
         sqlx::query_as("SELECT repo_id, name, vars, env_enc FROM agent_plugins WHERE id = $1 AND agent_id = $2")
             .bind(pid)
@@ -610,7 +610,7 @@ async fn load_org_installed(st: &AppState, actor: &Actor, pid: Uuid) -> ApiResul
     .fetch_optional(&st.db)
     .await?;
     let (org, repo, name, vars, env) = row.ok_or_else(|| AppError::NotFound("plugin".into()))?;
-    org_access(&st.db, actor, org).await?.require_admin()?;
+    org_access(&st.db, actor, org).await?.require(Perm::PluginsManage)?;
     Ok(Owned { org, agent: None, repo, name, vars, env })
 }
 

@@ -5,6 +5,7 @@ use crate::{
     audit::{self, By},
     auth::Actor,
     error::{bad, ApiResult, AppError},
+    rbac::Res,
     runtime::{
         self,
         evals::{self, Case},
@@ -77,7 +78,7 @@ pub async fn create(
     Json(b): Json<SuiteBody>,
 ) -> ApiResult<Json<Value>> {
     let (a, acc) = agents::load(&st, &actor, id).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     let b = clean(b)?;
     let sid = Uuid::new_v4();
     let n = sqlx::query("INSERT INTO eval_suites (id, agent_id, name, cases, created_by) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING")
@@ -105,7 +106,7 @@ async fn managed(st: &AppState, actor: &Actor, suite: Uuid) -> ApiResult<(runtim
         .await?
         .ok_or_else(|| AppError::NotFound("suite".into()))?;
     let (a, acc) = agents::load(st, actor, agent).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     Ok((a, name))
 }
 
@@ -321,7 +322,7 @@ pub async fn export(
     Query(q): Query<ExportQuery>,
 ) -> ApiResult<Response> {
     let (a, acc) = agents::load(&st, &actor, id).await?;
-    acc.require_manage(a.team_id, a.created_by)?;
+    acc.require_manage(Res::Agents, a.team_id, a.created_by)?;
     let openai = match q.format.as_deref().unwrap_or("openai") {
         "openai" => true,
         "native" => false,

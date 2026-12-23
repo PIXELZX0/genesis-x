@@ -11,7 +11,7 @@ use crate::{
     audit,
     auth::Actor,
     error::{bad, forbidden, ApiResult, AppError},
-    rbac::org_access,
+    rbac::{org_access, Res},
     runtime::artifacts::{self as art, escape},
     state::AppState,
 };
@@ -76,7 +76,7 @@ async fn access(st: &AppState, actor: &Actor, r: &Row) -> ApiResult<(bool, bool)
                 }
                 None => None,
             };
-            agent.is_some_and(|(team, by)| acc.can_manage(team, by))
+            agent.is_some_and(|(team, by)| acc.can_manage(Res::Agents, team, by))
         });
     if manage || r.share != "private" {
         return Ok((true, manage));

@@ -124,7 +124,7 @@ function useManagedAgents() {
 }
 
 function ItemModal({ item, onClose }: { item: VaultItem | null; onClose: () => void }) {
-  const { org, isAdmin } = useOrg()
+  const { org, can } = useOrg()
   const qc = useQueryClient()
   const agents = useManagedAgents()
   const ro = !!item && !item.can_manage
@@ -231,8 +231,8 @@ function ItemModal({ item, onClose }: { item: VaultItem | null; onClose: () => v
         <Field label={t('vault.scope')} hint={t('vault.scopeHint')}>
           <div className="flex gap-3">
             <Choice title={t('vault.scope.personal')} sub={t('vault.scope.personalSub')} active={scope === 'personal'} onClick={() => setScope('personal')} />
-            {org.teams.length > 0 && <Choice title={t('vault.scope.team')} sub={t('vault.scope.teamSub')} active={scope === 'team'} onClick={() => setScope('team')} />}
-            {isAdmin && <Choice title={t('vault.scope.org')} sub={t('vault.scope.orgSub')} active={scope === 'org'} onClick={() => setScope('org')} />}
+            {((org.teams.length > 0 && can('vault.create')) || item?.scope === 'team') && <Choice title={t('vault.scope.team')} sub={t('vault.scope.teamSub')} active={scope === 'team'} onClick={() => setScope('team')} />}
+            {(can('vault.manage') || item?.scope === 'org') && <Choice title={t('vault.scope.org')} sub={t('vault.scope.orgSub')} active={scope === 'org'} onClick={() => setScope('org')} />}
           </div>
           {scope === 'team' && (
             <select value={teamId} onChange={(e) => setTeamId(e.target.value)} className="mt-2 h-[34px] w-full rounded-ui border border-line-strong bg-transparent px-3 text-[14px] [&>option]:bg-surface">
