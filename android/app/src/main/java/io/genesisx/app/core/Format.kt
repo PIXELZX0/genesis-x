@@ -140,9 +140,11 @@ fun toolSummary(name: String, input: JsonObject): String {
         "create_computer", "destroy_computer" -> s("name").ifEmpty { s("computer") }
         "glob", "grep" -> s("pattern")
         "browser", "computer" -> {
-            var target = s("url").ifEmpty { s("selector") }.ifEmpty { s("text") }.ifEmpty { s("keys") }
+            val keys = listOf("url", "selector", "text", "keys", "key", "query", "window", "tab", "gone")
+            var target = keys.map { s(it) }.firstOrNull { it.isNotEmpty() } ?: ""
             val x = input["x"]
             if (target.isEmpty() && x != null && x !is JsonNull) target = "${x.display()},${input["y"]?.display() ?: ""}"
+            if (target.isEmpty()) target = s("direction")
             join(listOf(s("action"), target))
         }
         "delegate_task" -> s("task")

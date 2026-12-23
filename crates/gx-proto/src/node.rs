@@ -26,6 +26,10 @@ pub const FEATURE_BROWSER_VAULT: &str = "browser_vault";
 /// vault's typing into desktop apps (`DesktopAction::Fill`).
 pub const FEATURE_FRAMES_DESKTOP_FILL: &str = "frames_desktop_fill";
 
+/// A node feature: it relays the browser and desktop actions added with page snapshots
+/// (`BrowserAction::is_gui_tools`, `DesktopAction::is_gui_tools`).
+pub const FEATURE_GUI_TOOLS: &str = "gui_tools";
+
 /// What the control plane asks a node to build. The protocol keeps the name VM; the
 /// panel calls these computers.
 #[derive(Debug, Clone, Serialize, Deserialize)]

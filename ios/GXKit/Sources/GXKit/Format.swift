@@ -174,11 +174,10 @@ public func toolSummary(_ name: String, _ input: [String: JSONValue]) -> String 
     case "create_computer", "destroy_computer": return s("name").isEmpty ? s("computer") : s("name")
     case "glob", "grep": return s("pattern")
     case "browser", "computer":
-        var target = s("url")
-        if target.isEmpty { target = s("selector") }
-        if target.isEmpty { target = s("text") }
-        if target.isEmpty { target = s("keys") }
+        let keys = ["url", "selector", "text", "keys", "key", "query", "window", "tab", "gone"]
+        var target = keys.map { s($0) }.first { !$0.isEmpty } ?? ""
         if target.isEmpty, let x = input["x"], !x.isNull { target = "\(x.display),\(input["y"]?.display ?? "")" }
+        if target.isEmpty { target = s("direction") }
         return join([s("action"), target])
     case "delegate_task": return s("task")
     case "skill": return s("name")

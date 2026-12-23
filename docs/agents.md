@@ -17,7 +17,7 @@ What an agent is, the rules it runs under, and how its runs are managed.
   - `mcp_add`: attaches MCP servers to itself (`mcp_servers` with `add`), usable through `mcp` in the same run, and removes only the ones it added. An http server must resolve to public addresses only (checked on every call, without following redirects), so an agent cannot point the control plane at its own network; a stdio server runs on the agent's default computer. Up to 20; they are marked *added by the agent* in the MCP servers tab.
   - `vault_save`: saves the logins it signs up with (`credentials` with `generate`) and the passkeys sites create to the vault, in its team, given to itself. See [Vault](integrations.md#vault).
   - `schedules`: makes cron schedules that run itself (`schedules` with `create`), and changes or deletes only the ones it made; it can list the others. Schedules it makes run at most every 5 minutes, up to 20 of them; they are marked *made by the agent*.
-- Agents can also write skills, as drafts or directly, when the Skills tab allows it (**Skill writes**).- Tool groups: `shell` (bash), `files` (read/write/edit/glob/grep, and `transfer_file` to copy between its computers; see [Copying between computers](integrations.md#copying-between-computers)), `browser` (and `request_takeover`), `desktop` (computer, and `request_takeover`), `mcp`, `memory`, `email` (`send_email` through an organization mail server, and `read_email` when that server's mailbox may be read; see [Email (SMTP)](integrations.md#email-smtp)), `vault` (`credentials`, `request_secret`, and vault API keys in `bash`; see [Vault](integrations.md#vault)), `storage` (`s3`, on the buckets the agent shares with other agents; see [Buckets (S3)](integrations.md#buckets-s3)), `device` (`calendar`, `reminders`, `location`, `contacts`, `apple_music` and `health` on the iPhone of the person the agent works for; see [Agent access in ios/README.md](../ios/README.md#agent-access)).
+- Agents can also write skills, as drafts or directly, when the Skills tab allows it (**Skill writes**).- Tool groups: `shell` (bash), `files` (read/write/edit/glob/grep, and `transfer_file` to copy between its computers; see [Copying between computers](integrations.md#copying-between-computers)), `browser` (and `request_takeover`), `desktop` (computer, and `request_takeover`; see [Browser and desktop](#browser-and-desktop)), `mcp`, `memory`, `email` (`send_email` through an organization mail server, and `read_email` when that server's mailbox may be read; see [Email (SMTP)](integrations.md#email-smtp)), `vault` (`credentials`, `request_secret`, and vault API keys in `bash`; see [Vault](integrations.md#vault)), `storage` (`s3`, on the buckets the agent shares with other agents; see [Buckets (S3)](integrations.md#buckets-s3)), `device` (`calendar`, `reminders`, `location`, `contacts`, `apple_music` and `health` on the iPhone of the person the agent works for; see [Agent access in ios/README.md](../ios/README.md#agent-access)).
 - Memory (the `memory` tool group) gives an agent three things that last across sessions:
   - **Long-term memory**: one document of at most 10,000 characters, placed whole in the system prompt. The agent edits it with `long_term_memory` (`view`, `write`, `edit`, `append`); people edit it in the agent's **Memory** tab. The memory section of the system prompt is built when a session's first run starts and kept for the whole session, so changes apply from the next session.
   - **Memos**: named notes with no limit on how many (`memory`: `search`, `list`, `read`, `write`, `delete`). The system prompt names the 30 most recently updated. When the organization has an embedding model (**Providers › Embeddings**), memos are embedded into pgvector, `search` is semantic, and up to 3 memos related to each new user message are attached to it automatically. Without one, `search` matches keywords. People browse, search and delete memos in the **Memory** tab.
@@ -51,7 +51,7 @@ How to use one tool well is said in that tool's description, and what a value me
 
 ### Tool result compression
 
-Long command output, web pages and API replies fill a context window first, so the model gets a compressed copy of them. The stored message keeps the whole result, and the chat shows it. It applies to `bash`, `script`, `browser`, `grep`, `glob` and MCP tool calls whose result is 2 KB or longer:
+Long command output, web pages and API replies fill a context window first, so the model gets a compressed copy of them. The stored message keeps the whole result, and the chat shows it. It applies to `bash`, `script`, `grep`, `glob` and MCP tool calls, and to the `browser` tool's page text, script results, console and requests (snapshots stay whole, as the agent acts on what they name), when the result is 2 KB or longer:
 
 - Terminal colours, progress bars drawn over themselves, trailing spaces, extra blank lines and the layout of JSON are removed, and a line repeated many times is shown once with a count.
 - What is still over 16 KB keeps its start and end; the middle is replaced with a note and the lines in it that mention errors.
@@ -120,7 +120,8 @@ The context window is guessed from the model id (Claude 200k, GPT-5 400k, GPT-4.
 | `send_email` | each recipient (to, cc, bcc); the strictest decision wins |
 | `read_email` | the action, with the folder and uid for `read` and `mark` (`read INBOX 42`) |
 | `mcp` | the command line, e.g. `call github create_issue` |
-| `browser` | the URL for `navigate`, otherwise the action |
+| `browser` | the URL for `navigate` and `new_tab`, otherwise the action, e.g. `click`, `eval`, `upload` |
+| `computer` | the action, e.g. `click`, `type` |
 | `credentials` | the action and the item, or the site for `generate`, e.g. `fill GitHub`, `passkey`, `generate https://shop.example` |
 | `create_computer`, `destroy_computer` | the computer's name |
 | `mcp_servers` | the action, name and URL or command, e.g. `add github https://…` |
@@ -133,6 +134,43 @@ The context window is guessed from the model id (Claude 200k, GPT-5 400k, GPT-4.
 On a whole-node computer, commands that would wipe the host (`rm -rf /`, `mkfs`, writing to a disk device, a fork bomb) are refused whatever the rules say.
 
 A call that asks stops its turn before any of the turn's calls run. The session becomes **waiting** and gives its worker back; the call shows in the chat with **Approve** and **Deny**, and in **Approvals**, the organization's inbox (the sidebar counts what you can decide). People who manage the agent decide; every decision goes to the audit log. Once every waiting call is decided the run continues: approved calls run, and the agent is told about the others. Replying in the chat instead denies what waits, and so does **Stop**. Calls nobody decides within **Wait for a decision** (default 30 minutes) are denied. **Unattended runs** set to **Deny** refuses such calls right away in schedules, webhooks and API tasks.
+
+### Browser and desktop
+
+The **Browser** tool group gives an agent the `browser` tool, the **Desktop** group the `computer` tool.
+
+**`browser`** works from the page's text more than from pictures. Opening a page returns a *snapshot*: an outline of its headings, text and controls, in which every control has a short ref.
+
+```
+- heading "Sign in" [level=1]
+- textbox "Email" [email, required] [e4]
+- textbox "Password" [password, required] [e5]
+- button "Continue" [e6]
+- iframe "Pay" [e7] https://pay.example/form:
+  - textbox "Card number" [e8]
+```
+
+The agent acts on refs (`click e6`) or CSS selectors, and each action returns what changed on the page, so it rarely has to read the page again. A ref belongs to its element: once that is gone, the ref fails instead of hitting something else. Refs also reach into iframes and open shadow roots.
+
+| | Actions |
+|---|---|
+| Read | `navigate`, `snapshot` (narrowed by `query`, `selector`, `interactive` or `offset`), `get_text`, `screenshot` (of an element, or with the refs drawn on it) |
+| Act | `click` (double, right, with keys held), `type` (`clear`, `submit`), `press`, `select`, `hover`, `drag`, `scroll`, `upload`; on canvases and maps, by coordinates |
+| Wait and answer | `wait` for a text, an element or an address; `dialog` answers a confirm or prompt (plain alerts are closed and reported) |
+| Move | `back`, `forward`, `reload`, `tabs`, `new_tab`, `switch_tab`, `close_tab` |
+| Look inside | `eval`, `console`, `network` |
+
+Downloads are saved to `~/Downloads`, and the result names the file. What a password or one-time code field holds, and any field the vault typed into, is shown only as filled.
+
+**`computer`** uses the graphical desktop of a computer with a desktop image: mouse (with keys held, or pressed and let go separately), keyboard, `hold_key`, `scroll`, `wait`, and:
+
+- `elements` lists the controls of the active window with the point to click for each, from the app's accessibility tree (GTK, Qt and most toolkits have one). It is surer than judging places on a screenshot. Browser windows are left to the `browser` tool.
+- `zoom` shows a part of the screen enlarged; `windows` and `focus_window` find a window and bring it to the front.
+- Every action returns a screenshot once the screen stands still, and says when nothing changed, which mostly means a click missed. Screenshots are at most 1568 pixels on the longer side; coordinates are those of the screenshot, whatever the screen's size.
+
+Calls of one turn run in parallel, except those on the same computer's screen (`browser`, `computer`, and `credentials` filling something in): these run in the order the agent made them, and once one fails the rest of them are not run. So an agent can fill in a whole form in one turn.
+
+The actions that came after `navigate`, `click`, `type`, `press`, `screenshot`, `get_text`, `eval` and `back` in the browser, and refs, `elements`, `zoom`, `windows`, `focus_window`, `hold_key`, `mouse_down`, `mouse_up`, triple clicks and held keys, need nodes (which report `gui_tools`) and computer images from this release. On older ones the call fails and says what to update.
 
 ### Asking a person: secrets and the screen
 

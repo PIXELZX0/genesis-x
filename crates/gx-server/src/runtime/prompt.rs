@@ -124,6 +124,8 @@ pub struct Caps {
     pub vault: bool,
     /// It writes to people, chats and agents now (`message`).
     pub messages: bool,
+    /// It uses a browser or a desktop.
+    pub screen: bool,
 }
 
 impl Caps {
@@ -139,6 +141,7 @@ impl Caps {
             send_file: false,
             vault: false,
             messages: false,
+            screen: agent.has("browser") || agent.has("desktop"),
         }
     }
 }
@@ -185,7 +188,7 @@ pub fn guidance(c: Caps) -> String {
 - Do what was asked: no unrequested features, files or rewrites. Leave things tidy, and remove temporary files you made.
 
 # Using tools
-- Calls in the same turn run in parallel. When calls do not depend on each other, make them together in one turn instead of one per turn: each extra turn costs time and resends the whole conversation. Calls that need another's result or must happen in order go in separate turns: changes to the same file, steps in one browser or on one desktop.
+- Calls in the same turn run in parallel. When calls do not depend on each other, make them together in one turn instead of one per turn: each extra turn costs time and resends the whole conversation. Calls that need another's result or must happen in order go in separate turns, such as changes to the same file.
 - Keep tool output small, because everything a tool returns stays in your context: filter and limit what you print, and read large files in parts.",
     );
     if c.files || c.shell {
@@ -196,6 +199,9 @@ pub fn guidance(c: Caps) -> String {
     }
     if c.send_file {
         s.push_str("\n- Files and pictures people send you are saved under ~/Downloads on your main computer: the message says where, and you open them with your tools.");
+    }
+    if c.screen {
+        s.push_str("\n- Calls that act on the browser or the desktop of one computer are the exception: those of one turn run in the order you make them, and the rest are not run once one fails. So put steps whose outcome you can foresee, such as filling in the fields of a form, in one turn; take a turn of its own for a step after which you must look first.");
     }
     if c.approvals {
         s.push_str("\n- Some calls wait for a person's approval. When a call is refused, do not retry the same thing another way; adapt the plan or explain what you need.");
@@ -360,7 +366,9 @@ mod tests {
             send_file: true,
             vault: true,
             messages: true,
+            screen: true,
         });
+        assert!(all.contains("run in the order you make them") && !none.contains("the desktop of one computer"));
         assert!(all.contains("message tool") && all.contains("<agent_message"));
         assert!(all.contains("delegate_task") && all.contains("Check what subagents report"));
         assert!(all.contains("AGENTS.md") && all.contains("gx-vm.service") && all.contains("~/Downloads"));

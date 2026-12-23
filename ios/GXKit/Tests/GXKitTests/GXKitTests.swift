@@ -198,6 +198,8 @@ final class GXKitTests: XCTestCase {
         XCTAssertEqual(toolSummary("bash", ["command": "ls -la"]), "ls -la")
         XCTAssertEqual(toolSummary("send_email", ["to": ["a@x.io"], "cc": ["b@x.io"], "subject": "Hi"]), "a@x.io, b@x.io · Hi")
         XCTAssertEqual(toolSummary("browser", ["action": "click", "x": 10, "y": 20]), "click 10,20")
+        XCTAssertEqual(toolSummary("browser", ["action": "press", "key": "Enter"]), "press Enter")
+        XCTAssertEqual(toolSummary("computer", ["action": "focus_window", "window": "Calculator"]), "focus_window Calculator")
         XCTAssertEqual(toolSummary("mcp", ["command": "call gh issue", "args": ["n": 1]]), #"call gh issue {"n":1}"#)
         XCTAssertEqual(toolSummary("update_plan", ["goal": "Ship", "steps": [["title": "a", "status": "done"], ["title": "b", "status": "pending"]]]), "Ship · 1/2")
         XCTAssertEqual(toolSummary("unknown", ["a": "b"]), "")

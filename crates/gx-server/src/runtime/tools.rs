@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{audit, state::AppState, vmops};
 use gx_llm::{ContentBlock, ToolResultPart, ToolSpec, INVALID_JSON_KEY};
-use gx_proto::vm::{DesktopAction, VmOutput, VmRequest};
+use gx_proto::vm::{VmOutput, VmRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -382,20 +382,12 @@ impl AgentCtx {
             ));
         }
         if self.agent.has("browser") {
-            v.push(spec("browser", "Control a Firefox browser on the computer; the page stays open between calls. Actions: navigate(url), click(selector), type(selector, text), press(key: Enter|Tab|Escape|Backspace|Arrow*), screenshot, get_text(selector?), eval(script), back. Selectors are CSS selectors. navigate, click and back return the page's title, address and frames, not its content: read it with get_text (the first 20 KB of the page or of selector). Take a screenshot to check layout, or when a selector does not work. For an element inside an iframe (a sign-in form embedded in the page, for one), pass frame: the iframe's CSS selector, as navigate and click list the page's frames; for an iframe inside an iframe, the selectors from the page down joined by >>.",
-                schema(json!({
-                    "action": { "type": "string", "enum": ["navigate","click","type","press","screenshot","get_text","eval","back"] },
-                    "url": {"type":"string"}, "selector": {"type":"string"}, "text": {"type":"string"}, "key": {"type":"string"}, "script": {"type":"string"},
-                    "frame": {"type":"string","description":"click, type, press, get_text, eval: the iframe to work in (outer >> inner for nested ones). Omit for the page itself."}
-                }), &["action"])));
+            let (name, desc, s) = super::gui::browser_spec();
+            v.push(spec(name, &desc, s));
         }
         if self.agent.has("desktop") {
-            v.push(spec("computer", "Use the computer's graphical desktop (1280x800). Actions: screenshot, click/double_click/right_click(x,y), mouse_move(x,y), drag(x,y,to_x,to_y), type(text), key(keys, xdotool syntax like ctrl+l or Return), scroll(x,y,direction up|down|left|right, amount). Take a screenshot before the first action; every other action returns one, so check it before the next.",
-                schema(json!({
-                    "action": { "type": "string", "enum": ["screenshot","click","double_click","right_click","mouse_move","drag","type","key","scroll"] },
-                    "x": {"type":"integer"}, "y": {"type":"integer"}, "to_x": {"type":"integer"}, "to_y": {"type":"integer"},
-                    "text": {"type":"string"}, "keys": {"type":"string"}, "direction": {"type":"string","enum":["up","down","left","right"]}, "amount": {"type":"integer"}
-                }), &["action"])));
+            let (name, desc, s) = super::gui::computer_spec(self.agent.has("browser"));
+            v.push(spec(name, &desc, s));
         }
         if self.agent.has("browser") || self.agent.has("desktop") {
             let (name, desc, s) = super::human::takeover_spec();
@@ -610,6 +602,14 @@ impl AgentCtx {
             .or(vms.first())
             .map(|a| a.vm.clone())
             .ok_or_else(|| "no computer attached".into())
+    }
+
+    /// The computer whose screen a call acts on, if it does (see `gui::on_screen`).
+    pub async fn screen_of(&self, name: &str, input: &Value) -> Option<Uuid> {
+        if !super::gui::on_screen(name, input) {
+            return None;
+        }
+        self.pick_vm(input).await.ok().map(|vm| vm.id)
     }
 
     fn takes_over(&self) -> bool {
@@ -1035,26 +1035,13 @@ impl AgentCtx {
             "read_file" | "write_file" | "edit_file" | "glob" | "grep" if self.agent.has("files") => {
                 (vm_req(name, &args)?, Duration::from_secs(120))
             }
-            "browser" if self.agent.has("browser") => {
-                let req = vm_req("browser", &args)?;
-                if matches!(&req, VmRequest::Browser { action } if !action.for_model()) {
-                    return Err(format!("unknown browser action {:?}", args["action"]));
-                }
+            super::gui::BROWSER if self.agent.has("browser") => {
                 let vm = self.pick_vm(input).await?;
-                if args["frame"].as_str().is_some_and(|f| !f.trim().is_empty()) {
-                    let feature = gx_proto::node::FEATURE_FRAMES_DESKTOP_FILL;
-                    super::vault::require_feature(&self.st, &vm, feature, "support for frames").await?;
-                }
-                let mut out = vmops::call(&self.st, &vm, req, Duration::from_secs(150)).await?;
-                if let Some(note) =
-                    out.data.as_ref().and_then(|d| super::vault::passkey_note(d, self.agent.has("vault")))
-                {
-                    out.text.push_str(&format!("\n{note}"));
-                }
-                return Ok(out);
+                return super::gui::browser(&self.st, &vm, &args, self.agent.has("vault")).await;
             }
-            "computer" if self.agent.has("desktop") => {
-                (VmRequest::Desktop { action: desktop_action(&args)? }, Duration::from_secs(60))
+            super::gui::COMPUTER if self.agent.has("desktop") => {
+                let vm = self.pick_vm(input).await?;
+                return super::gui::computer(&self.st, &vm, &args).await;
             }
             _ if computer_tool(name) == Some("list_computers") => return Ok(self.list_vms().await),
             _ if computer_tool(name) == Some("create_computer") && self.perms.vm_create => {
@@ -1387,27 +1374,4 @@ fn computer_tool(name: &str) -> Option<&'static str> {
         "destroy_computer" | "destroy_vm" => Some("destroy_computer"),
         _ => None,
     }
-}
-
-fn desktop_action(a: &Value) -> Result<DesktopAction, String> {
-    let int = |k: &str| a[k].as_i64().map(|v| v as i32).ok_or_else(|| format!("{k} is required"));
-    Ok(match a["action"].as_str().unwrap_or("") {
-        "screenshot" => DesktopAction::Screenshot,
-        "click" => DesktopAction::Click { x: int("x")?, y: int("y")?, button: None, double: false },
-        "double_click" => DesktopAction::Click { x: int("x")?, y: int("y")?, button: None, double: true },
-        "right_click" => {
-            DesktopAction::Click { x: int("x")?, y: int("y")?, button: Some("right".into()), double: false }
-        }
-        "mouse_move" => DesktopAction::MouseMove { x: int("x")?, y: int("y")? },
-        "drag" => DesktopAction::Drag { from_x: int("x")?, from_y: int("y")?, to_x: int("to_x")?, to_y: int("to_y")? },
-        "type" => DesktopAction::Type { text: a["text"].as_str().ok_or("text is required")?.into() },
-        "key" => DesktopAction::Key { keys: a["keys"].as_str().ok_or("keys is required")?.into() },
-        "scroll" => DesktopAction::Scroll {
-            x: int("x")?,
-            y: int("y")?,
-            direction: a["direction"].as_str().unwrap_or("down").into(),
-            amount: a["amount"].as_u64().map(|v| v as u32),
-        },
-        o => return Err(format!("unknown computer action {o:?}")),
-    })
 }

@@ -96,7 +96,10 @@ impl Squeezer {
 /// Whether a call's result is output to look through rather than text to work from.
 fn compressible(tool: &str, input: &Value) -> bool {
     match tool {
-        "bash" | "script" | "browser" | "grep" | "glob" => true,
+        "bash" | "script" | "grep" | "glob" => true,
+        // Snapshots and what an action changed name the controls to act on next, and are
+        // kept short where they are made.
+        "browser" => matches!(input["action"].as_str(), Some("get_text" | "eval" | "console" | "network")),
         // Tool lists and schemas are needed whole to write the call.
         "mcp" => {
             let mut words = input["command"].as_str().unwrap_or("").split_whitespace();
@@ -380,6 +383,13 @@ mod tests {
             }],
         }
     }
+    #[test]
+    fn what_names_the_controls_to_act_on_stays_whole() {
+        for (action, squeezed) in [("get_text", true), ("network", true), ("snapshot", false), ("click", false)] {
+            assert_eq!(compressible("browser", &json!({ "action": action })), squeezed, "{action}");
+        }
+    }
+
     fn first_text(m: &Message) -> String {
         match &m.content[0] {
             ContentBlock::ToolResult { content, .. } => text_of(content),

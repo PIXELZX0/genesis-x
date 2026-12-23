@@ -113,7 +113,11 @@ pub fn subjects(tool: &str, input: &Value) -> Vec<String> {
         "glob" | "grep" => vec![s("path")],
         // Both ends: the path copied, and where it goes (`to_computer:to_path`).
         "transfer_file" => vec![s("path"), format!("{}:{}", s("to_computer"), s("to_path"))],
-        "browser" => vec![if s("action") == "navigate" { s("url") } else { s("action") }],
+        "browser" => vec![match s("action").as_str() {
+            "navigate" => s("url"),
+            "new_tab" if !s("url").is_empty() => s("url"),
+            a => a.to_string(),
+        }],
         "computer" | "memory" | "long_term_memory" | "session_history" => vec![s("action")],
         // The phone's data: the action, e.g. `delete_event`, `current`, `log`.
         "calendar" | "reminders" | "location" | "contacts" | "apple_music" | "health" => vec![s("action")],
@@ -255,6 +259,15 @@ mod tests {
 
     fn r(tool: &str, pattern: &str, action: Action) -> Rule {
         Rule { tool: tool.into(), pattern: pattern.into(), action }
+    }
+
+    #[test]
+    fn a_new_tab_is_about_its_address_like_a_page_load() {
+        let subject = |v: Value| subjects("browser", &v);
+        assert_eq!(subject(json!({ "action": "navigate", "url": "https://a.example" })), ["https://a.example"]);
+        assert_eq!(subject(json!({ "action": "new_tab", "url": "https://a.example" })), ["https://a.example"]);
+        assert_eq!(subject(json!({ "action": "new_tab" })), ["new_tab"]);
+        assert_eq!(subject(json!({ "action": "wait", "url": "https://a.example" })), ["wait"]);
     }
 
     #[test]

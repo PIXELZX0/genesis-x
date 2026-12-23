@@ -74,6 +74,7 @@ impl VmProvider for Local {
             gx_proto::node::FEATURE_SNAPSHOTS.into(),
             gx_proto::node::FEATURE_BROWSER_VAULT.into(),
             gx_proto::node::FEATURE_FRAMES_DESKTOP_FILL.into(),
+            gx_proto::node::FEATURE_GUI_TOOLS.into(),
         ]
     }
 

@@ -11,6 +11,7 @@ pub mod delegate;
 pub mod device;
 pub mod email;
 pub mod evals;
+pub mod gui;
 pub mod harness;
 pub mod history;
 pub mod hooks;
@@ -1083,7 +1084,8 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
 }
 
 /// Run a turn's tool calls in parallel and return every result in one message; a
-/// call with a refusal does not run and gets it as an error result. None when the run
+/// call with a refusal does not run and gets it as an error result. Calls that act on one
+/// computer's screen run in order, up to the first that fails. None when the run
 /// was cancelled (the cancellation is stored as the calls' results). An interrupted
 /// step (`step`) ends the calls still running with an error result and keeps the rest.
 async fn run_calls(
@@ -1096,7 +1098,13 @@ async fn run_calls(
     step: Option<&CancellationToken>,
 ) -> Result<Option<Message>, RunError> {
     let ids: Vec<String> = calls.iter().map(|c| c.0.clone()).collect();
-    let exec = futures::future::join_all(calls.into_iter().zip(refusals).map(|((id, name, input), refuse)| async move {
+    let count = calls.len();
+    let mut on_screens = Vec::with_capacity(count);
+    for (call, refuse) in calls.into_iter().zip(refusals) {
+        on_screens.push((ctx.screen_of(&call.1, &call.2).await, (call, refuse)));
+    }
+    let chains = gui::chains(on_screens);
+    let run = |(id, name, input): Call, refuse: Option<String>| async move {
         let interrupted = async {
             match step {
                 Some(t) => t.cancelled().await,
@@ -1105,16 +1113,36 @@ async fn run_calls(
         };
         let tid = id.clone();
         tokio::select! {
-            r = ctx.execute(id, name, input, refuse) => r,
+            // First, so that a call that waited for the one before it does not begin.
+            biased;
             _ = interrupted => {
                 let text = "Interrupted: the user sent a new message before this call finished (it may still be running on the computer).";
                 st.runtime.emit(session, json!({ "type": "tool_result", "id": tid, "text": text, "images": [], "is_error": true, "duration_ms": 0 }));
                 ContentBlock::ToolResult { tool_use_id: tid, content: vec![gx_llm::ToolResultPart::Text { text: text.into() }], is_error: true }
             }
+            r = ctx.execute(id, name, input, refuse) => r,
         }
+    };
+    let run = &run;
+    let exec = futures::future::join_all(chains.into_iter().map(|chain| async move {
+        let mut done = Vec::with_capacity(chain.len());
+        let mut failed = false;
+        for (i, (call, refuse)) in chain {
+            let refuse = refuse.or_else(|| failed.then(|| gui::AFTER_FAILURE.to_string()));
+            let r = run(call, refuse).await;
+            failed |= matches!(r, ContentBlock::ToolResult { is_error: true, .. });
+            done.push((i, r));
+        }
+        done
     }));
     tokio::select! {
-        r = exec => Ok(Some(Message { role: Role::User, content: r })),
+        r = exec => {
+            let mut all: Vec<Option<ContentBlock>> = (0..count).map(|_| None).collect();
+            for (i, block) in r.into_iter().flatten() {
+                all[i] = Some(block);
+            }
+            Ok(Some(Message { role: Role::User, content: all.into_iter().flatten().collect() }))
+        }
         _ = cancel.cancelled() => {
             let m = error_results(&ids, "Cancelled by the user.");
             save_message(st, session, &m).await.map_err(re)?;

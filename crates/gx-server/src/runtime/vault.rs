@@ -239,7 +239,7 @@ pub fn spec(save: bool) -> ToolSpec {
         description: format!(
             "Use the logins, passkeys and API keys people saved for you in the vault, without seeing them.\n\
              - list: what you may use.\n\
-             - fill: type a login's username, password or current one-time code (field username, password or totp) into a field. In the browser, give selector (a CSS selector), and frame when the field is in an iframe (as for the browser tool); it types only when the page, and every frame down to the field, is on one of the login's sites. In a desktop app, give x and y instead: it clicks there and types into the app's window (not into a web browser window).\n\
+             - fill: type a login's username, password or current one-time code (field username, password or totp) into a field. In the browser, give selector (the ref of the field from a snapshot, or a CSS selector with frame when the field is in an iframe, as for the browser tool); it types only when the page, and every frame down to the field, is on one of the login's sites. In a desktop app, give x and y instead: it clicks there and types into the app's window (not into a web browser window).\n\
              - passkey: answer the passkey request the page in the browser, or a frame in it, waits for (signing in, or creating a passkey when you sign up). Click the site's passkey button first. Omit item to pick the passkey by site; cancel=true declines.{generate}\n\
              To give an API key or a login to a command, pass its name in bash's secrets; the command gets environment variables (see list)."
         ),
@@ -249,7 +249,7 @@ pub fn spec(save: bool) -> ToolSpec {
                 "action": { "type": "string", "enum": actions },
                 "item": { "type": "string", "description": "The vault item's name (or id)." },
                 "field": { "type": "string", "enum": ["username", "password", "totp", "secret"], "description": "fill: what to type. Default password (secret for API keys)." },
-                "selector": { "type": "string", "description": "fill in the browser: the CSS selector of the field." },
+                "selector": { "type": "string", "description": "fill in the browser: the field's ref from a snapshot (e12) or its CSS selector." },
                 "frame": { "type": "string", "description": "fill in the browser: the iframe the field is in, as for the browser tool." },
                 "x": { "type": "integer", "description": "fill in a desktop app: where the field is on the desktop (as for the computer tool)." },
                 "y": { "type": "integer", "description": "fill in a desktop app: where the field is on the desktop." },
@@ -363,13 +363,7 @@ async fn desktop(c: &Ctx<'_>, action: DesktopAction) -> Result<VmOutput, String>
 }
 
 async fn vm_call(c: &Ctx<'_>, vm: &vmops::Vm, req: VmRequest) -> Result<VmOutput, String> {
-    let out = vmops::call(c.st, vm, req, Duration::from_secs(150)).await.map_err(|e| {
-        if e.contains("HTTP 422") {
-            format!("computer {} runs an older image that cannot do this; recreate it from a current image", vm.name)
-        } else {
-            e
-        }
-    })?;
+    let out = super::gui::call(c.st, vm, req, Duration::from_secs(150)).await?;
     if out.is_error {
         return Err(out.text);
     }
