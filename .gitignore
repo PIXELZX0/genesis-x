@@ -5,3 +5,5 @@
 .env
 /web/*.tsbuildinfo
 /deploy/update
+/site/node_modules
+/site/dist

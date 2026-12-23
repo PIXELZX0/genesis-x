@@ -1,0 +1,64 @@
+# The public page (site/), served by GitHub Pages at https://pixelzx0.github.io/genesis-x/.
+#   build:  builds site/dist; on a pull request this only checks that it builds.
+#   deploy: publishes it, on main only.
+#
+# Needs Settings › Pages › Build and deployment › Source set to "GitHub Actions", once.
+name: pages
+
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', 'design/**', '.github/workflows/pages.yml']
+  pull_request:
+    paths: ['site/**', 'design/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A deployment that has started finishes; a newer push waits for it.
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: read
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - uses: actions/configure-pages@v6
+        id: pages
+        if: github.ref == 'refs/heads/main'
+      - run: npm ci
+      - run: npm run build
+        env:
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+      - uses: actions/upload-pages-artifact@v5
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: site/dist
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v5
+        id: deployment

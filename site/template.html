@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<meta name="theme-color" content="#fafafa">
+<link rel="canonical" href="{{self}}">
+<link rel="alternate" hreflang="ko" href="{{url}}/">
+<link rel="alternate" hreflang="en" href="{{url}}/en/">
+<link rel="icon" href="{{root}}design/logo/favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:title" content="{{title}}">
+<meta property="og:description" content="{{description}}">
+<meta property="og:url" content="{{self}}">
+<meta property="og:image" content="{{url}}/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" href="{{root}}fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{root}}fonts/pretendard.css">
+<link rel="stylesheet" href="{{root}}style.css">
+</head>
+<body>
+<a class="skip" href="#main">{{skip}}</a>
+
+<header class="bar wrap">
+  <a class="logo" href="./"><img src="{{root}}design/logo/logo-dark.svg" alt="Genesis X" width="133" height="28"></a>
+  <nav aria-label="{{nav.label}}">
+    <a class="wide" href="#computers">{{nav.computers}}</a>
+    <a class="wide" href="#approvals">{{nav.approvals}}</a>
+    <a class="wide" href="#features">{{nav.features}}</a>
+    <a class="wide" href="#install">{{nav.install}}</a>
+    <a href="{{other}}" hreflang="{{nav.language.code}}" lang="{{nav.language.code}}">{{nav.language}}</a>
+    <a href="https://github.com/PIXELZX0/genesis-x">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="hero">
+  <div class="wrap intro">
+    <h1>{{hero.title}}</h1>
+    <div>
+      <p class="lead">{{hero.text}}</p>
+      <div class="command">
+        <pre aria-label="{{hero.install}}"><code>curl -fsSL https://raw.githubusercontent.com/PIXELZX0/genesis-x/main/install.sh | sh</code></pre>
+        <button type="button" data-done="{{copied}}" data-failed="{{copy.failed}}">{{copy}}</button>
+      </div>
+      <p class="small">{{hero.requirement}}</p>
+    </div>
+  </div>
+  <!-- --s: size, --f: how far the shape's lowest point is above the picture's edge -->
+  <div class="cast" aria-hidden="true">
+    <img src="{{root}}design/characters/boo.png" alt="" width="512" height="512" style="--s:1.02;--f:8%">
+    <img src="{{root}}design/characters/mochi.png" alt="" width="512" height="512" style="--s:.86;--f:22.9%">
+    <img src="{{root}}design/characters/bean.png" alt="" width="512" height="512" style="--s:1.08;--f:7.6%">
+    <img src="{{root}}design/characters/exi.png" alt="" width="512" height="512" style="--s:1.32;--f:9.6%">
+    <img src="{{root}}design/characters/dew.png" alt="" width="512" height="512" style="--s:1;--f:5.7%">
+    <img src="{{root}}design/characters/tofu.png" alt="" width="512" height="512" style="--s:.92;--f:14.3%">
+    <img src="{{root}}design/characters/nova.png" alt="" width="512" height="512" style="--s:1.12;--f:9.2%">
+    <img src="{{root}}design/characters/puff.png" alt="" width="512" height="512" style="--s:.96;--f:20.1%">
+  </div>
+</section>
+
+<div class="dark">
+  <figure class="wrap shot">
+    <img src="{{root}}design/screens/04-chat.png" alt="{{chat.alt}}" width="1280" height="832">
+    <figcaption>{{chat.caption}}</figcaption>
+  </figure>
+
+  <section id="computers" class="wrap computers">
+    <div class="heading">
+      <h2>{{computers.title}}</h2>
+      <p>{{computers.text}}</p>
+    </div>
+    <div class="map" role="img" aria-label="{{map.label}}">
+      <div class="server"><b>{{map.server}}</b><span>{{map.server.text}}</span></div>
+      <div class="links"><i></i><i></i><i></i><span>{{map.dial}}</span></div>
+      <div class="nodes">
+        <div class="node">
+          <div class="pcs">
+            <div class="pc"><img src="{{root}}design/characters/exi.png" alt="" width="512" height="512" loading="lazy" style="--f:9.6%"><b>dev-01</b><span>4 vCPU · 8 GB</span></div>
+            <div class="pc"><img src="{{root}}design/characters/mochi.png" alt="" width="512" height="512" loading="lazy" style="--f:22.9%"><b>qa-01</b><span>2 vCPU · 4 GB</span></div>
+          </div>
+          <p>seoul-a1</p>
+        </div>
+        <div class="node">
+          <div class="pcs">
+            <div class="pc"><img src="{{root}}design/characters/bean.png" alt="" width="512" height="512" loading="lazy" style="--f:7.6%"><b>browser-02</b><span>2 vCPU · 4 GB</span></div>
+            <div class="pc"><img src="{{root}}design/characters/dew.png" alt="" width="512" height="512" loading="lazy" style="--f:5.7%"><b>sandbox-a</b><span>2 vCPU · 4 GB</span></div>
+          </div>
+          <p>tokyo-b1</p>
+        </div>
+        <div class="node">
+          <div class="pcs">
+            <div class="pc"><img src="{{root}}design/characters/nova.png" alt="" width="512" height="512" loading="lazy" style="--f:9.2%"><b>lab-shell</b><span>{{map.whole}} · 32 vCPU · 128 GB</span></div>
+          </div>
+          <p>lab-01</p>
+        </div>
+      </div>
+    </div>
+    <div class="three">
+      <div><h3>{{computers.nat.title}}</h3><p>{{computers.nat.text}}</p></div>
+      <div><h3>{{computers.screen.title}}</h3><p>{{computers.screen.text}}</p></div>
+      <div><h3>{{computers.whole.title}}</h3><p>{{computers.whole.text}}</p></div>
+    </div>
+  </section>
+</div>
+
+<section id="approvals" class="red">
+  <div class="wrap approvals">
+    <div class="words">
+      <h2>{{approvals.title}}</h2>
+      <p>{{approvals.text}}</p>
+      <ul class="rules" aria-label="{{rule.example}}">
+        <li><code>read_file *</code><b>{{rule.allow}}</b></li>
+        <li><code>send_email *</code><b>{{rule.ask}}</b></li>
+        <li><code>bash kubectl *</code><b>{{rule.ask}}</b></li>
+        <li><code>s3 delete *</code><b>{{rule.deny}}</b></li>
+      </ul>
+      <p>{{approvals.devices}}</p>
+    </div>
+    <div class="phones">
+      <img src="{{root}}design/screens-ios/05-iphone-conversation.png" alt="{{phone.chat.alt}}" width="786" height="1704" loading="lazy">
+      <img src="{{root}}design/screens-ios/10-iphone-approvals.png" alt="{{phone.approvals.alt}}" width="786" height="1704" loading="lazy">
+      <img class="watch" src="{{root}}design/screens-ios/35-watch-approvals.png" alt="{{watch.alt}}" width="416" height="496" loading="lazy">
+    </div>
+  </div>
+</section>
+
+<section class="wrap plan">
+  <div>
+    <h2>{{plan.title}}</h2>
+    <p>{{plan.text}}</p>
+  </div>
+  <div class="crop"><img src="{{root}}design/screens/71-chat-plan.png" alt="{{plan.alt}}" width="1280" height="880" loading="lazy"></div>
+</section>
+
+<section id="features" class="wrap features">
+  <h2>{{features.title}}</h2>
+  <div class="three">
+    <div><h3>{{f.memory.title}}</h3><p>{{f.memory.text}}</p></div>
+    <div><h3>{{f.skills.title}}</h3><p>{{f.skills.text}}</p></div>
+    <div><h3>{{f.vault.title}}</h3><p>{{f.vault.text}}</p></div>
+    <div><h3>{{f.triggers.title}}</h3><p>{{f.triggers.text}}</p></div>
+    <div><h3>{{f.channels.title}}</h3><p>{{f.channels.text}}</p></div>
+    <div><h3>{{f.artifacts.title}}</h3><p>{{f.artifacts.text}}</p></div>
+    <div><h3>{{f.mcp.title}}</h3><p>{{f.mcp.text}}</p></div>
+    <div><h3>{{f.evals.title}}</h3><p>{{f.evals.text}}</p></div>
+    <div><h3>{{f.teams.title}}</h3><p>{{f.teams.text}}</p></div>
+  </div>
+</section>
+
+<section class="wrap models">
+  <h2>{{models.title}}</h2>
+  <p class="names">Anthropic, OpenAI, Google Gemini, Vertex AI, Amazon Bedrock, OpenRouter, Groq, Cerebras, DeepSeek, Kimi, GLM, {{models.local}}</p>
+  <p>{{models.text}} <a href="https://github.com/PIXELZX0/genesis-x/blob/main/docs/providers.md">{{models.link}}</a></p>
+</section>
+
+<section id="install" class="dark">
+  <div class="wrap install">
+    <h2>{{install.title}}</h2>
+    <div class="command">
+      <pre aria-label="{{hero.install}}"><code>curl -fsSL https://raw.githubusercontent.com/PIXELZX0/genesis-x/main/install.sh | sh</code></pre>
+      <button type="button" data-done="{{copied}}" data-failed="{{copy.failed}}">{{copy}}</button>
+    </div>
+    <ol>
+      <li><h3>{{install.1.title}}</h3><p>{{install.1.text}}</p></li>
+      <li><h3>{{install.2.title}}</h3><p>{{install.2.text}}</p></li>
+      <li><h3>{{install.3.title}}</h3><p>{{install.3.text}}</p></li>
+      <li><h3>{{install.4.title}}</h3><p>{{install.4.text}}</p></li>
+    </ol>
+    <p class="backup">{{install.backup}}</p>
+  </div>
+</section>
+</main>
+
+<footer class="dark">
+  <div class="wrap">
+    <img src="{{root}}design/logo/logo.svg" alt="Genesis X" width="133" height="28" loading="lazy">
+    <nav aria-label="{{docs.title}}">
+      <h2>{{docs.title}}</h2>
+      <p>{{docs.note}}</p>
+      <ul>
+        <li><a href="https://github.com/PIXELZX0/genesis-x/blob/main/docs/install.md">{{docs.install}}</a></li>
+        <li><a href="https://github.com/PIXELZX0/genesis-x/blob/main/docs/agents.md">{{docs.agents}}</a></li>
+        <li><a href="https://github.com/PIXELZX0/genesis-x/blob/main/docs/providers.md">{{docs.providers}}</a></li>
+        <li><a href="https://github.com/PIXELZX0/genesis-x/blob/main/docs/plugins.md">{{docs.plugins}}</a></li>
+        <li><a href="https://github.com/PIXELZX0/genesis-x/blob/main/docs/api.md">{{docs.api}}</a></li>
+        <li><a href="https://github.com/PIXELZX0/genesis-x/blob/main/ios/README.md">{{docs.apple}}</a></li>
+        <li><a href="https://github.com/PIXELZX0/genesis-x/blob/main/android/README.md">{{docs.android}}</a></li>
+        <li><a href="https://github.com/PIXELZX0/genesis-x">{{footer.source}}</a></li>
+      </ul>
+    </nav>
+  </div>
+</footer>
+
+<script>
+for (const button of document.querySelectorAll('.command button')) {
+  const label = button.textContent;
+  const code = button.parentElement.querySelector('code');
+  let timer;
+  button.setAttribute('aria-live', 'polite');
+  button.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(code.textContent);
+      button.textContent = button.dataset.done;
+    } catch {
+      getSelection().selectAllChildren(code);
+      button.textContent = button.dataset.failed;
+    }
+    clearTimeout(timer);
+    timer = setTimeout(() => { button.textContent = label; }, 2000);
+  });
+}
+</script>
+</body>
+</html>
