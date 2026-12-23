@@ -1018,6 +1018,8 @@ export interface CustomWidget {
   name: string
   description: string
   layout: import('./components/widget/Widget').WidgetLayout
+  /** The components its agent built it from; `layout` has them drawn already. */
+  components?: string[]
   data: Record<string, unknown>
   agent: { id: string; name: string | null; character: string | null; character_color: string | null } | null
   session_id: string | null
@@ -1027,6 +1029,23 @@ export interface CustomWidget {
   last_error: string | null
   created_at: string
   updated_at: string
+}
+
+/** A part widgets are built from: built in, or one an agent made for the signed-in person (widget_components.rs). */
+export interface WidgetComponent {
+  /** Null for a built-in one. */
+  id: string | null
+  name: string
+  description: string
+  builtin: boolean
+  props: Record<string, { type: string; description?: string; required?: boolean; default?: unknown; options?: string[] }>
+  body: Record<string, unknown>
+  /** Its example, drawn. */
+  preview: { layout: import('./components/widget/Widget').WidgetLayout; data: Record<string, unknown>; family: import('./components/widget/Widget').Family } | null
+  agent: CustomWidget['agent']
+  session_id: string | null
+  /** The person's widgets that use it (in the list only). */
+  widgets?: { id: string; name: string }[]
 }
 
 /** One session of a person's conversation with an agent (`GET /api/agents/{id}/thread`). */

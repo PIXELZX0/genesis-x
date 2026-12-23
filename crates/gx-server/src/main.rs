@@ -24,6 +24,7 @@ mod vault;
 mod vmops;
 mod web;
 mod webauthn;
+mod widget_components;
 mod widgets;
 
 use clap::Parser;
