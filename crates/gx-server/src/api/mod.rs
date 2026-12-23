@@ -45,6 +45,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/me", get(auth::me))
         .route("/api/auth/options", get(auth::options))
         .route("/api/auth/invite", get(auth::invite_info))
+        .route("/api/auth/invite/accept", post(auth::accept_invite))
         .route("/api/auth/password/forgot", post(auth::forgot))
         .route("/api/auth/password/reset", post(auth::reset))
         .route("/api/auth/passkey/login/begin", post(passkeys::login_begin))

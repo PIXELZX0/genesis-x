@@ -1078,6 +1078,9 @@ export const en = {
   'login.inviteTitle': 'Join {org}',
   'login.inviteSub': '{name} invited you as {role}. Create your account to join.',
   'login.inviteSubAnon': 'You were invited as {role}. Create your account to join.',
+  'login.inviteSubAccount': '{name} invited you as {role}. Sign in to join.',
+  'login.inviteSubAccountAnon': 'You were invited as {role}. Sign in to join.',
+  'login.signInJoin': 'Sign in and join',
   'login.inviteEmailHint': 'The invitation was sent to this address.',
   'login.join': 'Create account and join',
 

@@ -189,6 +189,12 @@ pub async fn add_member(
             AppError::Conflict(_) => AppError::Conflict("already a member".into()),
             o => o,
         })?;
+    // A link sent before they had an account must not let them back in later.
+    sqlx::query("DELETE FROM org_invites WHERE org_id = $1 AND email = $2")
+        .bind(org)
+        .bind(&email)
+        .execute(&st.db)
+        .await?;
     audit::record(&st.db, Some(org), By::User(&actor), "member.add", &format!("{uname} → {}", given.label())).await;
     Ok(Json(json!({ "user_id": uid })))
 }

@@ -1080,6 +1080,9 @@ export const ko: Record<Key, string> = {
   'login.inviteTitle': '{org}에 참여하기',
   'login.inviteSub': '{name}님이 {role}(으)로 초대했어요. 계정을 만들면 바로 참여해요.',
   'login.inviteSubAnon': '{role}(으)로 초대받았어요. 계정을 만들면 바로 참여해요.',
+  'login.inviteSubAccount': '{name}님이 {role}(으)로 초대했어요. 로그인하면 바로 참여해요.',
+  'login.inviteSubAccountAnon': '{role}(으)로 초대받았어요. 로그인하면 바로 참여해요.',
+  'login.signInJoin': '로그인하고 참여',
   'login.inviteEmailHint': '초대 메일을 받은 주소예요.',
   'login.join': '계정 만들고 참여하기',
 

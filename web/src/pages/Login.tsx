@@ -16,6 +16,7 @@ interface Invitation {
   role: string
   role_name: string | null
   invited_by: string | null
+  has_account: boolean
 }
 
 export default function Login() {
@@ -41,7 +42,11 @@ export default function Login() {
   const qc = useQueryClient()
   const passkeys = passkeyBlocker() === null
 
+  // An invitation to someone with an account: they sign in, and join with the link.
+  const accepting = mode === 'invite' && !!invite.data?.has_account
+
   async function signedIn() {
+    if (accepting) await post('/api/auth/invite/accept', { token: inviteToken })
     await qc.invalidateQueries({ queryKey: ['me'] })
     nav('/')
   }
@@ -89,6 +94,7 @@ export default function Login() {
         return
       }
       if (mode === 'reset') await post('/api/auth/password/reset', { token: resetToken, password: form.password })
+      else if (accepting) await post('/api/auth/login', { email: invite.data?.email, password: form.password })
       else if (mode === 'invite') await post('/api/auth/register', { ...form, email: invite.data?.email ?? '', invite: inviteToken })
       else await post(mode === 'login' ? '/api/auth/login' : '/api/auth/register', form)
       await signedIn()
@@ -124,7 +130,7 @@ export default function Login() {
     reset: [t('login.resetTitle'), t('login.resetSub')],
     invite: [
       invite.data ? t('login.inviteTitle', { org: invite.data.org }) : t('login.registerTitle'),
-      invite.data ? t(invite.data.invited_by ? 'login.inviteSub' : 'login.inviteSubAnon', { name: invite.data.invited_by ?? '', role: invite.data.role_name ?? tr('role', invite.data.role) }) : t('login.tagline'),
+      invite.data ? t(accepting ? (invite.data.invited_by ? 'login.inviteSubAccount' : 'login.inviteSubAccountAnon') : invite.data.invited_by ? 'login.inviteSub' : 'login.inviteSubAnon', { name: invite.data.invited_by ?? '', role: invite.data.role_name ?? tr('role', invite.data.role) }) : t('login.tagline'),
     ],
   }
   const [title, sub] = titles[mode]
@@ -133,7 +139,7 @@ export default function Login() {
     register: t('login.createAccount'),
     forgot: t('login.sendLink'),
     reset: t('login.setPassword'),
-    invite: t('login.join'),
+    invite: accepting ? t('login.signInJoin') : t('login.join'),
   }
   const canSignUp = options.data?.signup !== false
 
@@ -147,7 +153,7 @@ export default function Login() {
             <p className="mt-1 text-[14px] text-fg-2">{sub}</p>
           </div>
         </div>
-        {(mode === 'register' || mode === 'invite') && (
+        {(mode === 'register' || (mode === 'invite' && !accepting)) && (
           <Field label={t('common.name')}>
             <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} autoComplete="name" required autoFocus={mode === 'invite'} />
           </Field>
@@ -175,8 +181,8 @@ export default function Login() {
                 </button>
               )}
             </div>
-            <Input id="password" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required autoFocus={mode === 'reset'} />
-            {mode !== 'login' && <span className="text-[12px] text-fg-3">{t('login.passwordHint')}</span>}
+            <Input id="password" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete={mode === 'login' || accepting ? 'current-password' : 'new-password'} required autoFocus={mode === 'reset' || accepting} />
+            {mode !== 'login' && !accepting && <span className="text-[12px] text-fg-3">{t('login.passwordHint')}</span>}
           </div>
         )}
         <ErrorText error={error ?? (mode === 'invite' ? invite.error : null)} />
@@ -189,7 +195,7 @@ export default function Login() {
             {t('login.sent', { email: sentTo })}
           </div>
         )}
-        {mode === 'login' && passkeys && (
+        {(mode === 'login' || accepting) && passkeys && (
           <>
             <div className="flex items-center gap-3 text-[12px] text-fg-3">
               <span className="h-px flex-1 bg-line" />
@@ -212,7 +218,7 @@ export default function Login() {
           ) : (
             options.data && <p className="text-center text-[13px] text-fg-2">{t('login.inviteOnly')}</p>
           )
-        ) : (
+        ) : accepting ? null : (
           <p className="text-center text-[13px] text-fg-2">
             {mode === 'forgot' || mode === 'reset' ? t('login.remembered') : t('login.haveAccount')}
             <button type="button" className="cursor-pointer text-fg underline-offset-4 hover:underline" onClick={() => setMode('login')}>

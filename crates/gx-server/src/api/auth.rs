@@ -82,22 +82,87 @@ pub async fn device_session(
     Ok(Json(json!({ "token": tok, "expires_in_days": SESSION_DAYS })))
 }
 
-/// A pending invitation: (org, email, role).
-async fn invite_for(st: &AppState, tok: &str) -> ApiResult<(Uuid, String, String)> {
-    sqlx::query_as("SELECT org_id, email, role FROM org_invites WHERE token_hash = $1 AND expires_at > now()")
+fn invite_gone() -> AppError {
+    bad("this invitation has expired or was withdrawn; ask for a new one")
+}
+
+/// The address a pending invitation was sent to.
+async fn invite_email(st: &AppState, tok: &str) -> ApiResult<String> {
+    sqlx::query_scalar("SELECT email FROM org_invites WHERE token_hash = $1 AND expires_at > now()")
         .bind(sha256_hex(tok.trim()))
         .fetch_optional(&st.db)
         .await?
-        .ok_or_else(|| bad("this invitation has expired or was withdrawn; ask for a new one"))
+        .ok_or_else(invite_gone)
+}
+
+/// Use up an invitation: `user` joins the organization its link is from, and no other.
+/// Addresses are not verified, and anyone can invite any address to an organization of
+/// their own, so having one link says nothing about what else was sent to its address.
+/// Gives the organization, and the role's name unless they were a member already.
+async fn use_invite(
+    tx: &mut sqlx::PgConnection,
+    tok: &str,
+    user: Uuid,
+    email: &str,
+) -> ApiResult<(Uuid, Option<String>)> {
+    let (org, role, role_id): (Uuid, String, Option<Uuid>) = sqlx::query_as(
+        "DELETE FROM org_invites WHERE token_hash = $1 AND email = $2 AND expires_at > now()
+         RETURNING org_id, role, role_id",
+    )
+    .bind(sha256_hex(tok.trim()))
+    .bind(email)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(invite_gone)?;
+    let joined: Option<String> = sqlx::query_scalar(
+        "INSERT INTO org_members (org_id, user_id, role, role_id) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING
+         RETURNING COALESCE((SELECT name FROM org_roles r WHERE r.id = role_id), role)",
+    )
+    .bind(org)
+    .bind(user)
+    .bind(role)
+    .bind(role_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    Ok((org, joined))
+}
+
+#[derive(Deserialize)]
+pub struct AcceptInvite {
+    token: String,
+}
+
+/// `POST /api/auth/invite/accept`: join with an invitation link, for someone who has an
+/// account already. It must be the account the invitation was sent to.
+pub async fn accept_invite(
+    State(st): State<AppState>,
+    actor: Actor,
+    Json(b): Json<AcceptInvite>,
+) -> ApiResult<Json<Value>> {
+    if actor.key.is_some() {
+        return Err(AppError::Forbidden("sign in to accept an invitation".into()));
+    }
+    let email: String =
+        sqlx::query_scalar("SELECT email FROM users WHERE id = $1").bind(actor.user_id).fetch_one(&st.db).await?;
+    if invite_email(&st, &b.token).await? != email {
+        return Err(AppError::Forbidden("this invitation was sent to another address; sign in with that one".into()));
+    }
+    let mut tx = st.db.begin().await?;
+    let (org, joined) = use_invite(&mut tx, &b.token, actor.user_id, &email).await?;
+    tx.commit().await?;
+    if let Some(role) = joined {
+        audit::record(&st.db, Some(org), By::User(&actor), "member.join", &format!("{email} → {role}")).await;
+    }
+    Ok(Json(json!({ "org": org })))
 }
 
 pub async fn register(State(st): State<AppState>, Json(r): Json<Register>) -> ApiResult<impl IntoResponse> {
-    let invite = match r.invite.as_deref().filter(|t| !t.trim().is_empty()) {
-        Some(t) => Some(invite_for(&st, t).await?),
-        None => None,
+    let invite = r.invite.as_deref().filter(|t| !t.trim().is_empty());
+    let email = match invite {
+        // The invitation was sent to this address, so it is the account's email.
+        Some(t) => invite_email(&st, t).await?,
+        None => r.email.trim().to_lowercase(),
     };
-    // The invitation was sent to this address, so it is the account's email.
-    let email = invite.as_ref().map_or_else(|| r.email.trim().to_lowercase(), |i| i.1.clone());
     let name = r.name.trim().to_string();
     if !email.contains('@') || email.len() > 200 {
         return Err(bad("enter a valid email address"));
@@ -126,21 +191,15 @@ pub async fn register(State(st): State<AppState>, Json(r): Json<Register>) -> Ap
         .execute(&mut *tx)
         .await
         .map_err(|e| match AppError::from(e) {
+            AppError::Conflict(_) if invite.is_some() => AppError::Conflict(
+                "an account with this email already exists; open the invitation link in a browser and sign in to join"
+                    .into(),
+            ),
             AppError::Conflict(_) => AppError::Conflict("an account with this email already exists".into()),
             o => o,
         })?;
-    let joined: Vec<(Uuid, String)> = if invite.is_some() {
-        // Every organization that invited this address, not only the link's.
-        sqlx::query_as(
-            "WITH i AS (DELETE FROM org_invites WHERE email = $1 AND expires_at > now() RETURNING org_id, role, role_id)
-             INSERT INTO org_members (org_id, user_id, role, role_id) SELECT org_id, $2, role, role_id FROM i
-             ON CONFLICT DO NOTHING
-             RETURNING org_id, COALESCE((SELECT name FROM org_roles r WHERE r.id = role_id), role)",
-        )
-        .bind(&email)
-        .bind(id)
-        .fetch_all(&mut *tx)
-        .await?
+    let joined = if let Some(t) = invite {
+        Some(use_invite(&mut tx, t, id, &email).await?)
     } else {
         let org = Uuid::new_v4();
         sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, $2)")
@@ -153,11 +212,11 @@ pub async fn register(State(st): State<AppState>, Json(r): Json<Register>) -> Ap
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        vec![]
+        None
     };
     tx.commit().await?;
-    for (org, role) in &joined {
-        audit::record(&st.db, Some(*org), By::System(&name), "member.join", &format!("{email} → {role}")).await;
+    if let Some((org, Some(role))) = joined {
+        audit::record(&st.db, Some(org), By::System(&name), "member.join", &format!("{email} → {role}")).await;
     }
     let headers = new_session(&st, id).await?;
     Ok((headers, Json(json!({ "id": id, "superadmin": users == 0 }))))
@@ -244,17 +303,19 @@ pub struct TokenQuery {
 
 /// `GET /api/auth/invite?token=`: who invited the holder of an invitation link.
 pub async fn invite_info(State(st): State<AppState>, Query(q): Query<TokenQuery>) -> ApiResult<Json<Value>> {
-    let row: Option<(String, String, Option<String>, String, Option<String>)> = sqlx::query_as(
-        "SELECT i.email, i.role, r.name, o.name, u.name FROM org_invites i JOIN organizations o ON o.id = i.org_id
+    let row: Option<(String, String, Option<String>, String, Option<String>, bool)> = sqlx::query_as(
+        "SELECT i.email, i.role, r.name, o.name, u.name, EXISTS(SELECT 1 FROM users a WHERE a.email = i.email) FROM org_invites i JOIN organizations o ON o.id = i.org_id
          LEFT JOIN org_roles r ON r.id = i.role_id
          LEFT JOIN users u ON u.id = i.invited_by WHERE i.token_hash = $1 AND i.expires_at > now()",
     )
     .bind(sha256_hex(q.token.trim()))
     .fetch_optional(&st.db)
     .await?;
-    let (email, role, role_name, org, by) =
+    let (email, role, role_name, org, by, account) =
         row.ok_or_else(|| bad("this invitation has expired or was withdrawn; ask for a new one"))?;
-    Ok(Json(json!({ "email": email, "role": role, "role_name": role_name, "org": org, "invited_by": by })))
+    Ok(Json(json!({ "email": email, "role": role, "role_name": role_name, "org": org, "invited_by": by,
+        // Whether to sign in and accept it, instead of making an account.
+        "has_account": account })))
 }
 
 #[derive(Deserialize)]
