@@ -14,11 +14,19 @@ pub struct ModelInfo {
     pub max_output: Option<u64>,
 }
 
-/// A positive whole number, written as a number or a string.
+/// A positive whole number, written as a number or a string (`"8192"`, `"128k"`, `"1M"`).
 fn count(v: &Value) -> Option<u64> {
     let n = match v {
         Value::Number(n) => n.as_u64().or_else(|| n.as_f64().filter(|f| *f >= 1.0).map(|f| f as u64)),
-        Value::String(s) => s.trim().parse().ok(),
+        Value::String(s) => {
+            let s = s.trim().to_ascii_lowercase();
+            let (digits, scale) = match (s.strip_suffix('k'), s.strip_suffix('m')) {
+                (Some(d), _) => (d, 1_000),
+                (_, Some(d)) => (d, 1_000_000),
+                _ => (s.as_str(), 1),
+            };
+            digits.trim().parse::<u64>().ok().and_then(|n| n.checked_mul(scale))
+        }
         _ => None,
     }?;
     (n > 0).then_some(n)
@@ -41,6 +49,7 @@ impl ModelInfo {
     /// - OpenCode Zen/Go (models.dev): `limit.input` (else `limit.context`), `limit.output`
     /// - Venice: `context_length`, `model_spec.availableContextTokens` / `.maxCompletionTokens`
     /// - Vercel AI Gateway: `context_window`, `max_tokens`
+    /// - Canopy Wave: `context_size`, `max_output_tokens`, as numbers or `"128k"`
     /// - others: `context_window`, `max_output_tokens`, `max_completion_tokens`
     pub fn from_entry(id: impl Into<String>, m: &Value) -> Self {
         let context_window = first(
@@ -54,6 +63,7 @@ impl ModelInfo {
                 &["max_context_window"],
                 &["max_model_len"],
                 &["max_context_length"],
+                &["context_size"],
                 &["limits", "context"],
                 &["limit", "input"],
                 &["limit", "context"],
@@ -84,9 +94,14 @@ impl ModelInfo {
 
 /// The entries of an OpenAI-style `{"data": [...]}` list (or a bare array), with limits.
 /// Entries the list marks as another kind of model (`"type": "embedding"`, `"image"`, …)
-/// are left out: agents can only chat with a model.
+/// are left out: agents can only chat with a model. Canopy Wave marks them with a
+/// `model_type`, and lists `completion` among the `endpoints` of those that chat.
 pub(crate) fn from_list(v: &Value) -> Vec<ModelInfo> {
-    let chat = |m: &Value| m["type"].as_str().is_none_or(|t| matches!(t, "chat" | "llm" | "language" | "text"));
+    let chat = |m: &Value| {
+        let completes = |e: &Vec<Value>| e.iter().filter_map(|e| e.as_str()).any(|e| e.contains("completion"));
+        m["type"].as_str().is_none_or(|t| matches!(t, "chat" | "llm" | "language" | "text"))
+            && (m["model_type"].is_null() || m["endpoints"].as_array().is_none_or(completes))
+    };
     v["data"]
         .as_array()
         .or(v.as_array())
@@ -136,6 +151,9 @@ mod tests {
         let deepseek = json!({ "id": "deepseek-flash", "context_window": 1_048_576, "max_output_tokens": 393_216 });
         let d = ModelInfo::from_entry("deepseek-flash", &deepseek);
         assert_eq!((d.context_window, d.max_output), (Some(1_048_576), Some(393_216)));
+        let canopy = json!({ "id": "zai/glm-4.6", "context_size": "200k", "max_output_tokens": "1M" });
+        let c = ModelInfo::from_entry("zai/glm-4.6", &canopy);
+        assert_eq!((c.context_window, c.max_output), (Some(200_000), Some(1_000_000)));
         let zen = json!({ "id": "gpt-5.5", "limit": { "context": 1_050_000, "input": 922_000, "output": 128_000 } });
         assert_eq!(ModelInfo::from_entry("gpt-5.5", &zen).context_window, Some(922_000));
     }
@@ -149,5 +167,12 @@ mod tests {
         assert_eq!(l[1], ModelInfo::bare("b"));
         let v = json!({ "data": [{ "id": "a", "type": "chat" }, { "id": "e", "type": "embedding" }, { "id": "i", "type": "image" }] });
         assert_eq!(from_list(&v), vec![ModelInfo::bare("a")]);
+        // Canopy Wave.
+        let v = json!({ "data": [
+            { "id": "a", "model_type": "chat", "endpoints": ["completion"] },
+            { "id": "v", "model_type": "vision", "endpoints": ["completion"] },
+            { "id": "i", "model_type": "image", "endpoints": ["image"] }
+        ] });
+        assert_eq!(from_list(&v), vec![ModelInfo::bare("a"), ModelInfo::bare("v")]);
     }
 }

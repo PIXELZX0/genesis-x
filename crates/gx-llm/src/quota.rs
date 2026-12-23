@@ -8,6 +8,7 @@
 //!   `/api/v1/api_keys/rate_limits`; DIEM resets at each epoch.
 //! - DeepSeek: the key's balance per currency, from `/user/balance`.
 //! - Moonshot (Kimi): the available USD balance, from `/v1/users/me/balance`.
+//! - Coral Bricks: the prepaid USD balance less pending spend, from `/v1/quota`.
 //!
 //! Every other provider has no such endpoint: [`Provider::quota`] gives `None`.
 use crate::{codex, Endpoint, LlmError, Provider, ProviderKind};
@@ -68,6 +69,7 @@ impl ProviderKind {
                 | ProviderKind::Venice
                 | ProviderKind::Deepseek
                 | ProviderKind::Moonshot
+                | ProviderKind::Coralbricks
         )
     }
 }
@@ -102,6 +104,9 @@ impl Provider {
                 Endpoint::new(format!("{}/v1/users/me/balance", root(self, "https://api.moonshot.ai")))
                     .bearer(self.key())
             }
+            ProviderKind::Coralbricks => {
+                Endpoint::new(format!("{}/v1/quota", root(self, "https://inference.coralbricks.ai"))).bearer(self.key())
+            }
             _ => return Ok(None),
         };
         let http = reqwest::Client::builder()
@@ -126,6 +131,7 @@ impl Provider {
             ProviderKind::OpencodeGo => parse_opencode_go(&body),
             ProviderKind::Deepseek => parse_deepseek(&body),
             ProviderKind::Moonshot => parse_moonshot(&body),
+            ProviderKind::Coralbricks => parse_coralbricks(&body),
             _ => parse_venice(&body),
         }))
     }
@@ -238,6 +244,17 @@ fn parse_moonshot(body: &Value) -> Quota {
     Quota { windows: Vec::new(), balances, plan: None }
 }
 
+/// `{ object: "credits", currency: "USD", balance, balance_cents, pending_charge_cents }`.
+fn parse_coralbricks(body: &Value) -> Quota {
+    let currency = body["currency"].as_str().unwrap_or("USD");
+    let balances = body["balance"]
+        .as_f64()
+        .map(|amount| Balance { currency: currency.into(), amount, resets_at: None })
+        .into_iter()
+        .collect();
+    Quota { windows: Vec::new(), balances, plan: None }
+}
+
 /// `{ data: { balances: { USD, DIEM, BUNDLED_CREDITS }, nextEpochBegins, apiTier } }`.
 fn parse_venice(body: &Value) -> Quota {
     let d = &body["data"];
@@ -271,6 +288,15 @@ mod tests {
         );
         assert_eq!(q.balances[0].amount, 49.58);
         assert!(ProviderKind::Deepseek.reports_quota() && ProviderKind::Moonshot.reports_quota());
+    }
+
+    #[test]
+    fn coralbricks_balance_leaves_out_pending_spend() {
+        let q = parse_coralbricks(&json!({
+            "object": "credits", "currency": "USD", "balance": 0.4, "balance_cents": 100, "pending_charge_cents": 60
+        }));
+        assert_eq!(q.balances, [Balance { currency: "USD".into(), amount: 0.4, resets_at: None }]);
+        assert!(ProviderKind::Coralbricks.reports_quota() && !ProviderKind::Canopywave.reports_quota());
     }
 
     #[test]

@@ -27,6 +27,8 @@ impl ProviderKind {
                 | Self::Deepseek
                 | Self::Moonshot
                 | Self::Zai
+                | Self::Canopywave
+                | Self::Coralbricks
         )
     }
     /// A sensible embedding model for the provider, shown as the default.
@@ -478,6 +480,15 @@ pub(crate) mod tests {
             r.starts_with("POST /api/coding/paas/v4/chat/completions") && r.contains(r#""reasoning_effort":"max""#),
             "{r}"
         );
+        let r = sent(ProviderKind::Canopywave, "", "moonshotai/kimi-k2.6", Some("high")).await;
+        assert!(r.starts_with("POST /v1/chat/completions") && !r.contains("reasoning_effort"), "{r}");
+        let r = sent(ProviderKind::Coralbricks, "", "coralbricks/deepseek-v4.1-flash", Some("medium")).await;
+        assert!(r.starts_with("POST /v1/chat/completions") && r.contains(r#""reasoning_effort":"high""#), "{r}");
+        let r = sent(ProviderKind::Coralbricks, "", "coralbricks/deepseek-v4.1-flash", None).await;
+        assert!(!r.contains("reasoning_effort"), "{r}");
+        // Ergo takes no other effort than high.
+        let r = sent(ProviderKind::Coralbricks, "", "coralbricks/amazon-ergo-1.0", Some("low")).await;
+        assert!(r.contains(r#""reasoning_effort":"high""#), "{r}");
         for (k, base) in [
             (ProviderKind::Openai, "https://api.openai.com"),
             (ProviderKind::Vercel, "https://ai-gateway.vercel.sh"),
@@ -487,12 +498,15 @@ pub(crate) mod tests {
             (ProviderKind::Deepseek, "https://api.deepseek.com"),
             (ProviderKind::Moonshot, "https://api.moonshot.ai"),
             (ProviderKind::Zai, "https://api.z.ai/api/paas/v4"),
+            (ProviderKind::Canopywave, "https://inference.canopywave.io"),
+            (ProviderKind::Coralbricks, "https://inference.coralbricks.ai"),
         ] {
             assert_eq!(super::default_base_url(k), Some(base));
             assert_eq!(ProviderKind::parse(k.as_str()), Some(k));
             assert!(k.chats() && k.needs_secret() && !k.needs_base_url());
         }
         assert!(ProviderKind::Openai.embeds() && ProviderKind::Vercel.embeds() && !ProviderKind::Deepseek.embeds());
+        assert!(!ProviderKind::Canopywave.embeds() && !ProviderKind::Coralbricks.embeds());
     }
 
     #[test]

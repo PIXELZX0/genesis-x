@@ -69,6 +69,10 @@ pub enum ProviderKind {
     Moonshot,
     /// Z.ai (GLM). The Coding Plan endpoint is a custom base URL.
     Zai,
+    /// Canopy Wave: open models as `vendor/model`.
+    Canopywave,
+    /// Coral Bricks: DeepSeek, Ergo and Qwen in Value, Standard and Fast tiers.
+    Coralbricks,
     OpenaiCompat,
     /// Voyage AI: embeddings only.
     Voyage,
@@ -120,6 +124,8 @@ const KINDS: &[(ProviderKind, &str)] = &[
     (ProviderKind::Deepseek, "deepseek"),
     (ProviderKind::Moonshot, "moonshot"),
     (ProviderKind::Zai, "zai"),
+    (ProviderKind::Canopywave, "canopywave"),
+    (ProviderKind::Coralbricks, "coralbricks"),
     (ProviderKind::OpenaiCompat, "openai_compat"),
     (ProviderKind::Voyage, "voyage"),
     (ProviderKind::Elevenlabs, "elevenlabs"),
@@ -267,6 +273,8 @@ fn gateway(kind: ProviderKind) -> Option<Gateway> {
         ProviderKind::Groq => chat_only("https://api.groq.com/openai"),
         ProviderKind::Cerebras => chat_only("https://api.cerebras.ai"),
         ProviderKind::Moonshot => chat_only("https://api.moonshot.ai"),
+        ProviderKind::Canopywave => chat_only("https://inference.canopywave.io"),
+        ProviderKind::Coralbricks => chat_only("https://inference.coralbricks.ai"),
         // No /v1 on DeepSeek; Z.ai's API (and its Coding Plan's) ends in /v4.
         ProviderKind::Deepseek => Gateway { chat: "", models: "/models", ..chat_only("https://api.deepseek.com") },
         ProviderKind::Zai => Gateway { chat: "", models: "/models", ..chat_only("https://api.z.ai/api/paas/v4") },
@@ -327,7 +335,7 @@ impl Provider {
     fn chat_opts(&self, req: &ChatRequest) -> openai::ChatOpts {
         use serde_json::json;
         let effort = req.effort.as_deref();
-        // Moonshot's K3 and Z.ai's newest GLMs take only low, high and max.
+        // Moonshot's K3, Z.ai's newest GLMs and Coral Bricks take only low, high and max.
         let three = |e: &str| match e {
             "low" => "low",
             "medium" | "high" => "high",
@@ -357,6 +365,19 @@ impl Provider {
                 o.replay = Some("reasoning_content");
                 if let Some(e) = effort {
                     o.extra = json!({ "reasoning_effort": three(e) });
+                }
+            }
+            // Open models, DeepSeek and Kimi among them, which want their reasoning back.
+            // Canopy Wave documents no effort setting, so none is sent.
+            ProviderKind::Canopywave => o.replay = Some("reasoning_content"),
+            // Its DeepSeek answers without reasoning unless an effort is sent. Ergo
+            // is listed (models.dev) with high alone, and the API refuses values it does
+            // not know.
+            ProviderKind::Coralbricks => {
+                o.replay = Some("reasoning_content");
+                if let Some(e) = effort {
+                    let e = if req.model.contains("ergo") { "high" } else { three(e) };
+                    o.extra = json!({ "reasoning_effort": e });
                 }
             }
             _ => {}

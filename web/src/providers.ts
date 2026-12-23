@@ -23,6 +23,8 @@ export type ProviderKind =
   | 'deepseek'
   | 'moonshot'
   | 'zai'
+  | 'canopywave'
+  | 'coralbricks'
   | 'openai_compat'
   | 'voyage'
   | 'elevenlabs'
@@ -191,6 +193,18 @@ export const kinds = (): KindInfo[] => [
     secret: { label: t('prov.apiKey'), placeholder: '', hint: t('prov.zai.secretHint') },
     models: { placeholder: 'glm-5.4, glm-5.3-flash', hint: t('prov.zai.models') },
     effort: 'all', effortHint: t('prov.effortLowHighMax'),
+  },
+  {
+    id: 'canopywave', label: 'Canopy Wave', sub: 'canopywave.com', name: 'Canopy Wave', base: 'https://inference.canopywave.io',
+    secret: { label: t('prov.apiKey'), placeholder: '', hint: t('prov.canopywave.secretHint') },
+    models: { placeholder: 'moonshotai/kimi-k2.6, zai/glm-5.3', hint: `${t('prov.gatewayHint')} ${t('prov.toolModels')}` },
+    effort: 'none', effortHint: t('prov.notSentThrough', { name: 'Canopy Wave' }),
+  },
+  {
+    id: 'coralbricks', label: 'Coral Bricks', sub: 'coralbricks.ai', name: 'Coral Bricks', base: 'https://inference.coralbricks.ai',
+    secret: { label: t('prov.apiKey'), placeholder: 'cb_…', hint: t('prov.coralbricks.secretHint') },
+    models: gatewayModels(t('prov.coralbricks.models')),
+    effort: 'all', effortHint: t('prov.coralbricks.effort'),
   },
   {
     id: 'openai_compat', label: 'OpenAI-compatible', sub: t('prov.sub.compat'), name: t('prov.compat.name'), base: null,

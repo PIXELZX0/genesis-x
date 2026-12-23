@@ -25,6 +25,8 @@ Pick one under **Providers › Add provider**; keys and credentials are stored e
 | DeepSeek | `deepseek` | API key | Chat Completions; `reasoning_content` is shown and sent back on every assistant message (the API refuses a request with tools without it); effort → `reasoning_effort` |
 | Moonshot (Kimi) | `moonshot` | API key | Chat Completions; `reasoning_content` is shown and sent back; effort → `reasoning_effort` low/high/max |
 | Z.ai (GLM) | `zai` | API key | Chat Completions; `reasoning_content` is shown and sent back; effort → `reasoning_effort` low/high/max. For the GLM Coding Plan set the custom endpoint to `https://api.z.ai/api/coding/paas/v4` |
+| Canopy Wave | `canopywave` | Model API key | Chat Completions; model ids are `vendor/model`. `reasoning_content` is shown and sent back; effort is not sent. Limits from its model list |
+| Coral Bricks | `coralbricks` | API key | Chat Completions; `reasoning_content` is shown and sent back; effort → `reasoning_effort` low/high/max (Ergo: high). DeepSeek V4.1 Flash reasons only when an effort is set |
 | OpenAI-compatible | `openai_compat` | API key (optional) | Base URL required (vLLM, Ollama, …) |
 | Voyage AI | `voyage` | API key | Embeddings only; agents cannot chat with it |
 | ElevenLabs | `elevenlabs` | API key with Speech to Text access | Speech to text only (Scribe, live and recorded); agents cannot chat with it |
@@ -37,12 +39,13 @@ Pick one under **Providers › Add provider**; keys and credentials are stored e
 - **Venice**: the key's USD balance, DIEM (resets each epoch) and bundled credits, from `/api/v1/api_keys/rate_limits`.
 - **DeepSeek**: the balance per currency, from `/user/balance`.
 - **Moonshot (Kimi)**: the available USD balance, from `/v1/users/me/balance`.
+- **Coral Bricks**: the prepaid USD balance less pending spend, from `/v1/quota`.
 
 Other providers have no such endpoint. The server asks at most once a minute per provider (**Refresh** asks again after 10 seconds). `GET /api/orgs/{org}/providers/usage[?refresh=true]` gives the same.
 
 Gateways and Anthropic can point at another address with **Custom endpoint** (for example a self-hosted OrcaRouter Lite).
 
-**Embeddings** (agent memory) use one provider and model per organization. Supported: Voyage AI (default `voyage-4`; also `voyage-4-large`, `voyage-4-lite`, `voyage-code-4`, `voyage-3.5`, …, sent with `input_type` query or document), Gemini and Vertex AI (default `gemini-embedding-001`), Bedrock (`amazon.titan-embed-text-v2:0`, or `cohere.*`), OpenCode Zen and Go (default `qwen3-embedding-8b`; the panel lists the embedding models your plan offers, such as `text-embedding-3-small` and `gemini-embedding-2`), and the OpenAI-compatible `/embeddings` endpoint of other gateways and `openai_compat` (OpenRouter and Vercel default `openai/text-embedding-3-small`, OpenAI `text-embedding-3-small`). Anthropic, ChatGPT (Codex), ElevenLabs, SubQ, Groq, Cerebras, DeepSeek, Moonshot and Z.ai have no embeddings API. Changing the model re-embeds memories as agents next use them.
+**Embeddings** (agent memory) use one provider and model per organization. Supported: Voyage AI (default `voyage-4`; also `voyage-4-large`, `voyage-4-lite`, `voyage-code-4`, `voyage-3.5`, …, sent with `input_type` query or document), Gemini and Vertex AI (default `gemini-embedding-001`), Bedrock (`amazon.titan-embed-text-v2:0`, or `cohere.*`), OpenCode Zen and Go (default `qwen3-embedding-8b`; the panel lists the embedding models your plan offers, such as `text-embedding-3-small` and `gemini-embedding-2`), and the OpenAI-compatible `/embeddings` endpoint of other gateways and `openai_compat` (OpenRouter and Vercel default `openai/text-embedding-3-small`, OpenAI `text-embedding-3-small`). Anthropic, ChatGPT (Codex), ElevenLabs, SubQ, Groq, Cerebras, DeepSeek, Moonshot, Z.ai, Canopy Wave and Coral Bricks have no embeddings API. Changing the model re-embeds memories as agents next use them.
 
 **Speech to text** also uses one provider and model per organization (**Providers › Speech to text**), with an optional language (an ISO-639 code such as `ko`; empty detects it). People dictate with the microphone button in the panel's chats, the iPhone, iPad and Mac app, and the Apple Watch app, and voice notes sent to agents on Telegram reach them as `(voice message) …` text.
 
