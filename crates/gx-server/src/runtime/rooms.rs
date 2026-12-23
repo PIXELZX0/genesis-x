@@ -111,12 +111,38 @@ async fn wake(st: &AppState, room_id: Uuid, message: i64) -> anyhow::Result<()> 
             return Ok(());
         }
     }
+    // Being in a chat with an agent does not get round the list of who may use it.
+    if let Some(user) = user_id {
+        let refused = refuse(st, &room, user, &mut targets).await?;
+        for (_, name) in agents.iter().filter(|a| refused.contains(&a.0)) {
+            let by: String =
+                sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(user).fetch_one(&st.db).await?;
+            let note = json!({ "code": "agent_refused", "by": by, "agent": name }).to_string();
+            rooms::post(st, &room, Author::Notice, &note).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+        }
+    }
     for agent in targets {
         if let Err(e) = deliver(st, &room, agent).await {
             tracing::warn!(room = %room_id, %agent, "giving an agent the chat's messages: {e:#}");
         }
     }
     Ok(())
+}
+
+/// Takes out of `targets` the restricted agents the person may not use, and returns them.
+async fn refuse(st: &AppState, room: &Room, user: Uuid, targets: &mut Vec<Uuid>) -> anyhow::Result<Vec<Uuid>> {
+    let rows: Vec<(Uuid, Option<Uuid>, Option<Uuid>)> =
+        sqlx::query_as("SELECT id, team_id, created_by FROM agents WHERE id = ANY($1) AND restricted")
+            .bind(&*targets)
+            .fetch_all(&st.db)
+            .await?;
+    if rows.is_empty() {
+        return Ok(vec![]);
+    }
+    let acc = crate::rbac::access_of(&st.db, room.org_id, user).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+    let refused: Vec<Uuid> = rows.into_iter().filter(|a| !acc.can_use(a.0, a.1, a.2)).map(|a| a.0).collect();
+    targets.retain(|t| !refused.contains(t));
+    Ok(refused)
 }
 
 /// Hands the agent the room's messages it has not seen, and starts (or steers) its run.

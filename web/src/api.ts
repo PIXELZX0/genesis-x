@@ -116,6 +116,17 @@ export type Perm =
   | 'keys.manage'
   | `${'agents' | 'computers' | 'storage' | 'vault'}.${'create' | 'manage'}`
 
+export interface NamedRole {
+  id: string
+  name: string
+}
+
+/** Who may use a restricted agent, besides those who manage it. */
+export interface AgentAccess {
+  users: { id: string; name: string }[]
+  roles: NamedRole[]
+}
+
 /** A role in the organization: a built-in one (its id is an OrgRole) or one it made. */
 export interface Role {
   id: string
@@ -144,7 +155,7 @@ export interface Me {
   desktop_image: string
   kali_image: string
   kali_desktop_image: string
-  orgs: { id: string; name: string; role: OrgRole; role_name: string | null; permissions: Perm[]; teams: { id: string; name: string; role: string }[] }[]
+  orgs: { id: string; name: string; role: OrgRole; roles: NamedRole[]; permissions: Perm[]; teams: { id: string; name: string; role: string }[] }[]
 }
 
 export interface Vm {
@@ -204,6 +215,8 @@ export interface Agent {
   last_active: string | null
   status: 'running' | 'idle'
   can_manage?: boolean
+  /** null: its team, or everyone when it has none. */
+  access: AgentAccess | null
   /** What it looks like: one of CHARACTERS (components/Character.tsx). */
   character: string
   /** '#rrggbb'; null is the character's own colour. */
@@ -441,8 +454,7 @@ export interface Invite {
   id: string
   email: string
   role: OrgRole
-  role_id: string | null
-  role_name: string | null
+  roles: NamedRole[]
   invited_by: string | null
   created_at: string
   expires_at: string
@@ -506,8 +518,7 @@ export interface Member {
   name: string
   email: string
   role: OrgRole
-  role_id: string | null
-  role_name: string | null
+  roles: NamedRole[]
   /** Whether you may give them another role, or remove them. */
   can_change: boolean
   teams: { id: string; name: string; role: string }[]

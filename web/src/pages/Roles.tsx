@@ -5,14 +5,12 @@ import { api, del, patch, post, type Perm, type Role, type Roles } from '../api'
 import { Button, ErrorText, Field, Input, Modal, Panel, Tag, Toggle } from '../components/ui'
 import { useOrg } from '../ctx'
 import { t, tr } from '../i18n'
+import { roleName } from '../roles'
 
 export function useRoles() {
   const { org } = useOrg()
   return useQuery({ queryKey: ['roles', org.id], queryFn: () => api<Roles>(`/api/orgs/${org.id}/roles`) })
 }
-
-/** A role's name: the built-in ones in the panel's language. */
-export const roleName = (r: Role) => (r.builtin ? tr('role', r.id) : r.name)
 
 /** The permissions as the editor groups them. One the server has and this list does not goes last. */
 const GROUPS: { id: string; perms: Perm[] }[] = [

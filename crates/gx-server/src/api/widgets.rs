@@ -6,7 +6,7 @@ use crate::{
     audit::{self, By},
     auth::Actor,
     error::{bad, ApiResult, AppError},
-    rbac::{org_access, Res},
+    rbac::org_access,
     runtime::{pg_json, tools::AGENT_COLS},
     state::AppState,
     widgets::{self, Row},
@@ -137,15 +137,12 @@ pub async fn home(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid
     let org_name: String =
         sqlx::query_scalar("SELECT name FROM organizations WHERE id = $1").bind(org).fetch_one(&st.db).await?;
     let pending = approvals::visible(&st, &actor, org, true, 100).await?;
-    let teams: Vec<Uuid> = acc.teams.keys().copied().collect();
-    let agents: Vec<crate::runtime::tools::AgentRow> = sqlx::query_as(&format!(
-        "SELECT {AGENT_COLS} FROM agents WHERE org_id = $1 AND ($2 OR team_id IS NULL OR team_id = ANY($3)) ORDER BY name"
-    ))
-    .bind(org)
-    .bind(acc.all(Res::Agents))
-    .bind(&teams)
-    .fetch_all(&st.db)
-    .await?;
+    let mut agents: Vec<crate::runtime::tools::AgentRow> =
+        sqlx::query_as(&format!("SELECT {AGENT_COLS} FROM agents WHERE org_id = $1 ORDER BY name"))
+            .bind(org)
+            .fetch_all(&st.db)
+            .await?;
+    agents.retain(|a| acc.can_use(a.id, a.team_id, a.created_by));
     let ids: Vec<Uuid> = agents.iter().map(|a| a.id).collect();
     let busy: Vec<Uuid> = sqlx::query_scalar(
         "SELECT DISTINCT agent_id FROM sessions WHERE agent_id = ANY($1) AND status IN ('running', 'queued')",

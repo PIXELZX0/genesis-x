@@ -67,6 +67,8 @@ export function noticeText(body: string) {
       return n.error ? t('rooms.notice.failedWhy', vars) : t('rooms.notice.failed', vars)
     case 'agent_waiting':
       return t('rooms.notice.waiting', vars)
+    case 'agent_refused':
+      return t('rooms.notice.refused', vars)
     case 'agent_streak':
       return t('rooms.notice.streak', vars)
     default:

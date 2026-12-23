@@ -1,4 +1,4 @@
-use super::roles::{self, Given};
+use super::roles::{self, Given, INVITE_ROLES, MEMBER_ROLES};
 use crate::{
     audit::{self, By},
     auth::Actor,
@@ -88,42 +88,24 @@ pub async fn rename(
     Ok(Json(json!({ "ok": true, "name": name })))
 }
 
-/// A role as a member or an invitation has it: the built-in one, and the organization's
-/// own on top of it.
-#[derive(sqlx::FromRow)]
-struct RoleCols {
-    role: String,
-    role_id: Option<Uuid>,
-    role_name: Option<String>,
-    role_perms: Option<Vec<String>>,
-}
-
-impl RoleCols {
-    fn given(self) -> Given {
-        let custom =
-            self.role_id.map(|id| (id, self.role_name.unwrap_or_default(), self.role_perms.unwrap_or_default()));
-        Given::new(&self.role, custom)
-    }
-}
-
 #[derive(sqlx::FromRow)]
 struct MemberRow {
     id: Uuid,
     name: String,
     email: String,
     #[sqlx(flatten)]
-    role: RoleCols,
+    role: roles::Cols,
     active: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 pub async fn members(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid>) -> ApiResult<Json<Value>> {
     let acc = org_access(&st.db, &actor, org).await?;
-    let rows: Vec<MemberRow> = sqlx::query_as(
-        "SELECT u.id, u.name, u.email, m.role, m.role_id, r.name AS role_name, r.permissions AS role_perms,
+    let rows: Vec<MemberRow> = sqlx::query_as(&format!(
+        "SELECT u.id, u.name, u.email, m.role, m.plain, {MEMBER_ROLES},
                 (SELECT MAX(created_at) FROM user_sessions s WHERE s.user_id = u.id) AS active
-         FROM org_members m JOIN users u ON u.id = m.user_id LEFT JOIN org_roles r ON r.id = m.role_id
+         FROM org_members m JOIN users u ON u.id = m.user_id
          WHERE m.org_id = $1 ORDER BY m.created_at",
-    )
+    ))
     .bind(org)
     .fetch_all(&st.db)
     .await?;
@@ -140,8 +122,8 @@ pub async fn members(State(st): State<AppState>, actor: Actor, Path(org): Path<U
             let t: Vec<Value> =
                 teams.iter().filter(|t| t.0 == m.id).map(|t| json!({ "id": t.1, "name": t.2, "role": t.3 })).collect();
             json!({
-                "user_id": m.id, "name": m.name, "email": m.email, "role": g.role.as_str(), "role_id": g.role_id,
-                "role_name": g.name, "teams": t, "last_active": m.active,
+                "user_id": m.id, "name": m.name, "email": m.email, "role": g.role.as_str(), "roles": g.json(),
+                "teams": t, "last_active": m.active,
                 // Whether the caller may give this person another role, or remove them.
                 "can_change": acc.may_assign(g.role, g.perms),
             })
@@ -152,13 +134,9 @@ pub async fn members(State(st): State<AppState>, actor: Actor, Path(org): Path<U
 #[derive(Deserialize)]
 pub struct AddMember {
     email: String,
-    #[serde(default = "member")]
-    role: String,
-    /// One of the organization's own roles, with `role` member.
-    role_id: Option<Uuid>,
-}
-fn member() -> String {
-    "member".into()
+    /// See `roles::asked`.
+    role: Option<String>,
+    roles: Option<Vec<String>>,
 }
 
 pub async fn add_member(
@@ -170,31 +148,32 @@ pub async fn add_member(
 ) -> ApiResult<Json<Value>> {
     let a = org_access(&st.db, &actor, org).await?;
     a.require(Perm::MembersManage)?;
-    let given = roles::asked(&st, org, &b.role, b.role_id).await?;
-    a.require_assign(given.role, given.perms)?;
+    let given = roles::asked(&st, org, b.role.as_deref(), b.roles.as_deref()).await?;
+    roles::check_give(&st, &a, &given, &[]).await?;
     let email = b.email.trim().to_lowercase();
     let user: Option<(Uuid, String)> =
         sqlx::query_as("SELECT id, name FROM users WHERE email = $1").bind(&email).fetch_optional(&st.db).await?;
     let Some((uid, uname)) = user else {
         return invite(&st, &actor, &headers, org, &email, &given).await;
     };
-    sqlx::query("INSERT INTO org_members (org_id, user_id, role, role_id) VALUES ($1,$2,$3,$4)")
+    let mut tx = st.db.begin().await?;
+    sqlx::query("INSERT INTO org_members (org_id, user_id, role) VALUES ($1,$2,'member')")
         .bind(org)
         .bind(uid)
-        .bind(given.role.as_str())
-        .bind(given.role_id)
-        .execute(&st.db)
+        .execute(&mut *tx)
         .await
         .map_err(|e| match AppError::from(e) {
             AppError::Conflict(_) => AppError::Conflict("already a member".into()),
             o => o,
         })?;
+    given.store(&mut tx, org, uid).await?;
     // A link sent before they had an account must not let them back in later.
     sqlx::query("DELETE FROM org_invites WHERE org_id = $1 AND email = $2")
         .bind(org)
         .bind(&email)
-        .execute(&st.db)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     audit::record(&st.db, Some(org), By::User(&actor), "member.add", &format!("{uname} → {}", given.label())).await;
     Ok(Json(json!({ "user_id": uid })))
 }
@@ -220,9 +199,9 @@ async fn invite(
     let tok = token("gxi_");
     let mut tx = st.db.begin().await?;
     let (id,): (Uuid,) = sqlx::query_as(
-        "INSERT INTO org_invites (id, org_id, email, role, token_hash, invited_by, expires_at, role_id)
+        "INSERT INTO org_invites (id, org_id, email, role, token_hash, invited_by, expires_at, plain)
          VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(days => $7), $8)
-         ON CONFLICT (org_id, email) DO UPDATE SET role = $4, role_id = $8, token_hash = $5, invited_by = $6,
+         ON CONFLICT (org_id, email) DO UPDATE SET role = $4, plain = $8, token_hash = $5, invited_by = $6,
              created_at = now(), expires_at = now() + make_interval(days => $7)
          RETURNING id",
     )
@@ -233,9 +212,16 @@ async fn invite(
     .bind(sha256_hex(&tok))
     .bind(actor.user_id)
     .bind(INVITE_DAYS)
-    .bind(given.role_id)
+    .bind(given.plain)
     .fetch_one(&mut *tx)
     .await?;
+    sqlx::query("DELETE FROM org_invite_roles WHERE invite_id = $1").bind(id).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO org_invite_roles (invite_id, org_id, role_id) SELECT $1, $2, unnest($3::uuid[])")
+        .bind(id)
+        .bind(org)
+        .bind(given.ids())
+        .execute(&mut *tx)
+        .await?;
     let path = format!("/login?invite={tok}");
     if let Some(smtp) = &smtp {
         let (subject, text) = mail::invite_mail(mail::lang(headers), &actor.name, &org_name, &mail::link(st, &path));
@@ -256,28 +242,32 @@ async fn invite(
 /// `GET /api/orgs/{org}/invites`: invitations not yet accepted.
 pub async fn invites(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid>) -> ApiResult<Json<Value>> {
     org_access(&st.db, &actor, org).await?.require(Perm::MembersManage)?;
-    let rows: Vec<(
-        Uuid,
-        String,
-        String,
-        Option<Uuid>,
-        Option<String>,
-        Option<String>,
-        chrono::DateTime<chrono::Utc>,
-        chrono::DateTime<chrono::Utc>,
-    )> = sqlx::query_as(
-        "SELECT i.id, i.email, i.role, i.role_id, r.name, u.name, i.created_at, i.expires_at FROM org_invites i
-             LEFT JOIN org_roles r ON r.id = i.role_id LEFT JOIN users u ON u.id = i.invited_by WHERE i.org_id = $1 ORDER BY i.created_at DESC",
-    )
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        id: Uuid,
+        email: String,
+        #[sqlx(flatten)]
+        role: roles::Cols,
+        by: Option<String>,
+        created_at: chrono::DateTime<chrono::Utc>,
+        expires_at: chrono::DateTime<chrono::Utc>,
+    }
+    let rows: Vec<Row> = sqlx::query_as(&format!(
+        "SELECT i.id, i.email, i.role, i.plain, {INVITE_ROLES}, u.name AS by, i.created_at, i.expires_at
+         FROM org_invites i LEFT JOIN users u ON u.id = i.invited_by WHERE i.org_id = $1 ORDER BY i.created_at DESC"
+    ))
     .bind(org)
     .fetch_all(&st.db)
     .await?;
     Ok(Json(json!(rows
         .into_iter()
-        .map(|(id, email, role, role_id, role_name, by, at, exp)| json!({
-            "id": id, "email": email, "role": role, "role_id": role_id, "role_name": role_name, "invited_by": by, "created_at": at, "expires_at": exp,
-            "expired": exp < chrono::Utc::now(),
-        }))
+        .map(|i| {
+            let g = i.role.given();
+            json!({
+                "id": i.id, "email": i.email, "role": g.role.as_str(), "roles": g.json(), "invited_by": i.by,
+                "created_at": i.created_at, "expires_at": i.expires_at, "expired": i.expires_at < chrono::Utc::now(),
+            })
+        })
         .collect::<Vec<_>>())))
 }
 
@@ -313,13 +303,12 @@ async fn role_of(st: &AppState, org: Uuid, user: Uuid) -> ApiResult<(Given, Stri
     struct Row {
         name: String,
         #[sqlx(flatten)]
-        role: RoleCols,
+        role: roles::Cols,
     }
-    let r: Row = sqlx::query_as(
-        "SELECT u.name, m.role, m.role_id, r.name AS role_name, r.permissions AS role_perms
-         FROM org_members m JOIN users u ON u.id = m.user_id LEFT JOIN org_roles r ON r.id = m.role_id
-         WHERE m.org_id = $1 AND m.user_id = $2",
-    )
+    let r: Row = sqlx::query_as(&format!(
+        "SELECT u.name, m.role, m.plain, {MEMBER_ROLES} FROM org_members m JOIN users u ON u.id = m.user_id
+         WHERE m.org_id = $1 AND m.user_id = $2"
+    ))
     .bind(org)
     .bind(user)
     .fetch_optional(&st.db)
@@ -330,9 +319,9 @@ async fn role_of(st: &AppState, org: Uuid, user: Uuid) -> ApiResult<(Given, Stri
 
 #[derive(Deserialize)]
 pub struct MemberRoleBody {
-    role: String,
-    /// One of the organization's own roles, with `role` member.
-    role_id: Option<Uuid>,
+    /// See `roles::asked`.
+    role: Option<String>,
+    roles: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -348,20 +337,19 @@ pub async fn set_role(
 ) -> ApiResult<Json<Value>> {
     let a = org_access(&st.db, &actor, org).await?;
     a.require(Perm::MembersManage)?;
-    let new = roles::asked(&st, org, &b.role, b.role_id).await?;
+    if b.role.is_none() && b.roles.is_none() {
+        return Err(bad("choose at least one role"));
+    }
+    let new = roles::asked(&st, org, b.role.as_deref(), b.roles.as_deref()).await?;
     let (cur, name) = role_of(&st, org, user).await?;
     a.require_assign(cur.role, cur.perms)?;
-    a.require_assign(new.role, new.perms)?;
+    roles::check_give(&st, &a, &new, &cur.ids()).await?;
     if cur.role == OrgRole::Owner && new.role != OrgRole::Owner && owner_count(&st, org).await? <= 1 {
         return Err(bad("an organization needs at least one owner"));
     }
-    sqlx::query("UPDATE org_members SET role = $3, role_id = $4 WHERE org_id = $1 AND user_id = $2")
-        .bind(org)
-        .bind(user)
-        .bind(new.role.as_str())
-        .bind(new.role_id)
-        .execute(&st.db)
-        .await?;
+    let mut tx = st.db.begin().await?;
+    new.store(&mut tx, org, user).await?;
+    tx.commit().await?;
     audit::record(
         &st.db,
         Some(org),
@@ -551,13 +539,12 @@ pub async fn remove_team_member(
 pub async fn overview(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid>) -> ApiResult<Json<Value>> {
     let a = org_access(&st.db, &actor, org).await?;
     let teams: Vec<Uuid> = a.teams.keys().copied().collect();
-    let (agents, vms_total, vms_running): (i64, i64, i64) = sqlx::query_as(
-        "SELECT (SELECT COUNT(*) FROM agents WHERE org_id = $1 AND ($2 OR team_id IS NULL OR team_id = ANY($3))),
-                (SELECT COUNT(*) FROM vms WHERE org_id = $1 AND ($4 OR team_id IS NULL OR team_id = ANY($3))),
-                (SELECT COUNT(*) FROM vms WHERE org_id = $1 AND status = 'running' AND ($4 OR team_id IS NULL OR team_id = ANY($3)))",
+    let agents = a.usable_agents(&st.db).await?;
+    let (vms_total, vms_running): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), COUNT(*) FILTER (WHERE status = 'running') FROM vms
+         WHERE org_id = $1 AND ($3 OR team_id IS NULL OR team_id = ANY($2))",
     )
     .bind(org)
-    .bind(a.all(Res::Agents))
     .bind(&teams)
     .bind(a.all(Res::Computers))
     .fetch_one(&st.db)
@@ -570,12 +557,11 @@ pub async fn overview(State(st): State<AppState>, actor: Actor, Path(org): Path<
     .await?;
     let active: Vec<(Uuid, String, String, String, String, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
         "SELECT s.id, a.name, s.kind, s.title, s.status, s.updated_at FROM sessions s JOIN agents a ON a.id = s.agent_id
-         WHERE s.org_id = $1 AND ($2 OR a.team_id IS NULL OR a.team_id = ANY($3))
+         WHERE s.org_id = $1 AND a.id = ANY($2)
          ORDER BY (s.status IN ('running','queued')) DESC, s.updated_at DESC LIMIT 12",
     )
     .bind(org)
-    .bind(a.all(Res::Agents))
-    .bind(&teams)
+    .bind(&agents)
     .fetch_all(&st.db)
     .await?;
     let usage: Vec<(chrono::NaiveDate, i64)> = sqlx::query_as(
@@ -592,7 +578,7 @@ pub async fn overview(State(st): State<AppState>, actor: Actor, Path(org): Path<
     .await?;
     let (nodes_online,) = (nodes.iter().filter(|n| n.2 == "online").count(),);
     Ok(Json(json!({
-        "agents": agents, "vms_total": vms_total, "vms_running": vms_running,
+        "agents": agents.len(), "vms_total": vms_total, "vms_running": vms_running,
         "nodes_total": nodes.len(), "nodes_online": nodes_online,
         "runs_today": runs_today, "tokens_today": tokens_today,
         "runs": active.into_iter().map(|(id, agent, kind, title, status, at)| json!({ "session_id": id, "agent": agent, "kind": kind, "title": title, "status": status, "updated_at": at })).collect::<Vec<_>>(),
@@ -646,20 +632,20 @@ pub async fn sessions(
     Query(q): Query<SessionsQuery>,
 ) -> ApiResult<Json<Value>> {
     let a = org_access(&st.db, &actor, org).await?;
-    let teams: Vec<Uuid> = a.teams.keys().copied().collect();
+    let agents = a.usable_agents(&st.db).await?;
     type Row = (Uuid, Uuid, String, String, String, String, Option<String>, chrono::DateTime<chrono::Utc>, bool);
     let rows: Vec<Row> =
         sqlx::query_as(&format!(
             "SELECT * FROM (
-               SELECT {distinct} s.id, a.id AS agent_id, a.name, s.kind, s.title, s.status, u.name AS by_name, s.updated_at, s.created_by IS NOT DISTINCT FROM $5 AS mine
+               SELECT {distinct} s.id, a.id AS agent_id, a.name, s.kind, s.title, s.status, u.name AS by_name, s.updated_at, s.created_by IS NOT DISTINCT FROM $4 AS mine
                FROM sessions s JOIN agents a ON a.id = s.agent_id LEFT JOIN users u ON u.id = s.created_by
-               WHERE s.org_id = $1 AND ($2 OR a.team_id IS NULL OR a.team_id = ANY($3))
-                 AND ($4::uuid IS NULL OR a.id = $4)
-                 AND (s.kind NOT IN ('chat', 'room', 'agent') OR s.created_by = $5 OR $7)
+               WHERE s.org_id = $1 AND a.id = ANY($2)
+                 AND ($3::uuid IS NULL OR a.id = $3)
+                 AND (s.kind NOT IN ('chat', 'room', 'agent') OR s.created_by = $4 OR $6)
                  AND s.parent_session_id IS NULL AND s.kind <> 'eval' {chats}
                  AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id)
                ORDER BY {order}
-             ) x ORDER BY x.updated_at DESC LIMIT $6",
+             ) x ORDER BY x.updated_at DESC LIMIT $5",
             distinct = if q.per_agent { "DISTINCT ON (a.id)" } else { "" },
             // The chat list opens an agent's conversation, never its sessions for chat rooms
             // or with other agents, which nobody writes in directly.
@@ -667,15 +653,14 @@ pub async fn sessions(
             order = if q.per_agent {
                 // The caller's conversation is written to in its latest session (by when
                 // it was started, as the thread has it), even when an earlier one changed since.
-                "a.id, (s.kind = 'chat' AND s.created_by = $5) DESC,
-                 CASE WHEN s.kind = 'chat' AND s.created_by = $5 THEN s.created_at END DESC NULLS LAST, s.updated_at DESC"
+                "a.id, (s.kind = 'chat' AND s.created_by = $4) DESC,
+                 CASE WHEN s.kind = 'chat' AND s.created_by = $4 THEN s.created_at END DESC NULLS LAST, s.updated_at DESC"
             } else {
                 "s.updated_at DESC"
             },
         ))
         .bind(org)
-        .bind(a.all(Res::Agents))
-        .bind(&teams)
+        .bind(&agents)
         .bind(q.agent)
         .bind(actor.user_id)
         .bind(q.limit.unwrap_or(100).clamp(1, 500))

@@ -233,15 +233,12 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>
 /// the same plugin with that account type installed.
 pub async fn org_list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid>) -> ApiResult<Json<Value>> {
     let acc = org_access(&st.db, &actor, org).await?;
-    let teams: Vec<Uuid> = acc.teams.keys().copied().collect();
-    let agents: Vec<(Uuid, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
-        "SELECT id, team_id, created_by FROM agents WHERE org_id = $1 AND ($2 OR team_id IS NULL OR team_id = ANY($3))",
-    )
-    .bind(org)
-    .bind(acc.all(Res::Agents))
-    .bind(&teams)
-    .fetch_all(&st.db)
-    .await?;
+    let mut agents: Vec<(Uuid, Option<Uuid>, Option<Uuid>)> =
+        sqlx::query_as("SELECT id, team_id, created_by FROM agents WHERE org_id = $1")
+            .bind(org)
+            .fetch_all(&st.db)
+            .await?;
+    agents.retain(|a| acc.can_use(a.0, a.1, a.2));
     let ids: Vec<Uuid> = agents.iter().map(|a| a.0).collect();
     let managed: Vec<Uuid> = agents.iter().filter(|a| acc.can_manage(Res::Agents, a.1, a.2)).map(|a| a.0).collect();
     // (agent, plugin name, channel) for the plugin accounts the managed agents could run.

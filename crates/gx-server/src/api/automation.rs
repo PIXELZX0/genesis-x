@@ -61,29 +61,28 @@ fn sched_json(r: SchedRow) -> Value {
 
 pub async fn org_schedules(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid>) -> ApiResult<Json<Value>> {
     let acc = org_access(&st.db, &actor, org).await?;
-    let teams: Vec<Uuid> = acc.teams.keys().copied().collect();
-    let rows: Vec<SchedRow> = sqlx::query_as(&format!("{SCHED_SQL} WHERE a.org_id = $1 AND ($2 OR a.team_id IS NULL OR a.team_id = ANY($3)) ORDER BY s.next_run_at NULLS LAST"))
-        .bind(org)
-        .bind(acc.all(Res::Agents))
-        .bind(&teams)
-        .fetch_all(&st.db)
-        .await?;
+    let agents = acc.usable_agents(&st.db).await?;
+    let rows: Vec<SchedRow> = sqlx::query_as(&format!(
+        "{SCHED_SQL} WHERE a.org_id = $1 AND a.id = ANY($2) ORDER BY s.next_run_at NULLS LAST"
+    ))
+    .bind(org)
+    .bind(&agents)
+    .fetch_all(&st.db)
+    .await?;
     let hooks: Vec<(Uuid, Uuid, String, String, String, bool, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
         "SELECT w.id, w.agent_id, a.name, w.name, w.prompt_template, w.enabled, w.created_at FROM webhooks w JOIN agents a ON a.id = w.agent_id
-         WHERE a.org_id = $1 AND ($2 OR a.team_id IS NULL OR a.team_id = ANY($3)) ORDER BY w.created_at",
+         WHERE a.org_id = $1 AND a.id = ANY($2) ORDER BY w.created_at",
     )
     .bind(org)
-    .bind(acc.all(Res::Agents))
-    .bind(&teams)
+    .bind(&agents)
     .fetch_all(&st.db)
     .await?;
     let recent: Vec<(Uuid, String, String, String, String, chrono::DateTime<chrono::Utc>, i64)> = sqlx::query_as(
         "SELECT s.id, a.name, s.kind, s.title, s.status, s.updated_at, s.input_tokens + s.output_tokens FROM sessions s JOIN agents a ON a.id = s.agent_id
-         WHERE s.org_id = $1 AND s.kind NOT IN ('chat', 'room', 'agent') AND ($2 OR a.team_id IS NULL OR a.team_id = ANY($3)) ORDER BY s.updated_at DESC LIMIT 30",
+         WHERE s.org_id = $1 AND s.kind NOT IN ('chat', 'room', 'agent') AND a.id = ANY($2) ORDER BY s.updated_at DESC LIMIT 30",
     )
     .bind(org)
-    .bind(acc.all(Res::Agents))
-    .bind(&teams)
+    .bind(&agents)
     .fetch_all(&st.db)
     .await?;
     Ok(Json(json!({

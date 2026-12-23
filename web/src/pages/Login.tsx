@@ -2,9 +2,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { KeyRound, Lock, MailCheck } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { api, post } from '../api'
+import { api, post, type NamedRole } from '../api'
 import { Button, ErrorText, Field, Input } from '../components/ui'
-import { t, tr } from '../i18n'
+import { t } from '../i18n'
+import { roleNames } from '../roles'
 import { LogoMark } from '../components/Logo'
 import { canAutofillPasskeys, passkeyBlocker, passkeyError, signInWithPasskey } from '../passkey'
 
@@ -14,7 +15,7 @@ interface Invitation {
   email: string
   org: string
   role: string
-  role_name: string | null
+  roles: NamedRole[]
   invited_by: string | null
   has_account: boolean
 }
@@ -130,7 +131,7 @@ export default function Login() {
     reset: [t('login.resetTitle'), t('login.resetSub')],
     invite: [
       invite.data ? t('login.inviteTitle', { org: invite.data.org }) : t('login.registerTitle'),
-      invite.data ? t(accepting ? (invite.data.invited_by ? 'login.inviteSubAccount' : 'login.inviteSubAccountAnon') : invite.data.invited_by ? 'login.inviteSub' : 'login.inviteSubAnon', { name: invite.data.invited_by ?? '', role: invite.data.role_name ?? tr('role', invite.data.role) }) : t('login.tagline'),
+      invite.data ? t(accepting ? (invite.data.invited_by ? 'login.inviteSubAccount' : 'login.inviteSubAccountAnon') : invite.data.invited_by ? 'login.inviteSub' : 'login.inviteSubAnon', { name: invite.data.invited_by ?? '', role: roleNames(invite.data.roles) }) : t('login.tagline'),
     ],
   }
   const [title, sub] = titles[mode]

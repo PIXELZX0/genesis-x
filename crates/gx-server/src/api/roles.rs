@@ -15,68 +15,179 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-/// A role someone has or is about to get: a built-in one, or one of the organization's.
+/// One of the organization's own roles, as [`MEMBER_ROLES`] and [`INVITE_ROLES`] give them.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Own {
+    id: Uuid,
+    name: String,
+    permissions: Vec<String>,
+}
+
+/// A member's (`m`) or an invitation's (`i`) own roles, as JSON for [`Cols`].
+pub const MEMBER_ROLES: &str = "(SELECT COALESCE(json_agg(json_build_object('id', r.id, 'name', r.name, 'permissions', r.permissions) ORDER BY lower(r.name)), '[]')
+        FROM org_member_roles x JOIN org_roles r ON r.id = x.role_id WHERE x.org_id = m.org_id AND x.user_id = m.user_id) AS own";
+pub const INVITE_ROLES: &str = "(SELECT COALESCE(json_agg(json_build_object('id', r.id, 'name', r.name, 'permissions', r.permissions) ORDER BY lower(r.name)), '[]')
+        FROM org_invite_roles x JOIN org_roles r ON r.id = x.role_id WHERE x.invite_id = i.id) AS own";
+
+/// `role`, `plain` and `own` of a member or an invitation.
+#[derive(sqlx::FromRow)]
+pub struct Cols {
+    role: String,
+    plain: bool,
+    own: sqlx::types::Json<Vec<Own>>,
+}
+
+impl Cols {
+    pub fn given(self) -> Given {
+        Given::new(OrgRole::parse(&self.role).unwrap_or(OrgRole::Member), self.plain, self.own.0)
+    }
+}
+
+/// The roles someone has or is about to get: owner or admin, or else any of the
+/// organization's own and the plain member role.
 #[derive(Debug)]
 pub struct Given {
     pub role: OrgRole,
-    pub role_id: Option<Uuid>,
-    /// The role's own name; None for the built-in ones.
-    pub name: Option<String>,
+    /// Has the plain member role. Always so without another role.
+    pub plain: bool,
+    own: Vec<Own>,
     pub perms: Perms,
 }
 
 impl Given {
-    pub fn new(role: &str, custom: Option<(Uuid, String, Vec<String>)>) -> Self {
-        let role = OrgRole::parse(role).unwrap_or(OrgRole::Member);
-        let perms = Perms::for_member(role, custom.as_ref().map(|c| c.2.as_slice()));
-        let (role_id, name) = custom.map(|c| (c.0, c.1)).unzip();
-        Given { role, role_id, name, perms }
+    fn new(role: OrgRole, plain: bool, own: Vec<Own>) -> Self {
+        let own = if role == OrgRole::Member { own } else { vec![] };
+        let plain = plain || own.is_empty();
+        let names: Vec<String> = own.iter().flat_map(|o| o.permissions.clone()).collect();
+        Given { role, plain, perms: Perms::for_member(role, plain, &names), own }
     }
 
-    pub fn label(&self) -> &str {
-        self.name.as_deref().unwrap_or(self.role.as_str())
+    pub fn ids(&self) -> Vec<Uuid> {
+        self.own.iter().map(|o| o.id).collect()
+    }
+
+    /// `(id, name)` of each role; for the built-in ones both are the role.
+    fn each(&self) -> Vec<(String, &str)> {
+        let builtin = (self.role != OrgRole::Member || self.plain).then(|| self.role.as_str());
+        let builtin = builtin.into_iter().map(|r| (r.to_string(), r));
+        builtin.chain(self.own.iter().map(|o| (o.id.to_string(), o.name.as_str()))).collect()
+    }
+
+    pub fn json(&self) -> Value {
+        json!(self.each().into_iter().map(|(id, name)| json!({ "id": id, "name": name })).collect::<Vec<_>>())
+    }
+
+    pub fn label(&self) -> String {
+        self.each().iter().map(|r| r.1).collect::<Vec<_>>().join(", ")
+    }
+
+    /// Give a member these roles in place of the ones they have.
+    pub async fn store(&self, tx: &mut sqlx::PgConnection, org: Uuid, user: Uuid) -> ApiResult<()> {
+        sqlx::query("UPDATE org_members SET role = $3, plain = $4 WHERE org_id = $1 AND user_id = $2")
+            .bind(org)
+            .bind(user)
+            .bind(self.role.as_str())
+            .bind(self.plain)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM org_member_roles WHERE org_id = $1 AND user_id = $2")
+            .bind(org)
+            .bind(user)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO org_member_roles (org_id, user_id, role_id) SELECT $1, $2, unnest($3::uuid[])")
+            .bind(org)
+            .bind(user)
+            .bind(self.ids())
+            .execute(&mut *tx)
+            .await?;
+        Ok(())
     }
 }
 
-/// The role a request asks for: `role`, or one of the organization's own by `role_id`.
-pub async fn asked(st: &AppState, org: Uuid, role: &str, role_id: Option<Uuid>) -> ApiResult<Given> {
-    let base = OrgRole::parse(role).ok_or_else(|| bad("role must be owner, admin or member"))?;
-    let Some(id) = role_id else { return Ok(Given::new(role, None)) };
-    if base != OrgRole::Member {
-        return Err(bad("a role of the organization's own goes with role member"));
+/// The roles a request asks for: `roles`, ids as the role list has them, or a single
+/// built-in `role`, as older clients send it.
+pub async fn asked(st: &AppState, org: Uuid, role: Option<&str>, roles: Option<&[String]>) -> ApiResult<Given> {
+    let one = [role.unwrap_or("member").to_string()];
+    let (mut builtin, mut ids): (Vec<OrgRole>, Vec<Uuid>) = (vec![], vec![]);
+    for r in roles.unwrap_or(&one) {
+        match (OrgRole::parse(r), Uuid::parse_str(r)) {
+            (Some(b), _) => builtin.push(b),
+            (_, Ok(id)) => ids.push(id),
+            _ => return Err(bad("role must be owner, admin or member, or one of the organization's own")),
+        }
     }
-    let r: (Uuid, String, Vec<String>) =
-        sqlx::query_as("SELECT id, name, permissions FROM org_roles WHERE id = $1 AND org_id = $2")
-            .bind(id)
-            .bind(org)
-            .fetch_optional(&st.db)
-            .await?
-            .ok_or_else(|| bad("unknown role"))?;
-    Ok(Given::new(role, Some(r)))
+    ids.sort();
+    ids.dedup();
+    let top = builtin.iter().copied().max();
+    if top.is_none() && ids.is_empty() {
+        return Err(bad("choose at least one role"));
+    }
+    if top.is_some_and(|r| r >= OrgRole::Admin) && (builtin.len() > 1 || !ids.is_empty()) {
+        return Err(bad("owners and admins have every permission already; choose no other role with it"));
+    }
+    let own: Vec<(Uuid, String, Vec<String>)> = sqlx::query_as(
+        "SELECT id, name, permissions FROM org_roles WHERE org_id = $1 AND id = ANY($2) ORDER BY lower(name)",
+    )
+    .bind(org)
+    .bind(&ids)
+    .fetch_all(&st.db)
+    .await?;
+    if own.len() != ids.len() {
+        return Err(bad("unknown role"));
+    }
+    let own = own.into_iter().map(|(id, name, permissions)| Own { id, name, permissions }).collect();
+    Ok(Given::new(top.unwrap_or(OrgRole::Member), top.is_some(), own))
+}
+
+/// The roles that open agents the person may not use themselves. They cannot give those:
+/// it would let them into the agents by giving the role to themselves.
+pub async fn opening_more(st: &AppState, acc: &Access) -> ApiResult<Vec<Uuid>> {
+    let rows: Vec<(Uuid, Uuid, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT x.role_id, a.id, a.team_id, a.created_by FROM agent_access x JOIN agents a ON a.id = x.agent_id
+         WHERE x.org_id = $1 AND x.role_id IS NOT NULL AND a.restricted",
+    )
+    .bind(acc.org_id)
+    .fetch_all(&st.db)
+    .await?;
+    Ok(rows.into_iter().filter(|r| !acc.can_use(r.1, r.2, r.3)).map(|r| r.0).collect())
+}
+
+/// Whether the person may give someone these roles, who has `had` already.
+pub async fn check_give(st: &AppState, acc: &Access, given: &Given, had: &[Uuid]) -> ApiResult<()> {
+    acc.require_assign(given.role, given.perms)?;
+    let more = opening_more(st, acc).await?;
+    if given.ids().iter().any(|id| !had.contains(id) && more.contains(id)) {
+        return Err(AppError::Forbidden("that role opens an agent you cannot use yourself".into()));
+    }
+    Ok(())
 }
 
 /// `GET /api/orgs/{org}/roles`: every permission there is, and the roles, built-in ones
 /// first. `assignable`: whether the caller may give the role to someone.
 pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid>) -> ApiResult<Json<Value>> {
     let acc = org_access(&st.db, &actor, org).await?;
-    let counts: Vec<(String, i64)> =
-        sqlx::query_as("SELECT role, COUNT(*) FROM org_members WHERE org_id = $1 AND role_id IS NULL GROUP BY role")
-            .bind(org)
-            .fetch_all(&st.db)
-            .await?;
+    let counts: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT role, COUNT(*) FROM org_members WHERE org_id = $1 AND (role <> 'member' OR plain) GROUP BY role",
+    )
+    .bind(org)
+    .fetch_all(&st.db)
+    .await?;
     let own: Vec<(Uuid, String, String, Vec<String>, i64, i64)> = sqlx::query_as(
         "SELECT r.id, r.name, r.description, r.permissions,
-                (SELECT COUNT(*) FROM org_members m WHERE m.org_id = r.org_id AND m.role_id = r.id),
-                (SELECT COUNT(*) FROM org_invites i WHERE i.org_id = r.org_id AND i.role_id = r.id AND i.expires_at > now())
+                (SELECT COUNT(*) FROM org_member_roles m WHERE m.org_id = r.org_id AND m.role_id = r.id),
+                (SELECT COUNT(*) FROM org_invite_roles x JOIN org_invites i ON i.id = x.invite_id
+                 WHERE x.org_id = r.org_id AND x.role_id = r.id AND i.expires_at > now())
          FROM org_roles r WHERE r.org_id = $1 ORDER BY lower(r.name)",
     )
     .bind(org)
     .fetch_all(&st.db)
     .await?;
+    let more = opening_more(&st, &acc).await?;
     let mut roles: Vec<Value> = [OrgRole::Owner, OrgRole::Admin, OrgRole::Member]
         .into_iter()
         .map(|role| {
-            let perms = Perms::for_member(role, None);
+            let perms = Perms::for_member(role, true, &[]);
             json!({
                 "id": role.as_str(), "builtin": true, "name": role.as_str(), "description": "",
                 "permissions": perms.names(), "assignable": acc.may_assign(role, perms),
@@ -88,7 +199,7 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid
         let perms = Perms::from_names(&permissions);
         json!({
             "id": id, "builtin": false, "name": name, "description": description,
-            "permissions": perms.names(), "assignable": acc.may_assign(OrgRole::Member, perms),
+            "permissions": perms.names(), "assignable": acc.may_assign(OrgRole::Member, perms) && !more.contains(&id),
             "member_count": members, "invite_count": invites,
         })
     }));
@@ -219,14 +330,17 @@ pub async fn delete(
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::NotFound("role".into()))?;
-    sqlx::query("DELETE FROM org_invites WHERE org_id = $1 AND role_id = $2 AND expires_at <= now()")
-        .bind(org)
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "DELETE FROM org_invites i USING org_invite_roles x
+         WHERE x.invite_id = i.id AND x.org_id = $1 AND x.role_id = $2 AND i.expires_at <= now()",
+    )
+    .bind(org)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     let (members, invites): (i64, i64) = sqlx::query_as(
-        "SELECT (SELECT COUNT(*) FROM org_members WHERE org_id = $1 AND role_id = $2),
-                (SELECT COUNT(*) FROM org_invites WHERE org_id = $1 AND role_id = $2)",
+        "SELECT (SELECT COUNT(*) FROM org_member_roles WHERE org_id = $1 AND role_id = $2),
+                (SELECT COUNT(*) FROM org_invite_roles WHERE org_id = $1 AND role_id = $2)",
     )
     .bind(org)
     .bind(id)
@@ -234,7 +348,7 @@ pub async fn delete(
     .await?;
     if members + invites > 0 {
         return Err(AppError::Conflict(format!(
-            "{members} members and {invites} invitations have this role; give them another one first"
+            "{members} members and {invites} invitations have this role; take it from them first"
         )));
     }
     sqlx::query("DELETE FROM org_roles WHERE id = $1").bind(id).execute(&mut *tx).await?;
@@ -258,9 +372,16 @@ mod tests {
     }
 
     #[test]
-    fn labels() {
-        assert_eq!(Given::new("admin", None).label(), "admin");
-        let g = Given::new("member", Some((Uuid::nil(), "Ops".into(), vec!["audit.view".into()])));
-        assert_eq!((g.label(), g.perms.names()), ("Ops", vec!["audit.view"]));
+    fn several_roles() {
+        let own = |n: &str, p: &str| Own { id: Uuid::new_v4(), name: n.into(), permissions: vec![p.into()] };
+        assert_eq!(Given::new(OrgRole::Admin, false, vec![own("x", "audit.view")]).label(), "admin");
+        let g = Given::new(OrgRole::Member, false, vec![own("Audit", "audit.view"), own("Ops", "agents.manage")]);
+        assert_eq!((g.label().as_str(), g.ids().len()), ("Audit, Ops", 2));
+        assert_eq!(g.perms.names(), ["audit.view", "agents.create", "agents.manage"]);
+        let g = Given::new(OrgRole::Member, true, vec![own("Audit", "audit.view")]);
+        assert_eq!(g.label(), "member, Audit");
+        assert!(g.perms.covers(Perms::member()));
+        // Without any role someone is a plain member.
+        assert_eq!(Given::new(OrgRole::Member, false, vec![]).label(), "member");
     }
 }

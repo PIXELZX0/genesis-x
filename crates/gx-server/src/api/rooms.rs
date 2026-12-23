@@ -9,7 +9,7 @@ use crate::{
     audit::{self, By},
     auth::Actor,
     error::{bad, forbidden, ApiResult, AppError},
-    rbac::{org_access, Access, Res},
+    rbac::{org_access, Access},
     state::AppState,
 };
 use axum::{
@@ -345,8 +345,8 @@ async fn usable_agents(
     if ids.len() > MAX_AGENTS {
         return Err(bad(format!("a chat has at most {MAX_AGENTS} agents")));
     }
-    let rows: Vec<(Uuid, String, Option<Uuid>)> =
-        sqlx::query_as("SELECT id, name, team_id FROM agents WHERE org_id = $1 AND id = ANY($2)")
+    let rows: Vec<(Uuid, String, Option<Uuid>, Option<Uuid>)> =
+        sqlx::query_as("SELECT id, name, team_id, created_by FROM agents WHERE org_id = $1 AND id = ANY($2)")
             .bind(acc.org_id)
             .bind(ids)
             .fetch_all(&st.db)
@@ -354,8 +354,8 @@ async fn usable_agents(
     if rows.len() != ids.len() {
         return Err(bad("unknown agent"));
     }
-    for (_, name, t) in &rows {
-        if !acc.can_view(Res::Agents, *t) {
+    for (id, name, t, by) in &rows {
+        if !acc.can_use(*id, *t, *by) {
             return Err(bad("unknown agent"));
         }
         if t.is_some() && team.is_some() && *t != team {
@@ -364,7 +364,7 @@ async fn usable_agents(
             )));
         }
     }
-    Ok(rows.into_iter().map(|(id, name, _)| (id, name)).collect())
+    Ok(rows.into_iter().map(|r| (r.0, r.1)).collect())
 }
 
 #[derive(Deserialize)]

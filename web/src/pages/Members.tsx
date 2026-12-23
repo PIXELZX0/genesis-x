@@ -1,32 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link2, MailCheck, Pencil, Plus, Trash2, UserPlus, X } from 'lucide-react'
 import { useState } from 'react'
-import { api, del, patch, post, put, type Invite, type Member, type Role, type Team } from '../api'
+import { api, del, patch, post, put, type Invite, type Member, type Team } from '../api'
 import { Page } from '../components/Page'
-import { Button, Copyable, cx, ErrorText, Field, Input, Modal, PageHeader, Panel, Select, Tabs, Tag, Td, Th, Table } from '../components/ui'
+import { RolePicker, rolesHint } from '../components/RolePicker'
+import { Button, Copyable, ErrorText, Field, Input, Modal, PageHeader, Panel, Select, Tabs, Tag, Td, Th, Table } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago, until } from '../format'
 import { t, tr } from '../i18n'
-import { RolesPanel, roleName, useRoles } from './Roles'
-
-/** What the server takes for a role picked by its id. */
-const roleBody = (id: string) => (['owner', 'admin', 'member'].includes(id) ? { role: id } : { role: 'member', role_id: id })
-
-/** The roles to pick from; those stronger than your own are shown but not yours to give. */
-function RoleOptions({ roles, current }: { roles: Role[]; current?: string }) {
-  return roles.map((r) => (
-    <option key={r.id} value={r.id} disabled={!r.assignable && r.id !== current}>
-      {roleName(r)}
-    </option>
-  ))
-}
+import { roleNames } from '../roles'
+import { RolesPanel, useRoles } from './Roles'
 
 export default function Members() {
   const { org, me, can } = useOrg()
   const canMembers = can('members.manage')
   const canTeams = can('teams.manage')
   const [tab, setTab] = useState<'members' | 'roles'>('members')
-  const roles = useRoles()
+  const [changing, setChanging] = useState<Member | null>(null)
   const qc = useQueryClient()
   const [inviting, setInviting] = useState(false)
   const [newTeam, setNewTeam] = useState(false)
@@ -41,13 +31,12 @@ export default function Members() {
     qc.invalidateQueries({ queryKey: ['roles', org.id] })
     qc.invalidateQueries({ queryKey: ['me'] })
   }
-  const setRole = useMutation({ mutationFn: ({ user, role }: { user: string; role: string }) => put(`/api/orgs/${org.id}/members/${user}`, roleBody(role)), onSuccess: refresh })
   const remove = useMutation({ mutationFn: (user: string) => del(`/api/orgs/${org.id}/members/${user}`), onSuccess: refresh })
   const setTeamMember = useMutation({ mutationFn: ({ team, user, role }: { team: string; user: string; role: string }) => put(`/api/orgs/${org.id}/teams/${team}/members/${user}`, { role }), onSuccess: refresh })
   const removeTeamMember = useMutation({ mutationFn: ({ team, user }: { team: string; user: string }) => del(`/api/orgs/${org.id}/teams/${team}/members/${user}`), onSuccess: refresh })
   const deleteTeam = useMutation({ mutationFn: (team: string) => del(`/api/orgs/${org.id}/teams/${team}`), onSuccess: refresh })
   const uninvite = useMutation({ mutationFn: (id: string) => del(`/api/orgs/${org.id}/invites/${id}`), onSuccess: refresh })
-  const err = setRole.error ?? remove.error ?? setTeamMember.error ?? removeTeamMember.error ?? deleteTeam.error ?? uninvite.error
+  const err = remove.error ?? setTeamMember.error ?? removeTeamMember.error ?? deleteTeam.error ?? uninvite.error
 
   return (
     <Page>
@@ -115,12 +104,13 @@ export default function Members() {
                     </div>
                   </Td>
                   <Td>
-                    {m.can_change && roles.data ? (
-                      <Select aria-label={`${m.name}: ${t('col.role')}`} value={m.role_id ?? m.role} onChange={(e) => setRole.mutate({ user: m.user_id, role: e.target.value })} className="text-[13px] not-pointer-coarse:!h-[30px]">
-                        <RoleOptions roles={roles.data.roles} current={m.role_id ?? m.role} />
-                      </Select>
+                    {m.can_change ? (
+                      <button type="button" title={t('members.changeRoles')} aria-label={`${m.name}: ${t('members.changeRoles')} (${roleNames(m.roles)})`} onClick={() => setChanging(m)} className="group flex max-w-full cursor-pointer items-center gap-1.5 py-1 text-left hover:text-fg">
+                        <span className="line-clamp-2">{roleNames(m.roles)}</span>
+                        <Pencil size={12} className="shrink-0 text-fg-3 group-hover:text-fg" />
+                      </button>
                     ) : (
-                      <span className={cx('text-fg-2', !m.role_name && 'capitalize')}>{m.role_name ?? tr('role', m.role)}</span>
+                      <span className="line-clamp-2 text-fg-2">{roleNames(m.roles)}</span>
                     )}
                   </Td>
                   <Td>
@@ -155,7 +145,7 @@ export default function Members() {
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[13.5px]">{i.email}</div>
                     <div className="truncate text-[12px] text-fg-3">
-                      {i.role_name ?? tr('role', i.role)} · {i.expired ? t('members.inviteExpired') : t('members.inviteExpires', { in: until(i.expires_at) })}
+                      {roleNames(i.roles)} · {i.expired ? t('members.inviteExpired') : t('members.inviteExpires', { in: until(i.expires_at) })}
                     </div>
                   </div>
                   <button title={t('members.uninvite')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('members.uninviteConfirm', { email: i.email })) && uninvite.mutate(i.id)}>
@@ -231,6 +221,7 @@ export default function Members() {
         </div>
       </div>}
       {inviting && <AddMember onClose={() => setInviting(false)} onDone={refresh} />}
+      {changing && <MemberRoles member={changing} onClose={() => setChanging(null)} onDone={refresh} />}
       {renaming && <RenameOrg onClose={() => setRenaming(false)} />}
       {newTeam && <NewTeam onClose={() => setNewTeam(false)} onDone={refresh} />}
     </Page>
@@ -265,13 +256,13 @@ function AddMember({ onClose, onDone }: { onClose: () => void; onDone: () => voi
   const { org } = useOrg()
   const roles = useRoles().data?.roles ?? []
   const [email, setEmail] = useState('')
-  const [picked, setRole] = useState('')
+  const [chosen, setRoles] = useState<string[] | null>(null)
   // A plain member, unless your own role cannot give that one.
-  const role = picked || (roles.find((r) => r.id === 'member' && r.assignable) ?? roles.find((r) => r.assignable))?.id || ''
-  const chosen = roles.find((r) => r.id === role)
+  const usual = roles.find((r) => r.id === 'member' && r.assignable) ?? roles.find((r) => r.assignable)
+  const picked = chosen ?? (usual ? [usual.id] : [])
   const [invited, setInvited] = useState<{ email: string; mailed: boolean; link: string } | null>(null)
   const add = useMutation({
-    mutationFn: () => post<{ invited?: boolean; email?: string; mailed?: boolean; path?: string }>(`/api/orgs/${org.id}/members`, { email, ...roleBody(role) }),
+    mutationFn: () => post<{ invited?: boolean; email?: string; mailed?: boolean; path?: string }>(`/api/orgs/${org.id}/members`, { email, roles: picked }),
     onSuccess: (r) => {
       onDone()
       // The panel's own address: GX_PUBLIC_URL may be unset when nobody mails links.
@@ -285,7 +276,7 @@ function AddMember({ onClose, onDone }: { onClose: () => void; onDone: () => voi
       <Modal title={t(invited.mailed ? 'members.invited' : 'members.inviteLink')} onClose={onClose} footer={<Button variant="primary" onClick={onClose}>{t('common.done')}</Button>}>
         <div className="flex gap-3 text-[13.5px] leading-relaxed text-fg-2">
           <Icon size={18} className="mt-0.5 shrink-0 text-ok" />
-          <span>{t(invited.mailed ? 'members.invitedBody' : 'members.inviteLinkBody', { email: invited.email, role: chosen ? roleName(chosen) : role })}</span>
+          <span>{t(invited.mailed ? 'members.invitedBody' : 'members.inviteLinkBody', { email: invited.email, role: roleNames(roles.filter((r) => picked.includes(r.id))) })}</span>
         </div>
         <Field group label={t('members.inviteLinkLabel')} hint={t(invited.mailed ? 'members.inviteLinkHintMailed' : 'members.inviteLinkHint')}>
           <Copyable value={invited.link} />
@@ -301,7 +292,7 @@ function AddMember({ onClose, onDone }: { onClose: () => void; onDone: () => voi
       footer={
         <>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
-          <Button variant="primary" disabled={!email || !role || add.isPending} onClick={() => add.mutate()}>
+          <Button variant="primary" disabled={!email || !picked.length || add.isPending} onClick={() => add.mutate()}>
             {t('common.add')}
           </Button>
         </>
@@ -310,12 +301,44 @@ function AddMember({ onClose, onDone }: { onClose: () => void; onDone: () => voi
       <Field label={t('login.email')}>
         <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoFocus />
       </Field>
-      <Field label={t('members.role')} hint={chosen && (chosen.builtin ? tr('roles.about', chosen.id) : chosen.description)}>
-        <Select value={role} onChange={(e) => setRole(e.target.value)}>
-          <RoleOptions roles={roles} />
-        </Select>
+      <Field group label={t('members.role')} hint={rolesHint(picked)}>
+        <RolePicker roles={roles} picked={picked} onChange={setRoles} />
       </Field>
       <ErrorText error={add.error} />
+    </Modal>
+  )
+}
+
+/** Gives a member one or more roles. */
+function MemberRoles({ member, onClose, onDone }: { member: Member; onClose: () => void; onDone: () => void }) {
+  const { org } = useOrg()
+  const roles = useRoles()
+  const [picked, setPicked] = useState(member.roles.map((r) => r.id))
+  const save = useMutation({
+    mutationFn: () => put(`/api/orgs/${org.id}/members/${member.user_id}`, { roles: picked }),
+    onSuccess: () => {
+      onDone()
+      onClose()
+    },
+  })
+  return (
+    <Modal
+      title={t('members.changeRoles')}
+      subtitle={member.name}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>{t('common.cancel')}</Button>
+          <Button variant="primary" disabled={!picked.length || save.isPending} onClick={() => save.mutate()}>
+            {t('common.save')}
+          </Button>
+        </>
+      }
+    >
+      <Field group label={t('members.role')} hint={rolesHint(picked)}>
+        <RolePicker roles={roles.data?.roles ?? []} picked={picked} onChange={setPicked} />
+      </Field>
+      <ErrorText error={roles.error ?? save.error} />
     </Modal>
   )
 }

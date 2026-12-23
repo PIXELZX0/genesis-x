@@ -150,16 +150,16 @@ struct Installed {
 /// Installed plugins by (repository, plugin name): the agents the user can see, and
 /// those installed for the whole organization.
 async fn installed_by_repo(st: &AppState, org: Uuid, acc: &crate::rbac::Access) -> ApiResult<Installed> {
-    let rows: Vec<(Uuid, String, Uuid, String, Option<Uuid>)> = sqlx::query_as(
-        "SELECT p.repo_id, p.name, a.id, a.name, a.team_id FROM agent_plugins p JOIN agents a ON a.id = p.agent_id
+    let rows: Vec<(Uuid, String, Uuid, String, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT p.repo_id, p.name, a.id, a.name, a.team_id, a.created_by FROM agent_plugins p JOIN agents a ON a.id = p.agent_id
          WHERE a.org_id = $1 AND p.repo_id IS NOT NULL ORDER BY a.name",
     )
     .bind(org)
     .fetch_all(&st.db)
     .await?;
     let mut out = Installed::default();
-    for (repo, name, agent, agent_name, team) in rows {
-        if acc.can_view(Res::Agents, team) {
+    for (repo, name, agent, agent_name, team, by) in rows {
+        if acc.can_use(agent, team, by) {
             out.agents.entry((repo, name)).or_default().push(json!({ "id": agent, "name": agent_name }));
         }
     }

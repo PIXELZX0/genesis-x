@@ -1,3 +1,4 @@
+import { accessBody, AgentAccessPanel } from '../components/AgentAccess'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Brain, Download, ChevronDown, ChevronRight, MessageCircle, Play, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -184,6 +185,7 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
   const ro = !agent.can_manage
   const provider = providers.data?.find((p) => p.id === f.credential_id)
 
+  const accessChanged = JSON.stringify(accessBody(f.access)) !== JSON.stringify(accessBody(agent.access))
   const save = useMutation({
     mutationFn: () =>
       patch(`/api/agents/${agent.id}`, {
@@ -199,6 +201,8 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
         mail_server_id: f.mail_server_id,
         character: f.character,
         character_color: f.character_color,
+        // Left out unless changed, so saving other settings never puts back an older list.
+        ...(accessChanged && { access: accessBody(f.access) }),
       }),
     onSuccess: () => {
       onSaved()
@@ -299,6 +303,8 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
         )}
       </form>
       <div className="flex flex-col gap-6">
+        <AgentAccessPanel value={f.access} onChange={(access) => setF({ ...f, access })} teamId={f.team_id} disabled={ro} />
+        {accessChanged && <p className="-mt-3 text-[12.5px] text-warn">{t('agent.permsAfterSave')}</p>}
         <AgentVms agent={agent} />
         <AgentBuckets agent={agent} />
         <Panel title={t('agent.perms')}>

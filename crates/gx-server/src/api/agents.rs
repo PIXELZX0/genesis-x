@@ -110,6 +110,7 @@ async fn agent_json(st: &AppState, a: &AgentRow) -> ApiResult<Value> {
         None => None,
     };
     v["mail_server"] = json!(mail.map(|(n, f)| json!({ "name": n, "from_address": f })));
+    v["access"] = if a.restricted { access_json(st, a.id).await? } else { Value::Null };
     v["last_active"] = json!(last.map(|l| l.0));
     v["status"] = json!(if running.0 > 0 { "running" } else { "idle" });
     Ok(v)
@@ -122,21 +123,20 @@ pub async fn load(st: &AppState, actor: &Actor, id: Uuid) -> ApiResult<(AgentRow
         .await?
         .ok_or_else(|| AppError::NotFound("agent".into()))?;
     let acc = org_access(&st.db, actor, a.org_id).await?;
-    acc.require_view(Res::Agents, a.team_id)?;
+    if !acc.can_use(a.id, a.team_id, a.created_by) {
+        return Err(crate::error::forbidden());
+    }
     Ok((a, acc))
 }
 
 pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid>) -> ApiResult<Json<Value>> {
     let acc = org_access(&st.db, &actor, org).await?;
-    let teams: Vec<Uuid> = acc.teams.keys().copied().collect();
-    let rows: Vec<AgentRow> = sqlx::query_as(&format!(
-        "SELECT {AGENT_COLS} FROM agents WHERE org_id = $1 AND ($2 OR team_id IS NULL OR team_id = ANY($3)) ORDER BY name"
-    ))
-    .bind(org)
-    .bind(acc.all(Res::Agents))
-    .bind(&teams)
-    .fetch_all(&st.db)
-    .await?;
+    let mut rows: Vec<AgentRow> =
+        sqlx::query_as(&format!("SELECT {AGENT_COLS} FROM agents WHERE org_id = $1 ORDER BY name"))
+            .bind(org)
+            .fetch_all(&st.db)
+            .await?;
+    rows.retain(|a| acc.can_use(a.id, a.team_id, a.created_by));
     let mut out = Vec::with_capacity(rows.len());
     for r in &rows {
         let mut v = agent_json(&st, r).await?;
@@ -159,6 +159,9 @@ pub struct AgentBody {
     effort: Option<Option<String>>,
     tools: Option<Vec<String>>,
     permissions: Option<Perms>,
+    /// Who may use it: null for its team (or everyone, without one).
+    #[serde(default, deserialize_with = "double")]
+    access: Option<Option<AccessBody>>,
     harness: Option<Harness>,
     /// The organization mail server the `email` tool group sends through; null clears it.
     #[serde(default, deserialize_with = "double")]
@@ -229,18 +232,98 @@ async fn check_fallbacks(st: &AppState, org: Uuid, h: &Option<Harness>) -> ApiRe
     Ok(())
 }
 
+/// The people and roles that may use a restricted agent. Whoever manages it can as well.
+#[derive(Deserialize, Default)]
+pub struct AccessBody {
+    #[serde(default)]
+    user_ids: Vec<Uuid>,
+    #[serde(default)]
+    role_ids: Vec<Uuid>,
+}
+
+async fn access_json(st: &AppState, agent: Uuid) -> ApiResult<Value> {
+    let named = |rows: Vec<(Uuid, String)>| {
+        json!(rows.into_iter().map(|(id, name)| json!({ "id": id, "name": name })).collect::<Vec<_>>())
+    };
+    let users = sqlx::query_as(
+        "SELECT u.id, u.name FROM agent_access x JOIN users u ON u.id = x.user_id WHERE x.agent_id = $1 ORDER BY u.name",
+    );
+    let roles = sqlx::query_as(
+        "SELECT r.id, r.name FROM agent_access x JOIN org_roles r ON r.id = x.role_id WHERE x.agent_id = $1 ORDER BY lower(r.name)",
+    );
+    Ok(json!({
+        "users": named(users.bind(agent).fetch_all(&st.db).await?),
+        "roles": named(roles.bind(agent).fetch_all(&st.db).await?),
+    }))
+}
+
+async fn check_access(st: &AppState, org: Uuid, want: &Option<Option<AccessBody>>) -> ApiResult<()> {
+    let Some(Some(w)) = want else { return Ok(()) };
+    let known: bool = sqlx::query_scalar(
+        "SELECT NOT EXISTS (SELECT unnest($2::uuid[]) EXCEPT SELECT user_id FROM org_members WHERE org_id = $1)
+            AND NOT EXISTS (SELECT unnest($3::uuid[]) EXCEPT SELECT id FROM org_roles WHERE org_id = $1)",
+    )
+    .bind(org)
+    .bind(&w.user_ids)
+    .bind(&w.role_ids)
+    .fetch_one(&st.db)
+    .await?;
+    if known {
+        Ok(())
+    } else {
+        Err(bad("only members and roles of the organization can be allowed to use an agent"))
+    }
+}
+
+/// What the audit log says of who may use an agent.
+async fn access_line(st: &AppState, agent: Uuid, access: &Option<AccessBody>) -> ApiResult<String> {
+    let name: String =
+        sqlx::query_scalar("SELECT name FROM agents WHERE id = $1").bind(agent).fetch_one(&st.db).await?;
+    if access.is_none() {
+        return Ok(format!("{name} · its team"));
+    }
+    let v = access_json(st, agent).await?;
+    let on = ["roles", "users"].iter().flat_map(|k| v[k].as_array().into_iter().flatten());
+    let on: Vec<&str> = on.filter_map(|x| x["name"].as_str()).collect();
+    Ok(format!("{name} · {}", if on.is_empty() { "only who manages it".into() } else { on.join(", ") }))
+}
+
+async fn set_access(tx: &mut sqlx::PgConnection, org: Uuid, agent: Uuid, want: &Option<AccessBody>) -> ApiResult<()> {
+    sqlx::query("UPDATE agents SET restricted = $2 WHERE id = $1")
+        .bind(agent)
+        .bind(want.is_some())
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM agent_access WHERE agent_id = $1").bind(agent).execute(&mut *tx).await?;
+    if let Some(w) = want {
+        sqlx::query(
+            "INSERT INTO agent_access (agent_id, org_id, user_id, role_id)
+             SELECT DISTINCT $1::uuid, $2::uuid, u, NULL::uuid FROM unnest($3::uuid[]) u
+             UNION ALL SELECT DISTINCT $1::uuid, $2::uuid, NULL::uuid, r FROM unnest($4::uuid[]) r",
+        )
+        .bind(agent)
+        .bind(org)
+        .bind(&w.user_ids)
+        .bind(&w.role_ids)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
+}
+
 /// Agents to delegate or write to must be in the organization and visible to the person.
 async fn check_delegates(st: &AppState, acc: &Access, org: Uuid, h: &Option<Harness>) -> ApiResult<()> {
     let delegates = h.iter().filter_map(|h| h.delegation.as_ref()).flat_map(|d| &d.agents);
     let peers = h.iter().filter_map(|h| h.messaging.as_ref()).flat_map(|m| &m.agents);
     for id in delegates.chain(peers) {
-        let team: Option<(Option<Uuid>,)> = sqlx::query_as("SELECT team_id FROM agents WHERE id = $1 AND org_id = $2")
-            .bind(id)
-            .bind(org)
-            .fetch_optional(&st.db)
-            .await?;
-        match team {
-            Some((t,)) if acc.can_view(Res::Agents, t) => {}
+        let agent: Option<(Option<Uuid>, Option<Uuid>)> =
+            sqlx::query_as("SELECT team_id, created_by FROM agents WHERE id = $1 AND org_id = $2")
+                .bind(id)
+                .bind(org)
+                .fetch_optional(&st.db)
+                .await?;
+        match agent {
+            Some((t, by)) if acc.can_use(*id, t, by) => {}
             _ => return Err(bad("unknown agent to delegate or write to")),
         }
     }
@@ -336,6 +419,7 @@ pub async fn create(
     check_delegates(&st, &acc, org, &b.harness).await?;
     check_mail_server(&st, org, b.mail_server_id).await?;
     check_permissions(&acc, team, &Perms::default(), &b.permissions)?;
+    check_access(&st, org, &b.access).await?;
     if let Some(t) = team {
         let q: (Option<i32>, i64) = sqlx::query_as("SELECT t.max_agents, (SELECT COUNT(*) FROM agents WHERE team_id = t.id) FROM teams t WHERE t.id = $1 AND t.org_id = $2")
             .bind(t)
@@ -365,6 +449,7 @@ pub async fn create(
         None => next_character(&st, org).await?,
     };
     let id = Uuid::new_v4();
+    let mut tx = st.db.begin().await?;
     sqlx::query(
         "INSERT INTO agents (id, org_id, team_id, name, description, system_prompt, credential_id, model, effort, tools, permissions, created_by, mail_server_id, harness, character, character_color)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
@@ -385,8 +470,12 @@ pub async fn create(
     .bind(json!(b.harness.clone().unwrap_or_else(Harness::for_new_agent)))
     .bind(character)
     .bind(b.character_color.clone().flatten().map(|c| c.to_lowercase()))
-    .execute(&st.db)
+    .execute(&mut *tx)
     .await?;
+    if let Some(access) = &b.access {
+        set_access(&mut tx, org, id, access).await?;
+    }
+    tx.commit().await?;
     if let Some(nv) = b.new_vm {
         let created = create_vm(
             &st,
@@ -454,6 +543,8 @@ pub async fn update(
         _ => None,
     };
     check_permissions(&acc, team.unwrap_or(a.team_id), &a.perms(), &b.permissions)?;
+    check_access(&st, a.org_id, &b.access).await?;
+    let mut tx = st.db.begin().await?;
     let effort_set = b.effort.is_some();
     sqlx::query(
         "UPDATE agents SET name = COALESCE($2, name), description = COALESCE($3, description),
@@ -484,9 +575,17 @@ pub async fn update(
     .bind(b.character.as_deref())
     .bind(b.character_color.is_some())
     .bind(b.character_color.clone().flatten().map(|c| c.to_lowercase()))
-    .execute(&st.db)
+    .execute(&mut *tx)
     .await?;
+    if let Some(access) = &b.access {
+        set_access(&mut tx, a.org_id, id, access).await?;
+    }
+    tx.commit().await?;
     audit::record(&st.db, Some(a.org_id), By::User(&actor), "agent.update", &a.name).await;
+    if let Some(access) = &b.access {
+        audit::record(&st.db, Some(a.org_id), By::User(&actor), "agent.access", &access_line(&st, id, access).await?)
+            .await;
+    }
     let (a, _) = load(&st, &actor, id).await?;
     Ok(Json(agent_json(&st, &a).await?))
 }

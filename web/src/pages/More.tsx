@@ -7,7 +7,8 @@ import { Page } from '../components/Page'
 import { Passkeys } from '../components/Passkeys'
 import { PageHeader, Segmented, cx } from '../components/ui'
 import { useOrg } from '../ctx'
-import { LANGS, t, tr, useLang } from '../i18n'
+import { LANGS, t, useLang } from '../i18n'
+import { roleNames } from '../roles'
 
 const row = 'flex min-h-[52px] w-full cursor-pointer items-center gap-3 px-4 py-2 text-left text-[15px] active:bg-raised'
 
@@ -41,7 +42,7 @@ export default function More() {
     ))
   return (
     <Page>
-      <PageHeader title={t('nav.more')} subtitle={`${me.name} · ${org.name} · ${org.role_name ?? tr('role', org.role)}`} />
+      <PageHeader title={t('nav.more')} subtitle={`${me.name} · ${org.name} · ${roleNames(org.roles)}`} />
       <Group id="more-build" title={t('nav.build')}>
         {links(build)}
       </Group>
