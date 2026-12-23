@@ -84,8 +84,11 @@ CMD ["/usr/local/bin/gx-vm"]
 
 FROM server AS desktop
 ARG DISTRO=Debian
+# at-spi2-core and the two after it: the accessibility tree, which the computer tool's
+# elements action reads the controls of a window from.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         xvfb x11-utils x11vnc xdotool imagemagick xfce4 xfce4-terminal dbus-x11 x11-xserver-utils \
+        at-spi2-core python3-gi gir1.2-atspi-2.0 \
     && rm -rf /var/lib/apt/lists/*
 COPY images/vm/desktop-entrypoint.sh /usr/local/bin/desktop-entrypoint.sh
 RUN chmod +x /usr/local/bin/desktop-entrypoint.sh

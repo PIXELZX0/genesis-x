@@ -2,19 +2,35 @@
 //! over WebDriver BiDi; Chromium, which some hosts have instead, over the Chrome
 //! DevTools Protocol. Either is launched on demand inside the VM; when an X display
 //! exists it runs headful so the user can watch it through the desktop (VNC) view.
-use futures::{SinkExt, StreamExt};
-use gx_proto::vm::{site_matches, url_host, BrowserAction, Image, VmOutput};
+//!
+//! An agent works from snapshots of the page (`page.js`): its text and its controls, each
+//! with a ref such as `e12` that later actions take in place of a CSS selector. What an
+//! action changes comes back with its result, so most steps need no second look.
+mod keys;
+mod wire;
+
+use gx_proto::vm::{site_matches, url_host, BrowserAction, Image, Spot, VmOutput};
 use serde_json::{json, Value};
-use std::time::Duration;
-use tokio::net::TcpStream;
+use std::{collections::HashMap, time::Duration};
 use tokio::sync::Mutex;
-use tokio_tungstenite::{
-    tungstenite::{self, Message},
-    MaybeTlsStream, WebSocketStream,
-};
+use wire::{Dialog, Disconnected, Socket, TabGone, Wire};
 
 const DEBUG_PORT: u16 = 9222;
-const MAX_TEXT: usize = 20_000;
+const MAX_TEXT: usize = 15_000;
+/// Bytes of a snapshot, of the one a page load returns, and of what an action changed. All
+/// stay below what the control plane would cut the middle out of.
+const MAX_SNAPSHOT: usize = 14_000;
+const MAX_PAGE: usize = 8_000;
+const MAX_CHANGES: usize = 4_000;
+/// The longest a page load is waited for.
+const LOAD: Duration = Duration::from_secs(15);
+/// The longest a `wait` lasts, in milliseconds.
+const MAX_WAIT: u64 = 60_000;
+/// Bytes of the console or of the requests in one result.
+const MAX_LOG: usize = 6_000;
+/// The world of the page scripts run in (see `page.js`).
+const WORLD: &str = "gx";
+const PAGE_JS: &str = include_str!("browser/page.js");
 
 /// What pages get before their own scripts, as one function expression: stealth.js
 /// (navigator.webdriver false, replacements that print as native code), then the
@@ -33,6 +49,10 @@ fn preload(top_only: bool) -> String {
 /// The remote agent would also set the prefs it recommends for test runs, which pages
 /// can notice (popups open without a click, focus test mode) and which turn off Safe
 /// Browsing; it keeps Firefox's own instead. Crashes never lead to the safe-mode dialog.
+/// A page's second dialog in a row would come with a "don't let this page prompt" box,
+/// which WebDriver BiDi neither tells of nor can close, so the page would hang for good.
+/// Files can be put into file fields only with createInChild. The terms-of-use notice
+/// covers the whole window, and until someone clicks it no tab can be switched to.
 const FIREFOX_PREFS: &str = r#"user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("browser.startup.homepage_override.mstone", "ignore");
 user_pref("browser.startup.page", 0);
@@ -49,6 +69,10 @@ user_pref("browser.translations.automaticallyPopup", false);
 user_pref("app.update.auto", false);
 user_pref("remote.prefs.recommended", false);
 user_pref("toolkit.startup.max_resumed_crashes", -1);
+user_pref("dom.successive_dialog_time_limit", 0);
+user_pref("dom.file.createInChild", true);
+user_pref("browser.preonboarding.enabled", false);
+user_pref("termsofuse.bypassNotification", true);
 "#;
 
 /// The X display a browser gets on a computer without one (the server images): with a
@@ -137,77 +161,103 @@ enum Kind {
 
 struct Session {
     _child: Option<tokio::process::Child>,
-    ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
-    next_id: u64,
+    wire: Wire,
     kind: Kind,
-    /// The BiDi browsing context (tab) actions go to; unused over CDP.
+    /// The tab actions go to: a BiDi browsing context, or a CDP target.
     context: String,
+    tabs: Vec<Tab>,
+    next_tab: u32,
+    /// CDP: the session each tab is spoken to in.
+    cdp: HashMap<String, String>,
     /// Where the mouse pointer is in the viewport, so the next move starts there.
     mouse: (f64, f64),
     /// No display: the page size is set on the tab, not by the window.
     headless: bool,
+    /// The number the next new element in a snapshot gets, and where the ones given are.
+    next_ref: u64,
+    homes: Vec<Home>,
+    /// The frames the last look at the page found.
+    frames: Vec<Frame>,
+    /// The page as the agent last saw it: which document, and its lines.
+    seen: Option<(String, Vec<String>)>,
+    /// What the action under way did, once it did something.
+    doing: String,
+}
+
+/// A tab, by the short name it keeps while it is open.
+struct Tab {
+    id: u32,
+    context: String,
+    url: String,
+}
+
+/// The refs handed out in one look at a document, and where that document is.
+struct Home {
+    refs: std::ops::Range<u64>,
+    tab: String,
+    frame: Frame,
 }
 
 /// One step from a document into one of its iframes.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Hop {
-    /// The browsing context the iframe element is in.
-    parent: String,
-    /// The iframe element's selector there, as a JSON string.
+    /// What finds the iframe element in the document around it (a selector or ref), as a
+    /// JSON string.
     selector: String,
     /// The iframe's own browsing context.
     context: String,
 }
 
 /// Where an action runs: the page itself (no hops), or a frame reached through them.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 struct Frame {
     hops: Vec<Hop>,
 }
 
 /// Most frames a passkey request is looked for in.
 const MAX_FRAMES: usize = 40;
+/// Most frames a snapshot reads, how deep it goes, and the lines it takes of each.
+const SNAPSHOT_FRAMES: usize = 12;
+const FRAME_DEPTH: usize = 3;
+const FRAME_LINES: usize = 200;
 
-/// Finds an iframe and gives its window (serialized by BiDi as its browsing context).
-const IFRAME_JS: &str = "(sel) => { const el = document.querySelector(sel); if (!el) return 'none'; \
-     if (el.tagName !== 'IFRAME' && el.tagName !== 'FRAME') return 'not a frame'; return el.contentWindow || 'empty'; }";
+/// A line of a snapshot.
+struct Line {
+    text: String,
+    /// It is in the part of the page on screen.
+    on_screen: bool,
+    /// It has something to click or type into.
+    control: bool,
+}
 
-/// Where an iframe's content box starts in its document's viewport.
-const IFRAME_ORIGIN_JS: &str = "(sel) => { const el = document.querySelector(sel); if (!el) return null; \
-     const r = el.getBoundingClientRect(), s = getComputedStyle(el); \
-     return [r.left + el.clientLeft + parseFloat(s.paddingLeft || 0), r.top + el.clientTop + parseFloat(s.paddingTop || 0)]; }";
+/// A look at a page: its lines, frames included.
+struct Look {
+    /// Which document it is, for telling whether a later look is at the same one.
+    doc: String,
+    lines: Vec<Line>,
+}
 
-/// The page's visible frames: a selector for each, its window, and its size.
-const FRAMES_JS: &str = r#"(() => {
-  const path = (el) => {
-    if (el.id && document.querySelectorAll('#' + CSS.escape(el.id)).length === 1) return '#' + CSS.escape(el.id);
-    const tag = el.tagName.toLowerCase();
-    for (const a of ['name', 'title']) {
-      const v = el.getAttribute(a);
-      if (!v) continue;
-      const s = tag + '[' + a + '="' + v.replace(/["\\]/g, '\\$&') + '"]';
-      if (document.querySelectorAll(s).length === 1) return s;
+/// How a mouse button is pressed.
+struct Press {
+    button: u8,
+    count: u32,
+    modifiers: Vec<keys::Key>,
+}
+
+impl Default for Press {
+    fn default() -> Self {
+        Self { button: 0, count: 1, modifiers: Vec::new() }
     }
-    const parts = [];
-    for (let e = el; e && e !== document.documentElement; e = e.parentElement) {
-      if (e !== el && e.id && document.querySelectorAll('#' + CSS.escape(e.id)).length === 1) {
-        parts.unshift('#' + CSS.escape(e.id));
-        break;
-      }
-      let i = 1;
-      for (let p = e.previousElementSibling; p; p = p.previousElementSibling) if (p.tagName === e.tagName) i++;
-      parts.unshift(e.tagName.toLowerCase() + ':nth-of-type(' + i + ')');
-    }
-    return parts.join(' > ');
-  };
-  return Array.from(document.querySelectorAll('iframe, frame'))
-    .filter((el) => {
-      const r = el.getBoundingClientRect(), s = getComputedStyle(el);
-      return r.width >= 20 && r.height >= 20 && s.visibility !== 'hidden' && s.display !== 'none';
-    })
-    .slice(0, 8)
-    .map((el) => [path(el), el.contentWindow]);
-})()"#;
+}
+
+/// One step of the mouse, in the page's viewport.
+#[derive(Clone, Copy)]
+enum Mouse {
+    Move(f64, f64, u64),
+    Pause(u64),
+    Down(u8),
+    Up(u8),
+}
 
 /// An element on screen: its box and the viewport's size, in CSS pixels.
 struct Target {
@@ -217,6 +267,9 @@ struct Target {
     height: f64,
     vw: f64,
     vh: f64,
+    /// Whether the page can scroll up, and down.
+    up: bool,
+    down: bool,
 }
 
 fn rnd(lo: f64, hi: f64) -> f64 {
@@ -444,7 +497,12 @@ fn scroll_needed(t: &Target) -> f64 {
     if t.top >= margin && bottom <= t.vh - margin {
         return 0.0;
     }
-    t.top + t.height / 2.0 - t.vh / 2.0
+    let need = t.top + t.height / 2.0 - t.vh / 2.0;
+    // At the page's own edge there is no more room to give it.
+    if t.top >= 0.0 && bottom <= t.vh && !(if need < 0.0 { t.up } else { t.down }) {
+        return 0.0;
+    }
+    need
 }
 
 fn x_in_view(t: &Target) -> bool {
@@ -497,45 +555,17 @@ async fn chromium_no_sandbox() -> bool {
     matches!(probe, Ok(s) if !s.success())
 }
 
-/// The browser connection is gone (Chromium's tab closed, or the browser exited or
-/// crashed): the session must be dropped and a new one started.
-#[derive(Debug)]
-struct Disconnected(String);
-
-impl std::fmt::Display for Disconnected {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "browser connection closed: {}", self.0)
-    }
-}
-
-impl std::error::Error for Disconnected {}
-
-/// Firefox's tab was closed while Firefox kept running: open another tab.
-#[derive(Debug)]
-struct TabGone;
-
-impl std::fmt::Display for TabGone {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the browser tab was closed")
-    }
-}
-
-impl std::error::Error for TabGone {}
-
-fn ws_err(e: tungstenite::Error) -> anyhow::Error {
-    use tungstenite::Error as E;
-    match e {
-        E::ConnectionClosed | E::AlreadyClosed | E::Io(_) | E::Protocol(_) => Disconnected(e.to_string()).into(),
-        e => e.into(),
-    }
-}
-
+/// Whether an error says the browser is gone, the tab is, or a dialog holds the page.
 fn is_disconnect(e: &anyhow::Error) -> bool {
     e.chain().any(|c| c.is::<Disconnected>())
 }
 
 fn is_tab_gone(e: &anyhow::Error) -> bool {
     e.chain().any(|c| c.is::<TabGone>())
+}
+
+fn is_dialog(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.is::<Dialog>())
 }
 
 fn base() -> String {
@@ -599,21 +629,98 @@ fn remote_to_json(v: &Value) -> Value {
     }
 }
 
-/// A key name as WebDriver's key value.
-fn webdriver_key(key: &str) -> Option<String> {
-    let k = match key {
-        "Enter" | "\n" => "\u{E007}",
-        "Tab" | "\t" => "\u{E004}",
-        "Escape" => "\u{E00C}",
-        "Backspace" => "\u{E003}",
-        "ArrowLeft" => "\u{E012}",
-        "ArrowUp" => "\u{E013}",
-        "ArrowRight" => "\u{E014}",
-        "ArrowDown" => "\u{E015}",
-        k if k.chars().count() == 1 => k,
-        _ => return None,
-    };
-    Some(k.to_string())
+/// A selector as given, or the ref in it: `e12`, also written `@e12`, `[e12]`, `ref=e12`.
+fn target(s: &str) -> &str {
+    let t = s.trim();
+    let r = t.trim_start_matches('[').trim_end_matches(']').trim_start_matches('@').trim_start_matches("ref=");
+    if ref_number(r).is_some() {
+        r
+    } else {
+        t
+    }
+}
+
+fn ref_number(t: &str) -> Option<u64> {
+    t.strip_prefix('e').filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).and_then(|n| n.parse().ok())
+}
+
+/// Nothing is there for a selector or ref.
+fn missing(t: &str) -> anyhow::Error {
+    if ref_number(t).is_some() {
+        anyhow::anyhow!("{t} is not on the page any more: it went away, or the page changed since. Take a new snapshot")
+    } else {
+        anyhow::anyhow!("no element matches {t:?}; take a snapshot to see what is on the page")
+    }
+}
+
+fn js(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_default()
+}
+
+/// Whether an address is the one waited for: it contains `want`, or matches it whole when
+/// that has a `*`, which stands for anything.
+fn url_matches(url: &str, want: &str) -> bool {
+    if !want.contains('*') {
+        return url.contains(want);
+    }
+    let parts: Vec<&str> = want.split('*').collect();
+    let (first, last) = (parts[0], parts[parts.len() - 1]);
+    let Some(mut rest) = url.strip_prefix(first) else { return false };
+    for p in &parts[1..parts.len() - 1] {
+        match rest.find(p) {
+            Some(i) => rest = &rest[i + p.len()..],
+            None => return false,
+        }
+    }
+    rest.len() >= last.len() && rest.ends_with(last)
+}
+
+/// An address as people type it, with the scheme it needs.
+fn full_url(url: &str) -> String {
+    let u = url.trim();
+    let scheme = u.split_once(':').map(|(s, _)| s).unwrap_or("");
+    let known = u.contains("://") || matches!(scheme, "about" | "data" | "javascript" | "blob" | "view-source");
+    if known || u.is_empty() {
+        return u.to_string();
+    }
+    let host = u.split(['/', ':']).next().unwrap_or("");
+    let local = host == "localhost" || host.parse::<std::net::Ipv4Addr>().is_ok();
+    format!("{}://{u}", if local { "http" } else { "https" })
+}
+
+/// A line without what changes as the focus moves, for telling lines apart.
+fn plain(line: &str) -> String {
+    line.trim_start().replace(", focused]", "]").replace(" [focused]", "")
+}
+
+/// The lines that are in `now` and were not `before`, and how many are gone.
+fn changes<'a>(before: &[String], now: &'a [Line]) -> (Vec<&'a Line>, usize) {
+    let mut old: HashMap<String, usize> = HashMap::new();
+    for l in before {
+        *old.entry(plain(l)).or_default() += 1;
+    }
+    let mut new = Vec::new();
+    for l in now {
+        match old.get_mut(&plain(&l.text)) {
+            Some(n) if *n > 0 => *n -= 1,
+            _ => new.push(l),
+        }
+    }
+    (new, old.values().sum())
+}
+
+/// As many whole lines as fit in `max` bytes, and how many that is.
+fn fit<'a>(lines: impl Iterator<Item = &'a str>, max: usize) -> (String, usize) {
+    let (mut out, mut n) = (String::new(), 0);
+    for l in lines {
+        if out.len() + l.len() + 1 > max && n > 0 {
+            break;
+        }
+        out.push('\n');
+        out.push_str(l);
+        n += 1;
+    }
+    (out, n)
 }
 
 impl Session {
@@ -623,6 +730,25 @@ impl Session {
         match kind {
             Kind::Firefox => Self::start_firefox(bin).await,
             Kind::Chromium => Self::start_chromium(bin).await,
+        }
+    }
+
+    fn new(child: Option<tokio::process::Child>, ws: Socket, kind: Kind, headless: bool) -> Self {
+        Self {
+            _child: child,
+            wire: Wire::new(ws),
+            kind,
+            context: String::new(),
+            tabs: Vec::new(),
+            next_tab: 1,
+            cdp: HashMap::new(),
+            mouse: start_mouse(),
+            headless,
+            next_ref: 1,
+            homes: Vec::new(),
+            frames: Vec::new(),
+            seen: None,
+            doing: String::new(),
         }
     }
 
@@ -685,45 +811,50 @@ impl Session {
         anyhow::bail!("Firefox did not open WebDriver BiDi on port {DEBUG_PORT}")
     }
 
-    async fn firefox_session(
-        child: Option<tokio::process::Child>,
-        ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
-        headless: bool,
-    ) -> anyhow::Result<Self> {
-        let mut s = Self {
-            _child: child,
-            ws,
-            next_id: 1,
-            kind: Kind::Firefox,
-            context: String::new(),
-            mouse: start_mouse(),
-            headless,
-        };
-        s.call("session.new", json!({ "capabilities": {} })).await?;
+    async fn firefox_session(child: Option<tokio::process::Child>, ws: Socket, headless: bool) -> anyhow::Result<Self> {
+        let mut s = Self::new(child, ws, Kind::Firefox, headless);
+        // Firefox would close a page's dialogs with Cancel as they open, and nobody would
+        // know: they stay, for `wire` or the agent to answer.
+        let prompts = json!({
+            "alert": "ignore", "beforeUnload": "accept", "confirm": "ignore", "prompt": "ignore", "default": "ignore",
+        });
+        let wanted = json!({ "capabilities": { "alwaysMatch": { "unhandledPromptBehavior": prompts } } });
+        if let Err(e) = s.call("session.new", wanted).await {
+            if is_disconnect(&e)
+                || e.to_string().to_ascii_lowercase().contains("session") && e.to_string().contains("maximum")
+            {
+                return Err(e);
+            }
+            tracing::warn!("this Firefox does not take prompt handling: {e:#}");
+            s.call("session.new", json!({ "capabilities": {} })).await?;
+        }
         if let Err(e) = s.call("script.addPreloadScript", json!({ "functionDeclaration": preload(false) })).await {
             tracing::warn!("cannot install the page script: {e:#}");
         }
-        s.context = s.open_tab().await?;
-        Ok(s)
-    }
-
-    /// Firefox's first tab, or a new one when it has none.
-    async fn open_tab(&mut self) -> anyhow::Result<String> {
-        let tree = self.call("browsingContext.getTree", json!({ "maxDepth": 0 })).await?;
-        let context = match tree["contexts"].as_array().and_then(|c| c.first()).and_then(|c| c["context"].as_str()) {
-            Some(c) => c.to_string(),
-            None => {
-                let r = self.call("browsingContext.create", json!({ "type": "tab" })).await?;
-                r["context"].as_str().map(str::to_string).ok_or_else(|| anyhow::anyhow!("cannot open a browser tab"))?
+        // One by one: an older Firefox refuses the ones it does not know.
+        for event in [
+            "browsingContext.userPromptOpened",
+            "browsingContext.userPromptClosed",
+            "browsingContext.navigationStarted",
+            "browsingContext.navigationCommitted",
+            "browsingContext.domContentLoaded",
+            "browsingContext.load",
+            "browsingContext.navigationAborted",
+            "browsingContext.navigationFailed",
+            "browsingContext.fragmentNavigated",
+            "browsingContext.contextDestroyed",
+            "browsingContext.downloadWillBegin",
+            "browsingContext.downloadEnd",
+            "log.entryAdded",
+            "network.responseCompleted",
+            "network.fetchError",
+        ] {
+            if let Err(e) = s.call("session.subscribe", json!({ "events": [event] })).await {
+                tracing::debug!("no {event} events: {e:#}");
             }
-        };
-        // Headless Firefox ignores --window-size here, so the page gets the size
-        // Chromium's window had; with a display, the window size sets it.
-        if self.headless {
-            let viewport = json!({ "context": context, "viewport": { "width": 1280, "height": 800 } });
-            self.call("browsingContext.setViewport", viewport).await?;
         }
-        Ok(context)
+        s.ensure_tab().await?;
+        Ok(s)
     }
 
     async fn start_chromium(bin: String) -> anyhow::Result<Self> {
@@ -770,74 +901,196 @@ impl Session {
                 anyhow::bail!("Chromium did not expose DevTools on port {DEBUG_PORT}");
             }
         }
-        let targets: Vec<Value> = http.get(format!("{}/json/list", base())).send().await?.json().await?;
-        let ws_url = match targets.iter().find(|t| t["type"] == "page").and_then(|t| t["webSocketDebuggerUrl"].as_str())
-        {
-            Some(u) => u.to_string(),
-            None => {
-                let t: Value = http.put(format!("{}/json/new?about:blank", base())).send().await?.json().await?;
-                t["webSocketDebuggerUrl"]
-                    .as_str()
-                    .ok_or_else(|| anyhow::anyhow!("cannot open a browser tab"))?
-                    .to_string()
+        let version: Value = http.get(format!("{}/json/version", base())).send().await?.json().await?;
+        let url = version["webSocketDebuggerUrl"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("Chromium gave no address to connect to"))?;
+        let (ws, _) = tokio_tungstenite::connect_async(url).await?;
+        let mut s = Self::new(child, ws, Kind::Chromium, display.is_none());
+        if let Some(home) = std::env::var_os("HOME") {
+            let dir = std::path::Path::new(&home).join("Downloads");
+            let params = json!({ "behavior": "allow", "downloadPath": dir, "eventsEnabled": true });
+            if let Err(e) = s.call("Browser.setDownloadBehavior", params).await {
+                tracing::warn!("cannot set where downloads go: {e:#}");
             }
-        };
-        let (ws, _) = tokio_tungstenite::connect_async(ws_url.as_str()).await?;
-        let mut s = Self {
-            _child: child,
-            ws,
-            next_id: 1,
-            kind: Kind::Chromium,
-            context: String::new(),
-            mouse: start_mouse(),
-            headless: display.is_none(),
-        };
-        // Chromium runs scripts on new documents only for sessions with Page enabled.
-        // Its frames on other sites run in other processes, out of this session's reach,
-        // so the authenticator stays in the page itself.
-        let source = format!("({})();", preload(true));
-        let installed = match s.call("Page.enable", json!({})).await {
-            Ok(_) => s.call("Page.addScriptToEvaluateOnNewDocument", json!({ "source": source })).await,
-            Err(e) => Err(e),
-        };
-        if let Err(e) = installed {
-            tracing::warn!("cannot install the page script: {e:#}");
         }
+        s.ensure_tab().await?;
         Ok(s)
     }
 
-    /// One command, CDP or BiDi: both send {id, method, params} and answer with the id.
+    /// The CDP session of a tab, made and set up when it has none.
+    async fn attach(&mut self, tab: &str) -> anyhow::Result<()> {
+        if self.kind != Kind::Chromium || self.cdp.contains_key(tab) {
+            return Ok(());
+        }
+        let r = self.call("Target.attachToTarget", json!({ "targetId": tab, "flatten": true })).await?;
+        let id = r["sessionId"].as_str().ok_or_else(|| anyhow::anyhow!("cannot attach to the tab"))?;
+        self.cdp.insert(tab.to_string(), id.to_string());
+        // Chromium runs scripts on new documents only for sessions with Page enabled.
+        // Its frames on other sites run in other processes, out of this session's reach,
+        // so the authenticator stays in the page itself.
+        let current = std::mem::replace(&mut self.context, tab.to_string());
+        let source = format!("({})();", preload(true));
+        for (method, params) in [
+            ("Page.enable", json!({})),
+            ("Page.addScriptToEvaluateOnNewDocument", json!({ "source": source })),
+            ("Network.enable", json!({})),
+        ] {
+            if let Err(e) = self.call(method, params).await {
+                tracing::warn!("cannot set up the tab: {e:#}");
+            }
+        }
+        self.context = current;
+        Ok(())
+    }
+
+    /// One command, CDP or BiDi. Over CDP it goes to the current tab, but for those that
+    /// are the browser's own.
     async fn call(&mut self, method: &str, params: Value) -> anyhow::Result<Value> {
-        let id = self.next_id;
-        self.next_id += 1;
-        self.ws
-            .send(Message::text(json!({ "id": id, "method": method, "params": params }).to_string()))
-            .await
-            .map_err(ws_err)?;
-        let fut = async {
-            while let Some(msg) = self.ws.next().await {
-                let Message::Text(t) = msg.map_err(ws_err)? else { continue };
-                let v: Value = serde_json::from_str(&t)?;
-                if v["id"].as_u64() == Some(id) {
-                    if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
-                        // BiDi: {"error": "no such frame", "message": ...}; CDP: {"error": {"message": ...}}.
-                        if err == "no such frame" {
-                            return Err(TabGone.into());
-                        }
-                        let msg = v["message"]
-                            .as_str()
-                            .or(err["message"].as_str())
-                            .or(err.as_str())
-                            .unwrap_or("browser error");
-                        anyhow::bail!("{method}: {msg}");
-                    }
-                    return Ok(v["result"].clone());
+        self.wire.call(self.message(method, params), false).await
+    }
+
+    fn message(&self, method: &str, params: Value) -> Value {
+        let mut msg = json!({ "method": method, "params": params });
+        if self.kind == Kind::Chromium && !method.starts_with("Target.") && !method.starts_with("Browser.") {
+            msg["sessionId"] = json!(self.cdp.get(&self.context));
+        }
+        msg
+    }
+
+    // --- Tabs
+
+    /// The open tabs as the browser has them: context and address.
+    async fn contexts(&mut self) -> anyhow::Result<Vec<(String, String)>> {
+        let pair = |id: &Value, url: &Value| Some((id.as_str()?.to_string(), url.as_str().unwrap_or("").to_string()));
+        if self.kind == Kind::Firefox {
+            let tree = self.call("browsingContext.getTree", json!({ "maxDepth": 0 })).await?;
+            return Ok(tree["contexts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|c| pair(&c["context"], &c["url"]))
+                .collect());
+        }
+        let all = self.call("Target.getTargets", json!({})).await?;
+        let pages = all["targetInfos"].as_array().into_iter().flatten().filter(|t| t["type"] == "page");
+        Ok(pages.filter_map(|t| pair(&t["targetId"], &t["url"])).collect())
+    }
+
+    /// Brings the list of tabs up to date; gives the contexts of the ones that are new.
+    async fn sync_tabs(&mut self) -> anyhow::Result<Vec<String>> {
+        let now = self.contexts().await?;
+        self.tabs.retain(|t| now.iter().any(|(c, _)| *c == t.context));
+        self.cdp.retain(|t, _| now.iter().any(|(c, _)| c == t));
+        let mut new = Vec::new();
+        for (context, url) in now {
+            match self.tabs.iter_mut().find(|t| t.context == context) {
+                Some(t) => t.url = url,
+                None => {
+                    self.tabs.push(Tab { id: self.next_tab, context: context.clone(), url });
+                    self.next_tab += 1;
+                    new.push(context);
                 }
             }
-            Err(Disconnected("the tab went away".into()).into())
-        };
-        tokio::time::timeout(Duration::from_secs(60), fut).await.map_err(|_| anyhow::anyhow!("{method} timed out"))?
+        }
+        Ok(new)
     }
+
+    fn tab_name(&self, context: &str) -> String {
+        self.tabs.iter().find(|t| t.context == context).map_or_else(|| "?".into(), |t| format!("t{}", t.id))
+    }
+
+    /// The tab a `tab` argument names: t2, or 2.
+    fn tab(&self, name: &str) -> anyhow::Result<String> {
+        let n = name.trim().trim_start_matches(['t', 'T']).parse::<u32>().ok();
+        self.tabs.iter().find(|t| Some(t.id) == n).map(|t| t.context.clone()).ok_or_else(|| {
+            let open: Vec<String> = self.tabs.iter().map(|t| format!("t{}", t.id)).collect();
+            anyhow::anyhow!("no tab {name:?} is open. Open: {}", open.join(", "))
+        })
+    }
+
+    /// Makes a tab the one actions go to, and shows it.
+    async fn use_tab(&mut self, context: String) -> anyhow::Result<()> {
+        self.attach(&context).await?;
+        self.context = context;
+        self.seen = None;
+        self.frames.clear();
+        if self.kind == Kind::Chromium {
+            self.call("Page.bringToFront", json!({})).await?;
+        } else if self.eval("document.visibilityState").await? != "visible" {
+            // It shows the tab at once, then waits for the window to be the active one, which
+            // without a window manager, or with another app in front, never comes.
+            let show = self.call("browsingContext.activate", json!({ "context": self.context }));
+            if let Ok(Err(e)) = tokio::time::timeout(Duration::from_secs(1), show).await {
+                if is_disconnect(&e) || is_tab_gone(&e) || is_dialog(&e) {
+                    return Err(e);
+                }
+                tracing::warn!("cannot show the tab: {e:#}");
+            }
+        }
+        // Headless Firefox ignores --window-size here, so the page gets the size
+        // Chromium's window had; with a display, the window size sets it.
+        if self.headless && self.kind == Kind::Firefox {
+            let viewport = json!({ "context": self.context, "viewport": { "width": 1280, "height": 800 } });
+            self.call("browsingContext.setViewport", viewport).await?;
+        }
+        Ok(())
+    }
+
+    async fn new_tab(&mut self) -> anyhow::Result<()> {
+        let (method, params, id) = if self.kind == Kind::Firefox {
+            ("browsingContext.create", json!({ "type": "tab", "background": true }), "context")
+        } else {
+            ("Target.createTarget", json!({ "url": "about:blank" }), "targetId")
+        };
+        let r = self.call(method, params).await?;
+        let context = r[id].as_str().ok_or_else(|| anyhow::anyhow!("cannot open a browser tab"))?.to_string();
+        self.sync_tabs().await?;
+        self.use_tab(context).await
+    }
+
+    /// Makes sure the current tab is open, else goes on in another one. Tells what the
+    /// agent should know: its tab is gone, or others opened by themselves.
+    async fn ensure_tab(&mut self) -> anyhow::Result<Option<String>> {
+        let first = self.context.is_empty();
+        let new = self.sync_tabs().await?;
+        if self.tabs.iter().any(|t| t.context == self.context) {
+            let names: Vec<String> = self
+                .tabs
+                .iter()
+                .filter(|t| new.contains(&t.context))
+                .map(|t| format!("t{} ({})", t.id, clip_to(&t.url, 200)))
+                .collect();
+            return Ok((!names.is_empty())
+                .then(|| format!("Opened meanwhile: {}. Use switch_tab to go there.", names.join(", "))));
+        }
+        match self.tabs.last().map(|t| t.context.clone()) {
+            Some(c) => self.use_tab(c).await?,
+            None => self.new_tab().await?,
+        }
+        Ok((!first).then(|| format!("The tab was closed; the current one is now {}.", self.tab_name(&self.context))))
+    }
+
+    async fn tab_list(&mut self) -> anyhow::Result<String> {
+        self.sync_tabs().await?;
+        let tabs: Vec<(u32, String, String)> =
+            self.tabs.iter().map(|t| (t.id, t.context.clone(), t.url.clone())).collect();
+        let mut out = Vec::new();
+        for (id, context, url) in tabs {
+            let here = context == self.context;
+            let title = if here { self.eval("document.title").await.ok() } else { None };
+            let title = title.as_ref().and_then(Value::as_str).filter(|t| !t.is_empty());
+            out.push(format!(
+                "t{id}{} {}{}",
+                if here { " (current)" } else { "" },
+                clip_to(&url, 300),
+                title.map(|t| format!(" · {t}")).unwrap_or_default()
+            ));
+        }
+        Ok(format!("tabs:\n{}", out.join("\n")))
+    }
+
+    // --- Scripts
 
     async fn eval(&mut self, expr: &str) -> anyhow::Result<Value> {
         self.eval_in(&Frame::default(), expr).await
@@ -856,14 +1109,19 @@ impl Session {
         }
     }
 
-    /// Evaluates in a frame (Firefox) and gives the result as BiDi serialized it.
-    async fn eval_raw(&mut self, ctx: &str, expr: &str) -> anyhow::Result<Value> {
+    /// Evaluates in a context (Firefox), in the page's world or in `sandbox`, and gives
+    /// the result as BiDi serialized it.
+    async fn eval_bidi(&mut self, ctx: &str, expr: &str, sandbox: bool, depth: u32) -> anyhow::Result<Value> {
+        let mut at = json!({ "context": ctx });
+        if sandbox {
+            at["sandbox"] = json!(WORLD);
+        }
         let params = json!({
             "expression": expr,
-            "target": { "context": ctx },
+            "target": at,
             "awaitPromise": true,
             "resultOwnership": "none",
-            "serializationOptions": { "maxObjectDepth": 3 },
+            "serializationOptions": { "maxObjectDepth": depth },
         });
         let r = self.call_in(ctx, "script.evaluate", params).await?;
         if r["type"] == "exception" {
@@ -872,43 +1130,142 @@ impl Session {
         Ok(r["result"].clone())
     }
 
+    /// Evaluates in a frame's page (Firefox) and gives the result as BiDi serialized it.
+    async fn eval_raw(&mut self, ctx: &str, expr: &str) -> anyhow::Result<Value> {
+        self.eval_bidi(ctx, expr, false, 3).await
+    }
+
     async fn eval_in(&mut self, f: &Frame, expr: &str) -> anyhow::Result<Value> {
         if self.kind == Kind::Firefox {
             let ctx = self.ctx_of(f);
-            let params = json!({
-                "expression": expr,
-                "target": { "context": ctx },
-                "awaitPromise": true,
-                "resultOwnership": "none",
-                "serializationOptions": { "maxObjectDepth": 20 },
-            });
-            let r = self.call_in(&ctx, "script.evaluate", params).await?;
-            if r["type"] == "exception" {
-                let ex = &r["exceptionDetails"];
-                let msg = ex["text"].as_str().unwrap_or("exception");
-                anyhow::bail!("JavaScript error: {msg}");
-            }
-            return Ok(remote_to_json(&r["result"]));
+            return Ok(remote_to_json(&self.eval_bidi(&ctx, expr, false, 20).await?));
         }
-        let r = self
-            .call("Runtime.evaluate", json!({ "expression": expr, "returnByValue": true, "awaitPromise": true }))
-            .await?;
+        self.eval_cdp(expr, None, true).await.map(|r| r["value"].clone())
+    }
+
+    async fn eval_cdp(&mut self, expr: &str, world: Option<i64>, by_value: bool) -> anyhow::Result<Value> {
+        let mut params = json!({ "expression": expr, "returnByValue": by_value, "awaitPromise": true });
+        if let Some(id) = world {
+            params["contextId"] = json!(id);
+        }
+        let r = self.call("Runtime.evaluate", params).await?;
         if let Some(ex) = r.get("exceptionDetails") {
             let msg = ex["exception"]["description"].as_str().or(ex["text"].as_str()).unwrap_or("exception");
             anyhow::bail!("JavaScript error: {msg}");
         }
-        Ok(r["result"]["value"].clone())
+        Ok(r["result"].clone())
     }
 
-    async fn wait_ready(&mut self) {
-        for _ in 0..60 {
-            match self.eval("document.readyState").await {
-                Ok(v) if v == "complete" => return,
-                Err(e) if is_disconnect(&e) || is_tab_gone(&e) => return,
-                _ => {}
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
+    /// Evaluates in our own world of a document, where `page.js` is `gx`, and gives the
+    /// result as the protocol serialized it.
+    async fn own_raw(&mut self, f: &Frame, expr: &str, by_value: bool) -> anyhow::Result<Value> {
+        if self.kind == Kind::Firefox {
+            let ctx = self.ctx_of(f);
+            return self.eval_bidi(&ctx, expr, true, 1).await;
         }
+        // The same world comes back for the same name, until the document changes.
+        let tree = self.call("Page.getFrameTree", json!({})).await?;
+        let frame = tree["frameTree"]["frame"]["id"].clone();
+        let made = self.call("Page.createIsolatedWorld", json!({ "frameId": frame, "worldName": WORLD })).await?;
+        self.eval_cdp(expr, made["executionContextId"].as_i64(), by_value).await
+    }
+
+    /// Runs a `gx` function that returns something only the protocol can name (a window, an
+    /// element); installs `page.js` in the document first when it is not there yet.
+    async fn gx_raw(&mut self, f: &Frame, call: &str) -> anyhow::Result<Value> {
+        const LOAD_IT: &str = "gx:load";
+        let expr = format!("typeof gx === 'undefined' ? '{LOAD_IT}' : {call}");
+        let r = self.own_raw(f, &expr, false).await?;
+        if r["value"] != LOAD_IT {
+            return Ok(r);
+        }
+        self.own_raw(f, &format!("{PAGE_JS}; true"), true).await?;
+        self.own_raw(f, &expr, false).await
+    }
+
+    /// Runs a `gx` function in a document and gives its result.
+    async fn gx(&mut self, f: &Frame, call: &str) -> anyhow::Result<Value> {
+        let r =
+            self.gx_raw(f, &format!("(async () => JSON.stringify(await {call}) ?? 'null')()")).await.map_err(|e| {
+                if e.to_string().contains("not a valid selector") {
+                    anyhow::anyhow!("that is not a valid CSS selector; use a ref (e12) from a snapshot instead")
+                } else {
+                    e
+                }
+            })?;
+        Ok(serde_json::from_str(r["value"].as_str().unwrap_or("null"))?)
+    }
+
+    // --- Waiting
+
+    /// The current tab's name in the events about page loads.
+    fn load_key(&self) -> &str {
+        match self.kind {
+            Kind::Firefox => &self.context,
+            Kind::Chromium => self.cdp.get(&self.context).map_or("", String::as_str),
+        }
+    }
+
+    fn loading(&self) -> bool {
+        self.wire.events.lock().unwrap().loading.contains_key(self.load_key())
+    }
+
+    /// Whether the page the tab waits for is there although nothing said so: Firefox tells
+    /// that it goes back to a page it kept, but not that it arrived.
+    async fn arrived(&mut self) -> anyhow::Result<bool> {
+        let url = self.wire.events.lock().unwrap().loading.get(self.load_key()).cloned();
+        let Some(url) = url.filter(|_| self.kind == Kind::Firefox) else { return Ok(false) };
+        if self.eval("location.href").await? != url {
+            return Ok(false);
+        }
+        // The page that loads itself again has the same address, and is still the old one.
+        let doc = self.gx(&Frame::default(), "gx.doc()").await?;
+        if self.seen.as_ref().is_some_and(|(old, _)| doc == old.as_str()) {
+            return Ok(false);
+        }
+        self.wire.events.lock().unwrap().loading.remove(self.load_key());
+        Ok(true)
+    }
+
+    async fn wait_ready(&mut self, until: tokio::time::Instant) -> anyhow::Result<()> {
+        let mut usable = None;
+        loop {
+            let now = tokio::time::Instant::now();
+            match self.eval("document.readyState").await {
+                Ok(v) if v == "complete" && !self.loading() => return Ok(()),
+                Ok(v) if v == "complete" && self.arrived().await.unwrap_or(false) => return Ok(()),
+                // Its text and controls are there; some picture or ad takes its time.
+                Ok(v) if v == "interactive" && !self.loading() => {
+                    if now - *usable.get_or_insert(now) > Duration::from_secs(3) {
+                        return Ok(());
+                    }
+                }
+                Err(e) if is_disconnect(&e) || is_tab_gone(&e) || is_dialog(&e) => return Err(e),
+                _ => usable = None,
+            }
+            if now >= until {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// Waits until what an action began is over: the page it loads, or the changes its
+    /// scripts make.
+    async fn quiet(&mut self) -> anyhow::Result<()> {
+        let until = tokio::time::Instant::now() + LOAD;
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        for _ in 0..3 {
+            self.wait_ready(until).await?;
+            match self.gx(&Frame::default(), "gx.settle(200, 1500)").await {
+                Err(e) if is_disconnect(&e) || is_tab_gone(&e) || is_dialog(&e) => return Err(e),
+                // The page went away under it: another one is loading.
+                Err(_) => continue,
+                Ok(_) if self.loading() => continue,
+                Ok(_) => break,
+            }
+        }
+        Ok(())
     }
 
     async fn summary(&mut self) -> anyhow::Result<String> {
@@ -917,26 +1274,253 @@ impl Session {
         Ok(format!("title: {}\nurl: {}", v["title"].as_str().unwrap_or(""), v["url"].as_str().unwrap_or("")))
     }
 
-    async fn navigate(&mut self, url: &str) -> anyhow::Result<()> {
+    // --- Snapshots
+
+    /// Reads the page, or one element of a frame, with the frames in it.
+    async fn look(&mut self, f: &Frame, target: Option<&str>) -> anyhow::Result<Look> {
+        let mut frames = Vec::new();
+        let look = self.look_in(f.clone(), target.map(str::to_string), 0, &mut frames).await?;
+        if target.is_none() && f.hops.is_empty() {
+            self.seen = Some((look.doc.clone(), look.lines.iter().map(|l| l.text.clone()).collect()));
+        }
+        self.frames = frames;
+        Ok(look)
+    }
+
+    /// Notes where the refs up to `next` that a document just gave out are.
+    fn given(&mut self, f: &Frame, next: u64) {
+        if next <= self.next_ref {
+            return;
+        }
+        if self.homes.len() >= 500 {
+            self.homes.drain(..100);
+        }
+        self.homes.push(Home { refs: self.next_ref..next, tab: self.context.clone(), frame: f.clone() });
+        self.next_ref = next;
+    }
+
+    fn look_in<'a>(
+        &'a mut self,
+        f: Frame,
+        target: Option<String>,
+        depth: usize,
+        frames: &'a mut Vec<Frame>,
+    ) -> futures::future::BoxFuture<'a, anyhow::Result<Look>> {
+        Box::pin(async move {
+            let from = self.next_ref;
+            let of = target.as_deref().map_or("null".into(), js);
+            let r = self.gx(&f, &format!("gx.snapshot({from}, {of})")).await?;
+            if r["missing"] == true {
+                return Err(missing(target.as_deref().unwrap_or("body")));
+            }
+            self.given(&f, r["next"].as_u64().unwrap_or(from));
+            let mut lines = Vec::new();
+            for l in r["lines"].as_array().into_iter().flatten() {
+                let text = l["l"].as_str().unwrap_or("").to_string();
+                let on_screen = l["v"] == true;
+                let inner = l["f"].as_str().filter(|_| self.kind == Kind::Firefox && depth < FRAME_DEPTH);
+                let Some(frame_ref) = inner.filter(|_| frames.len() < SNAPSHOT_FRAMES) else {
+                    lines.push(Line { text, on_screen, control: l["c"] == true });
+                    continue;
+                };
+                // A frame that cannot be read (still loading, gone) stays one line.
+                let read = match self.hop(&f, frame_ref).await {
+                    Ok(sub) => {
+                        frames.push(sub.clone());
+                        let url = match self.url_of(&self.ctx_of(&sub)).await {
+                            Ok(u) => clip_to(&u, 100),
+                            Err(_) => String::new(),
+                        };
+                        self.look_in(sub, None, depth + 1, frames).await.map(|l| (url, l.lines))
+                    }
+                    Err(e) => Err(e),
+                };
+                match read {
+                    Err(e) if is_disconnect(&e) || is_tab_gone(&e) || is_dialog(&e) => return Err(e),
+                    Err(_) => lines.push(Line { text, on_screen, control: false }),
+                    Ok((url, inner)) => {
+                        let pad = " ".repeat(text.len() - text.trim_start().len() + 2);
+                        let more = inner.len().saturating_sub(FRAME_LINES);
+                        let end = if inner.is_empty() { "" } else { ":" };
+                        lines.push(Line { text: format!("{text} {url}{end}"), on_screen, control: false });
+                        lines.extend(inner.into_iter().take(FRAME_LINES).map(|l| Line {
+                            text: format!("{pad}{}", l.text),
+                            on_screen: on_screen && l.on_screen,
+                            control: l.control,
+                        }));
+                        if more > 0 {
+                            let text =
+                                format!("{pad}… {more} more lines in this frame: snapshot with frame {frame_ref}");
+                            lines.push(Line { text, on_screen, control: false });
+                        }
+                    }
+                }
+            }
+            Ok(Look { doc: r["doc"].as_str().unwrap_or("").to_string(), lines })
+        })
+    }
+
+    /// The page's title and address, how far it is scrolled, and the other tabs.
+    async fn head(&mut self) -> anyhow::Result<String> {
+        let mut s = self.summary().await?;
+        let v = self.gx(&Frame::default(), "gx.view()").await.unwrap_or_default();
+        if v["max"].as_f64().unwrap_or(0.0) > 0.0 {
+            s.push_str(&format!("\nscrolled: {} of {} px", v["y"], v["max"]));
+        }
+        if self.tabs.len() > 1 {
+            s.push_str(&format!("\ntab: {} ({} open)", self.tab_name(&self.context), self.tabs.len()));
+        }
+        Ok(s)
+    }
+
+    /// The page after a load: all of it when it is short, else what is on screen.
+    fn whole(look: &Look) -> String {
+        if look.lines.is_empty() {
+            return "\nThe page shows no text or controls; take a screenshot to see it.".into();
+        }
+        let total: usize = look.lines.iter().map(|l| l.text.len() + 1).sum();
+        if total <= MAX_PAGE {
+            return format!("\npage:{}", fit(look.lines.iter().map(|l| l.text.as_str()), MAX_PAGE + 1).0);
+        }
+        let on_screen = || look.lines.iter().filter(|l| l.on_screen).map(|l| l.text.as_str());
+        let (text, n) = fit(on_screen(), MAX_PAGE);
+        let of = if n < on_screen().count() { "part of what is on screen" } else { "what is on screen" };
+        format!(
+            "\npage ({of}, {n} of {} lines; snapshot gives the rest, by offset or with query or selector to narrow it):{text}",
+            look.lines.len()
+        )
+    }
+
+    /// The result of an action that may have changed the page: what it did, where the
+    /// browser is now, and what is new on the page.
+    async fn report(&mut self, what: String) -> anyhow::Result<VmOutput> {
+        self.report_of(what, false).await
+    }
+
+    /// The result of scrolling: what is on screen now, when the page is too long for the
+    /// agent to have seen all of it.
+    async fn report_screen(&mut self, what: String) -> anyhow::Result<VmOutput> {
+        self.report_of(what, true).await
+    }
+
+    async fn report_of(&mut self, what: String, on_screen: bool) -> anyhow::Result<VmOutput> {
+        self.quiet().await?;
+        let mut out = what;
+        let opened = self.sync_tabs().await?;
+        if !self.tabs.iter().any(|t| t.context == self.context) {
+            return Err(TabGone.into());
+        }
+        if let Some(tab) = opened.last() {
+            let from = self.tab_name(&self.context);
+            self.use_tab(tab.clone()).await?;
+            self.quiet().await?;
+            out.push_str(&format!(
+                "\nThat opened tab {}, now the current one; switch_tab {from} goes back.",
+                self.tab_name(&self.context)
+            ));
+        }
+        let before = self.seen.take();
+        out.push_str(&format!("\n{}", self.head().await?));
+        match self.look(&Frame::default(), None).await {
+            Ok(look) if on_screen && look.lines.iter().map(|l| l.text.len() + 1).sum::<usize>() > MAX_PAGE => {
+                let (text, n) = fit(look.lines.iter().filter(|l| l.on_screen).map(|l| l.text.as_str()), MAX_PAGE);
+                let of = look.lines.len();
+                out.push_str(&format!("\non screen now ({n} of the page's {of} lines):{text}"));
+            }
+            Ok(look) => out.push_str(&match before {
+                Some((doc, lines)) if doc == look.doc => {
+                    let (new, gone) = changes(&lines, &look.lines);
+                    let (text, n) = fit(new.iter().map(|l| l.text.as_str()), MAX_CHANGES);
+                    let gone = match gone {
+                        0 => String::new(),
+                        1 => "\n(1 earlier line is gone or changed)".into(),
+                        n => format!("\n({n} earlier lines are gone or changed)"),
+                    };
+                    match (new.len(), gone.is_empty()) {
+                        (0, true) => "\nNothing on the page changed.".to_string(),
+                        (0, false) => format!("\nchanged:{gone}"),
+                        (all, _) if n < all => {
+                            format!("\nnew on the page:{text}\n… {} more new lines; take a snapshot{gone}", all - n)
+                        }
+                        _ => format!("\nnew on the page:{text}{gone}"),
+                    }
+                }
+                _ => Self::whole(&look),
+            }),
+            Err(e) if is_disconnect(&e) || is_tab_gone(&e) || is_dialog(&e) => return Err(e),
+            Err(e) => out.push_str(&format!("\n(the page cannot be read: {e:#})")),
+        }
+        Ok(with_passkey_request(self, VmOutput::text(out.trim_start_matches('\n'))).await)
+    }
+
+    // --- Going places
+
+    /// Opens an address in the tab; false when it is a file, which is downloaded instead.
+    async fn navigate(&mut self, url: &str) -> anyhow::Result<bool> {
+        {
+            // The console and requests are the new page's from here on.
+            let mut e = self.wire.events.lock().unwrap();
+            e.console.clear();
+            e.requests.clear();
+        }
         if self.kind == Kind::Firefox {
             let params = json!({ "context": self.context, "url": url, "wait": "interactive" });
             return match self.call("browsingContext.navigate", params).await {
-                Err(e) if !is_disconnect(&e) && !is_tab_gone(&e) => {
+                Err(e) if !is_disconnect(&e) && !is_tab_gone(&e) && !is_dialog(&e) => {
                     let msg = e.to_string();
-                    anyhow::bail!(
-                        "navigation failed: {}",
-                        msg.strip_prefix("browsingContext.navigate: ").unwrap_or(&msg)
-                    )
+                    self.navigation_failed(msg.strip_prefix("browsingContext.navigate: ").unwrap_or(&msg)).await
                 }
-                r => r.map(drop),
+                r => r.map(|_| true),
             };
         }
         let r = self.call("Page.navigate", json!({ "url": url })).await?;
         if let Some(err) = r["errorText"].as_str() {
-            anyhow::bail!("navigation failed: {err}");
+            return self.navigation_failed(err).await;
         }
-        Ok(())
+        Ok(r["isDownload"] != true)
     }
+
+    /// An address that is a file to download "fails" to load as a page.
+    async fn navigation_failed(&mut self, why: &str) -> anyhow::Result<bool> {
+        for _ in 0..10 {
+            if self.wire.events.lock().unwrap().notices.iter().any(|n| n.contains("ownload")) {
+                return Ok(false);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        anyhow::bail!("navigation failed: {why}")
+    }
+
+    /// Goes through the tab's history, or loads the page again.
+    async fn history(&mut self, delta: i64) -> anyhow::Result<()> {
+        if self.kind == Kind::Firefox {
+            let params = json!({ "context": self.context, "delta": delta });
+            let r = self.call("browsingContext.traverseHistory", params).await;
+            return r.map(drop).map_err(|e| {
+                if e.to_string().contains("History entry") {
+                    anyhow::anyhow!("there is no page to go {} to", if delta < 0 { "back" } else { "forward" })
+                } else {
+                    e
+                }
+            });
+        }
+        let h = self.call("Page.getNavigationHistory", json!({})).await?;
+        let to = h["currentIndex"].as_i64().unwrap_or(0) + delta;
+        let entry = usize::try_from(to).ok().and_then(|i| h["entries"].get(i)).ok_or_else(|| {
+            anyhow::anyhow!("there is no page to go {} to", if delta < 0 { "back" } else { "forward" })
+        })?;
+        self.call("Page.navigateToHistoryEntry", json!({ "entryId": entry["id"] })).await.map(drop)
+    }
+
+    async fn reload(&mut self) -> anyhow::Result<()> {
+        if self.kind == Kind::Firefox {
+            let params = json!({ "context": self.context, "wait": "interactive" });
+            return self.call("browsingContext.reload", params).await.map(drop);
+        }
+        self.call("Page.reload", json!({})).await.map(drop)
+    }
+
+    // --- Typing
 
     /// Types text into the focused element one key at a time, at a person's pace. Keys
     /// for a field in a frame go to the frame: one on another site runs in its own
@@ -944,6 +1528,7 @@ impl Session {
     async fn insert_text(&mut self, f: &Frame, text: &str) -> anyhow::Result<()> {
         let ctx = self.ctx_of(f);
         let timeline = key_timeline(text);
+        let code = |c: char| keys::key(&c.to_string()).map(|k| k.webdriver).unwrap_or_default();
         if self.kind == Kind::Firefox {
             // In chunks, so no one command runs long; each ends with every key up.
             let (mut actions, mut last, mut held) = (Vec::new(), 0u64, 0i32);
@@ -953,8 +1538,8 @@ impl Session {
                     last = at;
                 }
                 let (kind, value) = match ev {
-                    KeyEvent::Down(c) => ("keyDown", webdriver_key(&c.to_string()).unwrap_or_default()),
-                    KeyEvent::Up(c) => ("keyUp", webdriver_key(&c.to_string()).unwrap_or_default()),
+                    KeyEvent::Down(c) => ("keyDown", code(c)),
+                    KeyEvent::Up(c) => ("keyUp", code(c)),
                     KeyEvent::ShiftDown => ("keyDown", "\u{E008}".to_string()),
                     KeyEvent::ShiftUp => ("keyUp", "\u{E008}".to_string()),
                 };
@@ -986,23 +1571,17 @@ impl Session {
                 }
                 KeyEvent::Down(c) | KeyEvent::Up(c) => {
                     let down = matches!(ev, KeyEvent::Down(_));
-                    let mut p = match c {
-                        '\n' | '\t' => {
-                            let (d, u) = key_params(if c == '\n' { "Enter" } else { "Tab" });
-                            if down {
-                                d
-                            } else {
-                                u
-                            }
-                        }
-                        c if down => {
-                            let (c, plain) = (c.to_string(), c.to_lowercase().to_string());
-                            json!({ "type": "keyDown", "key": c, "text": c, "unmodifiedText": plain })
-                        }
-                        c => json!({ "type": "keyUp", "key": c.to_string() }),
-                    };
-                    p["modifiers"] = json!(if shift { 8 } else { 0 });
-                    p
+                    let held = if shift { 8 } else { 0 };
+                    if let Some(k) = keys::key(&c.to_string()).filter(|_| c == '\n' || c == '\t') {
+                        self.cdp_key(&k, held, down).await?;
+                        continue;
+                    }
+                    let (c, plain) = (c.to_string(), c.to_lowercase().to_string());
+                    if down {
+                        json!({ "type": "keyDown", "key": c, "text": c, "unmodifiedText": plain, "modifiers": held })
+                    } else {
+                        json!({ "type": "keyUp", "key": c, "modifiers": held })
+                    }
                 }
             };
             self.call("Input.dispatchKeyEvent", params).await?;
@@ -1010,23 +1589,16 @@ impl Session {
         Ok(())
     }
 
-    /// Where the element is, scrolling it into view the instant way when `jump`.
-    async fn measure(&mut self, sel_js: &str, jump: bool) -> anyhow::Result<Option<Target>> {
-        self.measure_in(&Frame::default(), sel_js, jump).await
-    }
+    // --- Finding elements
 
-    /// Where the element is in its frame's own viewport.
-    async fn measure_in(&mut self, f: &Frame, sel_js: &str, jump: bool) -> anyhow::Result<Option<Target>> {
-        let scroll =
-            if jump { "el.scrollIntoView({block:'center', inline:'center', behavior:'instant'});" } else { "" };
-        let js = format!(
-            "(() => {{ const el = document.querySelector({sel_js}); if (!el) return null; {scroll} \
-             const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height, innerWidth, innerHeight]; }})()"
-        );
-        let v = self.eval_in(f, &js).await?;
+    /// Where the element is in its frame's own viewport, scrolling it into view the instant
+    /// way when `jump`.
+    async fn measure(&mut self, f: &Frame, sel_js: &str, jump: bool) -> anyhow::Result<Option<Target>> {
+        let v = self.gx(f, &format!("gx.measure({sel_js}, {jump})")).await?;
         let Some(a) = v.as_array() else { return Ok(None) };
         let n = |i: usize| a.get(i).and_then(Value::as_f64).unwrap_or(0.0);
-        Ok(Some(Target { left: n(0), top: n(1), width: n(2), height: n(3), vw: n(4), vh: n(5) }))
+        let (up, down) = (n(6) != 0.0, n(7) != 0.0);
+        Ok(Some(Target { left: n(0), top: n(1), width: n(2), height: n(3), vw: n(4), vh: n(5), up, down }))
     }
 
     /// Brings the element into view and returns where it is, or None if nothing
@@ -1061,11 +1633,24 @@ impl Session {
 
     /// The element in its frame's own viewport, jumped to when it is out of it.
     async fn in_frame_view(&mut self, f: &Frame, sel_js: &str) -> anyhow::Result<Option<Target>> {
-        let Some(t) = self.measure_in(f, sel_js, false).await? else { return Ok(None) };
+        let Some(t) = self.measure(f, sel_js, false).await? else { return Ok(None) };
         if scroll_needed(&t) != 0.0 || !x_in_view(&t) {
-            return self.measure_in(f, sel_js, true).await;
+            return self.measure(f, sel_js, true).await;
         }
         Ok(Some(t))
+    }
+
+    /// Where the element is in the page's viewport of `view` size, jumped to when `jump`.
+    async fn box_in_page(
+        &mut self,
+        f: &Frame,
+        sel_js: &str,
+        view: (f64, f64),
+        jump: bool,
+    ) -> anyhow::Result<Option<Target>> {
+        let Some(b) = self.measure(f, sel_js, jump).await? else { return Ok(None) };
+        let (ox, oy) = self.frame_offset(f).await?;
+        Ok(Some(Target { left: b.left + ox, top: b.top + oy, vw: view.0, vh: view.1, ..b }))
     }
 
     async fn viewport(&mut self) -> anyhow::Result<(f64, f64)> {
@@ -1077,9 +1662,9 @@ impl Session {
     /// Where each iframe on the way to the frame starts in its document's viewport.
     async fn hop_origins(&mut self, f: &Frame) -> anyhow::Result<Vec<(f64, f64)>> {
         let mut out = Vec::new();
-        for hop in &f.hops {
-            let r = self.eval_raw(&hop.parent.clone(), &format!("({IFRAME_ORIGIN_JS})({})", hop.selector)).await?;
-            let v = remote_to_json(&r);
+        for (i, hop) in f.hops.iter().enumerate() {
+            let parent = Frame { hops: f.hops[..i].to_vec() };
+            let v = self.gx(&parent, &format!("gx.origin({})", hop.selector)).await?;
             let n = |i: usize| v.get(i).and_then(Value::as_f64);
             match (n(0), n(1)) {
                 (Some(x), Some(y)) => out.push((x, y)),
@@ -1094,32 +1679,68 @@ impl Session {
         Ok(self.hop_origins(f).await?.into_iter().fold((0.0, 0.0), |(x, y), (dx, dy)| (x + dx, y + dy)))
     }
 
-    /// Resolves a `frame` argument (iframe selectors joined by `>>`) to the frame.
+    /// The frame an iframe element of `f` shows.
+    async fn hop(&mut self, f: &Frame, iframe: &str) -> anyhow::Result<Frame> {
+        let selector = js(iframe);
+        let r = self.gx_raw(f, &format!("gx.frame({selector})")).await?;
+        let context = match (r["type"].as_str(), r["value"].as_str()) {
+            (Some("window"), _) => r["value"]["context"].as_str().unwrap_or("").to_string(),
+            (_, Some("not a frame")) => anyhow::bail!("{iframe:?} is not an iframe"),
+            (_, Some("none")) => anyhow::bail!("no iframe matches {iframe:?}"),
+            _ => String::new(),
+        };
+        if context.is_empty() {
+            anyhow::bail!("the frame {iframe:?} has no document yet");
+        }
+        let mut sub = f.clone();
+        sub.hops.push(Hop { selector, context });
+        Ok(sub)
+    }
+
+    /// Resolves a `frame` argument (iframe selectors or refs joined by `>>`) to the frame.
     async fn frame(&mut self, spec: Option<&str>) -> anyhow::Result<Frame> {
         let Some(spec) = spec.map(str::trim).filter(|s| !s.is_empty()) else { return Ok(Frame::default()) };
         if self.kind != Kind::Firefox {
             anyhow::bail!("this computer's browser is Chromium, which the browser tool drives in the page only, not in its frames");
         }
         let mut f = Frame::default();
-        for part in spec.split(">>").map(str::trim) {
+        for (i, part) in spec.split(">>").map(target).enumerate() {
             if part.is_empty() {
                 anyhow::bail!("frame {spec:?} has an empty selector");
             }
-            let parent = self.ctx_of(&f);
-            let selector = serde_json::to_string(part)?;
-            let r = self.eval_raw(&parent, &format!("({IFRAME_JS})({selector})")).await?;
-            let context = match (r["type"].as_str(), r["value"].as_str()) {
-                (Some("window"), _) => r["value"]["context"].as_str().unwrap_or("").to_string(),
-                (_, Some("not a frame")) => anyhow::bail!("{part:?} is not an iframe"),
-                (_, Some("empty")) => anyhow::bail!("the frame {part:?} has no document yet"),
-                _ => anyhow::bail!("no iframe matches {part:?}"),
-            };
-            if context.is_empty() {
-                anyhow::bail!("the frame {part:?} has no document yet");
+            if i == 0 {
+                f = self.home(part)?.unwrap_or_default();
             }
-            f.hops.push(Hop { parent, selector, context });
+            f = self.hop(&f, part).await?;
         }
         Ok(f)
+    }
+
+    /// The frame a ref was given out in; None for a CSS selector.
+    fn home(&self, t: &str) -> anyhow::Result<Option<Frame>> {
+        let Some(n) = ref_number(t) else { return Ok(None) };
+        let Some(h) = self.homes.iter().find(|h| h.refs.contains(&n)) else { return Err(missing(t)) };
+        if h.tab != self.context {
+            if self.tabs.iter().any(|x| x.context == h.tab) {
+                anyhow::bail!("{t} is in tab {}; use switch_tab to go there first", self.tab_name(&h.tab));
+            }
+            return Err(missing(t));
+        }
+        Ok(Some(h.frame.clone()))
+    }
+
+    /// Where a `selector` argument is: its frame, and what finds it there. A ref knows its
+    /// frame, whatever `frame` says.
+    async fn place(&mut self, selector: &str, frame: Option<&str>) -> anyhow::Result<(Frame, String)> {
+        let t = target(selector).to_string();
+        if t.is_empty() {
+            anyhow::bail!("selector is empty; give a ref from a snapshot (e12) or a CSS selector");
+        }
+        let f = match self.home(&t)? {
+            Some(f) => f,
+            None => self.frame(frame).await?,
+        };
+        Ok((f, t))
     }
 
     /// The URLs of the page and of each frame on the way to `f`, as the browser
@@ -1158,46 +1779,20 @@ impl Session {
         Ok(out)
     }
 
-    /// A line per visible frame of the page, for the result of a page change.
-    async fn frames_summary(&mut self) -> String {
-        if self.kind != Kind::Firefox {
-            return String::new();
-        }
-        let ctx = self.context.clone();
-        let (r, frames) = match (self.eval_raw(&ctx, FRAMES_JS).await, self.all_frames().await) {
-            (Ok(r), Ok(f)) => (r, f),
-            (Err(e), _) | (_, Err(e)) => {
-                tracing::warn!("cannot list the page's frames: {e:#}");
-                return String::new();
-            }
-        };
-        let mut lines = Vec::new();
-        for pair in r["value"].as_array().into_iter().flatten() {
-            let sel = pair["value"][0]["value"].as_str().unwrap_or("");
-            let win = pair["value"][1]["value"]["context"].as_str().unwrap_or("");
-            let url = frames.iter().find(|(id, _, _)| id == win).map(|(_, _, u)| u.as_str()).unwrap_or("");
-            let url: String = url.chars().take(120).collect();
-            if !sel.is_empty() {
-                lines.push(format!("- {sel} {url}"));
-            }
-        }
-        if lines.is_empty() {
-            return String::new();
-        }
-        format!("\nframes (pass frame to work inside one):\n{}", lines.join("\n"))
-    }
-
     /// `locate_in` for the page itself.
     async fn locate_top(&mut self, sel_js: &str) -> anyhow::Result<Option<Target>> {
-        let Some(mut t) = self.measure(sel_js, false).await? else { return Ok(None) };
-        if t.width >= 1.0 && t.height >= 1.0 && scroll_needed(&t) != 0.0 && x_in_view(&t) {
+        let top = Frame::default();
+        let Some(mut t) = self.measure(&top, sel_js, false).await? else { return Ok(None) };
+        // Very far away, people take the scroll bar.
+        let need = scroll_needed(&t);
+        if t.width >= 1.0 && t.height >= 1.0 && need != 0.0 && need.abs() < t.vh * 8.0 && x_in_view(&t) {
             match self.wheel_into_view(sel_js, t).await? {
                 Some(w) => t = w,
                 None => return Ok(None),
             }
         }
         if scroll_needed(&t) != 0.0 || !x_in_view(&t) {
-            return self.measure(sel_js, true).await;
+            return self.measure(&top, sel_js, true).await;
         }
         Ok(Some(t))
     }
@@ -1206,6 +1801,7 @@ impl Session {
     /// element is in view, it stops moving, or 30 flicks are done; returns where
     /// it last was.
     async fn wheel_into_view(&mut self, sel_js: &str, mut t: Target) -> anyhow::Result<Option<Target>> {
+        let top = Frame::default();
         for _ in 0..30 {
             let need = scroll_needed(&t);
             if need == 0.0 {
@@ -1213,10 +1809,9 @@ impl Session {
             }
             let most = if need.abs() > 1500.0 { rnd(3.0, 9.0) } else { rnd(2.0, 6.0) };
             let notches = ((need.abs() / WHEEL_NOTCH).round().max(1.0)).min(most.floor()) as usize;
-            let delta = (WHEEL_NOTCH * need.signum()) as i64;
-            self.wheel(notches, delta, &t).await?;
+            self.wheel(&top, notches, (0.0, WHEEL_NOTCH * need.signum()), (t.vw, t.vh)).await?;
             tokio::time::sleep(Duration::from_millis(human_ms(250.0, 0.4, 100.0, 800.0) as u64)).await;
-            let Some(now) = self.measure(sel_js, false).await? else { return Ok(None) };
+            let Some(now) = self.measure(&top, sel_js, false).await? else { return Ok(None) };
             let moved = (now.top - t.top).abs() >= 1.0;
             t = now;
             if !moved {
@@ -1226,75 +1821,178 @@ impl Session {
         Ok(Some(t))
     }
 
-    /// Turns the wheel `notches` times by `delta` pixels at the pointer.
-    async fn wheel(&mut self, notches: usize, delta: i64, t: &Target) -> anyhow::Result<()> {
-        let x = self.mouse.0.clamp(1.0, (t.vw - 2.0).max(1.0)).round() as i64;
-        let y = self.mouse.1.clamp(1.0, (t.vh - 2.0).max(1.0)).round() as i64;
+    /// Turns the wheel `notches` times by `delta` pixels at the pointer, which is over
+    /// `f` in a page of `view` size.
+    async fn wheel(&mut self, f: &Frame, notches: usize, delta: (f64, f64), view: (f64, f64)) -> anyhow::Result<()> {
+        let x = self.mouse.0.clamp(1.0, (view.0 - 2.0).max(1.0));
+        let y = self.mouse.1.clamp(1.0, (view.1 - 2.0).max(1.0));
         let gaps: Vec<u64> = (0..notches).map(|_| human_ms(45.0, 0.4, 12.0, 160.0) as u64).collect();
+        let (dx, dy) = (delta.0 as i64, delta.1 as i64);
         if self.kind == Kind::Firefox {
+            let (ox, oy) = self.frame_offset(f).await?;
+            let (x, y) = ((x - ox).max(0.0).round() as i64, (y - oy).max(0.0).round() as i64);
             let mut actions = Vec::new();
             for (i, gap) in gaps.into_iter().enumerate() {
                 if i > 0 {
                     actions.push(json!({ "type": "pause", "duration": gap }));
                 }
                 actions.push(
-                    json!({ "type": "scroll", "x": x, "y": y, "deltaX": 0, "deltaY": delta, "origin": "viewport" }),
+                    json!({ "type": "scroll", "x": x, "y": y, "deltaX": dx, "deltaY": dy, "origin": "viewport" }),
                 );
             }
+            let ctx = self.ctx_of(f);
             let params = json!({
-                "context": self.context,
+                "context": ctx,
                 "actions": [{ "type": "wheel", "id": "gx-wheel", "actions": actions }],
             });
-            return self.call("input.performActions", params).await.map(drop);
+            return self.call_in(&ctx, "input.performActions", params).await.map(drop);
         }
         for (i, gap) in gaps.into_iter().enumerate() {
             if i > 0 {
                 tokio::time::sleep(Duration::from_millis(gap)).await;
             }
-            let params = json!({ "type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": delta });
+            let params = json!({ "type": "mouseWheel", "x": x.round(), "y": y.round(), "deltaX": dx, "deltaY": dy });
             self.call("Input.dispatchMouseEvent", params).await?;
         }
         Ok(())
     }
 
-    /// A point inside the element that a click there would reach, or None when the
-    /// element has no size or something covers it. In a frame (`t` in the page's
-    /// viewport) the point must hit each iframe on the way, then the element.
-    async fn click_point_in(&mut self, f: &Frame, sel_js: &str, t: &Target) -> anyhow::Result<Option<(f64, f64)>> {
-        if t.width < 1.0 || t.height < 1.0 {
-            return Ok(None);
-        }
-        let x = (t.left + t.width * rnd(0.3, 0.7)).clamp(1.0, (t.vw - 2.0).max(1.0)).round();
-        let y = (t.top + t.height * rnd(0.3, 0.7)).clamp(1.0, (t.vh - 2.0).max(1.0)).round();
-        let hits = |sel: &str, px: f64, py: f64| {
-            format!(
-                "(() => {{ const el = document.querySelector({sel}); const hit = document.elementFromPoint({px}, {py}); \
-                 return !!(el && hit && (el === hit || el.contains(hit))); }})()"
-            )
-        };
+    /// A point inside the element that a click there would reach, in the page's viewport
+    /// (as `t` is), or what is in the way: something covering it, or empty when it has no
+    /// size. In a frame the point must hit each iframe on the way, then the element.
+    async fn click_point_in(
+        &mut self,
+        f: &Frame,
+        sel_js: &str,
+        t: &Target,
+    ) -> anyhow::Result<Result<(f64, f64), String>> {
         let origins = self.hop_origins(f).await?;
-        let (mut px, mut py) = (x, y);
+        let (ox, oy) = origins.iter().fold((0.0, 0.0), |(x, y), (dx, dy)| (x + dx, y + dy));
+        // The page's viewport, as the frame's coordinates have it.
+        let bounds = [1.0 - ox, 1.0 - oy, t.vw - 1.0 - ox, t.vh - 1.0 - oy];
+        let (fx, fy) = (rnd(0.3, 0.7), rnd(0.3, 0.7));
+        let p = self.gx(f, &format!("gx.point({sel_js}, {fx}, {fy}, {})", json!(bounds))).await?;
+        let (Some(px), Some(py)) = (p["x"].as_f64(), p["y"].as_f64()) else {
+            return Ok(Err(p["cover"].as_str().unwrap_or("").to_string()));
+        };
+        let (x, y) = (px + ox, py + oy);
+        let (mut hx, mut hy) = (x, y);
         for (i, hop) in f.hops.iter().enumerate() {
             let parent = Frame { hops: f.hops[..i].to_vec() };
-            if self.eval_in(&parent, &hits(&hop.selector, px, py)).await? != true {
-                return Ok(None);
+            if self.gx(&parent, &format!("gx.hits({}, {hx}, {hy})", hop.selector)).await? != true {
+                return Ok(Err("something over its frame".into()));
             }
-            px -= origins[i].0;
-            py -= origins[i].1;
+            hx -= origins[i].0;
+            hy -= origins[i].1;
         }
-        Ok((self.eval_in(f, &hits(sel_js, px, py)).await? == true).then_some((x, y)))
+        Ok(Ok((x, y)))
     }
 
-    /// Moves the mouse to (x, y) on the element along a curve and clicks with the
-    /// left button, as a person would; the page gets real (trusted) mouse events. For
-    /// an element in a frame (x, y in the page's viewport), the pointer moves in the
-    /// page until it enters the frame and in the frame from there, and clicks in the
-    /// frame: one on another site runs in its own process, which events sent to the tab
-    /// do not reach.
-    async fn human_click(&mut self, f: &Frame, (x, y): (f64, f64), t: &Target) -> anyhow::Result<()> {
-        let path = mouse_path(self.mouse, (x, y), t.width.min(t.height), (t.vw, t.vh));
-        let aim = human_ms(110.0, 0.45, 30.0, 500.0) as u64;
-        let press = human_ms(95.0, 0.3, 40.0, 250.0) as u64;
+    /// The frame that is at a point of the page (Firefox): events sent to the page do not
+    /// reach frames on other sites, which run in their own process. Over CDP they do.
+    async fn frame_at(&mut self, x: f64, y: f64) -> anyhow::Result<Frame> {
+        let (mut f, mut px, mut py) = (Frame::default(), x, y);
+        if self.kind != Kind::Firefox {
+            return Ok(f);
+        }
+        for _ in 0..5 {
+            let from = self.next_ref;
+            let r = self.gx(&f, &format!("gx.frameAt({from}, {px}, {py})")).await?;
+            self.given(&f, r["next"].as_u64().unwrap_or(from));
+            let Some(iframe) = r["ref"].as_str() else { break };
+            let origin = self.gx(&f, &format!("gx.origin({})", js(iframe))).await?;
+            px -= origin[0].as_f64().unwrap_or(0.0);
+            py -= origin[1].as_f64().unwrap_or(0.0);
+            let Ok(sub) = self.hop(&f, iframe).await else { break };
+            f = sub;
+        }
+        Ok(f)
+    }
+
+    /// The frame that has the keyboard (Firefox), for the same reason.
+    async fn focused_frame(&mut self) -> anyhow::Result<Frame> {
+        let mut f = Frame::default();
+        if self.kind != Kind::Firefox {
+            return Ok(f);
+        }
+        for _ in 0..5 {
+            let from = self.next_ref;
+            let r = self.gx(&f, &format!("gx.frameFocused({from})")).await?;
+            self.given(&f, r["next"].as_u64().unwrap_or(from));
+            let Some(iframe) = r["ref"].as_str() else { break };
+            let Ok(sub) = self.hop(&f, iframe).await else { break };
+            f = sub;
+        }
+        Ok(f)
+    }
+
+    /// Waits until what was scrolled stands still, and tells how far it is.
+    async fn scrolled(&mut self, f: &Frame, down: bool) -> anyhow::Result<f64> {
+        let mut last = None;
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let at = self.gx(f, &format!("gx.scrolled({down})")).await?["at"].as_f64().unwrap_or(0.0);
+            if last == Some(at) {
+                break;
+            }
+            last = Some(at);
+        }
+        Ok(last.unwrap_or(0.0))
+    }
+
+    // --- The mouse
+
+    /// Moves the mouse to (x, y) along a curve and presses there, as a person would; the
+    /// page gets real (trusted) mouse events. `size` is the target's smaller side.
+    async fn human_click(
+        &mut self,
+        f: &Frame,
+        (x, y): (f64, f64),
+        size: f64,
+        view: (f64, f64),
+        press: &Press,
+    ) -> anyhow::Result<()> {
+        let mut steps = self.path_to((x, y), size, view);
+        steps.push(Mouse::Pause(human_ms(110.0, 0.45, 30.0, 500.0) as u64));
+        for i in 0..press.count.clamp(1, 3) {
+            if i > 0 {
+                steps.push(Mouse::Pause(human_ms(90.0, 0.25, 50.0, 180.0) as u64));
+            }
+            steps.push(Mouse::Down(press.button));
+            steps.push(Mouse::Pause(
+                human_ms(95.0, 0.3, 40.0, 250.0).min(if press.count > 1 { 90.0 } else { 250.0 }) as u64
+            ));
+            steps.push(Mouse::Up(press.button));
+        }
+        self.hold(f, &press.modifiers, true).await?;
+        let done = self.mouse_steps(f, steps, &press.modifiers).await;
+        let released = self.hold(f, &press.modifiers, false).await;
+        done.and(released)
+    }
+
+    fn path_to(&self, to: (f64, f64), size: f64, view: (f64, f64)) -> Vec<Mouse> {
+        mouse_path(self.mouse, to, size, view).into_iter().map(|(x, y, ms)| Mouse::Move(x, y, ms)).collect()
+    }
+
+    /// Presses modifier keys, or releases them. Over CDP the mouse events carry them.
+    async fn hold(&mut self, f: &Frame, mods: &[keys::Key], down: bool) -> anyhow::Result<()> {
+        if mods.is_empty() || self.kind != Kind::Firefox {
+            return Ok(());
+        }
+        let kind = if down { "keyDown" } else { "keyUp" };
+        let ctx = self.ctx_of(f);
+        self.perform_keys(&ctx, mods.iter().map(|k| json!({ "type": kind, "value": k.webdriver })).collect()).await
+    }
+
+    /// Does the steps, in the page's viewport. For a frame (Firefox), the pointer moves in
+    /// the page until it enters the frame and in the frame from there, and presses in the
+    /// frame: one on another site runs in its own process, which events sent to the tab do
+    /// not reach.
+    async fn mouse_steps(&mut self, f: &Frame, steps: Vec<Mouse>, mods: &[keys::Key]) -> anyhow::Result<()> {
+        let end = steps.iter().rev().find_map(|s| match s {
+            Mouse::Move(x, y, _) => Some((*x, *y)),
+            _ => None,
+        });
         if self.kind == Kind::Firefox {
             let (ox, oy, fw, fh) = if f.hops.is_empty() {
                 (0.0, 0.0, f64::INFINITY, f64::INFINITY)
@@ -1305,44 +2003,87 @@ impl Session {
                 (ox, oy, n(0), n(1))
             };
             let inside = |px: f64, py: f64| px >= ox && py >= oy && px < ox + fw && py < oy + fh;
-            // The last point is the target, so some part of the path is in the frame.
-            let split = path.iter().position(|&(px, py, _)| inside(px, py)).unwrap_or(path.len().saturating_sub(1));
-            let mv = |px: f64, py: f64, ms: u64| json!({ "type": "pointerMove", "x": px.round() as i64, "y": py.round() as i64, "duration": ms, "origin": "viewport" });
+            let leading = steps.iter().take_while(|s| matches!(s, Mouse::Move(x, y, _) if !inside(*x, *y))).count();
+            // Something must move or press in the frame: its last point is in it.
+            let split = leading.min(steps.len().saturating_sub(1));
+            let act = |s: &Mouse, ox: f64, oy: f64| match *s {
+                Mouse::Move(x, y, ms) => json!({
+                    "type": "pointerMove", "duration": ms, "origin": "viewport",
+                    "x": (x - ox).clamp(0.0, fw - 1.0).round() as i64, "y": (y - oy).clamp(0.0, fh - 1.0).round() as i64,
+                }),
+                Mouse::Pause(ms) => json!({ "type": "pause", "duration": ms }),
+                Mouse::Down(b) => json!({ "type": "pointerDown", "button": b }),
+                Mouse::Up(b) => json!({ "type": "pointerUp", "button": b }),
+            };
             if split > 0 {
-                let outer: Vec<Value> = path[..split].iter().map(|&(px, py, ms)| mv(px, py, ms)).collect();
+                let outer: Vec<Value> = steps[..split]
+                    .iter()
+                    .map(|s| match *s {
+                        Mouse::Move(x, y, ms) => json!({
+                            "type": "pointerMove", "duration": ms, "origin": "viewport",
+                            "x": x.round() as i64, "y": y.round() as i64,
+                        }),
+                        _ => act(s, 0.0, 0.0),
+                    })
+                    .collect();
                 let top = self.context.clone();
                 self.pointer_actions(&top, outer).await?;
             }
-            let mut actions: Vec<Value> = path[split..]
-                .iter()
-                .map(|&(px, py, ms)| mv((px - ox).clamp(0.0, fw - 1.0), (py - oy).clamp(0.0, fh - 1.0), ms))
-                .collect();
-            actions.push(json!({ "type": "pause", "duration": aim }));
-            actions.push(json!({ "type": "pointerDown", "button": 0 }));
-            actions.push(json!({ "type": "pause", "duration": press }));
-            actions.push(json!({ "type": "pointerUp", "button": 0 }));
+            let inner = steps[split..].iter().map(|s| act(s, ox, oy)).collect();
             let ctx = self.ctx_of(f);
-            self.pointer_actions(&ctx, actions).await?;
-        } else {
-            // Each point at its time from the start, so latency does not pile up.
-            let (start, mut at) = (tokio::time::Instant::now(), 0);
-            for (px, py, ms) in path {
-                at += ms;
-                tokio::time::sleep_until(start + Duration::from_millis(at)).await;
-                self.call("Input.dispatchMouseEvent", json!({ "type": "mouseMoved", "x": px, "y": py })).await?;
-            }
-            tokio::time::sleep(Duration::from_millis(aim)).await;
-            let at =
-                |kind: &str| json!({ "type": kind, "x": x, "y": y, "button": "left", "buttons": 1, "clickCount": 1 });
-            self.call("Input.dispatchMouseEvent", at("mousePressed")).await?;
-            tokio::time::sleep(Duration::from_millis(press)).await;
-            self.call("Input.dispatchMouseEvent", at("mouseReleased")).await?;
+            // The pointer is there even when a dialog the press opened ends the call.
+            self.mouse = end.unwrap_or(self.mouse);
+            return self.pointer_actions(&ctx, inner).await;
         }
-        self.mouse = (x, y);
+        // Each step at its time from the start, so latency does not pile up.
+        let (start, mut at) = (tokio::time::Instant::now(), 0);
+        let modifiers = mods.iter().fold(0, |m, k| m | keys::bit(k));
+        let name = |b: u8| ["left", "middle", "right"][usize::from(b.min(2))];
+        let mask = |b: u8| [1, 4, 2][usize::from(b.min(2))];
+        let (mut held, mut clicks) = (None, 0);
+        for s in steps {
+            match s {
+                Mouse::Move(x, y, ms) => {
+                    at += ms;
+                    tokio::time::sleep_until(start + Duration::from_millis(at)).await;
+                    self.mouse = (x, y);
+                    let params = json!({
+                        "type": "mouseMoved", "x": x, "y": y, "modifiers": modifiers,
+                        "button": held.map_or("none", name), "buttons": held.map_or(0, mask),
+                    });
+                    self.call("Input.dispatchMouseEvent", params).await?;
+                }
+                Mouse::Pause(ms) => at += ms,
+                Mouse::Down(b) | Mouse::Up(b) => {
+                    tokio::time::sleep_until(start + Duration::from_millis(at)).await;
+                    let down = matches!(s, Mouse::Down(_));
+                    if down {
+                        clicks += 1;
+                    }
+                    held = down.then_some(b);
+                    let params = json!({
+                        "type": if down { "mousePressed" } else { "mouseReleased" },
+                        "x": self.mouse.0, "y": self.mouse.1, "modifiers": modifiers,
+                        "button": name(b), "buttons": if down { mask(b) } else { 0 }, "clickCount": clicks,
+                    });
+                    self.call("Input.dispatchMouseEvent", params).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// An action that opened a dialog ended there, with the modifier keys it held still
+    /// down: they are let go before the next one.
+    async fn let_go(&mut self) -> anyhow::Result<()> {
+        if std::mem::take(&mut self.wire.events.lock().unwrap().prompted) {
+            self.call("input.releaseActions", json!({ "context": self.context })).await?;
+        }
         Ok(())
     }
 
     async fn pointer_actions(&mut self, ctx: &str, actions: Vec<Value>) -> anyhow::Result<()> {
+        self.let_go().await?;
         let params = json!({
             "context": ctx,
             "actions": [{ "type": "pointer", "id": "gx-mouse", "parameters": { "pointerType": "mouse" }, "actions": actions }],
@@ -1350,27 +2091,128 @@ impl Session {
         self.call_in(ctx, "input.performActions", params).await.map(drop)
     }
 
-    async fn press(&mut self, f: &Frame, key: &str) -> anyhow::Result<()> {
-        let ctx = self.ctx_of(f);
+    /// Where a mouse action goes: its frame, the point in the page's viewport, the smaller
+    /// side of what is there, and what to call it. An element is brought into view first;
+    /// one the mouse cannot reach gives what is in the way instead of a point.
+    async fn aim(&mut self, at: &Spot, frame: Option<&str>) -> anyhow::Result<Aim> {
+        self.aim_at(at, frame, true).await
+    }
+
+    /// `aim` without bringing the element into view.
+    async fn aim_still(&mut self, at: &Spot, frame: Option<&str>) -> anyhow::Result<Aim> {
+        self.aim_at(at, frame, false).await
+    }
+
+    async fn aim_at(&mut self, at: &Spot, frame: Option<&str>, scroll: bool) -> anyhow::Result<Aim> {
+        let view = self.viewport().await?;
+        match (&at.selector, at.x, at.y) {
+            (Some(sel), _, _) => {
+                let (f, t) = self.place(sel, frame).await?;
+                let sel = js(&t);
+                let name = self.gx(&f, &format!("gx.say({sel})")).await?;
+                let name = name.as_str().ok_or_else(|| missing(&t))?.to_string();
+                let found = if scroll {
+                    self.locate_in(&f, &sel).await?
+                } else {
+                    self.box_in_page(&f, &sel, view, false).await?
+                };
+                let mut found = found.ok_or_else(|| missing(&t))?;
+                let mut point = self.click_point_in(&f, &sel, &found).await?;
+                if scroll && point.is_err() {
+                    // It may be out of sight in a scrolling part of the page.
+                    if let Some(b) = self.box_in_page(&f, &sel, view, true).await? {
+                        found = b;
+                        point = self.click_point_in(&f, &sel, &found).await?;
+                    }
+                }
+                Ok(Aim {
+                    center: (found.left + found.width / 2.0, found.top + found.height / 2.0),
+                    name: format!("{t} ({name})"),
+                    size: found.width.min(found.height),
+                    view: (found.vw, found.vh),
+                    frame: f,
+                    target: sel,
+                    point,
+                })
+            }
+            (None, Some(x), Some(y)) => {
+                if !(0.0..view.0).contains(&x) || !(0.0..view.1).contains(&y) {
+                    anyhow::bail!("({x}, {y}) is outside the page's viewport ({} x {})", view.0, view.1);
+                }
+                let f = self.frame_at(x, y).await?;
+                Ok(Aim {
+                    name: format!("({x}, {y})"),
+                    size: 20.0,
+                    view,
+                    center: (x, y),
+                    frame: f,
+                    target: String::new(),
+                    point: Ok((x, y)),
+                })
+            }
+            _ => anyhow::bail!(
+                "say where: selector (a ref from a snapshot or a CSS selector), or x and y in a screenshot"
+            ),
+        }
+    }
+
+    // --- Keys
+
+    async fn press(&mut self, f: &Frame, combo: &str) -> anyhow::Result<()> {
+        let (mods, k) = keys::chord(combo).map_err(anyhow::Error::msg)?;
         let hold = human_ms(90.0, 0.3, 40.0, 250.0) as u64;
         if self.kind == Kind::Firefox {
-            let k = webdriver_key(key).ok_or_else(|| anyhow::anyhow!("unsupported key {key:?}"))?;
-            let hold = json!({ "type": "pause", "duration": hold });
-            return self
-                .perform_keys(
-                    &ctx,
-                    vec![json!({ "type": "keyDown", "value": k }), hold, json!({ "type": "keyUp", "value": k })],
-                )
-                .await;
+            let ctx = self.ctx_of(f);
+            let mut actions: Vec<Value> =
+                mods.iter().map(|m| json!({ "type": "keyDown", "value": m.webdriver })).collect();
+            actions.push(json!({ "type": "keyDown", "value": k.webdriver }));
+            actions.push(json!({ "type": "pause", "duration": hold }));
+            actions.push(json!({ "type": "keyUp", "value": k.webdriver }));
+            actions.extend(mods.iter().rev().map(|m| json!({ "type": "keyUp", "value": m.webdriver })));
+            return self.perform_keys(&ctx, actions).await;
         }
-        let (down, up) = key_params(key);
-        self.call("Input.dispatchKeyEvent", down).await?;
+        let mut held = 0;
+        for m in &mods {
+            held |= keys::bit(m);
+            self.cdp_key(m, held, true).await?;
+        }
+        self.cdp_key(&k, held, true).await?;
         tokio::time::sleep(Duration::from_millis(hold)).await;
-        self.call("Input.dispatchKeyEvent", up).await?;
+        self.cdp_key(&k, held, false).await?;
+        for m in mods.iter().rev() {
+            held &= !keys::bit(m);
+            self.cdp_key(m, held, false).await?;
+        }
         Ok(())
     }
 
+    async fn cdp_key(&mut self, k: &keys::Key, modifiers: u32, down: bool) -> anyhow::Result<()> {
+        let mut p = json!({
+            "type": if !down { "keyUp" } else if k.text.is_empty() { "rawKeyDown" } else { "keyDown" },
+            "key": k.name, "windowsVirtualKeyCode": k.code, "modifiers": modifiers,
+        });
+        if down {
+            p["text"] = json!(k.text);
+            // Shortcuts such as select all are the browser's, which synthetic keys do not reach.
+            let command = match k.name.as_str() {
+                _ if modifiers != 2 => None,
+                "a" => Some("selectAll"),
+                "c" => Some("copy"),
+                "v" => Some("paste"),
+                "x" => Some("cut"),
+                "z" => Some("undo"),
+                "y" => Some("redo"),
+                _ => None,
+            };
+            if let Some(c) = command {
+                p["commands"] = json!([c]);
+            }
+        }
+        self.call("Input.dispatchKeyEvent", p).await.map(drop)
+    }
+
     async fn perform_keys(&mut self, ctx: &str, actions: Vec<Value>) -> anyhow::Result<()> {
+        self.let_go().await?;
         let params = json!({
             "context": ctx,
             "actions": [{ "type": "key", "id": "gx-keyboard", "actions": actions }],
@@ -1378,13 +2220,25 @@ impl Session {
         self.call_in(ctx, "input.performActions", params).await.map(drop)
     }
 
-    async fn screenshot(&mut self) -> anyhow::Result<String> {
+    /// A picture of the viewport, or of a box in it (left, top, width, height).
+    async fn screenshot(&mut self, clip: Option<[f64; 4]>) -> anyhow::Result<Image> {
         let r = if self.kind == Kind::Firefox {
-            self.call("browsingContext.captureScreenshot", json!({ "context": self.context })).await?
+            let mut params = json!({ "context": self.context });
+            if let Some([x, y, w, h]) = clip {
+                params["clip"] = json!({ "type": "box", "x": x, "y": y, "width": w, "height": h });
+            }
+            self.call("browsingContext.captureScreenshot", params).await?
         } else {
-            self.call("Page.captureScreenshot", json!({ "format": "png" })).await?
+            let mut params = json!({ "format": "png" });
+            if let Some([x, y, w, h]) = clip {
+                let v = self.gx(&Frame::default(), "gx.view()").await?;
+                let (sx, sy) = (v["x"].as_f64().unwrap_or(0.0), v["y"].as_f64().unwrap_or(0.0));
+                params["clip"] = json!({ "x": x + sx, "y": y + sy, "width": w, "height": h, "scale": 1 });
+            }
+            self.call("Page.captureScreenshot", params).await?
         };
-        Ok(r["data"].as_str().ok_or_else(|| anyhow::anyhow!("no screenshot data"))?.to_string())
+        let data = r["data"].as_str().ok_or_else(|| anyhow::anyhow!("no screenshot data"))?.to_string();
+        Ok(Image { media_type: "image/png".into(), data })
     }
 
     /// The top-level page's URL as the browser reports it, which page scripts cannot
@@ -1459,38 +2313,36 @@ impl Session {
         Ok(None)
     }
 
-    /// Clicks into a field as a person would, unless it already has focus, and leaves
-    /// the caret at the end of what is there. Keys then go to it: in a frame, only when
-    /// each iframe on the way is the active element of its document too.
-    async fn focus_field(&mut self, selector: &str, f: &Frame) -> anyhow::Result<()> {
-        let sel = serde_json::to_string(selector)?;
-        let target =
-            self.locate_in(f, &sel).await?.ok_or_else(|| anyhow::anyhow!("no element matches {selector:?}"))?;
-        let has = format!("document.querySelector({sel}).contains(document.activeElement)");
-        if !(self.eval_in(f, &has).await? == true && self.frames_active(f).await?) {
-            if let Some((x, y)) = self.click_point_in(f, &sel, &target).await? {
-                self.human_click(f, (x, y), &target).await?;
+    /// Clicks into a field as a person would, unless it already has focus, and leaves the
+    /// caret at the end of what is there, or all of it selected (`all`). Keys then go to
+    /// it: in a frame, only when each iframe on the way is the active element of its
+    /// document too. Tells whether it is a field that takes text.
+    async fn focus_field(&mut self, f: &Frame, t: &str, all: bool) -> anyhow::Result<bool> {
+        let sel = js(t);
+        if let Some(what) = self.gx(f, &format!("gx.textless({sel})")).await?.as_str() {
+            anyhow::bail!("{t} is a {what}, which takes no text");
+        }
+        let found = self.locate_in(f, &sel).await?.ok_or_else(|| missing(t))?;
+        if !(self.gx(f, &format!("gx.has({sel})")).await? == true && self.frames_active(f).await?) {
+            if let Ok(point) = self.click_point_in(f, &sel, &found).await? {
+                let size = found.width.min(found.height);
+                self.human_click(f, point, size, (found.vw, found.vh), &Press::default()).await?;
                 tokio::time::sleep(Duration::from_millis(human_ms(250.0, 0.4, 100.0, 900.0) as u64)).await;
             }
         }
-        let js = format!(
-            "(() => {{ const el = document.querySelector({sel}); if (!el) return 'not found'; \
-             if (!el.contains(document.activeElement)) el.focus(); const a = document.activeElement; \
-             if (!a || a.tagName === 'IFRAME' || a.tagName === 'FRAME') return 'frame'; \
-             if (typeof a.value === 'string') {{ try {{ a.setSelectionRange(a.value.length, a.value.length); }} catch (e) {{}} }} \
-             return 'ok'; }})()"
-        );
-        match self.eval_in(f, &js).await?.as_str() {
-            Some("ok") => {}
-            Some("frame") => {
-                anyhow::bail!("{selector:?} is an iframe; pass it as frame and the field inside it as selector")
-            }
-            _ => anyhow::bail!("no element matches {selector:?}"),
-        }
+        let caret = if all { "all" } else { "end" };
+        let took = self.gx(f, &format!("gx.focus({sel}, '{caret}')")).await?;
+        let text = match took.as_str().unwrap_or("") {
+            "ok" => true,
+            "other" => false,
+            "frame" => anyhow::bail!("{t:?} is an iframe; use the ref of the field inside it, or pass it as frame"),
+            "missing" => return Err(missing(t)),
+            state => anyhow::bail!("the field {t} is {state}"),
+        };
         if !self.frames_active(f).await? {
-            anyhow::bail!("{selector:?} cannot get the keyboard: something covers it; scroll or close what is over it");
+            anyhow::bail!("{t:?} cannot get the keyboard: something covers it; scroll or close what is over it");
         }
-        Ok(())
+        Ok(text)
     }
 
     /// Whether each iframe on the way to the frame is the active element of its
@@ -1498,49 +2350,52 @@ impl Session {
     async fn frames_active(&mut self, f: &Frame) -> anyhow::Result<bool> {
         for (i, hop) in f.hops.iter().enumerate() {
             let parent = Frame { hops: f.hops[..i].to_vec() };
-            let js = format!("document.activeElement === document.querySelector({})", hop.selector);
-            if self.eval_in(&parent, &js).await? != true {
+            if self.gx(&parent, &format!("gx.active({})", hop.selector)).await? != true {
                 return Ok(false);
             }
         }
         Ok(true)
     }
-
-    async fn back(&mut self) -> anyhow::Result<()> {
-        if self.kind == Kind::Firefox {
-            let params = json!({ "context": self.context, "delta": -1 });
-            return self.call("browsingContext.traverseHistory", params).await.map(drop);
-        }
-        self.eval("history.back()").await.map(drop)
-    }
 }
 
-fn clip(s: &str) -> String {
-    if s.len() <= MAX_TEXT {
+/// Where a mouse action goes (see `Session::aim`).
+struct Aim {
+    name: String,
+    size: f64,
+    view: (f64, f64),
+    center: (f64, f64),
+    frame: Frame,
+    /// What finds the element, as a JSON string; empty for a point.
+    target: String,
+    point: Result<(f64, f64), String>,
+}
+
+/// The most of a text that fits, from byte `offset` on, saying where to go on.
+fn clip_from(s: &str, offset: usize) -> anyhow::Result<String> {
+    let edge = |mut i: usize| {
+        i = i.min(s.len());
+        while !s.is_char_boundary(i) {
+            i -= 1;
+        }
+        i
+    };
+    if offset > 0 && offset >= s.len() {
+        anyhow::bail!("the text ends at byte {}", s.len());
+    }
+    let start = edge(offset);
+    let end = edge(start + MAX_TEXT);
+    if end == s.len() {
+        return Ok(s[start..].to_string());
+    }
+    Ok(format!("{}\n… [{} bytes truncated; go on with offset {end}]", &s[start..end], s.len() - end))
+}
+
+/// At most `max` characters.
+fn clip_to(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
         return s.to_string();
     }
-    let mut end = MAX_TEXT;
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}\n… [{} bytes truncated]", &s[..end], s.len() - end)
-}
-
-fn key_params(key: &str) -> (Value, Value) {
-    let (code, text) = match key {
-        "Enter" => (13, "\r"),
-        "Tab" => (9, "\t"),
-        "Escape" => (27, ""),
-        "Backspace" => (8, ""),
-        "ArrowUp" => (38, ""),
-        "ArrowDown" => (40, ""),
-        "ArrowLeft" => (37, ""),
-        "ArrowRight" => (39, ""),
-        _ => (0, ""),
-    };
-    let down = json!({ "type": if text.is_empty() { "rawKeyDown" } else { "keyDown" }, "key": key, "windowsVirtualKeyCode": code, "text": text });
-    let up = json!({ "type": "keyUp", "key": key, "windowsVirtualKeyCode": code });
-    (down, up)
+    s.chars().take(max).collect::<String>() + "…"
 }
 
 impl Browser {
@@ -1552,101 +2407,311 @@ impl Browser {
                 *guard = Some(Session::start().await?);
             }
             let s = guard.as_mut().expect("session");
-            match Self::act(s, action.clone()).await {
-                // The cached connection died since the last call (tab closed, the
-                // browser restarted): drop it and run the action once more on a fresh one.
+            s.doing.clear();
+            let res = Self::act_on_tab(s, action.clone(), retried).await;
+            let doing = std::mem::take(&mut s.doing);
+            let mut out = match res {
+                Ok(out) => out,
+                // The browser went away since the last call: start it and look again. One
+                // that went away under an action may have done it, so that is not repeated.
                 Err(e) if is_disconnect(&e) => {
                     *guard = None;
-                    if retried {
-                        return Err(e);
+                    if retried || !doing.is_empty() {
+                        return Err(e.context(format!("{doing} The browser went away")));
                     }
                     retried = true;
+                    continue;
                 }
-                // Firefox is still up but its tab was closed: use another tab.
-                Err(e) if is_tab_gone(&e) && !retried => {
-                    retried = true;
-                    s.context = s.open_tab().await?;
+                // The action opened a dialog, which holds the page until it is answered.
+                Err(e) if is_dialog(&e) && !doing.is_empty() => VmOutput::text(format!("{doing}\n{e}")),
+                Err(e) if is_tab_gone(&e) => {
+                    let note = s.ensure_tab().await?.unwrap_or_default();
+                    if doing.is_empty() {
+                        anyhow::bail!("{note} Nothing was done; look at the page before going on");
+                    }
+                    VmOutput::text(format!("{doing}\n{note}\n{}", s.head().await?))
                 }
-                res => return res,
+                Err(e) => return Err(e),
+            };
+            let notices = std::mem::take(&mut s.wire.events.lock().unwrap().notices);
+            for n in notices {
+                out.text.push_str(&format!("\n{n}"));
             }
+            return Ok(out);
         }
     }
 
+    async fn act_on_tab(s: &mut Session, action: BrowserAction, restarted: bool) -> anyhow::Result<VmOutput> {
+        use BrowserAction as A;
+        if let A::Dialog { accept, text } = action {
+            return Self::answer(s, accept, text).await;
+        }
+        if let Some(d) = s.wire.dialog() {
+            return Err(d.into());
+        }
+        let note = s.ensure_tab().await?;
+        let anywhere = matches!(
+            action,
+            A::Navigate { .. }
+                | A::NewTab { .. }
+                | A::SwitchTab { .. }
+                | A::CloseTab { .. }
+                | A::Tabs
+                | A::PasskeyRequest { .. }
+        );
+        // The page the action was meant for is not there: doing it to another one is worse
+        // than not doing it.
+        if !anywhere {
+            if restarted && s.top_url().await? == "about:blank" {
+                anyhow::bail!(
+                    "the browser was closed since and has been started again; its pages are gone. Navigate first"
+                );
+            }
+            if let Some(n) = note.as_deref().filter(|n| n.starts_with("The tab was closed")) {
+                anyhow::bail!("{n} Nothing was done; look at the page before going on");
+            }
+        }
+        let mut out = Self::act(s, action).await?;
+        if let Some(n) = note {
+            out.text.push_str(&format!("\n{n}"));
+        }
+        Ok(out)
+    }
+
+    /// Answers the open dialog and tells what came of it.
+    async fn answer(s: &mut Session, accept: bool, text: Option<String>) -> anyhow::Result<VmOutput> {
+        let Some(d) = s.wire.dialog() else { anyhow::bail!("no dialog is open") };
+        let msg = if s.kind == Kind::Firefox {
+            let mut params = json!({ "context": d.at, "accept": accept });
+            if let Some(t) = text.filter(|_| accept && d.kind == "prompt") {
+                params["userText"] = json!(t);
+            }
+            json!({ "method": "browsingContext.handleUserPrompt", "params": params })
+        } else {
+            let mut params = json!({ "accept": accept });
+            if d.kind == "prompt" {
+                params["promptText"] = json!(text.unwrap_or_else(|| d.default.clone()));
+            }
+            json!({ "method": "Page.handleJavaScriptDialog", "params": params, "sessionId": d.at })
+        };
+        s.wire.call(msg, true).await?;
+        s.wire.dialog_closed().await;
+        s.doing = format!("{} the {}.", if accept { "Accepted" } else { "Dismissed" }, d.kind);
+        s.report(s.doing.clone()).await
+    }
+
     async fn act(s: &mut Session, action: BrowserAction) -> anyhow::Result<VmOutput> {
-        let sel_js = |sel: &str| serde_json::to_string(sel).unwrap_or_default();
         match action {
             BrowserAction::Navigate { url } => {
-                s.navigate(&url).await?;
-                s.wait_ready().await;
-                let out = VmOutput::text(format!("{}{}", s.summary().await?, s.frames_summary().await));
-                Ok(with_passkey_request(s, out).await)
+                let url = full_url(&url);
+                s.doing = format!("Opening {url}.");
+                if s.navigate(&url).await? {
+                    s.seen = None;
+                }
+                s.report(String::new()).await
             }
             BrowserAction::Click { selector, frame } => {
-                let f = s.frame(frame.as_deref()).await?;
-                let sel = sel_js(&selector);
-                let target =
-                    s.locate_in(&f, &sel).await?.ok_or_else(|| anyhow::anyhow!("no element matches {selector:?}"))?;
-                match s.click_point_in(&f, &sel, &target).await? {
-                    Some(point) => s.human_click(&f, point, &target).await?,
-                    // Hidden or covered: a mouse cannot reach it, so click it from script.
-                    None => {
-                        s.eval_in(&f, &format!("document.querySelector({sel}).click()")).await?;
-                    }
-                }
-                tokio::time::sleep(Duration::from_millis(300)).await;
-                s.wait_ready().await;
-                let out =
-                    VmOutput::text(format!("clicked {selector}\n{}{}", s.summary().await?, s.frames_summary().await));
-                Ok(with_passkey_request(s, out).await)
+                let at = Spot { selector: Some(selector), ..Default::default() };
+                Self::click(s, at, Press::default(), frame).await
+            }
+            BrowserAction::ClickWith { at, button, count, modifiers, frame } => {
+                let press = Press {
+                    button: match button.as_deref().unwrap_or("left") {
+                        "left" => 0,
+                        "middle" => 1,
+                        "right" => 2,
+                        b => anyhow::bail!("unknown mouse button {b:?}; use left, middle or right"),
+                    },
+                    count: count.clamp(1, 3),
+                    modifiers: keys::modifiers(modifiers.as_deref().unwrap_or("")).map_err(anyhow::Error::msg)?,
+                };
+                Self::click(s, at, press, frame).await
             }
             BrowserAction::Type { selector, text, frame } => {
-                let f = s.frame(frame.as_deref()).await?;
-                s.focus_field(&selector, &f).await?;
-                s.insert_text(&f, &text).await?;
-                Ok(VmOutput::text(format!("typed {} characters into {selector}", text.chars().count())))
+                Self::type_text(s, &selector, &text, false, false, frame).await
+            }
+            BrowserAction::TypeWith { selector, text, clear, submit, frame } => {
+                Self::type_text(s, &selector, &text, clear, submit, frame).await
             }
             BrowserAction::Press { key, frame } => {
-                let f = s.frame(frame.as_deref()).await?;
+                keys::chord(&key).map_err(anyhow::Error::msg)?;
+                let f = match frame {
+                    Some(_) => s.frame(frame.as_deref()).await?,
+                    None => s.focused_frame().await?,
+                };
+                s.doing = format!("Pressed {key}.");
                 s.press(&f, &key).await?;
-                tokio::time::sleep(Duration::from_millis(300)).await;
-                Ok(with_passkey_request(s, VmOutput::text(format!("pressed {key}"))).await)
+                s.report(s.doing.clone()).await
+            }
+            BrowserAction::Select { selector, values, frame } => {
+                let (f, t) = s.place(&selector, frame.as_deref()).await?;
+                let r = s.gx(&f, &format!("gx.select({}, {})", js(&t), json!(values))).await?;
+                match r["error"].as_str() {
+                    Some("missing") => return Err(missing(&t)),
+                    Some(why) => anyhow::bail!("{why}"),
+                    None => {}
+                }
+                let picked: Vec<&str> =
+                    r["picked"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                s.doing = format!("Chose {} in {t}.", picked.join(", "));
+                s.report(s.doing.clone()).await
+            }
+            BrowserAction::Hover { at, frame } => {
+                let aim = s.aim(&at, frame.as_deref()).await?;
+                let point = aim.point.as_ref().map_err(|c| cannot_reach(&aim.name, c))?;
+                s.doing = format!("The mouse is over {}.", aim.name);
+                let mut steps = s.path_to(*point, aim.size, aim.view);
+                steps.push(Mouse::Pause(human_ms(250.0, 0.3, 120.0, 600.0) as u64));
+                s.mouse_steps(&aim.frame, steps, &[]).await?;
+                s.report(s.doing.clone()).await
+            }
+            BrowserAction::Drag { from, to, frame } => Self::drag(s, from, to, frame).await,
+            BrowserAction::Scroll { selector, direction, amount, frame } => {
+                Self::scroll(s, selector, direction, amount, frame).await
+            }
+            BrowserAction::Wait { text, gone, selector, url, ms, frame } => {
+                Self::wait(s, text, gone, selector, url, ms, frame).await
+            }
+            BrowserAction::Dialog { .. } => anyhow::bail!("no dialog is open"),
+            BrowserAction::Snapshot { selector, query, interactive, offset, frame } => {
+                Self::snapshot(s, selector, query, interactive, offset, frame).await
             }
             BrowserAction::Screenshot => {
-                let data = s.screenshot().await?;
+                let image = s.screenshot(None).await?;
+                let (w, h) = s.viewport().await?;
                 Ok(VmOutput {
-                    text: s.summary().await?,
-                    images: vec![Image { media_type: "image/png".into(), data }],
+                    text: format!("{}\nviewport: {w}x{h}", s.head().await?),
+                    images: vec![image],
                     ..Default::default()
                 })
             }
-            BrowserAction::GetText { selector, frame } => {
-                let f = s.frame(frame.as_deref()).await?;
-                let js = match &selector {
-                    Some(sel) => format!("(document.querySelector({})||{{}}).innerText ?? null", sel_js(sel)),
-                    None => "document.body ? document.body.innerText : ''".into(),
-                };
-                let v = s.eval_in(&f, &js).await?;
-                let text = v.as_str().ok_or_else(|| anyhow::anyhow!("no element matches {:?}", selector))?;
-                Ok(VmOutput::text(clip(text)))
+            BrowserAction::ScreenshotWith { selector, labels, frame } => {
+                Self::picture(s, selector, labels, frame).await
             }
+            BrowserAction::GetText { selector, frame } => Self::text(s, selector, 0, frame).await,
+            BrowserAction::TextFrom { selector, offset, frame } => Self::text(s, selector, offset, frame).await,
             BrowserAction::Eval { script, frame } => {
                 let f = s.frame(frame.as_deref()).await?;
                 let v = s.eval_in(&f, &script).await?;
-                Ok(VmOutput::text(clip(&serde_json::to_string_pretty(&v)?)))
+                Ok(VmOutput::text(clip_from(&serde_json::to_string_pretty(&v)?, 0)?))
             }
             BrowserAction::Back => {
-                s.back().await?;
-                tokio::time::sleep(Duration::from_millis(300)).await;
-                s.wait_ready().await;
-                let out = VmOutput::text(format!("{}{}", s.summary().await?, s.frames_summary().await));
-                Ok(with_passkey_request(s, out).await)
+                s.history(-1).await?;
+                s.doing = "Went back.".into();
+                s.report(s.doing.clone()).await
+            }
+            BrowserAction::Forward => {
+                s.history(1).await?;
+                s.doing = "Went forward.".into();
+                s.report(s.doing.clone()).await
+            }
+            BrowserAction::Reload => {
+                s.reload().await?;
+                s.doing = "Loaded the page again.".into();
+                s.report(s.doing.clone()).await
+            }
+            BrowserAction::Tabs => Ok(VmOutput::text(s.tab_list().await?)),
+            BrowserAction::NewTab { url } => {
+                s.new_tab().await?;
+                s.doing = format!("Opened tab {}.", s.tab_name(&s.context));
+                if let Some(url) = url.filter(|u| !u.trim().is_empty()) {
+                    s.navigate(&full_url(&url)).await?;
+                    return s.report(s.doing.clone()).await;
+                }
+                Ok(VmOutput::text(s.doing.clone()))
+            }
+            BrowserAction::SwitchTab { tab } => {
+                let context = s.tab(&tab)?;
+                s.use_tab(context).await?;
+                s.doing = format!("Now in tab {}.", s.tab_name(&s.context));
+                s.report(s.doing.clone()).await
+            }
+            BrowserAction::CloseTab { tab } => {
+                let context = match &tab {
+                    Some(t) => s.tab(t)?,
+                    None => s.context.clone(),
+                };
+                let name = s.tab_name(&context);
+                // First to the tab that stays: the browser would quit with its last tab, and
+                // Firefox can show no other once the one on show is gone.
+                if context == s.context {
+                    match s.tabs.iter().rfind(|t| t.context != context).map(|t| t.context.clone()) {
+                        Some(next) => s.use_tab(next).await?,
+                        None => s.new_tab().await?,
+                    }
+                }
+                if s.kind == Kind::Firefox {
+                    s.call_in(&context, "browsingContext.close", json!({ "context": context })).await?;
+                } else {
+                    s.call("Target.closeTarget", json!({ "targetId": context })).await?;
+                    // It answers before the tab is gone.
+                    for _ in 0..20 {
+                        if !s.contexts().await?.iter().any(|(c, _)| *c == context) {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                }
+                s.ensure_tab().await?;
+                Ok(VmOutput::text(format!("Closed tab {name}.\n{}", s.tab_list().await?)))
+            }
+            BrowserAction::Upload { selector, paths, frame } => {
+                for p in &paths {
+                    match tokio::fs::metadata(p).await {
+                        Ok(m) if m.is_file() => {}
+                        Ok(_) => anyhow::bail!("{p} is not a file"),
+                        Err(e) => anyhow::bail!("cannot read {p}: {e}"),
+                    }
+                }
+                let (f, t) = s.place(&selector, frame.as_deref()).await?;
+                let sel = js(&t);
+                if s.gx(&f, &format!("gx.say({sel})")).await?.is_null() {
+                    return Err(missing(&t));
+                }
+                let el = s.gx_raw(&f, &format!("gx.fileField({sel})")).await?;
+                let none = || {
+                    anyhow::anyhow!("{t} is not a file field and has none near it; take a snapshot and use the ref of a \"file input\"")
+                };
+                if s.kind == Kind::Firefox {
+                    let id = el["sharedId"].as_str().ok_or_else(none)?;
+                    let ctx = s.ctx_of(&f);
+                    let params = json!({ "context": ctx, "element": { "sharedId": id }, "files": paths });
+                    s.call_in(&ctx, "input.setFiles", params).await?;
+                } else {
+                    let id = el["objectId"].as_str().ok_or_else(none)?;
+                    s.call("DOM.setFileInputFiles", json!({ "files": paths, "objectId": id })).await?;
+                }
+                s.doing = format!("Put {} into {t}.", paths.join(", "));
+                s.report(s.doing.clone()).await
+            }
+            BrowserAction::Console { query } => {
+                if s.kind == Kind::Chromium {
+                    // A page can tell that something listens to its console, so that is on
+                    // for this moment only; what was logged before comes with it.
+                    s.wire.events.lock().unwrap().console.clear();
+                    s.call("Runtime.enable", json!({})).await?;
+                    s.call("Log.enable", json!({})).await?;
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    s.call("Runtime.disable", json!({})).await?;
+                    s.call("Log.disable", json!({})).await?;
+                }
+                let lines: Vec<String> = s.wire.events.lock().unwrap().console.iter().cloned().collect();
+                Ok(VmOutput::text(log("console message", &lines, query.as_deref())))
+            }
+            BrowserAction::Network { query } => {
+                let lines: Vec<String> = s.wire.events.lock().unwrap().requests.iter().cloned().collect();
+                Ok(VmOutput::text(log("request", &lines, query.as_deref())))
             }
             BrowserAction::Fill { selector, text, sites, frame } => {
-                let f = s.frame(frame.as_deref()).await?;
+                let (f, t) = s.place(&selector, frame.as_deref()).await?;
                 let urls = s.chain_urls(&f).await?;
                 check_chain(&urls, &sites)?;
-                s.focus_field(&selector, &f).await?;
+                s.focus_field(&f, &t, false).await?;
+                // Snapshots show the field only as filled from now on.
+                let keep = format!("gx.fromVault({})", js(&t));
+                s.gx(&f, &keep).await?;
                 s.insert_text(&f, &text).await?;
+                let _ = s.gx(&f, &keep).await;
                 // A page or frame that navigated away while the text was typed got part of it.
                 let after = s.chain_urls(&f).await?;
                 for (before, after) in urls.iter().zip(&after) {
@@ -1704,12 +2769,447 @@ impl Browser {
                 if answered != "ok" {
                     anyhow::bail!("the page is no longer waiting for a passkey");
                 }
-                tokio::time::sleep(Duration::from_millis(500)).await;
-                s.wait_ready().await;
+                s.quiet().await?;
                 Ok(VmOutput::text(s.summary().await?))
             }
         }
     }
+
+    async fn click(s: &mut Session, at: Spot, press: Press, frame: Option<String>) -> anyhow::Result<VmOutput> {
+        let aim = s.aim(&at, frame.as_deref()).await?;
+        let button = ["", "Middle-", "Right-"][usize::from(press.button.min(2))];
+        let times = ["", "", "Double-", "Triple-"][press.count.min(3) as usize];
+        let mut verb = format!("{button}{times}clicked").to_lowercase();
+        verb[..1].make_ascii_uppercase();
+        match &aim.point {
+            Ok(point) => {
+                s.doing = format!("{verb} {}.", aim.name);
+                s.human_click(&aim.frame, *point, aim.size, aim.view, &press).await?;
+            }
+            Err(cover) if press.button != 0 || press.count != 1 || !press.modifiers.is_empty() => {
+                return Err(cannot_reach(&aim.name, cover));
+            }
+            // Hidden or covered: a mouse cannot reach it, so click it from script.
+            Err(cover) => {
+                let why =
+                    if cover.is_empty() { "it takes no room on screen".into() } else { format!("{cover} covers it") };
+                s.doing = format!("Clicked {} from script, since the mouse cannot reach it: {why}.", aim.name);
+                s.gx(&aim.frame, &format!("gx.click({})", aim.target)).await?;
+            }
+        }
+        s.report(s.doing.clone()).await
+    }
+
+    async fn type_text(
+        s: &mut Session,
+        selector: &str,
+        text: &str,
+        clear: bool,
+        submit: bool,
+        frame: Option<String>,
+    ) -> anyhow::Result<VmOutput> {
+        if selector.trim().is_empty() {
+            return Self::type_at_focus(s, text, clear, submit, frame).await;
+        }
+        let (f, t) = s.place(selector, frame.as_deref()).await?;
+        let sel = js(&t);
+        let name = s.gx(&f, &format!("gx.say({sel})")).await?;
+        let name = name.as_str().ok_or_else(|| missing(&t))?.to_string();
+        // A date, a colour or a slider takes no typing.
+        let set = s.gx(&f, &format!("gx.set({sel}, {})", js(text))).await?;
+        match set.as_str() {
+            Some("ok") => s.doing = format!("Set {t} ({name}) to {text}."),
+            Some(why) => anyhow::bail!("{why}"),
+            None => {
+                let field = s.focus_field(&f, &t, clear).await?;
+                let what = if text.is_empty() && clear {
+                    format!("Emptied {t} ({name})")
+                } else {
+                    format!("Typed {} characters into {t} ({name})", text.chars().count())
+                };
+                let note = if field { "." } else { ", which is not a text field: the keys went to it anyway." };
+                s.doing = format!("{what}{note}");
+                if text.is_empty() && clear {
+                    s.press(&f, "Delete").await?;
+                } else {
+                    s.insert_text(&f, text).await?;
+                }
+            }
+        }
+        if submit {
+            s.doing = format!("{} Then pressed Enter.", s.doing);
+            s.press(&f, "Enter").await?;
+        }
+        s.report(s.doing.clone()).await
+    }
+
+    /// Types where the caret is: for editors whose text is drawn on a canvas or that move
+    /// the focus on by themselves.
+    async fn type_at_focus(
+        s: &mut Session,
+        text: &str,
+        clear: bool,
+        submit: bool,
+        frame: Option<String>,
+    ) -> anyhow::Result<VmOutput> {
+        let f = match frame {
+            Some(_) => s.frame(frame.as_deref()).await?,
+            None => s.focused_frame().await?,
+        };
+        s.doing = format!("Typed {} characters where the focus is.", text.chars().count());
+        if clear {
+            s.press(&f, "Control+a").await?;
+            s.press(&f, "Delete").await?;
+        }
+        if !text.is_empty() {
+            s.insert_text(&f, text).await?;
+        }
+        if submit {
+            s.doing = format!("{} Then pressed Enter.", s.doing);
+            s.press(&f, "Enter").await?;
+        }
+        s.report(s.doing.clone()).await
+    }
+
+    async fn drag(s: &mut Session, from: Spot, to: Spot, frame: Option<String>) -> anyhow::Result<VmOutput> {
+        // Both ends must be on screen at once; the start is the one that has to be reached.
+        s.aim(&to, frame.as_deref()).await?;
+        let a = s.aim(&from, frame.as_deref()).await?;
+        let start = *a.point.as_ref().map_err(|c| cannot_reach(&a.name, c))?;
+        let b = s.aim_still(&to, frame.as_deref()).await?;
+        if a.frame != b.frame {
+            anyhow::bail!("cannot drag from one frame to another");
+        }
+        // What is over the end (another card, the handle of a slider) is no obstacle to a drop.
+        let end = b.point.clone().unwrap_or(b.center);
+        if !(0.0..b.view.0).contains(&end.0) || !(0.0..b.view.1).contains(&end.1) {
+            anyhow::bail!("{} and {} are not on screen at the same time; drag in shorter steps", a.name, b.name);
+        }
+        s.doing = format!("Dragged {} to {}.", a.name, b.name);
+        let mut steps = s.path_to(start, a.size, a.view);
+        steps.push(Mouse::Pause(human_ms(110.0, 0.45, 30.0, 500.0) as u64));
+        steps.push(Mouse::Down(0));
+        steps.push(Mouse::Pause(human_ms(180.0, 0.3, 100.0, 400.0) as u64));
+        s.mouse_steps(&a.frame, steps, &[]).await?;
+        let (ox, oy) = s.frame_offset(&a.frame).await?;
+        let points = json!([start.0 - ox, start.1 - oy, end.0 - ox, end.1 - oy]);
+        let native = s.gx(&a.frame, &format!("gx.dnd(...{points})")).await?;
+        if !native.is_null() {
+            s.mouse_steps(&a.frame, vec![Mouse::Up(0)], &[]).await?;
+            s.gx(&a.frame, "gx.dndEnd()").await?;
+            if native == false {
+                s.doing = format!("Dragged {} to {}, which does not take it.", a.name, b.name);
+            }
+            return s.report(s.doing.clone()).await;
+        }
+        let mut steps: Vec<Mouse> =
+            mouse_path(start, end, b.size, a.view).into_iter().map(|(x, y, ms)| Mouse::Move(x, y, ms)).collect();
+        // Drop targets notice a pointer that moves over them, not one that arrives.
+        steps.push(Mouse::Move(end.0 + 1.0, end.1, 30));
+        steps.push(Mouse::Move(end.0, end.1, 30));
+        steps.push(Mouse::Pause(human_ms(180.0, 0.3, 100.0, 400.0) as u64));
+        steps.push(Mouse::Up(0));
+        s.mouse_steps(&a.frame, steps, &[]).await?;
+        s.report(s.doing.clone()).await
+    }
+
+    async fn scroll(
+        s: &mut Session,
+        selector: Option<String>,
+        direction: Option<String>,
+        amount: Option<f64>,
+        frame: Option<String>,
+    ) -> anyhow::Result<VmOutput> {
+        let (f, t) = match &selector {
+            Some(sel) => s.place(sel, frame.as_deref()).await.map(|(f, t)| (f, Some(t)))?,
+            None => (s.frame(frame.as_deref()).await?, None),
+        };
+        let Some(dir) = direction.map(|d| d.trim().to_ascii_lowercase()).filter(|d| !d.is_empty()) else {
+            let Some(t) = t else {
+                anyhow::bail!(
+                    "give direction (up, down, left, right, top, bottom), or selector to scroll to an element"
+                )
+            };
+            s.locate_in(&f, &js(&t)).await?.ok_or_else(|| missing(&t))?;
+            s.doing = format!("Scrolled to {t}.");
+            return s.report_screen(s.doing.clone()).await;
+        };
+        let (dx, dy, end) = match dir.as_str() {
+            "down" => (0.0, 1.0, false),
+            "up" => (0.0, -1.0, false),
+            "right" => (1.0, 0.0, false),
+            "left" => (-1.0, 0.0, false),
+            "bottom" => (0.0, 1.0, true),
+            "top" => (0.0, -1.0, true),
+            d => anyhow::bail!("unknown direction {d:?}; use up, down, left, right, top or bottom"),
+        };
+        let sel = match &t {
+            Some(t) => {
+                s.locate_in(&f, &js(t)).await?.ok_or_else(|| missing(t))?;
+                js(t)
+            }
+            None => "null".into(),
+        };
+        let (ox, oy) = s.frame_offset(&f).await?;
+        let (mx, my) = (s.mouse.0 - ox, s.mouse.1 - oy);
+        let to = s.gx(&f, &format!("gx.wheel({sel}, {dx}, {dy}, {mx}, {my})")).await?;
+        let n = |v: &Value, k: &str| v[k].as_f64().unwrap_or(0.0);
+        if to["end"] == true {
+            let what = if n(&to, "max") > 0.0 { "is already at that end" } else { "does not scroll that way" };
+            return Ok(VmOutput::text(format!("It {what}.\n{}", s.head().await?)));
+        }
+        s.doing = format!("Scrolled {}{dir}.", if end { "to the " } else { "" });
+        let far = if end { n(&to, "max") + 1.0 } else { n(&to, "size") * 0.9 * amount.unwrap_or(1.0).clamp(0.1, 20.0) };
+        let mut moved = false;
+        if let (false, Some(x), Some(y)) = (end, to["x"].as_f64(), to["y"].as_f64()) {
+            let view = s.viewport().await?;
+            let point = (x + ox, y + oy);
+            if (point.0 - s.mouse.0).hypot(point.1 - s.mouse.1) > 1.0 {
+                let steps = s.path_to(point, 100.0, view);
+                s.mouse_steps(&f, steps, &[]).await?;
+            }
+            // A long way goes in bigger turns, not in more of them.
+            let notch = WHEEL_NOTCH.max(far / 25.0);
+            let notches = (far / notch).round().max(1.0) as usize;
+            s.wheel(&f, notches, (dx * notch, dy * notch), view).await?;
+            moved = s.scrolled(&f, dy != 0.0).await? != n(&to, "at");
+        }
+        // To an end, or where the wheel does nothing.
+        if !moved {
+            s.gx(&f, &format!("gx.scrollBy({}, {})", dx * far, dy * far)).await?;
+            s.scrolled(&f, dy != 0.0).await?;
+        }
+        let now = s.gx(&f, &format!("gx.scrolled({})", dy != 0.0)).await?;
+        let what = format!("{} It is at {} of {} px.", s.doing, n(&now, "at"), n(&now, "max"));
+        s.report_screen(what).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn wait(
+        s: &mut Session,
+        text: Option<String>,
+        gone: Option<String>,
+        selector: Option<String>,
+        url: Option<String>,
+        ms: Option<u64>,
+        frame: Option<String>,
+    ) -> anyhow::Result<VmOutput> {
+        let given = |v: Option<String>| v.filter(|t| !t.trim().is_empty());
+        let (text, gone, selector, url) = (given(text), given(gone), given(selector), given(url));
+        if text.is_none() && gone.is_none() && selector.is_none() && url.is_none() {
+            let ms = ms.unwrap_or(1000).min(MAX_WAIT);
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            return s.report(format!("Waited {ms} ms.")).await;
+        }
+        let ms = ms.unwrap_or(10_000).min(MAX_WAIT);
+        let start = tokio::time::Instant::now();
+        let quoted = |v: &Option<String>| v.as_deref().map_or("null".into(), js);
+        // An element is looked for where it is said to be; text wherever the page shows it.
+        let (home, sel) = match &selector {
+            Some(sel) if ref_number(target(sel)).is_some() => {
+                s.place(sel, None).await.map(|(f, t)| (Some(f), Some(t)))?
+            }
+            sel => (None, sel.clone()),
+        };
+        loop {
+            let fatal = |e: &anyhow::Error| is_disconnect(e) || is_tab_gone(e) || is_dialog(e);
+            let mut places = match (&home, &frame) {
+                (Some(f), _) => vec![f.clone()],
+                (None, Some(_)) => match s.frame(frame.as_deref()).await {
+                    Ok(f) => vec![f],
+                    Err(e) if fatal(&e) => return Err(e),
+                    Err(_) => Vec::new(),
+                },
+                (None, None) => vec![Frame::default()],
+            };
+            if home.is_none() && frame.is_none() {
+                places.extend(s.frames.iter().cloned());
+            }
+            let call = format!("gx.check({}, {}, {})", quoted(&text), quoted(&gone), quoted(&sel));
+            let (mut has_text, mut is_gone, mut has_el) = (text.is_none(), true, sel.is_none());
+            for (i, f) in places.iter().enumerate() {
+                match s.gx(f, &call).await {
+                    Ok(r) => {
+                        has_text |= r[0] == true;
+                        is_gone &= r[1] == true;
+                        has_el |= r[2] == true;
+                    }
+                    Err(e) if fatal(&e) || e.to_string().contains("CSS selector") => return Err(e),
+                    // Between two pages there is nothing to ask; a frame that went away has nothing.
+                    Err(_) if i == 0 => is_gone = gone.is_none(),
+                    Err(_) => {}
+                }
+            }
+            let mut left = Vec::new();
+            if let Some(t) = text.as_ref().filter(|_| !has_text) {
+                left.push(format!("the text {t:?} is not on the page"));
+            }
+            if let Some(t) = gone.as_ref().filter(|_| !is_gone) {
+                left.push(format!("the text {t:?} is still on the page"));
+            }
+            if let Some(t) = sel.as_ref().filter(|_| !has_el) {
+                left.push(format!("nothing visible matches {t:?}"));
+            }
+            if let Some(u) = &url {
+                let now = s.top_url().await?;
+                if !url_matches(&now, u) {
+                    left.push(format!("the address is {now}"));
+                }
+            }
+            let waited = start.elapsed();
+            if left.is_empty() {
+                return s.report(format!("It is there after {:.1} s.", waited.as_secs_f64())).await;
+            }
+            if waited >= Duration::from_millis(ms) {
+                anyhow::bail!("after {:.1} s {}", waited.as_secs_f64(), left.join(" and "));
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+
+    async fn snapshot(
+        s: &mut Session,
+        selector: Option<String>,
+        query: Option<String>,
+        interactive: bool,
+        offset: usize,
+        frame: Option<String>,
+    ) -> anyhow::Result<VmOutput> {
+        s.wait_ready(tokio::time::Instant::now() + LOAD).await?;
+        let (f, t) = match &selector {
+            Some(sel) => s.place(sel, frame.as_deref()).await.map(|(f, t)| (f, Some(t)))?,
+            None => (s.frame(frame.as_deref()).await?, None),
+        };
+        let look = s.look(&f, t.as_deref()).await?;
+        let words: Vec<String> = query.iter().flat_map(|q| q.split_whitespace()).map(str::to_lowercase).collect();
+        let lines: Vec<&Line> = look
+            .lines
+            .iter()
+            .filter(|l| !interactive || l.control)
+            .filter(|l| {
+                let text = l.text.to_lowercase();
+                words.iter().all(|w| text.contains(w))
+            })
+            .collect();
+        let mut out = s.head().await?;
+        if lines.is_empty() {
+            out.push_str(&match look.lines.len() {
+                0 => "\nThe page shows no text or controls; take a screenshot to see it.".to_string(),
+                n => format!("\nNone of the {n} lines match."),
+            });
+            return Ok(VmOutput::text(out));
+        }
+        if offset >= lines.len() {
+            anyhow::bail!("offset {offset} is past the end: there are {} lines", lines.len());
+        }
+        let (text, n) = fit(lines[offset..].iter().map(|l| l.text.as_str()), MAX_SNAPSHOT);
+        let end = offset + n;
+        out.push_str(&match (offset, end == lines.len()) {
+            (0, true) => format!("\nsnapshot:{text}"),
+            _ => format!("\nsnapshot, lines {offset} to {} of {}:{text}", end - 1, lines.len()),
+        });
+        if end < lines.len() {
+            out.push_str(&format!("\n… go on with offset {end}, or narrow it with query, interactive or selector"));
+        }
+        Ok(VmOutput::text(out))
+    }
+
+    /// A screenshot of an element, or with refs drawn on the controls.
+    async fn picture(
+        s: &mut Session,
+        selector: Option<String>,
+        labels: bool,
+        frame: Option<String>,
+    ) -> anyhow::Result<VmOutput> {
+        let mut text = String::new();
+        let clip = match &selector {
+            Some(sel) => {
+                let (f, t) = s.place(sel, frame.as_deref()).await?;
+                let b = s.locate_in(&f, &js(&t)).await?.ok_or_else(|| missing(&t))?;
+                let (l, u) = (b.left.max(0.0).floor(), b.top.max(0.0).floor());
+                let (r, d) = ((b.left + b.width).min(b.vw).ceil(), (b.top + b.height).min(b.vh).ceil());
+                if r - l < 1.0 || d - u < 1.0 {
+                    anyhow::bail!("{t} takes no room on screen");
+                }
+                text = format!("\n{t}, at ({l}, {u}) in the viewport, {}x{}", r - l, d - u);
+                Some([l, u, r - l, d - u])
+            }
+            None => None,
+        };
+        let mut drawn = Vec::new();
+        if labels {
+            // A look gives every control its ref. The agent does not see this one, so what
+            // it saw last stays what changes are told against.
+            let seen = s.seen.take();
+            s.look(&Frame::default(), None).await?;
+            s.seen = seen;
+            drawn.push(Frame::default());
+            drawn.extend(s.frames.iter().cloned());
+            for f in &drawn {
+                let _ = s.gx(f, "gx.labels(true)").await;
+            }
+        }
+        let image = s.screenshot(clip).await;
+        for f in &drawn {
+            let _ = s.gx(f, "gx.labels(false)").await;
+        }
+        let image = image?;
+        if clip.is_none() {
+            let (w, h) = s.viewport().await?;
+            text.push_str(&format!("\nviewport: {w}x{h}"));
+        }
+        if labels {
+            text.push_str("\nThe labels are refs: pass one as selector.");
+        }
+        Ok(VmOutput { text: format!("{}{text}", s.head().await?), images: vec![image], ..Default::default() })
+    }
+
+    async fn text(
+        s: &mut Session,
+        selector: Option<String>,
+        offset: usize,
+        frame: Option<String>,
+    ) -> anyhow::Result<VmOutput> {
+        let (f, t) = match &selector {
+            Some(sel) => s.place(sel, frame.as_deref()).await.map(|(f, t)| (f, Some(t)))?,
+            None => (s.frame(frame.as_deref()).await?, None),
+        };
+        let v = s.gx(&f, &format!("gx.text({})", t.as_deref().map_or("null".into(), js))).await?;
+        let text = v.as_str().ok_or_else(|| missing(t.as_deref().unwrap_or("body")))?;
+        Ok(VmOutput::text(clip_from(text, offset)?))
+    }
+}
+
+/// The mouse cannot get to an element.
+fn cannot_reach(name: &str, cover: &str) -> anyhow::Error {
+    if cover.is_empty() {
+        anyhow::anyhow!("the mouse cannot reach {name}: it takes no room on screen")
+    } else {
+        anyhow::anyhow!("the mouse cannot reach {name}: {cover} covers it")
+    }
+}
+
+/// The newest lines of a log that have all the words of `query`, as many as fit.
+fn log(what: &str, lines: &[String], query: Option<&str>) -> String {
+    let words: Vec<String> = query.unwrap_or("").split_whitespace().map(str::to_lowercase).collect();
+    let found: Vec<&String> = lines
+        .iter()
+        .filter(|l| {
+            let l = l.to_lowercase();
+            words.iter().all(|w| l.contains(w))
+        })
+        .collect();
+    if found.is_empty() {
+        return if words.is_empty() {
+            format!("No {what}s since the page was opened.")
+        } else {
+            format!("No {what} matches.")
+        };
+    }
+    let (_, n) = fit(found.iter().rev().map(|l| l.as_str()), MAX_LOG);
+    let (text, _) = fit(found[found.len() - n..].iter().map(|l| l.as_str()), usize::MAX);
+    let part = if n < found.len() { format!("the last {n} of {}", found.len()) } else { found.len().to_string() };
+    format!("{what}s ({part}):{text}")
 }
 
 /// Refuses unless the page and every frame down to the field (`urls`, the page first)
@@ -1887,7 +3387,16 @@ mod tests {
 
     #[test]
     fn scrolls_only_what_is_out_of_view() {
-        let t = |top: f64, height: f64| Target { left: 100.0, top, width: 100.0, height, vw: 1280.0, vh: 800.0 };
+        let t = |top: f64, height: f64| Target {
+            left: 100.0,
+            top,
+            width: 100.0,
+            height,
+            vw: 1280.0,
+            vh: 800.0,
+            up: true,
+            down: true,
+        };
         assert_eq!(scroll_needed(&t(300.0, 40.0)), 0.0);
         assert!(scroll_needed(&t(1500.0, 40.0)) > 0.0);
         assert!(scroll_needed(&t(-400.0, 40.0)) < 0.0);

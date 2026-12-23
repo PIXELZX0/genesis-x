@@ -148,7 +148,14 @@ async fn dispatch(g: &Shared, req: VmRequest) -> anyhow::Result<VmOutput> {
         }
         VmRequest::ListDir { path } => fs::list(&g.resolve(&path)).await,
         VmRequest::Desktop { action } => desktop::run(action).await,
-        VmRequest::Browser { action } => g.browser.run(action).await,
+        VmRequest::Browser { mut action } => {
+            if let gx_proto::vm::BrowserAction::Upload { paths, .. } = &mut action {
+                for p in paths {
+                    *p = g.resolve(p).display().to_string();
+                }
+            }
+            g.browser.run(action).await
+        }
         VmRequest::McpCall { server, command, args, env, message } => {
             g.mcp.call(&server, &command, &args, &env, &g.root, message).await
         }

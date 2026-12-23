@@ -112,6 +112,54 @@ pub enum DesktopAction {
         #[serde(default)]
         amount: Option<u32>,
     },
+    /// A click with everything a click can have, at (x, y) or, without them, where the
+    /// pointer is. `Click` stays for computers from before it.
+    ClickWith {
+        #[serde(default)]
+        x: Option<i32>,
+        #[serde(default)]
+        y: Option<i32>,
+        /// left (default), middle or right.
+        #[serde(default)]
+        button: Option<String>,
+        /// 1 to 3.
+        count: u32,
+        /// Keys held during the click, e.g. `ctrl+shift`.
+        #[serde(default)]
+        modifiers: Option<String>,
+    },
+    /// Presses or releases the left button where the pointer is, or at (x, y).
+    MouseButton {
+        down: bool,
+        #[serde(default)]
+        x: Option<i32>,
+        #[serde(default)]
+        y: Option<i32>,
+    },
+    /// Holds a key or combination down for a while.
+    HoldKey {
+        keys: String,
+        ms: u64,
+    },
+    /// A region of the screen, enlarged. The corners are in screenshot pixels.
+    Zoom {
+        x: i32,
+        y: i32,
+        to_x: i32,
+        to_y: i32,
+    },
+    /// The open windows: id, app, title, place, and which has the focus.
+    Windows,
+    /// Brings a window to the front: its id from `Windows`, or a part of its title or app.
+    FocusWindow {
+        window: String,
+    },
+    /// The controls of the active window as its accessibility tree has them, each with
+    /// where to click it. `query` keeps those whose line has all its words.
+    Elements {
+        #[serde(default)]
+        query: Option<String>,
+    },
     /// Clicks (x, y) and types a secret from the vault into the window that has focus
     /// then, unless that window is a web browser (pages get secrets only through
     /// BrowserAction::Fill, which checks their site). The result never repeats the
@@ -123,6 +171,35 @@ pub enum DesktopAction {
     },
 }
 
+impl DesktopAction {
+    /// Whether nodes and computers from before `FEATURE_GUI_TOOLS` do not know it.
+    pub fn is_gui_tools(&self) -> bool {
+        matches!(
+            self,
+            Self::ClickWith { .. }
+                | Self::MouseButton { .. }
+                | Self::HoldKey { .. }
+                | Self::Zoom { .. }
+                | Self::Windows
+                | Self::FocusWindow { .. }
+                | Self::Elements { .. }
+        )
+    }
+}
+
+/// Where a mouse action goes: an element, or a point in the page's viewport.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Spot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selector: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<f64>,
+}
+
+/// What the browser does. A `selector` is a CSS selector or the ref (`e12`) a snapshot
+/// gave an element; a ref also says which frame the element is in, so it needs no `frame`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum BrowserAction {
@@ -160,6 +237,152 @@ pub enum BrowserAction {
         frame: Option<String>,
     },
     Back,
+    Forward,
+    Reload,
+    /// The page's structure as text: headings, text and controls, each control with a ref.
+    Snapshot {
+        /// Only this element's part of the page.
+        #[serde(default)]
+        selector: Option<String>,
+        /// Only the lines that have all these words.
+        #[serde(default)]
+        query: Option<String>,
+        /// Only what can be clicked or typed into.
+        #[serde(default)]
+        interactive: bool,
+        /// The first line to return, for a page longer than one result.
+        #[serde(default)]
+        offset: usize,
+        #[serde(default)]
+        frame: Option<String>,
+    },
+    /// A click with everything a click can have. `Click` stays for computers from before it.
+    ClickWith {
+        #[serde(flatten)]
+        at: Spot,
+        /// left (default), middle or right.
+        #[serde(default)]
+        button: Option<String>,
+        /// 1 to 3.
+        count: u32,
+        /// Keys held during the click, e.g. `Control+Shift`.
+        #[serde(default)]
+        modifiers: Option<String>,
+        #[serde(default)]
+        frame: Option<String>,
+    },
+    /// `Type` that can replace what is in the field, press Enter after, or both. With an
+    /// empty selector it types where the focus is.
+    TypeWith {
+        selector: String,
+        text: String,
+        #[serde(default)]
+        clear: bool,
+        #[serde(default)]
+        submit: bool,
+        #[serde(default)]
+        frame: Option<String>,
+    },
+    /// Chooses options of a `<select>` by their value or text.
+    Select {
+        selector: String,
+        values: Vec<String>,
+        #[serde(default)]
+        frame: Option<String>,
+    },
+    Hover {
+        #[serde(flatten)]
+        at: Spot,
+        #[serde(default)]
+        frame: Option<String>,
+    },
+    Drag {
+        from: Spot,
+        to: Spot,
+        #[serde(default)]
+        frame: Option<String>,
+    },
+    /// Turns the wheel over the page or an element, or with no `direction` brings the
+    /// element into view. `amount` is in screenfuls.
+    Scroll {
+        #[serde(default)]
+        selector: Option<String>,
+        #[serde(default)]
+        direction: Option<String>,
+        #[serde(default)]
+        amount: Option<f64>,
+        #[serde(default)]
+        frame: Option<String>,
+    },
+    /// Waits until everything given holds: the text is on the page, `gone` is not, the
+    /// selector matches something visible, the address contains `url` (or matches it with
+    /// `*`). With none of them it waits `ms`; else that is the longest it waits.
+    Wait {
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        gone: Option<String>,
+        #[serde(default)]
+        selector: Option<String>,
+        #[serde(default)]
+        url: Option<String>,
+        #[serde(default)]
+        ms: Option<u64>,
+        #[serde(default)]
+        frame: Option<String>,
+    },
+    /// Answers the page's open dialog (confirm, prompt).
+    Dialog {
+        accept: bool,
+        #[serde(default)]
+        text: Option<String>,
+    },
+    /// Puts files of the computer into a file field.
+    Upload {
+        selector: String,
+        paths: Vec<String>,
+        #[serde(default)]
+        frame: Option<String>,
+    },
+    /// A screenshot of an element, or with the refs drawn on the controls.
+    ScreenshotWith {
+        #[serde(default)]
+        selector: Option<String>,
+        #[serde(default)]
+        labels: bool,
+        #[serde(default)]
+        frame: Option<String>,
+    },
+    /// Text of the page or an element from byte `offset` on.
+    TextFrom {
+        #[serde(default)]
+        selector: Option<String>,
+        offset: usize,
+        #[serde(default)]
+        frame: Option<String>,
+    },
+    Tabs,
+    NewTab {
+        #[serde(default)]
+        url: Option<String>,
+    },
+    SwitchTab {
+        tab: String,
+    },
+    CloseTab {
+        #[serde(default)]
+        tab: Option<String>,
+    },
+    /// Console messages and uncaught errors since the page was opened.
+    Console {
+        #[serde(default)]
+        query: Option<String>,
+    },
+    /// Requests since the page was opened.
+    Network {
+        #[serde(default)]
+        query: Option<String>,
+    },
     /// Types a secret from the vault into a field of the page or of one of its frames,
     /// at a person's pace, after checking that the page and every frame down to the
     /// field are on one of `sites` (host names; a subdomain matches its parent; empty
@@ -199,6 +422,24 @@ impl BrowserAction {
     /// carry vault secrets or credentials and only the control plane sends them.
     pub fn for_model(&self) -> bool {
         !matches!(self, Self::Fill { .. } | Self::PasskeyRequest { .. } | Self::PasskeyRespond { .. })
+    }
+
+    /// Whether nodes and computers from before `FEATURE_GUI_TOOLS` do not know it.
+    pub fn is_gui_tools(&self) -> bool {
+        !matches!(
+            self,
+            Self::Navigate { .. }
+                | Self::Click { .. }
+                | Self::Type { .. }
+                | Self::Press { .. }
+                | Self::Screenshot
+                | Self::GetText { .. }
+                | Self::Eval { .. }
+                | Self::Back
+                | Self::Fill { .. }
+                | Self::PasskeyRequest { .. }
+                | Self::PasskeyRespond { .. }
+        )
     }
 }
 
