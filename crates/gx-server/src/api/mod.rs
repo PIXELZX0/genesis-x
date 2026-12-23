@@ -239,6 +239,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/orgs/{org}/widgets/home", get(widgets::home))
         .route("/api/widgets/{id}", get(widgets::get).patch(widgets::update).delete(widgets::delete))
         .route("/api/widgets/{id}/refresh", post(widgets::refresh))
+        .route("/api/orgs/{org}/widget-components", get(widgets::component_list))
+        .route("/api/widget-components/{id}", get(widgets::component_get).delete(widgets::component_delete))
         .route("/api/orgs/{org}/approvals", get(approvals::list))
         .route("/api/approvals/{id}", post(approvals::decide))
         .route("/api/approvals/{id}/secret", post(approvals::answer_secret))

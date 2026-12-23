@@ -11,6 +11,7 @@ import { SAMPLES } from '../components/widget/samples'
 import { useOrg } from '../ctx'
 import { ago } from '../format'
 import { t, type Key } from '../i18n'
+import { Components, useWidgetComponents } from './WidgetComponents'
 
 export const widgetsKey = (org: string) => ['widgets', org]
 
@@ -24,11 +25,15 @@ export const mainFamily = (w: CustomWidget): Family => families(w.layout).find((
 
 const agentName = (w: CustomWidget) => w.agent?.name ?? t('widgets.agentGone')
 
-/** Custom widgets: what agents made for the signed-in person, for their Home Screen, Lock Screen and Mac desktop. */
+/** What the person asks an agent to make: a widget (with an idea, and components to use) or a component. */
+type Making = { idea?: string; use?: string[]; component?: boolean }
+
+/** Custom widgets: what agents made for the signed-in person, for their Home Screen, Lock Screen and Mac desktop; and the components they are made of. */
 export default function Widgets() {
   const list = useWidgets()
-  const [making, setMaking] = useState<string | false>(false)
+  const [making, setMaking] = useState<Making | null>(null)
   const [params, setParams] = useSearchParams()
+  const tab = params.get('tab') === 'components' ? 'components' : 'widgets'
   const open = params.get('open')
   const setOpen = (id: string | null) => setParams(id ? { open: id } : {}, { replace: true })
   const [tip, setTip] = useState(() => localStorage.getItem('gx.widgets.tip') !== 'off')
@@ -39,18 +44,36 @@ export default function Widgets() {
     <Page>
       <PageHeader
         title={t('nav.widgets')}
-        subtitle={t('widgets.subtitle')}
+        subtitle={t(tab === 'components' ? 'widgets.componentsSubtitle' : 'widgets.subtitle')}
         actions={
-          !none && (
-            <Button variant="primary" icon={<Sparkles size={15} />} onClick={() => setMaking('')}>
-              {t('widgets.make')}
+          tab === 'components' ? (
+            <Button variant="primary" icon={<Sparkles size={15} />} onClick={() => setMaking({ component: true })}>
+              {t('widgets.makeComponent')}
             </Button>
+          ) : (
+            !none && (
+              <Button variant="primary" icon={<Sparkles size={15} />} onClick={() => setMaking({})}>
+                {t('widgets.make')}
+              </Button>
+            )
           )
         }
       />
-      <ErrorText error={list.error} />
-      {none ? (
-        <EmptyWidgets onMake={setMaking} />
+      <Segmented
+        className="mt-5"
+        label={t('nav.widgets')}
+        value={tab}
+        onChange={(v) => setParams(v === 'components' ? { tab: v } : {}, { replace: true })}
+        options={[
+          { id: 'widgets', label: t('nav.widgets') },
+          { id: 'components', label: t('widgets.components') },
+        ]}
+      />
+      {tab === 'widgets' && <ErrorText error={list.error} />}
+      {tab === 'components' ? (
+        <Components open={params.get('component')} onOpen={(c) => setParams(c ? { tab, component: c } : { tab }, { replace: true })} onUse={(name) => setMaking({ use: [name] })} />
+      ) : none ? (
+        <EmptyWidgets onMake={(idea) => setMaking({ idea })} />
       ) : (
         <div className="mt-6 flex flex-col gap-4">
           {tip && list.data && (
@@ -70,7 +93,7 @@ export default function Widgets() {
           </div>
         </div>
       )}
-      {making !== false && <MakeWidget idea={making} onClose={() => setMaking(false)} />}
+      {making && <MakeWidget {...making} onClose={() => setMaking(null)} />}
       {shown && <WidgetDetail w={shown} onClose={() => setOpen(null)} />}
     </Page>
   )
@@ -144,18 +167,26 @@ function EmptyWidgets({ onMake }: { onMake: (idea: string) => void }) {
   )
 }
 
-/** Pick an agent and say what the widget should show; the agent makes it in a new chat. */
-export function MakeWidget({ onClose, agentId, idea = '' }: { onClose: () => void; agentId?: string; idea?: string }) {
+const COMPONENT_IDEAS: Key[] = ['widgets.componentIdea.stock', 'widgets.componentIdea.sensor', 'widgets.componentIdea.person', 'widgets.componentIdea.score']
+
+/**
+ * Pick an agent and say what the widget should show, or what the component should be; the
+ * agent makes it in a new chat. A widget may name components for the agent to use.
+ */
+export function MakeWidget({ onClose, agentId, idea = '', use = [], component = false }: { onClose: () => void; agentId?: string } & Making) {
   const { org } = useOrg()
   const nav = useNavigate()
   const agents = useQuery({ queryKey: ['agents', org.id], queryFn: () => api<Agent[]>(`/api/orgs/${org.id}/agents`) })
   const [agent, setAgent] = useState(agentId ?? '')
   const [what, setWhat] = useState(idea)
+  const [parts, setParts] = useState(use)
+  const components = useWidgetComponents(!component)
   const picked = agent || agents.data?.[0]?.id || ''
   const start = useMutation({
     mutationFn: async () => {
       const s = await post<{ id: string }>(`/api/agents/${picked}/sessions`)
-      await post(`/api/sessions/${s.id}/messages`, { text: t('widgets.prompt', { what: what.trim() }), images: [], attachments: [] })
+      const text = [t(component ? 'widgets.componentPrompt' : 'widgets.prompt', { what: what.trim() }), parts.length > 0 && t('widgets.promptUse', { names: parts.join(', ') })].filter(Boolean).join('\n\n')
+      await post(`/api/sessions/${s.id}/messages`, { text, images: [], attachments: [] })
       return s
     },
     onSuccess: (s) => nav(`/chat/${s.id}`),
@@ -163,8 +194,8 @@ export function MakeWidget({ onClose, agentId, idea = '' }: { onClose: () => voi
   const shell = agents.data?.find((a) => a.id === picked)?.tools.includes('shell')
   return (
     <Modal
-      title={t('widgets.makeTitle')}
-      subtitle={t('widgets.makeSubtitle')}
+      title={t(component ? 'widgets.makeComponent' : 'widgets.makeTitle')}
+      subtitle={t(component ? 'widgets.makeComponentSubtitle' : 'widgets.makeSubtitle')}
       onClose={onClose}
       width={600}
       footer={
@@ -176,7 +207,7 @@ export function MakeWidget({ onClose, agentId, idea = '' }: { onClose: () => voi
         </>
       }
     >
-      <Field group label={t('widgets.agent')} hint={shell === false ? t('widgets.noShell') : undefined}>
+      <Field group label={t('widgets.agent')} hint={shell === false && !component ? t('widgets.noShell') : undefined}>
         <div className="flex flex-wrap gap-2">
           {agents.data?.map((a) => (
             <button
@@ -189,18 +220,38 @@ export function MakeWidget({ onClose, agentId, idea = '' }: { onClose: () => voi
           ))}
         </div>
       </Field>
-      <Field label={t('widgets.what')}>
-        <Textarea rows={3} value={what} autoFocus placeholder={t('widgets.whatPlaceholder')} onChange={(e) => setWhat(e.target.value)} />
+      <Field label={t(component ? 'widgets.componentWhat' : 'widgets.what')}>
+        <Textarea rows={3} value={what} autoFocus placeholder={t(component ? 'widgets.componentWhatPlaceholder' : 'widgets.whatPlaceholder')} onChange={(e) => setWhat(e.target.value)} />
       </Field>
       <Field group label={t('widgets.ideas')}>
         <div className="flex flex-wrap gap-2">
-          {IDEAS.map((k) => (
+          {(component ? COMPONENT_IDEAS : IDEAS).map((k) => (
             <button key={k} onClick={() => setWhat(t(k))} className={cx('flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12.5px]', what === t(k) ? 'border-fg text-fg' : 'border-line-strong text-fg-2 hover:text-fg')}>
               <Sparkles size={12} /> {t(k)}
             </button>
           ))}
         </div>
       </Field>
+      {!component && !!components.data?.length && (
+        <Field group label={t('widgets.useComponents')} hint={t('widgets.useComponentsHint')}>
+          <div className="flex flex-wrap gap-2">
+            {components.data.map((c) => {
+              const on = parts.includes(c.name)
+              return (
+                <button
+                  key={c.id ?? c.name}
+                  aria-pressed={on}
+                  title={c.builtin ? undefined : c.description}
+                  onClick={() => setParts(on ? parts.filter((p) => p !== c.name) : [...parts, c.name])}
+                  className={cx('cursor-pointer rounded-[4px] border px-2 py-0.5 font-mono text-[11.5px]', on ? 'border-fg text-fg' : 'border-line-strong text-fg-2 hover:text-fg')}
+                >
+                  {c.name}
+                </button>
+              )
+            })}
+          </div>
+        </Field>
+      )}
       <ErrorText error={start.error} />
     </Modal>
   )
@@ -264,6 +315,15 @@ export function WidgetDetail({ w, onClose }: { w: CustomWidget; onClose: () => v
           <WidgetView layout={w.layout} data={w.data} family={family} scale={family === 'extra_large' ? 0.8 : 1} />
         </div>
       </div>
+      {!!w.components?.length && (
+        <Field group label={t('widgets.components')}>
+          <div className="flex flex-wrap gap-2">
+            {w.components.map((c) => (
+              <Tag key={c}>{c}</Tag>
+            ))}
+          </div>
+        </Field>
+      )}
       <Field group label={t('widgets.data')} hint={t('widgets.dataHint')}>
         <pre className="max-h-[180px] overflow-auto rounded-ui border border-line bg-bg px-3 py-2.5 font-mono text-[12px] leading-[1.5] text-fg-2">{JSON.stringify(w.data, null, 2)}</pre>
       </Field>

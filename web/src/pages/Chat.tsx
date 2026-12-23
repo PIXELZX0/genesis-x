@@ -24,7 +24,7 @@ import { ListRow, NewChat, RoomAvatar, RoomView, roomPreview } from './ChatRooms
 import { useRooms, type Room } from '../rooms'
 import { useFileLimits } from './SystemFiles'
 import { locale, t, tr } from '../i18n'
-import { WidgetCard, widgetId } from '../components/widget/ChatCard'
+import { widgetCard } from '../components/widget/ChatCard'
 
 export default function Chat() {
   const { sessionId, roomId } = useParams()
@@ -893,9 +893,9 @@ function Transcript({ sessionId, messages, compactions, streaming, thinking, liv
           nodes.push({ key: b.id, kind: 'other', el: <SentFiles input={b.input} result={ctx.results[b.id]} live={ctx.live[b.id]} /> })
         } else if (b.type === 'tool_use') {
           nodes.push({ key: b.id, kind: 'step', step: { key: b.id, kind: 'tool', tool: b } })
-          // A widget the agent made or changed shows under its call.
-          const id = b.name === 'widget' && ['create', 'update'].includes(String(b.input.action)) && widgetId(ctx.results[b.id], ctx.live[b.id])
-          if (id) nodes.push({ key: `${b.id}-widget`, kind: 'other', el: <WidgetCard id={id} /> })
+          // A widget or component the agent made or changed shows under its call.
+          const card = b.name === 'widget' && widgetCard(b.input.action, ctx.results[b.id], ctx.live[b.id])
+          if (card) nodes.push({ key: `${b.id}-widget`, kind: 'other', el: card })
         }
       })
     }

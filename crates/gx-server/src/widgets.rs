@@ -4,13 +4,18 @@
 //! description: stacks of text, icons, gauges, bars and charts, with `{{bindings}}` to
 //! its data. The panel, the app and the widget extension draw the same description
 //! (`web/src/components/widget/`, `ios/Shared/Widgets/`), and this module checks it
-//! before it is stored, so a widget that saved also draws everywhere.
+//! before it is stored, so a widget that saved also draws everywhere. Layouts may also use
+//! ready-made components, which `widget_components.rs` turns into plain nodes first.
 //!
 //! Its data changes in two ways: the agent sets it (`widget` with `set_data`, also from
 //! a schedule of its own), or the widget has a refresh command that the server runs on
 //! one of the agent's computers every few minutes, whose JSON output becomes the data.
 //! A refresh calls no model.
-use crate::{state::AppState, vmops};
+use crate::{
+    state::AppState,
+    vmops,
+    widget_components::{self, Library},
+};
 use gx_proto::vm::VmRequest;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -21,8 +26,8 @@ pub const MAX_PER_USER: i64 = 30;
 /// Size limits, in bytes of JSON.
 pub const MAX_LAYOUT: usize = 32_000;
 pub const MAX_DATA: usize = 64_000;
-const MAX_NODES: usize = 200;
-const MAX_DEPTH: usize = 12;
+pub const MAX_NODES: usize = 200;
+pub const MAX_DEPTH: usize = 12;
 /// How often a refresh command may run, in minutes.
 pub const MIN_REFRESH: i32 = 1;
 pub const MAX_REFRESH: i32 = 24 * 60;
@@ -48,7 +53,7 @@ pub const ICONS: &[&str] = &[
     "briefcase", "zap", "rocket", "target",
 ];
 
-const NODE_TYPES: &[&str] =
+pub const NODE_TYPES: &[&str] =
     &["vstack", "hstack", "zstack", "text", "icon", "gauge", "progress", "chart", "list", "date", "spacer", "divider"];
 const COLORS: &[&str] = &[
     "primary",
@@ -70,7 +75,7 @@ const ALIGNS: &[&str] = &["start", "center", "end"];
 const DATE_FORMATS: &[&str] = &["relative", "timer", "time", "date", "datetime"];
 
 /// Keys every node may have.
-const COMMON: &[&str] = &["type", "if", "padding", "grow", "background", "radius"];
+pub const COMMON: &[&str] = &["type", "if", "padding", "grow", "background", "radius"];
 
 fn keys_for(ty: &str) -> &'static [&'static str] {
     match ty {
@@ -133,9 +138,41 @@ Colours: primary, secondary, tertiary (text greys), accent, green, red, orange, 
 ## Icons
 "##;
 
-pub fn guide() -> String {
-    format!("{GUIDE}{}\n", ICONS.join(", "))
+pub fn guide(lib: &Library) -> String {
+    format!("{GUIDE}{}\n\n{COMPONENTS_GUIDE}{}", ICONS.join(", "), lib.summary())
 }
+
+/// The rest of the guide: components, followed by the list of them.
+const COMPONENTS_GUIDE: &str = r##"# Components
+Ready-made parts that look right at widget sizes. Build a widget from them first, and write nodes by hand only for what none of them shows. Put one anywhere a node goes:
+{ "type": "component", "name": "metric", "props": { "label": "CPU", "value": "{{cpu}}%" } }
+It may also have if, padding, grow, background and radius, as any node. Prop values may hold bindings to the widget's data (except a choice), "node" and "nodes" props take nodes or other components, and in the props of rows and agenda "{{item.x}}" is a field of the list's element. A whole widget:
+{ "families": ["medium"], "tint": "#7aa2ff", "body": { "type": "vstack", "children": [
+  { "type": "component", "name": "header", "props": { "title": "Server", "icon": "server", "trailing": "{{uptime}}" } },
+  { "type": "component", "name": "progress_row", "props": { "label": "CPU", "value": "{{cpu}}", "text": "{{cpu_text}}" } },
+  { "type": "component", "name": "progress_row", "props": { "label": "Memory", "value": "{{mem}}", "text": "{{mem_text}}", "color": "purple" } }
+] } }
+get gives a widget's layout with its components, as you wrote it, to edit and send back.
+
+## Making a component
+When the person asks for one, or when you would write the same nodes in a second widget, make a component with create_component (name, description, component). Every agent working for this person can then use it. component is:
+{
+  "props": { "label": { "type": "text", "required": true, "description": "above the value" },
+             "color": { "type": "color", "default": "accent" } },
+  "body": { ...node, which may use other components... },
+  "example": { "props": { "label": "Rain", ... }, "data": { ...only if the example's props bind to data... }, "family": "small" }
+}
+- Prop types: text, number, boolean, color, icon, list, date, choice (with "options": ["a", "b"]), node, nodes. A prop is required, has a default, or is left out when not given.
+- The body reads props as "{{props.label}}"; alone in a string it keeps the value's type. It cannot read the widget's data: what it shows comes through its props. Inside a list of its own it may read {{item}}, and a prop may default to "{{item.title}}".
+- An optional prop needs no if: a text, icon, gauge, progress, chart, list or date whose content is a prop that was not given is left out, and so is any other key set to it. Use "if": "{{props.x}}" to leave out more, such as a whole line.
+- A nodes prop goes in as "children": "{{props.children}}", or as one element among other children.
+- style, weight, align, format, kind, min and max do not take bindings when a widget draws: make such a prop a choice, or a number that is always given as one.
+- Name it for what it shows, in lowercase (sensor_tile), not for one widget. components with a name shows one in full, the built-in ones too, as examples.
+- update_component changes every widget that uses it at once, and is refused if one would no longer draw. delete_component leaves widgets that use it as they look.
+
+## Components there are
+"*" marks the props a component needs.
+"##;
 
 /// What a layout check found besides errors: bindings with nothing in the data.
 #[derive(Default, Debug)]
@@ -207,6 +244,11 @@ pub fn check(layout: &Value, data: &Value) -> Result<Check, String> {
     missing.sort();
     missing.dedup();
     Ok(Check { missing })
+}
+
+/// Check one node on its own, as if in a list.
+pub fn check_node(n: &Value) -> Result<(), String> {
+    Walk { nodes: 0, bindings: Vec::new() }.node(n, 0, true)
 }
 
 struct Walk {
@@ -329,7 +371,7 @@ fn number(v: &Value, lo: f64, hi: f64, ty: &str, k: &str) -> Result<(), String> 
     }
 }
 
-fn color(s: &str, what: &str) -> Result<(), String> {
+pub fn color(s: &str, what: &str) -> Result<(), String> {
     if COLORS.contains(&s) || whole_binding(s).is_some() {
         return Ok(());
     }
@@ -340,7 +382,7 @@ fn color(s: &str, what: &str) -> Result<(), String> {
     Err(format!("{what}: {s:?} is not a colour; use {} or #rrggbb", COLORS.join(", ")))
 }
 
-fn binding_re() -> &'static regex::Regex {
+pub fn binding_re() -> &'static regex::Regex {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     RE.get_or_init(|| regex::Regex::new(r"\{\{\s*([A-Za-z0-9_.\-]+)\s*\}\}").expect("valid"))
 }
@@ -351,7 +393,7 @@ pub fn bindings(s: &str) -> Vec<String> {
 }
 
 /// The path of a string that is nothing but one binding.
-fn whole_binding(s: &str) -> Option<&str> {
+pub fn whole_binding(s: &str) -> Option<&str> {
     let c = binding_re().captures(s.trim())?;
     (c.get(0)?.as_str().len() == s.trim().len()).then(|| c.get(1).map(|m| m.as_str())).flatten()
 }
@@ -548,6 +590,8 @@ pub struct Row {
     pub name: String,
     pub description: String,
     pub layout: Value,
+    /// The layout with its components, when it uses some (`widget_components.rs`).
+    pub source: Option<Value>,
     pub data: Value,
     pub refresh_command: Option<String>,
     pub refresh_vm_id: Option<Uuid>,
@@ -563,7 +607,7 @@ pub struct Row {
 /// Select [`Row`]s; add WHERE and ORDER BY.
 pub fn select() -> String {
     "SELECT w.id, w.org_id, w.user_id, w.agent_id, a.name AS agent_name, a.character, a.character_color, w.session_id,
-            w.name, w.description, w.layout, w.data, w.refresh_command, w.refresh_vm_id, v.name AS vm_name,
+            w.name, w.description, w.layout, w.source, w.data, w.refresh_command, w.refresh_vm_id, v.name AS vm_name,
             w.refresh_minutes, w.next_refresh_at, w.data_updated_at, w.last_error, w.created_at, w.updated_at
      FROM widgets w LEFT JOIN agents a ON a.id = w.agent_id LEFT JOIN vms v ON v.id = w.refresh_vm_id"
         .to_string()
@@ -574,6 +618,8 @@ impl Row {
         json!({
             "id": self.id, "org_id": self.org_id, "name": self.name, "description": self.description,
             "layout": self.layout, "data": self.data,
+            // Clients draw `layout`; these say how it was written.
+            "source": self.source, "components": self.source.as_ref().map(widget_components::uses).unwrap_or_default(),
             "agent": self.agent_id.map(|id| json!({ "id": id, "name": self.agent_name, "character": self.character,
                                                     "character_color": self.character_color })),
             "session_id": self.session_id,

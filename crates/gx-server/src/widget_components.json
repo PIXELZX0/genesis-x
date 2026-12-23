@@ -1,0 +1,290 @@
+[
+  {
+    "name": "header",
+    "description": "A title line with an icon, and a short text at its end. Starts most widgets.",
+    "props": {
+      "title": { "type": "text", "required": true },
+      "icon": { "type": "icon" },
+      "trailing": { "type": "text", "description": "at the end of the line, e.g. 3 open" },
+      "color": { "type": "color", "default": "secondary" }
+    },
+    "body": {
+      "type": "hstack", "spacing": 6, "children": [
+        { "type": "icon", "name": "{{props.icon}}", "size": 14, "color": "{{props.color}}" },
+        { "type": "text", "text": "{{props.title}}", "style": "footnote", "weight": "semibold", "color": "{{props.color}}", "lines": 1 },
+        { "type": "spacer" },
+        { "type": "text", "text": "{{props.trailing}}", "style": "caption", "color": "tertiary", "lines": 1 }
+      ]
+    },
+    "example": { "family": "medium", "props": { "title": "Deploys", "icon": "rocket", "trailing": "3 today" } }
+  },
+  {
+    "name": "metric",
+    "description": "One big number with its label, and how it changed.",
+    "props": {
+      "label": { "type": "text", "required": true },
+      "value": { "type": "text", "required": true, "description": "as it should read, e.g. 12.4k" },
+      "change": { "type": "text", "description": "e.g. +2.4% today" },
+      "trend": { "type": "icon", "description": "beside change, e.g. trend_up" },
+      "change_color": { "type": "color", "default": "secondary", "description": "of change and trend, e.g. green" },
+      "size": { "type": "number", "default": 28, "description": "of the value, 8 to 64" }
+    },
+    "body": {
+      "type": "vstack", "spacing": 2, "children": [
+        { "type": "text", "text": "{{props.label}}", "style": "caption", "color": "secondary", "lines": 1 },
+        { "type": "text", "text": "{{props.value}}", "size": "{{props.size}}", "weight": "semibold", "lines": 1 },
+        { "type": "hstack", "spacing": 4, "if": "{{props.change}}", "children": [
+          { "type": "icon", "name": "{{props.trend}}", "size": 12, "color": "{{props.change_color}}" },
+          { "type": "text", "text": "{{props.change}}", "style": "caption", "color": "{{props.change_color}}", "lines": 1 }
+        ] }
+      ]
+    },
+    "example": { "family": "small", "props": { "label": "Monthly revenue", "value": "$48.2k", "change": "+12% on May", "trend": "trend_up", "change_color": "green" } }
+  },
+  {
+    "name": "stat",
+    "description": "A small number over its label. Put a few side by side in an hstack, each with grow.",
+    "props": {
+      "label": { "type": "text", "required": true },
+      "value": { "type": "text", "required": true },
+      "color": { "type": "color", "default": "primary", "description": "of the value" }
+    },
+    "body": {
+      "type": "vstack", "spacing": 1, "children": [
+        { "type": "text", "text": "{{props.value}}", "style": "headline", "color": "{{props.color}}", "lines": 1 },
+        { "type": "text", "text": "{{props.label}}", "style": "caption", "color": "secondary", "lines": 1 }
+      ]
+    },
+    "example": { "family": "small", "props": { "label": "Open issues", "value": "24" } }
+  },
+  {
+    "name": "progress_row",
+    "description": "A label and its value over a bar, e.g. CPU or a goal.",
+    "props": {
+      "label": { "type": "text", "required": true },
+      "value": { "type": "number", "required": true, "description": "how full the bar is, 0 to 1" },
+      "text": { "type": "text", "description": "the value as it should read, e.g. 68%" },
+      "color": { "type": "color", "default": "accent" }
+    },
+    "body": {
+      "type": "vstack", "spacing": 4, "children": [
+        { "type": "hstack", "spacing": 6, "children": [
+          { "type": "text", "text": "{{props.label}}", "style": "footnote", "weight": "medium", "lines": 1 },
+          { "type": "spacer" },
+          { "type": "text", "text": "{{props.text}}", "style": "caption", "color": "secondary", "lines": 1 }
+        ] },
+        { "type": "progress", "value": "{{props.value}}", "color": "{{props.color}}" }
+      ]
+    },
+    "example": { "family": "medium", "props": { "label": "Disk", "value": 0.68, "text": "68%", "color": "orange" } }
+  },
+  {
+    "name": "ring",
+    "description": "A ring that fills up, with a value in the middle and a label under it.",
+    "props": {
+      "value": { "type": "number", "required": true, "description": "how full the ring is, 0 to 1" },
+      "text": { "type": "text", "description": "in the middle, a few characters" },
+      "label": { "type": "text", "description": "under the ring" },
+      "color": { "type": "color", "default": "accent" },
+      "size": { "type": "number", "default": 72, "description": "24 to 160" }
+    },
+    "body": {
+      "type": "vstack", "spacing": 6, "align": "center", "children": [
+        { "type": "gauge", "value": "{{props.value}}", "label": "{{props.text}}", "color": "{{props.color}}", "size": "{{props.size}}" },
+        { "type": "text", "text": "{{props.label}}", "style": "caption", "color": "secondary", "lines": 1 }
+      ]
+    },
+    "example": { "family": "small", "props": { "value": 0.72, "text": "72%", "label": "Move goal", "color": "green" } }
+  },
+  {
+    "name": "trend",
+    "description": "A line or bar chart with a label and the latest value above it.",
+    "props": {
+      "values": { "type": "list", "required": true, "description": "the numbers, oldest first" },
+      "label": { "type": "text" },
+      "value": { "type": "text", "description": "the latest value as it should read" },
+      "kind": { "type": "choice", "options": ["line", "bar"], "default": "line" },
+      "color": { "type": "color", "default": "accent" },
+      "height": { "type": "number", "default": 48, "description": "of the chart, 16 to 200" }
+    },
+    "body": {
+      "type": "vstack", "spacing": 6, "children": [
+        { "type": "hstack", "spacing": 6, "children": [
+          { "type": "text", "text": "{{props.label}}", "style": "caption", "color": "secondary", "lines": 1 },
+          { "type": "spacer" },
+          { "type": "text", "text": "{{props.value}}", "style": "footnote", "weight": "semibold", "lines": 1 }
+        ] },
+        { "type": "chart", "values": "{{props.values}}", "kind": "{{props.kind}}", "color": "{{props.color}}", "height": "{{props.height}}" }
+      ]
+    },
+    "example": { "family": "medium", "props": { "label": "Visitors, 7 days", "value": "1,204", "values": [640, 720, 690, 880, 940, 1100, 1204], "color": "blue" } }
+  },
+  {
+    "name": "rows",
+    "description": "A list from the data, one line per element: an icon, a title and a detail at the end.",
+    "props": {
+      "items": { "type": "list", "required": true, "description": "a binding to a list of objects" },
+      "title": { "type": "text", "default": "{{item.title}}", "description": "which field is the title, e.g. {{item.repo}}" },
+      "detail": { "type": "text", "default": "{{item.detail}}" },
+      "icon": { "type": "icon", "description": "one name, or a field: {{item.icon}}" },
+      "icon_color": { "type": "color", "default": "secondary", "description": "a colour, or a field: {{item.color}}" },
+      "max": { "type": "number", "default": 4, "description": "lines at most: 4 fit under a header in a medium widget" }
+    },
+    "body": {
+      "type": "list", "items": "{{props.items}}", "max": "{{props.max}}", "spacing": 7, "item": {
+        "type": "hstack", "spacing": 8, "children": [
+          { "type": "icon", "name": "{{props.icon}}", "size": 14, "color": "{{props.icon_color}}" },
+          { "type": "text", "text": "{{props.title}}", "style": "footnote", "weight": "medium", "lines": 1 },
+          { "type": "spacer" },
+          { "type": "text", "text": "{{props.detail}}", "style": "caption", "color": "secondary", "lines": 1 }
+        ]
+      }
+    },
+    "example": {
+      "family": "medium",
+      "props": { "items": "{{services}}", "icon": "{{item.icon}}", "icon_color": "{{item.color}}" },
+      "data": { "services": [
+        { "title": "api", "detail": "42 ms", "icon": "check_circle", "color": "green" },
+        { "title": "web", "detail": "118 ms", "icon": "check_circle", "color": "green" },
+        { "title": "worker", "detail": "down 4 min", "icon": "x_circle", "color": "red" }
+      ] }
+    }
+  },
+  {
+    "name": "agenda",
+    "description": "A list from the data with the time first, for events and schedules.",
+    "props": {
+      "items": { "type": "list", "required": true, "description": "a binding to a list of objects" },
+      "time": { "type": "text", "default": "{{item.time}}", "description": "short text such as 09:30" },
+      "title": { "type": "text", "default": "{{item.title}}" },
+      "color": { "type": "color", "default": "accent", "description": "of the time" },
+      "max": { "type": "number", "default": 4 }
+    },
+    "body": {
+      "type": "list", "items": "{{props.items}}", "max": "{{props.max}}", "spacing": 7, "item": {
+        "type": "hstack", "spacing": 10, "children": [
+          { "type": "text", "text": "{{props.time}}", "style": "caption", "weight": "medium", "mono": true, "color": "{{props.color}}", "lines": 1 },
+          { "type": "text", "text": "{{props.title}}", "style": "footnote", "lines": 1 },
+          { "type": "spacer" }
+        ]
+      }
+    },
+    "example": {
+      "family": "medium",
+      "props": { "items": "{{events}}", "color": "blue" },
+      "data": { "events": [
+        { "time": "09:30", "title": "Stand-up" },
+        { "time": "13:00", "title": "Lunch with Mina" },
+        { "time": "16:00", "title": "Design review" }
+      ] }
+    }
+  },
+  {
+    "name": "badge",
+    "description": "A short word in a filled pill, e.g. a status.",
+    "props": {
+      "text": { "type": "text", "required": true },
+      "color": { "type": "color", "default": "accent" },
+      "fill": { "type": "color", "default": "#ffffff1f", "description": "the pill behind the text" }
+    },
+    "body": { "type": "text", "text": "{{props.text}}", "style": "caption", "weight": "semibold", "color": "{{props.color}}", "lines": 1, "padding": 5, "background": "{{props.fill}}", "radius": 8 },
+    "example": { "family": "small", "props": { "text": "All systems normal", "color": "green", "fill": "#22c55e2e" } }
+  },
+  {
+    "name": "countdown",
+    "description": "How long until (or since) a time. It counts on its own, without a refresh.",
+    "props": {
+      "title": { "type": "text", "required": true },
+      "at": { "type": "date", "required": true, "description": "an ISO 8601 time" },
+      "format": { "type": "choice", "options": ["relative", "timer"], "default": "relative", "description": "relative reads in 3 days, timer shows 2:41:07" },
+      "icon": { "type": "icon", "default": "timer" },
+      "color": { "type": "color", "default": "accent" }
+    },
+    "body": {
+      "type": "vstack", "spacing": 4, "children": [
+        { "type": "hstack", "spacing": 6, "children": [
+          { "type": "icon", "name": "{{props.icon}}", "size": 14, "color": "{{props.color}}" },
+          { "type": "text", "text": "{{props.title}}", "style": "footnote", "weight": "semibold", "color": "{{props.color}}", "lines": 1 }
+        ] },
+        { "type": "date", "at": "{{props.at}}", "format": "{{props.format}}", "style": "title" }
+      ]
+    },
+    "example": { "family": "small", "props": { "title": "Launch", "at": "2027-06-01T09:00:00Z", "icon": "rocket", "color": "orange" } }
+  },
+  {
+    "name": "updated",
+    "description": "When the data is from, in small grey text. Ends a widget that refreshes.",
+    "props": {
+      "at": { "type": "date", "required": true, "description": "an ISO 8601 time" },
+      "format": { "type": "choice", "options": ["time", "relative", "datetime"], "default": "time" }
+    },
+    "body": {
+      "type": "hstack", "spacing": 4, "children": [
+        { "type": "icon", "name": "clock", "size": 10, "color": "tertiary" },
+        { "type": "date", "at": "{{props.at}}", "format": "{{props.format}}", "style": "caption", "color": "tertiary" }
+      ]
+    },
+    "example": { "family": "small", "props": { "at": "2026-12-18T09:30:00Z" } }
+  },
+  {
+    "name": "card",
+    "description": "A rounded box around other nodes. Give it grow to share a stack's space.",
+    "props": {
+      "children": { "type": "nodes", "required": true },
+      "fill": { "type": "color", "default": "#ffffff14" },
+      "spacing": { "type": "number", "default": 6 }
+    },
+    "body": { "type": "vstack", "spacing": "{{props.spacing}}", "padding": 10, "background": "{{props.fill}}", "radius": 12, "children": "{{props.children}}" },
+    "example": {
+      "family": "medium",
+      "props": { "children": [
+        { "type": "component", "name": "header", "props": { "title": "Build", "icon": "package" } },
+        { "type": "component", "name": "progress_row", "props": { "label": "Tests", "value": 0.4, "text": "212 of 530" } }
+      ] }
+    }
+  },
+  {
+    "name": "columns",
+    "description": "Two halves side by side, for medium and larger widgets.",
+    "props": {
+      "left": { "type": "nodes", "required": true },
+      "right": { "type": "nodes", "required": true },
+      "spacing": { "type": "number", "default": 16, "description": "between the halves" }
+    },
+    "body": {
+      "type": "hstack", "spacing": "{{props.spacing}}", "align": "start", "children": [
+        { "type": "vstack", "grow": true, "spacing": 6, "children": "{{props.left}}" },
+        { "type": "vstack", "grow": true, "spacing": 6, "children": "{{props.right}}" }
+      ]
+    },
+    "example": {
+      "family": "medium",
+      "props": {
+        "left": [{ "type": "component", "name": "metric", "props": { "label": "Orders", "value": "318", "change": "+24", "trend": "trend_up", "change_color": "green" } }],
+        "right": [{ "type": "component", "name": "trend", "props": { "label": "This week", "values": [31, 40, 38, 52, 47, 55, 55], "kind": "bar" } }]
+      }
+    }
+  },
+  {
+    "name": "weather",
+    "description": "The weather in one place now. Fills a small widget on its own.",
+    "props": {
+      "place": { "type": "text", "required": true },
+      "temperature": { "type": "text", "required": true, "description": "e.g. {{temp}}°" },
+      "icon": { "type": "icon", "required": true, "description": "e.g. cloud_sun" },
+      "summary": { "type": "text", "description": "e.g. Partly cloudy" },
+      "range": { "type": "text", "description": "e.g. H:24° L:15°" }
+    },
+    "body": {
+      "type": "vstack", "spacing": 2, "children": [
+        { "type": "text", "text": "{{props.place}}", "style": "headline", "lines": 1 },
+        { "type": "text", "text": "{{props.temperature}}", "style": "large", "lines": 1 },
+        { "type": "spacer" },
+        { "type": "icon", "name": "{{props.icon}}", "size": 18, "color": "yellow" },
+        { "type": "text", "text": "{{props.summary}}", "style": "footnote", "weight": "medium", "lines": 1 },
+        { "type": "text", "text": "{{props.range}}", "style": "footnote", "color": "secondary", "lines": 1 }
+      ]
+    },
+    "example": { "family": "small", "props": { "place": "Seoul", "temperature": "21°", "icon": "cloud_sun", "summary": "Partly cloudy", "range": "H:24° L:15°" } }
+  }
+]

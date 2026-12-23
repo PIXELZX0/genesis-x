@@ -1,6 +1,6 @@
 //! Widgets: the custom widgets agents made for the signed-in person (`widgets.rs`), and
 //! what the app's built-in widgets show (`home`). Each person sees only their own
-//! custom widgets.
+//! custom widgets, and the components made for them (`widget_components.rs`).
 use crate::{
     api::approvals,
     audit::{self, By},
@@ -9,6 +9,7 @@ use crate::{
     rbac::org_access,
     runtime::{pg_json, tools::AGENT_COLS},
     state::AppState,
+    widget_components as components,
     widgets::{self, Row},
 };
 use axum::{
@@ -66,10 +67,21 @@ pub async fn update(
     Json(b): Json<UpdateBody>,
 ) -> ApiResult<Json<Value>> {
     let row = own(&st, &actor, id).await?;
-    let layout = b.layout.as_ref().unwrap_or(&row.layout);
     let data = b.data.as_ref().unwrap_or(&row.data);
     widgets::check_data(data).map_err(bad)?;
-    widgets::check(layout, data).map_err(bad)?;
+    let mut tx = st.db.begin().await?;
+    components::lock(&mut tx, row.user_id, row.org_id).await?;
+    // Without a new layout the stored one stays.
+    let drawn = match &b.layout {
+        Some(l) => {
+            let lib = components::library(&mut tx, row.user_id, row.org_id).await?;
+            Some(components::compose(l, data, &lib).map_err(bad)?)
+        }
+        None => {
+            widgets::check(&row.layout, data).map_err(bad)?;
+            None
+        }
+    };
     let name =
         b.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).map(|n| n.chars().take(80).collect::<String>());
     let minutes = match b.every_minutes {
@@ -82,7 +94,8 @@ pub async fn update(
         other => other.map(|_| None),
     };
     sqlx::query(
-        "UPDATE widgets SET name = COALESCE($2, name), description = COALESCE($3, description), layout = $4, data = $5,
+        "UPDATE widgets SET name = COALESCE($2, name), description = COALESCE($3, description),
+                layout = COALESCE($4, layout), source = CASE WHEN $4 IS NULL THEN source ELSE $9 END, data = $5,
                 data_updated_at = CASE WHEN $6 THEN now() ELSE data_updated_at END,
                 refresh_minutes = CASE WHEN $7 THEN $8 ELSE refresh_minutes END,
                 next_refresh_at = CASE WHEN $7 THEN (CASE WHEN $8::int IS NULL THEN NULL ELSE now() END) ELSE next_refresh_at END,
@@ -92,13 +105,15 @@ pub async fn update(
     .bind(id)
     .bind(&name)
     .bind(b.description.as_deref().map(str::trim))
-    .bind(pg_json(layout).map_err(anyhow::Error::from)?)
+    .bind(drawn.as_ref().map(|d| pg_json(&d.layout)).transpose().map_err(anyhow::Error::from)?)
     .bind(pg_json(data).map_err(anyhow::Error::from)?)
     .bind(b.data.is_some())
     .bind(minutes.is_some())
     .bind(minutes.flatten())
-    .execute(&st.db)
+    .bind(drawn.as_ref().and_then(|d| d.source.as_ref()).map(pg_json).transpose().map_err(anyhow::Error::from)?)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(Json(own(&st, &actor, id).await?.json()))
 }
 
@@ -114,6 +129,60 @@ pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uui
     let row = own(&st, &actor, id).await?;
     sqlx::query("DELETE FROM widgets WHERE id = $1").bind(id).execute(&st.db).await?;
     audit::record(&st.db, Some(row.org_id), By::User(&actor), "widget.delete", &row.name).await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// The components widgets can be made of: the person's own, then the built-in ones. Each
+/// has a `preview` drawn from its example, and the person's widgets that use it.
+pub async fn component_list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid>) -> ApiResult<Json<Value>> {
+    org_access(&st.db, &actor, org).await?;
+    let mut db = st.db.acquire().await?;
+    let rows = components::rows(&mut db, actor.user_id, org).await?;
+    let lib = components::library_of(&rows);
+    let used = components::used_by(&mut db, actor.user_id, org).await?;
+    let mut list: Vec<Value> = rows.iter().map(|r| r.json(&lib)).collect();
+    list.extend_from_slice(components::builtin_json());
+    for c in &mut list {
+        let name = c["name"].as_str().unwrap_or_default();
+        let widgets: Vec<Value> = used
+            .iter()
+            .filter(|(_, _, uses)| uses.contains(name))
+            .map(|(id, widget, _)| json!({ "id": id, "name": widget }))
+            .collect();
+        c["widgets"] = json!(widgets);
+    }
+    Ok(Json(json!(list)))
+}
+
+async fn own_component(st: &AppState, actor: &Actor, id: Uuid) -> ApiResult<components::Row> {
+    let row: components::Row = sqlx::query_as(&format!("{} WHERE c.id = $1", components::select()))
+        .bind(id)
+        .fetch_optional(&st.db)
+        .await?
+        .filter(|r: &components::Row| r.user_id == actor.user_id)
+        .ok_or_else(|| AppError::NotFound("widget component".into()))?;
+    org_access(&st.db, actor, row.org_id).await?;
+    Ok(row)
+}
+
+pub async fn component_get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+    let row = own_component(&st, &actor, id).await?;
+    let lib = components::library(&mut *st.db.acquire().await?, row.user_id, row.org_id).await?;
+    Ok(Json(row.json(&lib)))
+}
+
+/// Widgets that use it stay as they look.
+pub async fn component_delete(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Value>> {
+    let row = own_component(&st, &actor, id).await?;
+    let mut tx = st.db.begin().await?;
+    components::lock(&mut tx, row.user_id, row.org_id).await?;
+    components::delete(&mut tx, &row).await.map_err(AppError::Conflict)?;
+    tx.commit().await?;
+    audit::record(&st.db, Some(row.org_id), By::User(&actor), "widget_component.delete", &row.name).await;
     Ok(Json(json!({ "ok": true })))
 }
 
