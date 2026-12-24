@@ -44,7 +44,17 @@ pub async fn targets(st: &AppState, agent: &AgentRow) -> Vec<(Uuid, String, Vec<
     v
 }
 
-pub fn spec(targets: &[(Uuid, String, Vec<String>)]) -> ToolSpec {
+/// The turns a subagent may take: what the agent's settings say, or fewer when the model
+/// asks for fewer. Without a limit in the settings, the model does not set one either.
+fn turns(cap: i32, asked: Option<u64>) -> i32 {
+    if cap == UNLIMITED_TURNS {
+        return UNLIMITED_TURNS;
+    }
+    asked.map_or(cap, |t| t.clamp(1, cap.max(1) as u64) as i32)
+}
+
+/// `cap`: the turns a subagent may take, or [`UNLIMITED_TURNS`].
+pub fn spec(targets: &[(Uuid, String, Vec<String>)], cap: i32) -> ToolSpec {
     let others: Vec<String> = targets.iter().skip(1).map(|(_, n, t)| format!("{n} ({})", t.join(", "))).collect();
     let mut desc = format!(
         "Hand a self-contained task to a subagent with a fresh context and wait for its answer. Call it several times in one turn to work in parallel; at most {MAX_PARALLEL} run at once. The subagent cannot ask you questions, delegate again or wait for approvals.",
@@ -52,22 +62,24 @@ pub fn spec(targets: &[(Uuid, String, Vec<String>)]) -> ToolSpec {
     if !others.is_empty() {
         desc.push_str(&format!(" Besides yourself you may delegate to: {}.", others.join("; ")));
     }
-    ToolSpec {
-        name: "delegate_task".into(),
-        description: desc,
-        input_schema: json!({
-            "type": "object",
-            "properties": {
-                "task": { "type": "string", "description": "All the subagent sees. Write it as a brief for a capable colleague who knows nothing yet: the goal, the paths, names and constraints, what you already found out, what done looks like, and what to report back." },
-                "agent": { "type": "string", "description": "Agent to delegate to; omit for a copy of yourself." },
-                "tools": { "type": "array", "items": { "type": "string" }, "description": format!("Tool groups the subagent gets, of {}; omit for all the agent has.", super::tools::TOOL_GROUPS.join(", ")) },
-                "max_turns": { "type": "integer", "description": "Model turns the subagent may take." },
-                "step": { "type": "integer", "description": "The step of your plan (update_plan) this task carries out, counted from 1. It is marked in progress while the subagent works and done (or blocked) when it ends." }
-            },
-            "required": ["task"],
-            "additionalProperties": false
-        }),
+    let mut input_schema = json!({
+        "type": "object",
+        "properties": {
+            "task": { "type": "string", "description": "All the subagent sees. Write it as a brief for a capable colleague who knows nothing yet: the goal, the paths, names and constraints, what you already found out, what done looks like, and what to report back." },
+            "agent": { "type": "string", "description": "Agent to delegate to; omit for a copy of yourself." },
+            "tools": { "type": "array", "items": { "type": "string" }, "description": format!("Tool groups the subagent gets, of {}; omit for all the agent has.", super::tools::TOOL_GROUPS.join(", ")) },
+            "step": { "type": "integer", "description": "The step of your plan (update_plan) this task carries out, counted from 1. It is marked in progress while the subagent works and done (or blocked) when it ends." }
+        },
+        "required": ["task"],
+        "additionalProperties": false
+    });
+    if cap != UNLIMITED_TURNS {
+        input_schema["properties"]["max_turns"] = json!({
+            "type": "integer",
+            "description": format!("Stop the subagent after this many model turns; at most {cap}, which is also what it gets when you leave this out."),
+        });
     }
+    ToolSpec { name: "delegate_task".into(), description: desc, input_schema }
 }
 
 /// Counts running subagents per parent session.
@@ -122,14 +134,7 @@ pub async fn run(
         }
         None => target_tools.clone(),
     };
-    let cap = d.max_turns.unwrap_or(DEFAULT_DELEGATE_TURNS);
-    // The model may ask for fewer turns than the cap, never more; with no cap, any number.
-    let asked = args.get("max_turns").and_then(Value::as_u64).map(|t| t.clamp(1, i32::MAX as u64) as i32);
-    let max_turns = match asked {
-        Some(t) if cap == UNLIMITED_TURNS => t,
-        Some(t) => t.min(cap),
-        None => cap,
-    };
+    let max_turns = turns(d.max_turns.unwrap_or(DEFAULT_DELEGATE_TURNS), args.get("max_turns").and_then(Value::as_u64));
     let limits = Limits { tools: tools.clone(), max_turns, session_tokens: d.session_tokens };
     let step = args.get("step").and_then(Value::as_i64);
     if let Some(n) = step {
@@ -246,4 +251,27 @@ async fn final_text(st: &AppState, session: Uuid) -> String {
         .join("\n")
         .trim()
         .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_turn_limit_stays_none_whatever_the_model_asks() {
+        assert_eq!(turns(UNLIMITED_TURNS, None), UNLIMITED_TURNS);
+        assert_eq!(turns(UNLIMITED_TURNS, Some(10)), UNLIMITED_TURNS);
+        assert_eq!(turns(30, None), 30);
+        assert_eq!(turns(30, Some(10)), 10);
+        assert_eq!(turns(30, Some(500)), 30);
+        assert_eq!(turns(30, Some(0)), 1);
+    }
+
+    #[test]
+    fn the_model_is_offered_a_turn_limit_only_when_there_is_one() {
+        let me = [(Uuid::nil(), "me".to_string(), vec!["shell".to_string()])];
+        assert!(spec(&me, UNLIMITED_TURNS).input_schema["properties"].get("max_turns").is_none());
+        let s = spec(&me, 12).input_schema;
+        assert!(s["properties"]["max_turns"]["description"].as_str().unwrap().contains("at most 12"));
+    }
 }

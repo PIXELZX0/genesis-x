@@ -456,7 +456,8 @@ impl AgentCtx {
             }
         }
         if !self.delegates.is_empty() {
-            v.push(super::delegate::spec(&self.delegates));
+            let turns = self.agent.harness().delegation.and_then(|d| d.max_turns);
+            v.push(super::delegate::spec(&self.delegates, turns.unwrap_or(super::harness::DEFAULT_DELEGATE_TURNS)));
         }
         if self.messages {
             v.push(super::message::spec(&self.kind, &self.peers));
