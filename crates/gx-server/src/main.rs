@@ -30,6 +30,7 @@ mod widgets;
 use clap::Parser;
 use state::{AppState, Config, Inner};
 use std::{path::PathBuf, sync::Arc};
+use tokio::signal::unix::{signal, SignalKind};
 use tracing_subscriber::EnvFilter;
 
 #[derive(Parser, Debug)]
@@ -95,6 +96,11 @@ struct Args {
     /// Agent runs executed concurrently by this server.
     #[arg(long, env = "GX_WORKERS", default_value_t = 32)]
     workers: usize,
+    /// When told to stop, how long agent runs may take to finish their current step
+    /// before it is given up. They go on after the restart either way. Keep the
+    /// supervisor's kill timeout (Compose: stop_grace_period) above this.
+    #[arg(long, env = "GX_SHUTDOWN_SECS", default_value_t = 60)]
+    shutdown_secs: u64,
 }
 
 #[tokio::main]
@@ -128,7 +134,6 @@ async fn main() -> anyhow::Result<()> {
     }
     // Nothing is connected yet.
     sqlx::query("UPDATE nodes SET status = 'offline' WHERE status = 'online'").execute(&db).await?;
-    // Sessions left running by a previous process are re-queued through their task leases.
     if let Some(tok) = args.local_node_token.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
         api::nodes::register_local(&db, tok, args.local_node_name.trim()).await?;
     }
@@ -162,6 +167,9 @@ async fn main() -> anyhow::Result<()> {
                 .collect(),
         },
     }));
+    runtime::recover(&st).await?;
+    st.hub.expect_nodes(std::time::Duration::from_secs(45));
+    runtime::evals::resume(&st).await?;
     runtime::spawn_workers(st.clone(), args.workers.max(1));
     scheduler::spawn(st.clone());
     channels::spawn(st.clone());
@@ -172,14 +180,35 @@ async fn main() -> anyhow::Result<()> {
         .fallback(web::serve)
         .layer(axum::extract::DefaultBodyLimit::max(32 << 20))
         .layer(tower_http::trace::TraceLayer::new_for_http())
-        .with_state(st);
+        .with_state(st.clone());
     let listener = tokio::net::TcpListener::bind(&args.bind).await?;
     tracing::info!("Genesis X listening on http://{} (public URL {})", args.bind, args.public_url);
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
+    // Set up before serving, so a signal that comes early is not lost.
+    let mut term = signal(SignalKind::terminate())?;
+    let mut int = signal(SignalKind::interrupt())?;
+    let stop = async {
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = int.recv() => {}
+        }
+        tracing::info!("stopping");
+        // Requests are served and nodes stay connected while runs finish their step; a
+        // second signal stops waiting.
+        let hurry = async {
+            tokio::select! {
+                _ = term.recv() => {}
+                _ = int.recv() => {}
+            }
+        };
+        runtime::drain(&st, std::time::Duration::from_secs(args.shutdown_secs), hurry).await;
+        // For replies on their way to chats and channels.
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    };
+    // Not axum's graceful shutdown: it waits for event streams that never end.
+    tokio::select! {
+        r = axum::serve(listener, app) => r?,
+        _ = stop => {}
+    }
     Ok(())
 }
 

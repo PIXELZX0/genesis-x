@@ -105,11 +105,56 @@ pub async fn start(st: &AppState, suite: Uuid, by: Uuid) -> anyhow::Result<Uuid>
             .await?;
     }
     tx.commit().await?;
-    let st = st.clone();
+    drive(st.clone(), run, agent_id, by, cases.into_iter().enumerate().collect());
+    Ok(run)
+}
+
+/// Go on with the runs a restart of the server stopped. Their sessions are queued tasks
+/// that resume by themselves; what was lost is who waits for them and checks them.
+pub async fn resume(st: &AppState) -> anyhow::Result<()> {
+    // Not ones abandoned long ago: running them now would spend tokens nobody expects.
+    sqlx::query(
+        "WITH old AS (UPDATE eval_runs SET status = 'cancelled', finished_at = now()
+                      WHERE finished_at IS NULL AND started_at < now() - interval '1 day' RETURNING id)
+         UPDATE eval_results SET status = 'cancelled' WHERE run_id IN (SELECT id FROM old) AND status IN ('pending', 'running')",
+    )
+    .execute(&st.db)
+    .await?;
+    let runs: Vec<(Uuid, Uuid, Option<Uuid>, Value)> = sqlx::query_as(
+        "SELECT r.id, s.agent_id, r.started_by, s.cases FROM eval_runs r JOIN eval_suites s ON s.id = r.suite_id
+         WHERE r.status = 'running' OR (r.status = 'cancelled' AND r.finished_at IS NULL)",
+    )
+    .fetch_all(&st.db)
+    .await?;
+    for (run, agent_id, by, cases) in runs {
+        let cases: Vec<Case> = serde_json::from_value(cases)?;
+        let left: Vec<(i32, String)> = sqlx::query_as(
+            "SELECT idx, name FROM eval_results WHERE run_id = $1 AND status IN ('pending', 'running') ORDER BY idx",
+        )
+        .bind(run)
+        .fetch_all(&st.db)
+        .await?;
+        let mut todo = Vec::new();
+        for (idx, name) in left {
+            // The suite may have been edited since.
+            match cases.iter().find(|c| c.name == name) {
+                Some(c) => todo.push((idx as usize, c.clone())),
+                None => {
+                    set_result(st, run, idx as usize, "error", json!([]), Some("the case was removed".into())).await?
+                }
+            }
+        }
+        // Without the person who started it, the sessions have no owner.
+        drive(st.clone(), run, agent_id, by.unwrap_or_default(), todo);
+    }
+    Ok(())
+}
+
+fn drive(st: AppState, run: Uuid, agent_id: Uuid, by: Uuid, cases: Vec<(usize, Case)>) {
     tokio::spawn(async move {
         let sem = Arc::new(tokio::sync::Semaphore::new(PARALLEL));
         let mut tasks = Vec::new();
-        for (i, case) in cases.into_iter().enumerate() {
+        for (i, case) in cases {
             let (st, sem) = (st.clone(), sem.clone());
             tasks.push(tokio::spawn(async move {
                 let _permit = sem.acquire().await;
@@ -134,7 +179,6 @@ pub async fn start(st: &AppState, suite: Uuid, by: Uuid) -> anyhow::Result<Uuid>
         .execute(&st.db)
         .await;
     });
-    Ok(run)
 }
 
 async fn cancelled(st: &AppState, run: Uuid) -> bool {
@@ -165,10 +209,11 @@ async fn set_result(
     Ok(())
 }
 
-async fn run_case(st: &AppState, run: Uuid, agent_id: Uuid, by: Uuid, i: usize, case: &Case) -> anyhow::Result<()> {
+/// Make the session of a case and send it the prompt.
+async fn open_case(st: &AppState, run: Uuid, agent_id: Uuid, by: Uuid, i: usize, case: &Case) -> anyhow::Result<Uuid> {
     let session = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO sessions (id, agent_id, org_id, kind, created_by) SELECT $1, id, org_id, 'eval', $3 FROM agents WHERE id = $2",
+        "INSERT INTO sessions (id, agent_id, org_id, kind, created_by) SELECT $1, id, org_id, 'eval', (SELECT id FROM users WHERE id = $3) FROM agents WHERE id = $2",
     )
     .bind(session)
     .bind(agent_id)
@@ -181,10 +226,28 @@ async fn run_case(st: &AppState, run: Uuid, agent_id: Uuid, by: Uuid, i: usize, 
         .bind(session)
         .execute(&st.db)
         .await?;
-    let started = std::time::Instant::now();
     super::submit(st, session, vec![ContentBlock::Text { text: case.prompt.clone() }])
         .await
         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    Ok(session)
+}
+
+async fn run_case(st: &AppState, run: Uuid, agent_id: Uuid, by: Uuid, i: usize, case: &Case) -> anyhow::Result<()> {
+    // A run resumed after a restart has the session of this case already.
+    let earlier: Option<Uuid> = sqlx::query_scalar(
+        "SELECT r.session_id FROM eval_results r
+         WHERE r.run_id = $1 AND r.idx = $2 AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = r.session_id)",
+    )
+    .bind(run)
+    .bind(i as i32)
+    .fetch_optional(&st.db)
+    .await?
+    .flatten();
+    let started = std::time::Instant::now();
+    let session = match earlier {
+        Some(session) => session,
+        None => open_case(st, run, agent_id, by, i, case).await?,
+    };
     // Wait for the run to end.
     let (status, error) = loop {
         tokio::time::sleep(Duration::from_millis(500)).await;

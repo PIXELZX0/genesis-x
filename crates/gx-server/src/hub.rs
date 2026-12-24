@@ -36,6 +36,8 @@ struct Inner {
 pub struct NodeHub {
     inner: Mutex<Inner>,
     next: AtomicU64,
+    /// Until then a node that is not connected may still be on its way back.
+    returning: std::sync::OnceLock<tokio::time::Instant>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -51,6 +53,18 @@ pub enum HubError {
 impl NodeHub {
     fn id(&self) -> u64 {
         self.next.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// The server just started: nodes it had before are reconnecting, so requests wait
+    /// for theirs this long instead of failing.
+    pub fn expect_nodes(&self, within: Duration) {
+        let _ = self.returning.set(tokio::time::Instant::now() + within);
+    }
+
+    async fn wait_for(&self, node: Uuid) {
+        while !self.is_online(node) && self.returning.get().is_some_and(|t| tokio::time::Instant::now() < *t) {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
     }
 
     /// Register a node connection; returns its connection id (for unregister).
@@ -113,6 +127,7 @@ impl NodeHub {
     }
 
     pub async fn request(&self, node: Uuid, op: NodeOp, timeout: Duration) -> Result<serde_json::Value, HubError> {
+        self.wait_for(node).await;
         let req_id = self.id();
         let (tx, rx) = oneshot::channel();
         self.inner.lock().expect("hub lock").pending.insert(req_id, (node, tx));

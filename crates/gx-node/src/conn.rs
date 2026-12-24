@@ -45,11 +45,8 @@ fn ws_url(server: &str) -> String {
 pub async fn run(cfg: Config, provider: Arc<dyn VmProvider>) -> anyhow::Result<()> {
     let mut backoff = Duration::from_secs(1);
     loop {
-        match session(&cfg, provider.clone()).await {
-            Ok(()) => {
-                tracing::warn!("control plane closed the connection");
-                backoff = Duration::from_secs(1);
-            }
+        match session(&cfg, provider.clone(), &mut backoff).await {
+            Ok(()) => tracing::warn!("control plane closed the connection"),
             Err(e) => tracing::warn!("connection failed: {e:#}"),
         }
         tokio::time::sleep(backoff).await;
@@ -57,7 +54,7 @@ pub async fn run(cfg: Config, provider: Arc<dyn VmProvider>) -> anyhow::Result<(
     }
 }
 
-async fn session(cfg: &Config, provider: Arc<dyn VmProvider>) -> anyhow::Result<()> {
+async fn session(cfg: &Config, provider: Arc<dyn VmProvider>, backoff: &mut Duration) -> anyhow::Result<()> {
     let url = ws_url(&cfg.server);
     let (ws, _) = tokio_tungstenite::connect_async(url.as_str()).await?;
     let (mut sink, mut stream) = ws.split();
@@ -78,6 +75,9 @@ async fn session(cfg: &Config, provider: Arc<dyn VmProvider>) -> anyhow::Result<
             Some(Ok(Message::Text(t))) => match serde_json::from_str::<ServerToNode>(t.as_str())? {
                 ServerToNode::Welcome { node_id } => {
                     tracing::info!(%node_id, "registered with control plane at {url}");
+                    // However this connection ends, come back quickly: the server restarts
+                    // and runs wait for their computers.
+                    *backoff = Duration::from_secs(1);
                     break;
                 }
                 ServerToNode::Rejected { reason } => anyhow::bail!("rejected by control plane: {reason}"),

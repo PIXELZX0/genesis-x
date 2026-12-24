@@ -14,6 +14,7 @@
 | `GX_KALI_IMAGE` | `ghcr.io/pixelzx0/genesis-x-vm:kali-<GX_VERSION>` (`:kali` without `GX_VERSION`) | Kali Linux computer image (OS choice "Kali Linux") |
 | `GX_KALI_DESKTOP_IMAGE` | `ghcr.io/pixelzx0/genesis-x-vm:kali-desktop-<GX_VERSION>` (`:kali-desktop` without `GX_VERSION`) | Kali Linux desktop computer image |
 | `GX_NODE_IMAGE` | `ghcr.io/pixelzx0/genesis-x:latest` | Image used in the Add node screen's `docker run` command |
+| `GX_SHUTDOWN_SECS` | `60` | When told to stop (SIGTERM), how long agent runs may take to finish their current step. Runs go on after the restart either way; keep the supervisor's kill timeout above this (Compose: `stop_grace_period`). |
 | `GX_WORKERS` | `32` | Number of agents that run at the same time. A run that waits at a provider's limit (Providers › Limits) does not count |
 | `GX_PLUGIN_REPO` | `PIXELZX0/genesis-x-plugins` | The official plugin repository, added to every organization (empty for none) |
 | `GX_IOS_APP_IDS` | none | iOS apps allowed to use this server's passkeys with the system's sheet: `TEAMID.bundle.id`, comma-separated. Served in `/.well-known/apple-app-site-association` |

@@ -49,6 +49,9 @@ services:
     # GX_PUBLISH: where the panel listens on the host, "<port>" or "<address>:<port>".
     ports: ["${GX_PUBLISH:-8080}:8080"]
     volumes: [data:/data, ./update:/var/lib/genesis-x/update]
+    # On an update or restart, agent runs finish their current step first (up to
+    # GX_SHUTDOWN_SECS, 60) and go on in the new server.
+    stop_grace_period: 90s
     restart: unless-stopped
 
   node:

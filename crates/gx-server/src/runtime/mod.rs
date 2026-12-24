@@ -48,9 +48,13 @@ use gx_llm::{
 };
 use policy::Verdict;
 use serde_json::{json, Value};
-use std::{collections::HashMap, sync::Mutex, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Mutex,
+    time::Duration,
+};
 use tokio::sync::{broadcast, Notify, OwnedSemaphorePermit, Semaphore};
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use uuid::Uuid;
 
 const MAX_TOKENS: u32 = 64_000;
@@ -96,6 +100,15 @@ pub struct Runtime {
     /// The `model_wait` event of each session whose run waits for room at a provider.
     waits: Mutex<HashMap<Uuid, Value>>,
     wake: Notify,
+    /// The server is stopping: each run stops at its next step, to go on after the restart.
+    drain: CancellationToken,
+    /// No time left to wait: give up the model response and tool calls in flight.
+    cut: CancellationToken,
+    /// Runs and subagent runs still going.
+    runs: TaskTracker,
+    /// Delegate calls (session, call id) whose subagent stopped for the restart: they
+    /// get no result now, so the call is made again (and goes on) afterwards.
+    parked: Mutex<HashSet<(Uuid, String)>>,
 }
 
 impl Runtime {
@@ -231,6 +244,11 @@ pub async fn stop(st: &AppState, session: Uuid, by: Option<Uuid>) -> ApiResult<(
         .execute(&st.db)
         .await?;
         st.runtime.emit(session, json!({ "type": "status", "status": "idle" }));
+        // Subagents a restart left waiting for this run.
+        sqlx::query("UPDATE sessions SET status = 'idle' WHERE parent_session_id = $1 AND kind = 'delegate' AND status = 'queued'")
+            .bind(session)
+            .execute(&st.db)
+            .await?;
         steer::park(st, session).await?;
         message::flush(st, session).await;
     }
@@ -286,16 +304,94 @@ pub async fn start_session(
     Ok(id)
 }
 
+/// Before the server stops: let each run finish the step it is on, then leave it queued
+/// for the next process. After `grace`, or when `hurry` resolves, what is still in flight
+/// is given up.
+pub async fn drain(st: &AppState, grace: Duration, hurry: impl std::future::Future<Output = ()>) {
+    let rt = &st.runtime;
+    rt.drain.cancel();
+    rt.runs.close();
+    if !rt.runs.is_empty() {
+        tracing::info!("waiting up to {}s for {} agent run(s) to finish their step", grace.as_secs(), rt.runs.len());
+    }
+    tokio::select! {
+        _ = rt.runs.wait() => return,
+        _ = tokio::time::sleep(grace) => {}
+        _ = hurry => {}
+    }
+    rt.cut.cancel();
+    if tokio::time::timeout(Duration::from_secs(10), rt.runs.wait()).await.is_err() {
+        tracing::warn!("{} agent run(s) did not stop in time; they go on from their last saved step", rt.runs.len());
+    }
+}
+
+/// On start: take up what the previous process left running. It stopped without draining
+/// (it crashed or was killed), so nothing waits for its leases to expire.
+pub async fn recover(st: &AppState) -> anyhow::Result<()> {
+    sqlx::query("UPDATE tasks SET lease_until = now() - interval '1 second' WHERE status = 'running'")
+        .execute(&st.db)
+        .await?;
+    give_up(st).await?;
+    sqlx::query("UPDATE tasks SET status = 'queued', lease_until = NULL WHERE status = 'running'")
+        .execute(&st.db)
+        .await?;
+    sqlx::query(
+        "UPDATE sessions s SET status = 'queued' WHERE s.status = 'running'
+           AND EXISTS (SELECT 1 FROM tasks t WHERE t.session_id = s.id AND t.status = 'queued')",
+    )
+    .execute(&st.db)
+    .await?;
+    // Nothing will run these again. (Subagents go on with the call that made them.)
+    sqlx::query(
+        "UPDATE sessions s SET status = 'error', error = $1 WHERE s.status = 'running' AND s.parent_session_id IS NULL
+           AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.session_id = s.id AND t.status IN ('queued', 'running'))",
+    )
+    .bind(INTERRUPTED)
+    .execute(&st.db)
+    .await?;
+    // Subagents of runs that are over, which no call will go on with.
+    sqlx::query(
+        "UPDATE sessions c SET status = 'idle' FROM sessions p
+         WHERE c.parent_session_id = p.id AND c.kind = 'delegate' AND c.status IN ('running', 'queued')
+           AND p.status NOT IN ('running', 'queued')",
+    )
+    .execute(&st.db)
+    .await?;
+    Ok(())
+}
+
+const INTERRUPTED: &str = "the run was interrupted by server restarts; send a message to continue";
+
+/// Fail the runs that lost their process three times at the same step.
+async fn give_up(st: &AppState) -> anyhow::Result<()> {
+    sqlx::query(
+        "WITH dead AS (
+            UPDATE tasks SET status = 'failed' WHERE status = 'running' AND lease_until < now() AND attempts >= 3
+            RETURNING session_id)
+         UPDATE sessions SET status = 'error', error = $1, updated_at = now() WHERE id IN (SELECT session_id FROM dead)",
+    )
+    .bind(INTERRUPTED)
+    .execute(&st.db)
+    .await?;
+    Ok(())
+}
+
 pub fn spawn_workers(st: AppState, concurrency: usize) {
     tokio::spawn(async move {
         let sem = std::sync::Arc::new(Semaphore::new(concurrency));
         loop {
-            let permit = sem.clone().acquire_owned().await.expect("semaphore");
+            let permit = tokio::select! {
+                p = sem.clone().acquire_owned() => p.expect("semaphore"),
+                _ = st.runtime.drain.cancelled() => break,
+            };
+            if st.runtime.drain.is_cancelled() {
+                break;
+            }
             match claim(&st).await {
                 Ok(Some((task, session))) => {
                     let st = st.clone();
                     st.runtime.slots.lock().expect("lock").insert(session, permit);
-                    tokio::spawn(async move { run_task(&st, task, session).await });
+                    st.runtime.runs.clone().spawn(async move { run_task(&st, task, session).await });
                 }
                 Ok(None) => {
                     drop(permit);
@@ -316,11 +412,7 @@ pub fn spawn_workers(st: AppState, concurrency: usize) {
 
 async fn claim(st: &AppState) -> anyhow::Result<Option<(Uuid, Uuid)>> {
     // Tasks whose lease expired (crashed worker) are retried up to 3 times.
-    sqlx::query(
-        "UPDATE tasks SET status = 'failed' WHERE status = 'running' AND lease_until < now() AND attempts >= 3",
-    )
-    .execute(&st.db)
-    .await?;
+    give_up(st).await?;
     let row: Option<(Uuid, Uuid)> = sqlx::query_as(
         "UPDATE tasks SET status = 'running', lease_until = now() + interval '5 minutes', attempts = attempts + 1
          WHERE id = (
@@ -358,12 +450,21 @@ async fn run_task(st: &AppState, task: Uuid, session: Uuid) {
     let task_status = match &outcome {
         Ok(Outcome::Done) | Ok(Outcome::Waiting) => "done",
         Ok(Outcome::Cancelled) => "cancelled",
+        // For the next process; a restart is not a failed attempt.
+        Ok(Outcome::Parked) => "queued",
         Err(_) => "failed",
     };
-    let _ =
-        sqlx::query("UPDATE tasks SET status = $2 WHERE id = $1").bind(task).bind(task_status).execute(&st.db).await;
+    let _ = sqlx::query(
+        "UPDATE tasks SET status = $2, attempts = attempts - CASE WHEN $2 = 'queued' THEN 1 ELSE 0 END WHERE id = $1",
+    )
+    .bind(task)
+    .bind(task_status)
+    .execute(&st.db)
+    .await;
     st.runtime.steps.lock().expect("lock").remove(&session);
-    if finish(st, session, &outcome).await == "waiting" {
+    if matches!(outcome, Ok(Outcome::Parked)) {
+        park(st, session).await;
+    } else if finish(st, session, &outcome).await == "waiting" {
         // Everything may have been decided before the session was marked waiting.
         if let Err(e) = approvals::resume_if_ready(st, session).await {
             tracing::warn!(%session, "resuming after approvals: {e:#}");
@@ -423,11 +524,22 @@ impl Drop for RoomWait<'_> {
     }
 }
 
+/// Show a run that stopped for the restart as waiting to go on. It did not end, so
+/// nobody is told that it did.
+async fn park(st: &AppState, session: Uuid) {
+    let _ = sqlx::query("UPDATE sessions SET status = 'queued', updated_at = now() WHERE id = $1")
+        .bind(session)
+        .execute(&st.db)
+        .await;
+    st.runtime.emit(session, json!({ "type": "status", "status": "queued" }));
+}
+
 /// Store how a run ended and tell the panel; returns the session's new status.
 async fn finish(st: &AppState, session: Uuid, outcome: &Result<Outcome, RunError>) -> &'static str {
     let (sess_status, err) = match outcome {
         Ok(Outcome::Done) | Ok(Outcome::Cancelled) => ("idle", None),
         Ok(Outcome::Waiting) => ("waiting", None),
+        Ok(Outcome::Parked) => ("queued", None),
         Err(e) => ("error", Some(e.to_string())),
     };
     let _ = sqlx::query("UPDATE sessions SET status = $2, error = $3, updated_at = now() WHERE id = $1")
@@ -454,19 +566,25 @@ async fn finish(st: &AppState, session: Uuid, outcome: &Result<Outcome, RunError
 }
 
 /// Run a subagent's session to the end (see [`delegate`]). Boxed with a named type so
-/// that a run can contain the run of its subagent.
+/// that a run can contain the run of its subagent. False when it stopped for a restart
+/// of the server, to go on later.
 pub(crate) fn run_child(
     st: AppState,
     session: Uuid,
     cancel: CancellationToken,
-) -> futures::future::BoxFuture<'static, Result<(), String>> {
+) -> futures::future::BoxFuture<'static, Result<bool, String>> {
     Box::pin(async move {
         let outcome = run_session(&st, session, &cancel).await;
         st.runtime.cancels.lock().expect("lock").remove(&session);
         st.runtime.steps.lock().expect("lock").remove(&session);
+        if matches!(outcome, Ok(Outcome::Parked)) {
+            park(&st, session).await;
+            return Ok(false);
+        }
         finish(&st, session, &outcome).await;
         match outcome {
-            Ok(Outcome::Done) => Ok(()),
+            Ok(Outcome::Done) => Ok(true),
+            Ok(Outcome::Parked) => Ok(false),
             Ok(Outcome::Cancelled) => Err("it was stopped".into()),
             Ok(Outcome::Waiting) => Err("it waited for an approval".into()),
             Err(e) => Err(e.0),
@@ -479,6 +597,8 @@ enum Outcome {
     Cancelled,
     /// A tool call waits for a person; a decision queues the session again.
     Waiting,
+    /// The server is stopping; the run goes on after the restart.
+    Parked,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -895,6 +1015,9 @@ async fn fresh_codex_tokens(st: &AppState, cred: Uuid, secret: String) -> Result
 }
 
 async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -> Result<Outcome, RunError> {
+    if st.runtime.drain.is_cancelled() {
+        return Ok(Outcome::Parked);
+    }
     let sess: SessionRow =
         sqlx::query_as("SELECT id, agent_id, org_id, kind, title, status FROM sessions WHERE id = $1")
             .bind(session)
@@ -946,8 +1069,13 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
         }
         let mut refusals = Vec::new();
         for (id, name, input) in &pending {
+            // A subagent the restart stopped goes on; it was allowed when it started.
+            if name == delegate::TOOL && delegate::earlier(st, session, id).await.is_some() {
+                refusals.push(None);
+                continue;
+            }
             refusals.push(if decided.is_empty() {
-                Some("The run was interrupted before this tool finished.".to_string())
+                Some("The run was interrupted before this tool finished (the server restarted). It may have run partly; check before doing it again.".to_string())
             } else {
                 match decided.get(id) {
                     Some(d) if d.status == "approved" => None,
@@ -964,9 +1092,11 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
         let Some(mut m) = run_calls(st, session, &ctx, pending, refusals, cancel, None).await? else {
             return Ok(Outcome::Cancelled);
         };
-        let id = save_message(st, session, &m).await.map_err(re)?;
-        squeezer.apply(id, &mut m);
-        history.push((id, m));
+        if !m.content.is_empty() {
+            let id = save_message(st, session, &m).await.map_err(re)?;
+            squeezer.apply(id, &mut m);
+            history.push((id, m));
+        }
     } else if history.last().is_some_and(|(_, m)| m.role == Role::Assistant) && !steer::has_pending(st, session).await {
         return Ok(Outcome::Done);
     }
@@ -982,9 +1112,15 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
     let mut overflow_retried = false;
 
     let max_turns = harness.max_turns();
+    // The last response was cut off by the provider to be continued: parking there would
+    // read as a finished answer.
+    let mut paused = false;
     'turns: for _ in (0..).take_while(|t| max_turns.is_none_or(|m| *t < m)) {
         if cancel.is_cancelled() {
             return Ok(Outcome::Cancelled);
+        }
+        if st.runtime.drain.is_cancelled() && !paused {
+            return Ok(Outcome::Parked);
         }
         check_budget(st, session, sess.agent_id, &harness).await?;
         // Messages sent while the run was going reach the model now.
@@ -1001,6 +1137,7 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
             let done = tokio::select! {
                 r = compact_now(st, session, sess.agent_id, &provider, (lineup.current().credential, &lineup.current().model), &harness, lim.context_window, &compaction, &history, est) => r?,
                 _ = cancel.cancelled() => return Ok(Outcome::Cancelled),
+                _ = st.runtime.cut.cancelled() => return Ok(Outcome::Parked),
             };
             if let Some(c) = done {
                 history.retain(|(id, _)| *id >= c.through);
@@ -1014,6 +1151,9 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
             let wait = RoomWait::new(st, session);
             let permit = tokio::select! {
                 p = lineup.enter(st, est, |busy| wait.begin(busy)) => p.map_err(|e| failure.take().map_or(e, RunError))?,
+                // Waiting for room can take long, and nothing is lost by asking again later.
+                _ = st.runtime.drain.cancelled(), if !paused => return Ok(Outcome::Parked),
+                _ = st.runtime.cut.cancelled() => return Ok(Outcome::Parked),
                 _ = step.cancelled() => {
                     if cancel.is_cancelled() {
                         return Ok(Outcome::Cancelled);
@@ -1057,7 +1197,14 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
                 session_id: Some(session.to_string()),
                 long_cache: harness.long_cache(),
             };
-            match model_turn(st, session, &provider, req, &step).await {
+            let turn = tokio::select! {
+                t = model_turn(st, session, &provider, req, &step) => t,
+                _ = st.runtime.cut.cancelled() => {
+                    st.runtime.emit(session, json!({ "type": "retry" }));
+                    return Ok(Outcome::Parked);
+                }
+            };
+            match turn {
                 Ok(Some(t)) => {
                     if let Some(p) = &permit {
                         p.settle(&t.2);
@@ -1114,6 +1261,12 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
             })
             .collect();
         history.push((assistant_id, assistant));
+        // The run got on: what restarts it has lived through so far no longer count.
+        let _ = sqlx::query("UPDATE tasks SET attempts = 1 WHERE session_id = $1 AND status = 'running'")
+            .bind(session)
+            .execute(&st.db)
+            .await;
+        paused = stop == StopReason::PauseTurn;
         match stop {
             StopReason::PauseTurn => continue,
             StopReason::Refusal => return Err(RunError("the model declined this request".into())),
@@ -1177,9 +1330,11 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
         let Some(mut m) = run_calls(st, session, &ctx, calls, refusals, cancel, Some(&step)).await? else {
             return Ok(Outcome::Cancelled);
         };
-        let id = save_message(st, session, &m).await.map_err(re)?;
-        squeezer.apply(id, &mut m);
-        history.push((id, m));
+        if !m.content.is_empty() {
+            let id = save_message(st, session, &m).await.map_err(re)?;
+            squeezer.apply(id, &mut m);
+            history.push((id, m));
+        }
     }
     Err(RunError(match max_turns {
         Some(1) => "stopped after 1 model turn".into(),
@@ -1192,6 +1347,8 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
 /// call with a refusal does not run and gets it as an error result. None when the run
 /// was cancelled (the cancellation is stored as the calls' results). An interrupted
 /// step (`step`) ends the calls still running with an error result and keeps the rest.
+/// When the server stops, a delegate call that did not finish has no result in the
+/// message: the run makes it again afterwards, and the subagent goes on.
 async fn run_calls(
     st: &AppState,
     session: Uuid,
@@ -1210,17 +1367,21 @@ async fn run_calls(
             }
         };
         let tid = id.clone();
-        tokio::select! {
-            r = ctx.execute(id, name, input, refuse) => r,
-            _ = interrupted => {
-                let text = "Interrupted: the user sent a new message before this call finished (it may still be running on the computer).";
-                st.runtime.emit(session, json!({ "type": "tool_result", "id": tid, "text": text, "images": [], "is_error": true, "duration_ms": 0 }));
-                ContentBlock::ToolResult { tool_use_id: tid, content: vec![gx_llm::ToolResultPart::Text { text: text.into() }], is_error: true }
-            }
-        }
+        let delegated = name == delegate::TOOL;
+        let ended = |text: &str| {
+            st.runtime.emit(session, json!({ "type": "tool_result", "id": tid, "text": text, "images": [], "is_error": true, "duration_ms": 0 }));
+            ContentBlock::ToolResult { tool_use_id: tid.clone(), content: vec![gx_llm::ToolResultPart::Text { text: text.into() }], is_error: true }
+        };
+        let r = tokio::select! {
+            r = ctx.execute(id, name, input, refuse) => Some(r),
+            _ = interrupted => Some(ended("Interrupted: the user sent a new message before this call finished (it may still be running on the computer).")),
+            _ = st.runtime.cut.cancelled() => (!delegated).then(|| ended("The server restarted before this call finished (it may still be running on the computer); check before doing it again.")),
+        };
+        let parked = st.runtime.parked.lock().expect("lock").remove(&(session, tid));
+        r.filter(|_| !parked)
     }));
     tokio::select! {
-        r = exec => Ok(Some(Message { role: Role::User, content: r })),
+        r = exec => Ok(Some(Message { role: Role::User, content: r.into_iter().flatten().collect() })),
         _ = cancel.cancelled() => {
             let m = error_results(&ids, "Cancelled by the user.");
             save_message(st, session, &m).await.map_err(re)?;
