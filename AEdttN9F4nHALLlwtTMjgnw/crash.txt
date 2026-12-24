@@ -1,0 +1,245 @@
+Incident Identifier: 5BD79436-75BE-41C8-B682-8B928FA4AD80
+Distributor ID:      com.apple.TestFlight
+Hardware Model:      iPhone16,1
+Process:             GenesisX [1758]
+Path:                /private/var/containers/Bundle/Application/B3669CC6-B968-4E85-AA91-509DB12F2FE8/GenesisX.app/GenesisX
+Identifier:          io.genesisx.app
+Version:             1.0.0 (20)
+AppStoreTools:       27C47
+AppVariant:          1:iPhone16,1:27
+Beta:                YES
+Code Type:           ARM-64 (Native)
+Role:                Foreground
+Parent Process:      launchd [1]
+Coalition:           io.genesisx.app [1045]
+
+Date/Time:           2026-12-24 17:24:39.6506 +0900
+Launch Time:         2026-12-24 07:41:50.2078 +0900
+OS Version:          iPhone OS 27.2.1 (24B156)
+Release Type:        User
+Baseband Version:    4.02.05
+Report Version:      104
+
+Exception Type:  EXC_BREAKPOINT (SIGTRAP)
+Exception Codes: 0x0000000000000001, 0x000000010480f610
+Termination Reason: SIGNAL 5 Trace/BPT trap: 5
+Terminating Process: exc handler [1758]
+
+Triggered by Thread:  0
+
+
+Thread 0 name:
+Thread 0 Crashed:
+0   GenesisX                      	0x000000010480f610 Swift runtime failure: Unexpectedly found nil while unwrapping an Optional value + 0 (/<compiler-generated>:0)
+1   GenesisX                      	0x000000010480f610 ApprovalsView.body.getter + 1752 (ApprovalsView.swift:12)
+2   SwiftUICore                   	0x0000000192404b7c closure #1 in closure #1 in ViewBodyAccessor.updateBody(of:changed:) + 48 (:-1)
+3   SwiftUICore                   	0x0000000192404b7c specialized closure #1 in closure #1 in BodyAccessor.setBody(_:) + 48 (:-1)
+4   SwiftUICore                   	0x0000000192404b7c specialized static AGGraphRef.withoutUpdate<A>(_:) + 56 (:-1)
+5   SwiftUICore                   	0x0000000192404b7c specialized closure #1 in BodyAccessor.setBody(_:) + 56 (:-1)
+6   SwiftUICore                   	0x0000000192404b7c specialized BodyAccessor.setBody(_:) + 56 (:-1)
+7   SwiftUICore                   	0x0000000192404b7c closure #1 in ViewBodyAccessor.updateBody(of:changed:) + 1708 (:-1)
+8   SwiftUICore                   	0x00000001923fa2e0 specialized static MainActor.assumeIsolatedUnsafe<A>(radar:_:) + 20 (:-1)
+9   SwiftUICore                   	0x00000001923fa2e0 ViewBodyAccessor.updateBody(of:changed:) + 348 (:-1)
+10  SwiftUICore                   	0x00000001923d9a74 closure #1 in DynamicBody.updateValue() + 952 (:-1)
+11  SwiftUICore                   	0x00000001923d0634 specialized closure #1 in ObservationCenter._withObservation<A>(do:) + 48 (:-1)
+12  SwiftUICore                   	0x00000001923d0634 specialized withUnsafeMutablePointer<A, B, C>(to:_:) + 48 (:-1)
+13  SwiftUICore                   	0x00000001923d0634 specialized ObservationCenter._withObservation<A>(do:) + 88 (:-1)
+14  SwiftUICore                   	0x00000001923d0634 specialized ObservationCenter._withObservationStashed<A>(do:) + 88 (:-1)
+15  SwiftUICore                   	0x00000001923d0634 specialized ObservationCenter._withObservation<A, B>(attribute:do:) + 132 (:-1)
+16  SwiftUICore                   	0x00000001923d0634 specialized StatefulRule.withObservation<A>(observationCenter:do:) + 164 (:-1)
+17  SwiftUICore                   	0x00000001923d0634 DynamicBody.updateValue() + 1028 (:-1)
+18  SwiftUICore                   	0x00000001923cff78 specialized implicit closure #1 in closure #1 in closure #1 in Attribute.init<A>(_:) + 12 (:-1)
+19  SwiftUICore                   	0x00000001923cff78 implicit closure #1 in closure #1 in closure #1 in Attribute.init<A>(_:) + 12 (:-1)
+20  SwiftUICore                   	0x00000001923cff78 partial apply for implicit closure #1 in closure #1 in closure #1 in Attribute.init<A>(_:) + 32 (:-1)
+21  AttributeGraph                	0x0000000194823958 AG::ClosureFunctionGU<void, void*, unsigned int>::operator()(void*, unsigned int) const + 12 (:-1)
+22  AttributeGraph                	0x0000000194823958 AG::Graph::UpdateStack::update() + 568 (:-1)
+23  AttributeGraph                	0x0000000194824264 AG::Subgraph::update(unsigned int) + 616 (:-1)
+24  SwiftUICore                   	0x00000001923e22fc GraphHost.finishTransactionUpdate(in:postUpdate:id:) + 12 (:-1)
+25  SwiftUICore                   	0x00000001923e22fc GraphHost.runTransaction(_:do:id:) + 12 (:-1)
+26  SwiftUICore                   	0x00000001923e22fc GraphHost.runTransaction() + 208 (:-1)
+27  SwiftUICore                   	0x00000001923e20c8 ViewGraph.updateOutputs(async:) + 96 (:-1)
+28  SwiftUICore                   	0x00000001923e20c8 ViewGraph.updateOutputs(at:) + 152 (:-1)
+29  SwiftUICore                   	0x00000001923cf1dc closure #2 in closure #1 in ViewGraphRootValueUpdater.render(interval:updateDisplayList:targetTimestamp:) + 52 (:-1)
+30  SwiftUICore                   	0x00000001923cf1dc closure #1 in ViewGraphRootValueUpdater.render(interval:updateDisplayList:targetTimestamp:) + 776 (:-1)
+31  SwiftUICore                   	0x00000001923e2950 ViewGraphRootValueUpdater.render(interval:updateDisplayList:targetTimestamp:) + 600 (:-1)
+32  UIKitCore                     	0x000000018e81ce88 UIHostingViewBase.layoutSubviews() + 396 (:-1)
+33  SwiftUI                       	0x000000019487bddc _UIHostingView.layoutSubviews() + 128 (:-1)
+34  SwiftUI                       	0x000000019487bd38 @objc _UIHostingView.layoutSubviews() + 68 (:-1)
+35  UIKitCore                     	0x000000018e7155f4 closure #1 in UIView._layoutSubviewsWithObservationTracking() + 8 (:-1)
+36  UIKitCore                     	0x000000018e7155f4 specialized closure #1 in _withObservation<A>(do:) + 36 (:-1)
+37  UIKitCore                     	0x000000018e7155f4 specialized withUnsafeMutablePointer<A, B, C>(to:_:) + 36 (:-1)
+38  UIKitCore                     	0x000000018e7155f4 specialized _withObservation<A>(do:) + 80 (:-1)
+39  UIKitCore                     	0x000000018e7155f4 specialized withObservation<A, B>(by:of:_:do:onChange:) + 108 (:-1)
+40  UIKitCore                     	0x000000018e7155f4 UIView._layoutSubviewsWithObservationTracking() + 656 (:-1)
+41  UIKitCore                     	0x000000018e714e28 @objc UIView._layoutSubviewsWithObservationTracking() + 36 (:-1)
+42  UIKitCore                     	0x000000018e713738 -[UIView(CALayerDelegate) layoutSublayersOfLayer:] + 2600 (:-1)
+43  QuartzCore                    	0x000000018e29b670 -[CALayer layoutSublayers] + 496 (:-1)
+44  QuartzCore                    	0x000000018e29ac8c CA::Layer::perform_update_(CA::Layer*, CALayer*, unsigned int, CA::LayerUpdateReason, CA::Transaction*) + 596 (:-1)
+45  QuartzCore                    	0x000000018e29a844 CA::Layer::update_if_needed(CA::Transaction*, unsigned int, unsigned int, CA::LayerUpdateReason) + 456 (:-1)
+46  QuartzCore                    	0x000000018e29a844 CA::Layer::update_if_needed_(CA::Transaction*, CA::LayerUpdateReason) + 1120 (:-1)
+47  QuartzCore                    	0x000000018e2ad1f4 CA::Layer::layout_and_display_if_needed(CA::Transaction*) + 132 (:-1)
+48  QuartzCore                    	0x000000018e2a8e8c CA::Context::commit_transaction(CA::Transaction*, double, double*) + 620 (:-1)
+49  QuartzCore                    	0x000000018e2a83ac CA::Transaction::commit() + 588 (:-1)
+50  QuartzCore                    	0x000000018e2a8aa8 CA::Transaction::flush() + 84 (:-1)
+51  QuartzCore                    	0x000000018e2a810c CA::Transaction::flush_as_runloop_observer(bool) + 224 (:-1)
+52  UIKitCore                     	0x000000018e76e1e4 _UIApplicationFlushCATransaction + 52 (:-1)
+53  UIKitCore                     	0x000000018e76d858 performCATransactionCommitAction + 308 (:-1)
+54  UIKitCore                     	0x000000018e76d858 __setupUpdateSequence_block_invoke_2 + 336 (:-1)
+55  UIKitCore                     	0x000000018e77456c _UIUpdateSequenceRunNext + 128 (:-1)
+56  UIKitCore                     	0x000000018e77430c schedulerStepScheduledMainSectionContinue + 48 (:-1)
+57  UpdateCycle                   	0x00000002c5009bf4 UC::DriverCore::continueProcessing() + 136 (:-1)
+58  CoreFoundation                	0x000000018a60ddb4 __CFRUNLOOP_IS_CALLING_OUT_TO_A_SOURCE0_PERFORM_FUNCTION__ + 28 (:-1)
+59  CoreFoundation                	0x000000018a60dd28 __CFRunLoopDoSource0 + 192 (:-1)
+60  CoreFoundation                	0x000000018a5ef2cc __CFRunLoopDoSources0 + 432 (:-1)
+61  CoreFoundation                	0x000000018a5ee374 __CFRunLoopRun + 416 (:-1)
+62  CoreFoundation                	0x000000018a5ef7e4 _CFRunLoopRunSpecificWithOptions + 344 (:-1)
+63  GraphicsServices              	0x0000000236e48f24 GSEventRunModal + 120 (:-1)
+64  UIKitCore                     	0x000000018e7c4aa4 UIApplicationMain + 336 (:-1)
+65  SwiftUI                       	0x00000001948a6ae4 closure #1 in KitRendererCommon(_:) + 168 (:-1)
+66  SwiftUI                       	0x00000001948a027c specialized UnsafeMutablePointer<>.withMemoryRebound<A, B, C>(to:capacity:_:) + 12 (:-1)
+67  SwiftUI                       	0x00000001948a027c KitRendererCommon(_:) + 16 (:-1)
+68  SwiftUI                       	0x00000001948a027c runApp<A>(_:) + 136 (:-1)
+69  SwiftUI                       	0x00000001948a013c static App.main() + 172 (:-1)
+70  GenesisX                      	0x0000000104928d00 static GenesisXApp.$main() + 52 (GenesisXApp.swift:0)
+71  GenesisX                      	0x0000000104928d00 main + 64
+72  dyld                          	0x000000018a440524 start + 6488 (:-1)
+
+Thread 1 name:
+Thread 1:
+0   libsystem_kernel.dylib        	0x00000002464f6cd4 mach_msg2_trap + 8 (:-1)
+1   libsystem_kernel.dylib        	0x00000002464fa308 mach_msg2_internal + 76 (:-1)
+2   libsystem_kernel.dylib        	0x00000002464fa228 mach_msg2 + 4 (:-1)
+3   libsystem_kernel.dylib        	0x00000002464fa228 mach_msg_overwrite + 424 (:-1)
+4   libsystem_kernel.dylib        	0x00000002464fa074 mach_msg + 24 (:-1)
+5   CoreFoundation                	0x000000018a5ef45c __CFRunLoopServiceMachPort + 136 (:-1)
+6   CoreFoundation                	0x000000018a5ee428 __CFRunLoopRun + 596 (:-1)
+7   CoreFoundation                	0x000000018a5ef7e4 _CFRunLoopRunSpecificWithOptions + 344 (:-1)
+8   CFNetwork                     	0x0000000196e68394 -[__CFN_CoreSchedulingSetRunnable runForever] + 24 (:-1)
+9   CFNetwork                     	0x0000000196e68394 +[__CFN_CoreSchedulingSetRunnable _run:] + 392 (:-1)
+10  Foundation                    	0x000000018ac9ed78 __NSThread__start__ + 732 (:-1)
+11  libsystem_pthread.dylib       	0x000000018a4f701c _pthread_start + 136 (:-1)
+12  libsystem_pthread.dylib       	0x000000018a4f391c thread_start + 8 (:-1)
+
+Thread 2 name:
+Thread 2:
+0   libsystem_kernel.dylib        	0x00000002464f6c50 semaphore_wait_trap + 8 (:-1)
+1   libdispatch.dylib             	0x00000001b8f2b86c _dispatch_sema4_wait + 28 (:-1)
+2   libdispatch.dylib             	0x00000001b8f2bf50 _dispatch_semaphore_wait_slow + 156 (:-1)
+3   AnimationKit                  	0x00000001a929e030 0x1a9269000 + 217136
+4   AnimationKit                  	0x00000001a928c090 closure #2 in InProcessAnimationManager.startAdvancing(_:) + 296 (:-1)
+5   AnimationKit                  	0x00000001a9274978 <deduplicated_symbol> + 44 (:-1)
+6   Foundation                    	0x000000018ac9ed78 __NSThread__start__ + 732 (:-1)
+7   libsystem_pthread.dylib       	0x000000018a4f701c _pthread_start + 136 (:-1)
+8   libsystem_pthread.dylib       	0x000000018a4f391c thread_start + 8 (:-1)
+
+Thread 3:
+
+Thread 4:
+
+Thread 5:
+
+Thread 6:
+
+Thread 7 name:
+Thread 7:
+0   libsystem_kernel.dylib        	0x00000002464fd0dc __psynch_mutexwait + 8 (:-1)
+1   libsystem_pthread.dylib       	0x000000018a4f6548 _pthread_mutex_firstfit_lock_wait + 84 (:-1)
+2   libsystem_pthread.dylib       	0x000000018a4f3edc _pthread_mutex_firstfit_lock_slow + 216 (:-1)
+3   SwiftUICore                   	0x00000001923c58dc _MovableLockLock + 112 (:-1)
+4   SwiftUICore                   	0x00000001924b7440 UpdateGroup.lock() + 8 (:-1)
+5   SwiftUICore                   	0x00000001924b7440 ViewGraphDisplayLink.displayLinkTimer(_:) + 100 (:-1)
+6   SwiftUICore                   	0x00000001925cdf64 @objc ViewGraphDisplayLink.displayLinkTimer(_:) + 60 (:-1)
+7   QuartzCore                    	0x000000018e361328 CA::Display::DisplayLinkItem::dispatch_(CA::SignPost::Interval<(CA::SignPost::CAEventCode)835322056>&) + 64 (:-1)
+8   QuartzCore                    	0x000000018e360648 CA::Display::DisplayLinkItem::dispatch() + 204 (:-1)
+9   QuartzCore                    	0x000000018e360648 CA::Display::DisplayLink::dispatch_items(unsigned long long, unsigned long long, unsigned long long) + 1060 (:-1)
+10  QuartzCore                    	0x000000018e361138 CA::Display::DisplayLink::callback(_CADisplayTimer*, unsigned long long, unsigned long long, unsigned long long, bool, void*) + 1036 (:-1)
+11  QuartzCore                    	0x000000018e295420 display_timer_callback(__CFMachPort*, void*, long, void*) + 472 (:-1)
+12  CoreFoundation                	0x000000018a5da7bc __CFMachPortPerform + 144 (:-1)
+13  CoreFoundation                	0x000000018a5fe0c0 __CFRUNLOOP_IS_CALLING_OUT_TO_A_SOURCE1_PERFORM_FUNCTION__ + 60 (:-1)
+14  CoreFoundation                	0x000000018a5fe2d0 __CFRunLoopDoSource1 + 508 (:-1)
+15  CoreFoundation                	0x000000018a5ee624 __CFRunLoopRun + 1104 (:-1)
+16  CoreFoundation                	0x000000018a5ef7e4 _CFRunLoopRunSpecificWithOptions + 344 (:-1)
+17  Foundation                    	0x000000018aabadd8 -[NSRunLoop(NSRunLoop) runMode:beforeDate:] + 212 (:-1)
+18  Foundation                    	0x000000018ac9c368 -[NSRunLoop(NSRunLoop) run] + 64 (:-1)
+19  SwiftUICore                   	0x00000001926b5f9c specialized static ViewGraphDisplayLink.asyncThread(arg:) + 864 (:-1)
+20  SwiftUICore                   	0x00000001926b606c static ViewGraphDisplayLink.asyncThread(arg:) + 8 (:-1)
+21  SwiftUICore                   	0x00000001926b606c @objc static ViewGraphDisplayLink.asyncThread(arg:) + 72 (:-1)
+22  Foundation                    	0x000000018ac9ed78 __NSThread__start__ + 732 (:-1)
+23  libsystem_pthread.dylib       	0x000000018a4f701c _pthread_start + 136 (:-1)
+24  libsystem_pthread.dylib       	0x000000018a4f391c thread_start + 8 (:-1)
+
+Thread 8:
+
+Thread 9:
+
+Thread 10:
+
+Thread 11:
+
+Thread 12:
+
+Thread 13:
+
+Thread 14:
+
+Thread 15:
+
+Thread 16:
+
+Thread 17:
+
+Thread 18:
+
+Thread 19:
+
+Thread 20:
+
+Thread 21:
+
+Thread 22:
+
+Thread 23:
+
+Thread 24 name:
+Thread 24:
+0   libsystem_kernel.dylib        	0x00000002464f6c68 semaphore_timedwait_trap + 8 (:-1)
+1   libdispatch.dylib             	0x00000001b8f2b8f8 _dispatch_sema4_timedwait + 88 (:-1)
+2   libdispatch.dylib             	0x00000001b8f2bef4 _dispatch_semaphore_wait_slow + 64 (:-1)
+3   libdispatch.dylib             	0x00000001b8f3c6ac _dispatch_worker_thread + 272 (:-1)
+4   libsystem_pthread.dylib       	0x000000018a4f701c _pthread_start + 136 (:-1)
+5   libsystem_pthread.dylib       	0x000000018a4f391c thread_start + 8 (:-1)
+
+
+Thread 0 crashed with ARM Thread State (64-bit):
+    x0: 0x0000000000000000   x1: 0x0000000000000003   x2: 0x0000000000000001   x3: 0xbffffffe2144e7d0
+    x4: 0x000001d400000003   x5: 0x0000000000000003   x6: 0x000001d200000003   x7: 0x0000000000000003
+    x8: 0x0000000000000000   x9: 0xc00000002144e7d0  x10: 0xbffffffe2144e7d0  x11: 0x0000000800000003
+   x12: 0x0000000a00000003  x13: 0xab0703acd134c5e5  x14: 0x0800000000000000  x15: 0x0000000000000001
+   x16: 0x000000010a273e80  x17: 0x000000010a273e90  x18: 0x0000000000000000  x19: 0x000000016b71a200
+   x20: 0x000000010a183a00  x21: 0x0000000000000000  x22: 0x000000016b719db0  x23: 0x000000016b7199e0
+   x24: 0x000000016b7199e0  x25: 0x000000016b719db0  x26: 0x000000010cdb3c50  x27: 0x0000000000000000
+   x28: 0x0000000000000000   fp: 0x000000016b7199d0   lr: 0x000000010480ef7c
+    sp: 0x000000016b719860   pc: 0x000000010480f610 cpsr: 0x60001000
+   esr: 0xf2000001 (Breakpoint) brk 1
+
+
+Binary Images:
+        0x1046e0000 -         0x104dc3fff GenesisX arm64  <90f842dba3cb3d4cbc57fb2624f81b3b> /private/var/containers/Bundle/Application/B3669CC6-B968-4E85-AA91-509DB12F2FE8/GenesisX.app/GenesisX
+        0x104fc0000 -         0x104fcbfff libobjc-trampolines.dylib arm64e  <d3d14282bd223f3ba20146a300aeef3e> /private/preboot/Cryptexes/OS/usr/lib/libobjc-trampolines.dylib
+        0x18a43b000 -         0x18a4f28d7 dyld arm64e  <17f02809e0e132f4862efacde862b8de> /usr/lib/dyld
+        0x18a4f3000 -         0x18a4ff1e7 libsystem_pthread.dylib arm64e  <32e283032aad31669d1170e8bcf8e076> /usr/lib/system/libsystem_pthread.dylib
+        0x18a5b4000 -         0x18aa98327 CoreFoundation arm64e  <d79f14d9f9483cd8b0d1eb66b9b8cf94> /System/Library/Frameworks/CoreFoundation.framework/CoreFoundation
+        0x18aa99000 -         0x18bb9ba23 Foundation arm64e  <e623eebd082f32afbfc7f1dc83ae62dd> /System/Library/Frameworks/Foundation.framework/Foundation
+        0x18e28c000 -         0x18e709a67 QuartzCore arm64e  <1fbacb38cbcd39cd8d9ad064392654f7> /System/Library/Frameworks/QuartzCore.framework/QuartzCore
+        0x18e70a000 -         0x190758ed3 UIKitCore arm64e  <58942358b42d383b903248516012fb92> /System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore
+        0x1923bc000 -         0x1934ba79b SwiftUICore arm64e  <33fbb20240b0302aaea5fa0832a18b0b> /System/Library/Frameworks/SwiftUICore.framework/SwiftUICore
+        0x194819000 -         0x19485e4ef AttributeGraph arm64e  <44b92719cded32ee88434ab5f016c733> /System/Library/PrivateFrameworks/AttributeGraph.framework/AttributeGraph
+        0x19485f000 -         0x195b627b3 SwiftUI arm64e  <e32a9a5bf8ce3aa88ad953e25d621b08> /System/Library/Frameworks/SwiftUI.framework/SwiftUI
+        0x196d87000 -         0x1970fdb17 CFNetwork arm64e  <03f6f4ff3faf3d89b3fc9a98c15993c6> /System/Library/Frameworks/CFNetwork.framework/CFNetwork
+        0x1a9269000 -         0x1a9336407 AnimationKit arm64e  <1b09eb5f7fe638af815f404e422fe82b> /System/Library/PrivateFrameworks/AnimationKit.framework/AnimationKit
+        0x1b8f28000 -         0x1b8f6edd7 libdispatch.dylib arm64e  <84b7e81db830384fa10396323c6f5189> /usr/lib/system/libdispatch.dylib
+        0x236e48000 -         0x236e4fea3 GraphicsServices arm64e  <94d8382e73c73bc48357a25a79687d11> /System/Library/PrivateFrameworks/GraphicsServices.framework/GraphicsServices
+        0x2464f6000 -         0x2465332db libsystem_kernel.dylib arm64e  <26ffa9065aca39bf8f7c94fe9ab8c657> /usr/lib/system/libsystem_kernel.dylib
+        0x2c5009000 -         0x2c500ae25 UpdateCycle arm64e  <759fb4eeeaa33d3ab271056e9b437dfd> /System/Library/PrivateFrameworks/UpdateCycle.framework/UpdateCycle
+
+EOF
