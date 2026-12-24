@@ -86,7 +86,7 @@ function AgentChoices({ agents, picked, toggle, have = [] }: { agents: Agent[]; 
           <Character character={a.character} color={a.character_color} size={28} />
           <span className="min-w-0 flex-1">
             <span className="block text-[13.5px]">{a.name}</span>
-            <span className="block truncate font-mono text-[11px] text-fg-3">{a.vms.length ? a.description || a.model : t('agents.noVm')}</span>
+            <span className="block truncate font-mono text-[11px] text-fg-3">{a.vms.length ? a.description || (a.model_rule?.name ?? a.model) : t('agents.noVm')}</span>
           </span>
         </label>
       ))}
@@ -168,7 +168,7 @@ export function NewChat({ onClose }: { onClose: () => void }) {
                   <span className="min-w-0 flex-1">
                     <span className="block text-[14px]">{a.name}</span>
                     <span className="block truncate font-mono text-[11.5px] text-fg-3">
-                      {a.model} · {a.vms.length ? a.vms.map((v) => v.name).join(', ') : t('agents.noVm')}
+                      {a.model_rule?.name ?? a.model} · {a.vms.length ? a.vms.map((v) => v.name).join(', ') : t('agents.noVm')}
                     </span>
                   </span>
                 </button>

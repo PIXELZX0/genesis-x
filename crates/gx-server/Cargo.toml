@@ -55,3 +55,7 @@ async-imap = { version = "0.12", default-features = false, features = ["runtime-
 mail-parser = "1.0.4"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 webpki-roots = "1"
+
+[dev-dependencies]
+# Tests of waiting run on a paused clock.
+tokio = { workspace = true, features = ["test-util"] }

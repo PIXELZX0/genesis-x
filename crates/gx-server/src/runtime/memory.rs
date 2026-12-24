@@ -66,8 +66,14 @@ pub fn spec() -> ToolSpec {
 
 // ---- Embeddings ----
 
+/// Longest an embedding waits for room at its provider. Not long: a search then goes by
+/// keywords, and memories left without a vector get one later.
+const EMBED_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The organization's embedding model.
 pub struct Embedder {
+    st: AppState,
+    credential: Uuid,
     provider: Provider,
     model: String,
     /// "<provider kind>:<model>", stored with each vector.
@@ -76,6 +82,11 @@ pub struct Embedder {
 
 impl Embedder {
     async fn embed(&self, task: EmbedTask, texts: Vec<String>) -> Result<Vec<Vec<f32>>, String> {
+        // About four characters per token.
+        let tokens = texts.iter().map(|t| t.len() as u64).sum::<u64>() / 4;
+        let _permit = super::throttle::enter(&self.st, self.credential, tokens, Some(EMBED_WAIT))
+            .await
+            .map_err(|b| b.to_string())?;
         self.provider.embed(&self.model, task, &texts).await.map_err(|e| e.to_string())
     }
 }
@@ -106,7 +117,7 @@ pub async fn embedder(st: &AppState, org: Uuid) -> Result<Option<Embedder>, Stri
             .map_err(|e| e.to_string())?;
     let Some((Some(cred), Some(model))) = row else { return Ok(None) };
     let provider = super::provider_for(st, Some(cred)).await.map_err(|e| e.to_string())?;
-    Ok(Some(Embedder { key: embedding_key(provider.kind, &model), provider, model }))
+    Ok(Some(Embedder { st: st.clone(), credential: cred, key: embedding_key(provider.kind, &model), provider, model }))
 }
 
 fn clip(s: &str, n: usize) -> &str {

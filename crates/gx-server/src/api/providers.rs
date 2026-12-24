@@ -3,6 +3,7 @@ use crate::{
     auth::Actor,
     error::{bad, ApiResult, AppError},
     rbac::org_access,
+    runtime::throttle::UseLimits,
     state::AppState,
 };
 use axum::{
@@ -25,13 +26,14 @@ type Row = (
     Vec<String>,
     chrono::DateTime<chrono::Utc>,
     i64,
+    Value,
 );
 
 pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid>) -> ApiResult<Json<Value>> {
     org_access(&st.db, &actor, org).await?;
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT p.id, p.name, p.kind, p.base_url, p.region, p.key_hint, p.models, p.created_at,
-                (SELECT COUNT(*) FROM agents a WHERE a.credential_id = p.id)
+                (SELECT COUNT(*) FROM agents a WHERE a.credential_id = p.id), p.use_limits
          FROM provider_credentials p WHERE p.org_id = $1 ORDER BY p.created_at",
     )
     .bind(org)
@@ -39,9 +41,9 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid
     .await?;
     Ok(Json(json!(rows
         .into_iter()
-        .map(|(id, name, kind, base_url, region, hint, models, at, agents)| json!({
+        .map(|(id, name, kind, base_url, region, hint, models, at, agents, limits)| json!({
             "id": id, "name": name, "kind": kind, "base_url": base_url, "region": region, "key_hint": hint,
-            "models": models, "created_at": at, "agent_count": agents,
+            "models": models, "created_at": at, "agent_count": agents, "limits": limits,
             "embeds": ProviderKind::parse(&kind).is_some_and(|k| k.embeds()),
             "chats": ProviderKind::parse(&kind).is_some_and(|k| k.chats()),
             "transcribes": ProviderKind::parse(&kind).is_some_and(|k| k.transcribes()),
@@ -58,6 +60,8 @@ pub struct Body {
     region: Option<String>,
     api_key: Option<String>,
     models: Option<Vec<String>>,
+    /// How much it may be used; replaces all of the limits.
+    limits: Option<UseLimits>,
 }
 
 fn trimmed(s: Option<&str>) -> Option<String> {
@@ -114,6 +118,7 @@ struct NewProvider {
     region: Option<String>,
     secret: Option<String>,
     models: Vec<String>,
+    limits: UseLimits,
 }
 
 async fn insert(st: &AppState, actor: &Actor, org: Uuid, mut p: NewProvider) -> ApiResult<Uuid> {
@@ -133,8 +138,8 @@ async fn insert(st: &AppState, actor: &Actor, org: Uuid, mut p: NewProvider) -> 
     }
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO provider_credentials (id, org_id, name, kind, base_url, region, api_key_enc, key_hint, models, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+        "INSERT INTO provider_credentials (id, org_id, name, kind, base_url, region, api_key_enc, key_hint, models, created_by, use_limits)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
     )
     .bind(id)
     .bind(org)
@@ -146,6 +151,7 @@ async fn insert(st: &AppState, actor: &Actor, org: Uuid, mut p: NewProvider) -> 
     .bind(p.secret.as_deref().map(|k| gx_llm::secret_hint(p.kind, k)))
     .bind(&p.models)
     .bind(actor.user_id)
+    .bind(json!(p.limits))
     .execute(&st.db)
     .await
     .map_err(|e| match e {
@@ -196,7 +202,9 @@ pub async fn create(
     };
     let region = if kind.uses_region() { trimmed(b.region.as_deref()) } else { None };
     let models = b.models.unwrap_or_default().into_iter().filter(|m| !m.trim().is_empty()).collect();
-    let id = insert(&st, &actor, org, NewProvider { name, kind, base_url, region, secret, models }).await?;
+    let limits = b.limits.unwrap_or_default();
+    limits.validate().map_err(bad)?;
+    let id = insert(&st, &actor, org, NewProvider { name, kind, base_url, region, secret, models, limits }).await?;
     Ok(Json(json!({ "id": id })))
 }
 
@@ -224,9 +232,12 @@ pub async fn update(
     Path(id): Path<Uuid>,
     Json(b): Json<Body>,
 ) -> ApiResult<Json<Value>> {
-    let (org, _, kind) = org_of(&st, id).await?;
+    let (org, name, kind) = org_of(&st, id).await?;
     org_access(&st.db, &actor, org).await?.require_admin()?;
     let kind = ProviderKind::parse(&kind).ok_or_else(|| bad(format!("unknown provider kind {kind}")))?;
+    if let Some(l) = &b.limits {
+        l.validate().map_err(bad)?;
+    }
     let new_key = trimmed(b.api_key.as_deref());
     if let Some(k) = &new_key {
         store_secret(&st, id, kind, &check_secret(kind, k)?).await?;
@@ -235,7 +246,7 @@ pub async fn update(
         new_key.is_some() || trimmed(b.base_url.as_deref()).is_some() || trimmed(b.region.as_deref()).is_some();
     sqlx::query(
         "UPDATE provider_credentials SET name = COALESCE($2, name), base_url = COALESCE($3, base_url),
-            region = COALESCE($4, region), models = COALESCE($5, models)
+            region = COALESCE($4, region), models = COALESCE($5, models), use_limits = COALESCE($6, use_limits)
          WHERE id = $1",
     )
     .bind(id)
@@ -243,8 +254,13 @@ pub async fn update(
     .bind(trimmed(b.base_url.as_deref()))
     .bind(if kind.uses_region() { trimmed(b.region.as_deref()) } else { None })
     .bind(b.models)
+    .bind(b.limits.as_ref().map(|l| json!(l)))
     .execute(&st.db)
     .await?;
+    if let Some(l) = b.limits {
+        st.runtime.throttle.set_limits(id, l);
+        audit::record(&st.db, Some(org), By::User(&actor), "provider.limits", &name).await;
+    }
     if endpoint_changed && kind != ProviderKind::Echo {
         refresh_limits(&st, id);
     }
@@ -255,6 +271,9 @@ pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uui
     let (org, name, _) = org_of(&st, id).await?;
     org_access(&st.db, &actor, org).await?.require_admin()?;
     sqlx::query("DELETE FROM provider_credentials WHERE id = $1").bind(id).execute(&st.db).await?;
+    st.runtime.throttle.forget(id);
+    // Its models left the model rules with it: agents on those rules go on with the rest.
+    super::model_rules::sync_agents(&st.db, org).await?;
     audit::record(&st.db, Some(org), By::User(&actor), "provider.delete", &name).await;
     Ok(Json(json!({ "ok": true })))
 }
@@ -356,6 +375,7 @@ pub async fn chatgpt_device_poll(
         region: None,
         secret: Some(secret),
         models,
+        limits: UseLimits::default(),
     };
     let id = insert(&st, &actor, org, new).await?;
     Ok(Json(json!({ "status": "done", "id": id })))
@@ -544,6 +564,8 @@ pub async fn usage(
                     "week": t(r.6, r.7, r.8, r.9),
                     "month": t(r.10, r.11, r.12, r.13),
                 },
+                // Now and in the last minute, for the limits set here.
+                "load": st.runtime.throttle.load(r.0),
                 "quota": quota,
                 "quota_error": error,
                 "checked_at": checked,

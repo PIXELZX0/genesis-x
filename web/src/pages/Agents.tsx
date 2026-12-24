@@ -67,7 +67,7 @@ export default function Agents() {
                       </div>
                     </div>
                   </Td>
-                  <Td className="truncate font-mono text-[12.5px] text-fg-2">{a.model}</Td>
+                  <Td className="truncate font-mono text-[12.5px] text-fg-2">{a.model_rule?.name ?? a.model}</Td>
                   <Td>
                     {a.vms.length === 0 ? (
                       <Tag tone="warn">{t('agents.noVm')}</Tag>

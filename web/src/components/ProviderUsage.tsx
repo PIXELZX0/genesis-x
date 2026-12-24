@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { useState } from 'react'
-import { api, type Provider, type ProviderQuota, type ProviderUsage as Usage, type QuotaWindowKind, type UsageTally } from '../api'
+import { api, type Provider, type ProviderQuota, type ProviderUsage as Usage, type QuotaWindowKind, type UsageTally, type UseLimits } from '../api'
 import { compact, until } from '../format'
 import { useOrg } from '../ctx'
 import { t, tr } from '../i18n'
 import { kindLabel } from '../providers'
+import { shortLimits } from './ProviderLimits'
 import { Panel, cx } from './ui'
 
 /** Fill of a limit meter: grey while there is room, amber from 75%, red from 90% or once the provider refuses. */
@@ -68,6 +69,24 @@ function Tally({ label, u }: { label: string; u: UsageTally }) {
   )
 }
 
+/** Genesis X's own calls right now and in the last minute, each beside the limit set for it. */
+function Load({ load, limits: l }: { load: NonNullable<Usage['load']>; limits: UseLimits }) {
+  const part = (label: string, n: number, max?: number) => (
+    <span className="whitespace-nowrap">
+      {label} <span className={max && n >= max ? 'text-warn' : 'text-fg'}>{compact(n)}</span>
+      {max ? `/${compact(max)}` : ''}
+    </span>
+  )
+  return (
+    <p className="flex flex-wrap gap-x-5 gap-y-1 font-mono text-[11.5px] text-fg-3">
+      {part(t('usage.running'), load.running, l.max_concurrent)}
+      {part(t('usage.waiting'), load.waiting)}
+      {part(t('usage.minuteRequests'), load.minute_requests, l.requests_per_minute)}
+      {part(t('usage.minuteTokens'), load.minute_tokens, l.tokens_per_minute)}
+    </p>
+  )
+}
+
 /** Each chat provider's limits as the provider reports them (ChatGPT/Codex, OpenCode Go,
  *  Venice), and its use counted from Genesis X's own calls (design: web 114). */
 export function ProviderUsage({ providers }: { providers: Provider[] }) {
@@ -111,6 +130,7 @@ export function ProviderUsage({ providers }: { providers: Provider[] }) {
                 {u.quota?.plan && ` · ${u.quota.plan}`}
               </span>
             </div>
+            {u.load && shortLimits(p.limits).length > 0 && <Load load={u.load} limits={p.limits} />}
             {/* With room to spare the request counts sit right of the limits (design: web 119). */}
             <div className="flex flex-col gap-3.5 @[60rem]:flex-row @[60rem]:gap-6">
               <div className="min-w-0 @[60rem]:flex-1">

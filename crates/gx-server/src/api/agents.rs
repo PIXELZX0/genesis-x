@@ -1,5 +1,8 @@
 use crate::{
-    api::vms::{create_vm, CreateVm},
+    api::{
+        model_rules::first_model,
+        vms::{create_vm, CreateVm},
+    },
     audit::{self, By},
     auth::Actor,
     error::{bad, ApiResult, AppError},
@@ -100,6 +103,13 @@ async fn agent_json(st: &AppState, a: &AgentRow) -> ApiResult<Value> {
     v["usage_week"] = json!({ "input_tokens": wi, "cache_read_tokens": wr, "cache_write_tokens": ww });
     v["vms"] = json!(vms.into_iter().map(|(id, name, status, d, node)| json!({ "id": id, "name": name, "status": status, "is_default": d, "node": node })).collect::<Vec<_>>());
     v["provider"] = json!(cred.map(|(n, k)| json!({ "name": n, "kind": k })));
+    let rule: Option<String> = match a.model_rule_id {
+        Some(r) => {
+            sqlx::query_scalar("SELECT name FROM model_rules WHERE id = $1").bind(r).fetch_optional(&st.db).await?
+        }
+        None => None,
+    };
+    v["model_rule"] = json!(rule.map(|name| json!({ "id": a.model_rule_id, "name": name })));
     let mail: Option<(String, String)> = match a.mail_server_id {
         Some(m) => {
             sqlx::query_as("SELECT name, from_address FROM mail_servers WHERE id = $1")
@@ -155,6 +165,10 @@ pub struct AgentBody {
     team_id: Option<Option<Uuid>>,
     credential_id: Option<Uuid>,
     model: Option<String>,
+    /// Run on a model rule instead of one model; null goes back to `credential_id` and
+    /// `model`.
+    #[serde(default, deserialize_with = "double")]
+    model_rule_id: Option<Option<Uuid>>,
     #[serde(default, deserialize_with = "double")]
     effort: Option<Option<String>>,
     tools: Option<Vec<String>>,
@@ -261,7 +275,7 @@ async fn check_mail_server(st: &AppState, org: Uuid, id: Option<Option<Uuid>>) -
     }
 }
 
-async fn check_credential(st: &AppState, org: Uuid, cred: Uuid) -> ApiResult<()> {
+pub(crate) async fn check_credential(st: &AppState, org: Uuid, cred: Uuid) -> ApiResult<()> {
     let kind: Option<(String, String)> =
         sqlx::query_as("SELECT name, kind FROM provider_credentials WHERE id = $1 AND org_id = $2")
             .bind(cred)
@@ -309,15 +323,22 @@ pub async fn create(
     let team = b.team_id.flatten();
     acc.require_create(team)?;
     let name = b.name.as_deref().map(str::trim).ok_or_else(|| bad("name is required"))?.to_string();
-    let model = b
-        .model
-        .as_deref()
-        .map(str::trim)
-        .filter(|m| !m.is_empty())
-        .ok_or_else(|| bad("model is required"))?
-        .to_string();
-    let cred = b.credential_id.ok_or_else(|| bad("choose a provider"))?;
-    check_credential(&st, org, cred).await?;
+    let rule = b.model_rule_id.flatten();
+    let (cred, model) = match rule {
+        Some(r) => first_model(&st, org, r).await?,
+        None => {
+            let model = b
+                .model
+                .as_deref()
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+                .ok_or_else(|| bad("model is required"))?
+                .to_string();
+            let cred = b.credential_id.ok_or_else(|| bad("choose a provider"))?;
+            check_credential(&st, org, cred).await?;
+            (cred, model)
+        }
+    };
     check_fallbacks(&st, org, &b.harness).await?;
     check_delegates(&st, &acc, org, &b.harness).await?;
     check_mail_server(&st, org, b.mail_server_id).await?;
@@ -351,8 +372,8 @@ pub async fn create(
     };
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO agents (id, org_id, team_id, name, description, system_prompt, credential_id, model, effort, tools, permissions, created_by, mail_server_id, harness, character, character_color)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
+        "INSERT INTO agents (id, org_id, team_id, name, description, system_prompt, credential_id, model, effort, tools, permissions, created_by, mail_server_id, harness, character, character_color, model_rule_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",
     )
     .bind(id)
     .bind(org)
@@ -370,6 +391,7 @@ pub async fn create(
     .bind(json!(b.harness.clone().unwrap_or_else(Harness::for_new_agent)))
     .bind(character)
     .bind(b.character_color.clone().flatten().map(|c| c.to_lowercase()))
+    .bind(rule)
     .execute(&st.db)
     .await?;
     if let Some(nv) = b.new_vm {
@@ -425,9 +447,23 @@ pub async fn update(
     validate(&b)?;
     let (a, acc) = load(&st, &actor, id).await?;
     acc.require_manage(a.team_id, a.created_by)?;
-    if let Some(c) = b.credential_id {
-        check_credential(&st, a.org_id, c).await?;
-    }
+    let own_model = b.model.as_deref().map(str::trim).filter(|m| !m.is_empty());
+    let (rule, cred, model) = match b.model_rule_id {
+        Some(Some(r)) => {
+            let (c, m) = first_model(&st, a.org_id, r).await?;
+            (Some(Some(r)), Some(c), Some(m))
+        }
+        given => {
+            if let Some(c) = b.credential_id {
+                check_credential(&st, a.org_id, c).await?;
+            }
+            // Clients that do not know rules send the model they show, the rule's first. A
+            // different one is a person's choice of that model over the rule.
+            let another =
+                b.credential_id.is_some_and(|c| Some(c) != a.credential_id) || own_model.is_some_and(|m| m != a.model);
+            (given.or(another.then_some(None)), b.credential_id, own_model.map(String::from))
+        }
+    };
     check_fallbacks(&st, a.org_id, &b.harness).await?;
     check_delegates(&st, &acc, a.org_id, &b.harness).await?;
     check_mail_server(&st, a.org_id, b.mail_server_id).await?;
@@ -447,15 +483,16 @@ pub async fn update(
             team_id = CASE WHEN $11 THEN $12 ELSE team_id END,
             mail_server_id = CASE WHEN $13 THEN $14 ELSE mail_server_id END,
             harness = COALESCE($15, harness), character = COALESCE($16, character),
-            character_color = CASE WHEN $17 THEN $18 ELSE character_color END, updated_at = now()
+            character_color = CASE WHEN $17 THEN $18 ELSE character_color END,
+            model_rule_id = CASE WHEN $19 THEN $20 ELSE model_rule_id END, updated_at = now()
          WHERE id = $1",
     )
     .bind(id)
     .bind(b.name.as_deref().map(str::trim))
     .bind(b.description.as_deref())
     .bind(b.system_prompt.as_deref())
-    .bind(b.credential_id)
-    .bind(b.model.as_deref().map(str::trim).filter(|m| !m.is_empty()))
+    .bind(cred)
+    .bind(model)
     .bind(effort_set)
     .bind(b.effort.flatten())
     .bind(b.tools.as_ref())
@@ -468,6 +505,8 @@ pub async fn update(
     .bind(b.character.as_deref())
     .bind(b.character_color.is_some())
     .bind(b.character_color.clone().flatten().map(|c| c.to_lowercase()))
+    .bind(rule.is_some())
+    .bind(rule.flatten())
     .execute(&st.db)
     .await?;
     audit::record(&st.db, Some(a.org_id), By::User(&actor), "agent.update", &a.name).await;

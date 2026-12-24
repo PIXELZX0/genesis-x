@@ -254,7 +254,7 @@ function ApprovalsPanel({ h, set }: PanelProps) {
   )
 }
 
-function FallbacksPanel({ h, set }: PanelProps) {
+function FallbacksPanel({ agent, h, set }: PanelProps) {
   const { org } = useOrg()
   const providers = useQuery({ queryKey: ['providers', org.id], queryFn: () => api<Provider[]>(`/api/orgs/${org.id}/providers`), select: chatProviders })
   const list = h.fallbacks ?? []
@@ -296,7 +296,7 @@ function FallbacksPanel({ h, set }: PanelProps) {
         )}
         <span className="font-mono text-[11px] text-fg-3">{t('harness.fallbackWhen')}</span>
       </div>
-      {list.length === 0 && <p className="border-t border-line px-4 py-2.5 text-[12px] leading-relaxed text-fg-3">{t('harness.fallbackHelp')}</p>}
+      {list.length === 0 && <p className="border-t border-line px-4 py-2.5 text-[12px] leading-relaxed text-fg-3">{t(agent.model_rule ? 'harness.fallbackHelpRule' : 'harness.fallbackHelp')}</p>}
     </Panel>
   )
 }

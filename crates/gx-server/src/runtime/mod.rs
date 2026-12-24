@@ -20,6 +20,7 @@ pub mod limits;
 pub mod mcp;
 pub mod memory;
 pub mod message;
+pub mod models;
 pub mod plan;
 pub mod plugin_hooks;
 pub mod plugins;
@@ -34,6 +35,7 @@ pub mod skills;
 pub mod squeeze;
 pub mod steer;
 pub mod storage;
+pub mod throttle;
 pub mod tools;
 pub mod vault;
 pub mod widgets;
@@ -46,7 +48,7 @@ use gx_llm::{
 use policy::Verdict;
 use serde_json::{json, Value};
 use std::{collections::HashMap, sync::Mutex, time::Duration};
-use tokio::sync::{broadcast, Notify, Semaphore};
+use tokio::sync::{broadcast, Notify, OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -86,6 +88,12 @@ pub struct Runtime {
     /// Stops the current step (model response or tool calls) of a running session,
     /// for a message that interrupts it.
     steps: Mutex<HashMap<Uuid, CancellationToken>>,
+    /// Use of each provider, held to the limits set for it.
+    pub throttle: throttle::Throttle,
+    /// The worker slot of each run (subagents run in their parent's).
+    slots: Mutex<HashMap<Uuid, OwnedSemaphorePermit>>,
+    /// The `model_wait` event of each session whose run waits for room at a provider.
+    waits: Mutex<HashMap<Uuid, Value>>,
     wake: Notify,
 }
 
@@ -102,6 +110,11 @@ impl Runtime {
                 g.remove(&session);
             }
         }
+    }
+
+    /// What a session's run waits for, for those who open it after the wait began.
+    pub fn waiting(&self, session: Uuid) -> Option<Value> {
+        self.waits.lock().expect("lock").get(&session).cloned()
     }
 
     /// Interrupt the current step of a running session; false when none runs.
@@ -280,10 +293,8 @@ pub fn spawn_workers(st: AppState, concurrency: usize) {
             match claim(&st).await {
                 Ok(Some((task, session))) => {
                     let st = st.clone();
-                    tokio::spawn(async move {
-                        run_task(&st, task, session).await;
-                        drop(permit);
-                    });
+                    st.runtime.slots.lock().expect("lock").insert(session, permit);
+                    tokio::spawn(async move { run_task(&st, task, session).await });
                 }
                 Ok(None) => {
                     drop(permit);
@@ -340,6 +351,8 @@ async fn run_task(st: &AppState, task: Uuid, session: Uuid) {
     });
     let outcome = run_session(st, session, &cancel).await;
     lease.abort();
+    // The session's next run may be claimed as soon as this task is marked as ended.
+    let slot = st.runtime.slots.lock().expect("lock").remove(&session);
     st.runtime.cancels.lock().expect("lock").remove(&session);
     let task_status = match &outcome {
         Ok(Outcome::Done) | Ok(Outcome::Waiting) => "done",
@@ -365,6 +378,47 @@ async fn run_task(st: &AppState, task: Uuid, session: Uuid) {
         if let Err(e) = r {
             tracing::warn!(%session, "delivering queued messages: {e:#}");
         }
+    }
+    drop(slot);
+}
+
+/// A run's wait for room at a provider (see [`throttle`]). Its worker slot goes to another
+/// run meanwhile, or runs waiting for one provider would hold up those of every other.
+struct RoomWait<'a> {
+    st: &'a AppState,
+    session: Uuid,
+    slots: Mutex<Option<std::sync::Arc<Semaphore>>>,
+}
+
+impl<'a> RoomWait<'a> {
+    fn new(st: &'a AppState, session: Uuid) -> Self {
+        Self { st, session, slots: Mutex::new(None) }
+    }
+
+    fn begin(&self, busy: &throttle::Busy) {
+        let ev = json!({ "type": "model_wait", "provider": busy.provider, "reason": busy.to_string() });
+        self.st.runtime.waits.lock().expect("lock").insert(self.session, ev.clone());
+        self.st.runtime.emit(self.session, ev);
+        if let Some(slot) = self.st.runtime.slots.lock().expect("lock").remove(&self.session) {
+            *self.slots.lock().expect("lock") = Some(slot.semaphore().clone());
+        }
+    }
+
+    /// The run goes on even when every slot is taken by now: its place at the provider
+    /// should not stay unused while it waits for one.
+    fn end(&self) {
+        self.st.runtime.waits.lock().expect("lock").remove(&self.session);
+        let slots = self.slots.lock().expect("lock").take();
+        if let Some(slot) = slots.and_then(|s| s.try_acquire_owned().ok()) {
+            self.st.runtime.slots.lock().expect("lock").insert(self.session, slot);
+        }
+    }
+}
+
+impl Drop for RoomWait<'_> {
+    /// Also when the run is stopped while it waits.
+    fn drop(&mut self) {
+        self.st.runtime.waits.lock().expect("lock").remove(&self.session);
     }
 }
 
@@ -709,6 +763,24 @@ async fn check_budget(st: &AppState, session: Uuid, agent: Uuid, h: &harness::Ha
     Ok(())
 }
 
+async fn room_to_compact(
+    st: &AppState,
+    session: Uuid,
+    provider: Uuid,
+    tokens: u64,
+) -> Result<throttle::Permit, throttle::Busy> {
+    match throttle::enter(st, provider, tokens, Some(Duration::ZERO)).await {
+        Err(busy) => {
+            let wait = RoomWait::new(st, session);
+            wait.begin(&busy);
+            let r = throttle::enter(st, provider, tokens, None).await;
+            wait.end();
+            r
+        }
+        ok => ok,
+    }
+}
+
 /// Summarize the older part of the conversation. Returns None when there is nothing
 /// to compact (the conversation is one long turn).
 #[allow(clippy::too_many_arguments)]
@@ -735,9 +807,24 @@ async fn compact_now(
     if dropped < before / 10 {
         return Ok(None);
     }
+    let permit = match credential {
+        Some(c) => match room_to_compact(st, session, c, dropped).await {
+            Ok(p) => Some(p),
+            Err(busy) => {
+                // The next step tries again, on another model if this one stays full. A
+                // summary made without the model would lose more than waiting does.
+                tracing::info!(%session, "not compacting yet: {busy}");
+                return Ok(None);
+            }
+        },
+        None => None,
+    };
     st.runtime.emit(session, json!({ "type": "compacting" }));
     let (summary, fallback) = match compact::summarize(provider, model, prev, older, window).await {
         Ok((s, usage)) => {
+            if let Some(p) = &permit {
+                p.settle(&usage);
+            }
             add_usage(st, session, agent, (credential, model), &usage).await;
             (s, false)
         }
@@ -829,13 +916,13 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
             .and_then(|v| serde_json::from_value(v).ok());
     let ctx = tools::AgentCtx::load(st, sess.agent_id, session, limits.as_ref()).await?;
     let harness = ctx.agent.harness();
-    // The agent's provider and model, then its fallbacks. Once a run falls back it
-    // stays on the fallback; the next run tries the agent's own provider again.
-    let mut chain: Vec<(Option<Uuid>, String)> = vec![(ctx.agent.credential_id, ctx.agent.model.clone())];
-    chain.extend(harness.fallbacks.iter().map(|f| (Some(f.credential_id), f.model.clone())));
-    let mut active = 0;
-    let mut provider = provider_for(st, ctx.agent.credential_id).await?;
-    let mut lim = limits::for_run(st, ctx.agent.credential_id, &ctx.agent.model, &harness).await;
+    // The agent's model rule or its own model, then its fallbacks. Once a run moves on to
+    // another model it stays there; the next run starts from the first again.
+    let mut lineup = models::Lineup::load(st, &ctx.agent, session).await?;
+    let mut provider = lineup.open(st).await?;
+    // The model `provider` and `lim` are for.
+    let mut opened = lineup.active();
+    let mut lim = limits::for_run(st, lineup.current().credential, &lineup.current().model, &harness).await;
 
     let mut compaction = compact::latest(st, session).await.map_err(re)?;
     let mut history: Vec<(i64, Message)> = load_history(st, session).await.map_err(re)?;
@@ -907,21 +994,55 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
             history.push((id, m));
         }
         let step = st.runtime.step(session, cancel);
-        let est = compact::request_tokens(&system, &specs, &request_messages(&compaction, &history, &recall));
+        let mut est = compact::request_tokens(&system, &specs, &request_messages(&compaction, &history, &recall));
         if force_compact || est as f64 > lim.context_window as f64 * harness.compact_at() {
             force_compact = false;
             let done = tokio::select! {
-                r = compact_now(st, session, sess.agent_id, &provider, (chain[active].0, &chain[active].1), &harness, lim.context_window, &compaction, &history, est) => r?,
+                r = compact_now(st, session, sess.agent_id, &provider, (lineup.current().credential, &lineup.current().model), &harness, lim.context_window, &compaction, &history, est) => r?,
                 _ = cancel.cancelled() => return Ok(Outcome::Cancelled),
             };
             if let Some(c) = done {
                 history.retain(|(id, _)| *id >= c.through);
                 compaction = Some(c);
+                est = compact::request_tokens(&system, &specs, &request_messages(&compaction, &history, &recall));
             }
         }
+        // Why the run moves on to another model.
+        let mut failure: Option<String> = None;
         let (content, stop, usage) = loop {
+            let wait = RoomWait::new(st, session);
+            let permit = tokio::select! {
+                p = lineup.enter(st, est, |busy| wait.begin(busy)) => p.map_err(|e| failure.take().map_or(e, RunError))?,
+                _ = step.cancelled() => {
+                    if cancel.is_cancelled() {
+                        return Ok(Outcome::Cancelled);
+                    }
+                    wait.end();
+                    continue 'turns;
+                }
+            };
+            wait.end();
+            if lineup.active() != opened {
+                let (cred, model) = (lineup.current().credential, lineup.current().model.clone());
+                match provider_for(st, cred).await {
+                    Ok(p) => provider = p,
+                    Err(e) => {
+                        tracing::warn!(%session, "model {model} unusable: {e}");
+                        if lineup.fail() {
+                            continue;
+                        }
+                        return Err(failure.map_or(e, RunError));
+                    }
+                }
+                let from = &lineup.at(opened).model;
+                let why = failure.clone().unwrap_or_else(|| "its provider is at its limit".into());
+                tracing::warn!(%session, "{from} gave way to {model}: {why}");
+                st.runtime.emit(session, json!({ "type": "model_fallback", "from": from, "to": model, "error": why }));
+                opened = lineup.active();
+                lim = limits::for_run(st, cred, &model, &harness).await;
+            }
             let req = ChatRequest {
-                model: chain[active].1.clone(),
+                model: lineup.current().model.clone(),
                 system: system.clone(),
                 messages: request_messages(&compaction, &history, &recall),
                 tools: specs.clone(),
@@ -931,12 +1052,17 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
                     .agent
                     .effort
                     .clone()
-                    .or_else(|| provider.kind.default_effort(&chain[active].1).map(String::from)),
+                    .or_else(|| provider.kind.default_effort(&lineup.current().model).map(String::from)),
                 session_id: Some(session.to_string()),
                 long_cache: harness.long_cache(),
             };
             match model_turn(st, session, &provider, req, &step).await {
-                Ok(Some(t)) => break t,
+                Ok(Some(t)) => {
+                    if let Some(p) = &permit {
+                        p.settle(&t.2);
+                    }
+                    break t;
+                }
                 Ok(None) if cancel.is_cancelled() => return Ok(Outcome::Cancelled),
                 Ok(None) => {
                     // Interrupted by a message: drop the partial response and read it.
@@ -949,37 +1075,16 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
                     force_compact = true;
                     continue 'turns;
                 }
-                Err(e) if e.can_fall_back && active + 1 < chain.len() => {
-                    // Try the next fallback whose provider still exists.
-                    let failed = chain[active].1.clone();
-                    let mut next = None;
-                    for (i, (cred, model)) in chain.iter().enumerate().skip(active + 1) {
-                        match provider_for(st, *cred).await {
-                            Ok(p) => {
-                                next = Some((i, p));
-                                break;
-                            }
-                            Err(err) => tracing::warn!(%session, "fallback {model} unusable: {}", err.0),
-                        }
-                    }
-                    let Some((i, p)) = next else { return Err(RunError(e.message)) };
-                    tracing::warn!(%session, "{failed} failed, falling back to {}: {}", chain[i].1, e.message);
-                    st.runtime.emit(
-                        session,
-                        json!({ "type": "model_fallback", "from": failed, "to": chain[i].1, "error": e.message }),
-                    );
-                    active = i;
-                    provider = p;
-                    lim = limits::for_run(st, chain[i].0, &chain[i].1, &harness).await;
-                }
+                // Another model may do better; the loop gets room for it and opens it.
+                Err(e) if e.can_fall_back && lineup.fail() => failure = Some(e.message),
                 Err(e) => return Err(RunError(e.message)),
             }
         };
         overflow_retried = false;
-        add_usage(st, session, sess.agent_id, (chain[active].0, &chain[active].1), &usage).await;
+        add_usage(st, session, sess.agent_id, (lineup.current().credential, &lineup.current().model), &usage).await;
         // What filled the context on this request, for the chat's context meter.
         let mut used = context::breakdown(&context::Inputs {
-            model: &chain[active].1,
+            model: &lineup.current().model,
             window: lim.context_window,
             compact_at: harness.compact_at(),
             system: &system_parts,

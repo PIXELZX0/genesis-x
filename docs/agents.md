@@ -145,7 +145,9 @@ People who manage the agent answer these requests; while a takeover waits, they 
 
 ### Model fallbacks and budgets
 
-**Model fallbacks** list other providers and models (up to five) to try when the agent's own fails with a rate limit (429), a server error or overload (5xx), an authentication or billing error (401–403), an unknown model (404) or a network error. A request the provider rejected as malformed or too long is not retried elsewhere. The run tries each fallback in order and stays on the one that worked; the next run starts with the agent's own model again. Text already streamed from the failed attempt is withdrawn in the chat.
+To run an agent on several models at once, or to share one list of models between agents, make a [model rule](providers.md#model-rules) and pick it in the agent's Settings.
+
+**Model fallbacks** list other providers and models (up to five) to try when the agent's own fails with a rate limit (429), a server error or overload (5xx), an authentication or billing error (401–403), an unknown model (404) or a network error, or once its provider's [limit](providers.md#limits-per-provider) left it waiting too long. For an agent on a model rule they follow the rule's models. A request the provider rejected as malformed or too long is not retried elsewhere. The run tries each fallback in order and stays on the one that worked; the next run starts with the agent's own model again. Text already streamed from the failed attempt is withdrawn in the chat.
 
 **Budgets** stop a run with an error when it reaches a limit:
 
@@ -195,7 +197,7 @@ Every agent has `update_plan`. For work with three or more steps, the agent sets
 
 Turn on **Delegate tasks** on the Harness tab and the agent gets a `delegate_task` tool: it hands a self-contained task to a subagent with a fresh context and waits for the answer, which becomes the tool's result. Several calls in one turn run in parallel (up to 4 per session). A subagent is a copy of the agent, or one of the **other agents it may delegate to**, running on that agent's computers.
 
-A subagent gets only the tool groups the call asks for (never more than its agent has), cannot create or destroy computers, write skills or delegate again, and refuses calls its policy would hold for approval, so the parent can make them instead. It stops at **Turns per subagent** (default 30) or **Tokens per subagent**; its tokens count toward its agent's daily budget. Stopping the parent stops its subagents.
+A subagent gets only the tool groups the call asks for (never more than its agent has), cannot create or destroy computers, write skills or delegate again, and refuses calls its policy would hold for approval, so the parent can make them instead. It stops at **Turns per subagent** (default 30; -1 for no limit) or **Tokens per subagent**; the agent may give a single task fewer turns, but not when there is no limit; its tokens count toward its agent's daily budget. Stopping the parent stops its subagents.
 
 In the chat a delegated task shows its progress and answer, with a link to the subagent's own session (read-only; subagent sessions are not listed under Conversations).
 

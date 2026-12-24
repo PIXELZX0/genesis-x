@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { api, post, type Agent, type Provider, type Vm, chatProviders } from '../api'
 import { useOrg } from '../ctx'
 import { Choice, shortImage } from './Choice'
+import { ModelPicker, type PickedModel } from './ModelPicker'
 import { TeamSelect } from './NewVm'
 import { Button, Checkbox, ErrorText, Field, Input, Modal, Select, Textarea } from './ui'
 import { t, tr } from '../i18n'
@@ -34,14 +35,13 @@ export function NewAgentModal({ onClose }: { onClose: () => void }) {
   const vms = useQuery({ queryKey: ['vms', org.id], queryFn: () => api<Vm[]>(`/api/orgs/${org.id}/vms`) })
   const [name, setName] = useState('')
   const [team, setTeam] = useState(isAdmin ? '' : (org.teams[0]?.id ?? ''))
-  const [providerId, setProviderId] = useState('')
-  const [model, setModel] = useState('')
+  const [chosen, setChosen] = useState<PickedModel | null>(null)
   const [prompt, setPrompt] = useState('')
   const [source, setSource] = useState<'new' | 'existing'>('new')
   const [picked, setPicked] = useState<string[]>([])
 
-  const provider = providers.data?.find((p) => p.id === (providerId || providers.data?.[0]?.id))
-  const effectiveModel = model || provider?.models[0] || ''
+  const first = providers.data?.[0]
+  const model = chosen ?? { credential_id: first?.id ?? null, model: first?.models[0] ?? '', model_rule_id: null }
   const teamVms = (vms.data ?? []).filter((v) => !v.team_id || v.team_id === (team || null))
 
   const create = useMutation({
@@ -49,8 +49,7 @@ export function NewAgentModal({ onClose }: { onClose: () => void }) {
       post<Agent>(`/api/orgs/${org.id}/agents`, {
         name: name.trim(),
         team_id: team || null,
-        credential_id: provider?.id,
-        model: effectiveModel,
+        ...model,
         system_prompt: prompt,
         ...(source === 'new' ? { new_vm: { name: `${name.trim()}-pc`, cpus: 1, memory_mb: 2048 } } : { vm_ids: picked }),
       }),
@@ -80,7 +79,7 @@ export function NewAgentModal({ onClose }: { onClose: () => void }) {
     )
   }
 
-  const ready = name.trim() && provider && effectiveModel && (source === 'new' || picked.length > 0)
+  const ready = name.trim() && model.credential_id && model.model && (source === 'new' || picked.length > 0)
   return (
     <Modal
       title={t('common.newAgent')}
@@ -102,18 +101,7 @@ export function NewAgentModal({ onClose }: { onClose: () => void }) {
         <Field label={t('common.team')}>
           <TeamSelect value={team} onChange={(id) => (setTeam(id), setPicked([]))} allowNone={isAdmin} />
         </Field>
-        <Field label={t('common.provider')}>
-          <Select value={provider?.id ?? ''} onChange={(e) => (setProviderId(e.target.value), setModel(''))}>
-            {providers.data?.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label={t('common.model')}>
-          <ModelSelect provider={provider} value={effectiveModel} onChange={setModel} />
-        </Field>
+        <ModelPicker value={model} onChange={setChosen} />
       </div>
       <Field label={t('newAgent.instructions')}>
         <Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={t('newAgent.instructionsPh')} className="min-h-[64px]" />
