@@ -10,7 +10,7 @@ use super::{
     tools::{AgentRow, AGENT_COLS},
 };
 use crate::state::AppState;
-use gx_llm::{ChatRequest, ContentBlock, Message, Role};
+use gx_llm::{ContentBlock, Message};
 use serde_json::{json, Value};
 use std::time::Duration;
 use uuid::Uuid;
@@ -198,20 +198,7 @@ async fn review(st: &AppState, session: Uuid, agent_id: Uuid, after: i64) -> Res
         text,
         instructions(writes),
     );
-    let provider = super::provider_for(st, agent.credential_id).await.map_err(|e| e.0)?;
-    let req = ChatRequest {
-        model: agent.model.clone(),
-        system: SYSTEM.into(),
-        messages: vec![Message::user_text(prompt)],
-        tools: Vec::new(),
-        max_tokens: REVIEW_TOKENS,
-        effort: None,
-        session_id: None,
-        long_cache: false,
-    };
-    let (content, _, usage) = provider.complete(req).await.map_err(|e| e.to_string())?;
-    super::add_agent_usage(st, agent.id, (agent.credential_id, &agent.model), &usage).await;
-    let answer = Message { role: Role::Assistant, content }.text();
+    let answer = super::models::ask(st, &agent, session, SYSTEM, prompt, REVIEW_TOKENS).await?;
     for p in parse(&answer)? {
         let args = json!({ "action": p.action, "name": p.name, "description": p.description, "body": p.body });
         match skills::run(st, &agent, &args).await {
@@ -268,6 +255,7 @@ fn parse(answer: &str) -> Result<Vec<Proposal>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gx_llm::Role;
 
     fn call(name: &str, input: Value) -> ContentBlock {
         ContentBlock::ToolUse { id: "x".into(), name: name.into(), input }

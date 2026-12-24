@@ -156,8 +156,11 @@ export interface Agent {
   name: string
   description: string
   system_prompt: string
+  /** On a model rule, credential_id and model are the rule's first. */
   credential_id: string | null
   model: string
+  model_rule_id: string | null
+  model_rule: { id: string; name: string } | null
   effort: string | null
   tools: string[]
   permissions: Perms
@@ -315,6 +318,47 @@ export interface Provider {
   chats: boolean
   transcribes: boolean
   transcribes_live: boolean
+  limits: UseLimits
+}
+
+/** How much a provider may be used, as an admin set it; unset fields have no limit. */
+export interface UseLimits {
+  requests_per_minute?: number
+  tokens_per_minute?: number
+  /** Over the last 24 hours. */
+  requests_per_day?: number
+  max_concurrent?: number
+  /** Longest a call waits for room, in seconds. */
+  max_wait_secs?: number
+}
+
+export const DEFAULT_MAX_WAIT_SECS = 300
+
+/** What a node of a model rule does. Its wires leave from: start `out`, model `fail` and `limit`, split `0`, `1`, … */
+export type RuleNodeKind =
+  | { type: 'start' }
+  | ({ type: 'model' } & Fallback)
+  /** Each conversation gets one branch by weight. At a limit: use another branch, or wait for this one. */
+  | { type: 'split'; weights: number[]; on_limit: 'next' | 'wait' }
+export type RuleNode = { id: string; x: number; y: number } & RuleNodeKind
+export interface RuleEdge {
+  from: string
+  port: string
+  to: string
+}
+export interface RuleGraph {
+  nodes: RuleNode[]
+  edges: RuleEdge[]
+}
+
+/** Models agents run on instead of one: requests follow the wires of its graph. */
+export interface ModelRule {
+  id: string
+  name: string
+  graph: RuleGraph
+  /** Those requests can reach, the first one first. */
+  models: (Fallback & { provider: string; kind: ProviderKind })[]
+  agent_count: number
 }
 
 export interface UsageTally {
@@ -341,6 +385,8 @@ export interface ProviderUsage {
   quota: ProviderQuota | null
   quota_error: string | null
   checked_at: string | null
+  /** Genesis X's own calls right now and in the last minute, held to the provider's `limits`. */
+  load?: { running: number; waiting: number; minute_requests: number; minute_tokens: number }
 }
 
 /** The providers agents can run on (react-query `select`). */
@@ -534,7 +580,7 @@ export interface AgentMessageCall {
 
 export interface SessionDetail {
   id: string
-  agent: { id: string; name: string; model: string }
+  agent: { id: string; name: string; model: string; model_rule?: string | null }
   kind: string
   /** Started by the caller: a chat of theirs reads as one conversation with the agent. */
   mine: boolean

@@ -6,7 +6,7 @@ use super::{
     tools::{AgentRow, AGENT_COLS},
 };
 use crate::state::AppState;
-use gx_llm::{ChatRequest, ContentBlock, Message, Role};
+use gx_llm::{ContentBlock, Role};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
@@ -79,8 +79,13 @@ pub async fn start(st: &AppState, suite: Uuid, by: Uuid) -> anyhow::Result<Uuid>
     let (agent_id, cases): (Uuid, Value) =
         sqlx::query_as("SELECT agent_id, cases FROM eval_suites WHERE id = $1").bind(suite).fetch_one(&st.db).await?;
     let cases: Vec<Case> = serde_json::from_value(cases)?;
-    let model: String =
-        sqlx::query_scalar("SELECT model FROM agents WHERE id = $1").bind(agent_id).fetch_one(&st.db).await?;
+    // An agent on a model rule is listed by the rule: its cases may run on any of its models.
+    let model: String = sqlx::query_scalar(
+        "SELECT COALESCE(r.name, a.model) FROM agents a LEFT JOIN model_rules r ON r.id = a.model_rule_id WHERE a.id = $1",
+    )
+    .bind(agent_id)
+    .fetch_one(&st.db)
+    .await?;
     let run = Uuid::new_v4();
     let mut tx = st.db.begin().await?;
     sqlx::query("INSERT INTO eval_runs (id, suite_id, model, total, started_by) VALUES ($1,$2,$3,$4,$5)")
@@ -310,24 +315,9 @@ async fn judge(
         case.prompt,
         super::compact::clip(answer, 30_000)
     );
-    let provider = match super::provider_for(st, agent.credential_id).await {
-        Ok(p) => p,
-        Err(e) => return (false, format!("judge: {}", e.0)),
-    };
-    let req = ChatRequest {
-        model: agent.model.clone(),
-        system: JUDGE_SYSTEM.into(),
-        messages: vec![Message::user_text(prompt)],
-        tools: Vec::new(),
-        max_tokens: 300,
-        effort: None,
-        session_id: None,
-        long_cache: false,
-    };
-    match provider.complete(req).await {
-        Ok((content, _, usage)) => {
-            super::add_agent_usage(st, agent.id, (agent.credential_id, &agent.model), &usage).await;
-            let text = Message { role: Role::Assistant, content }.text();
+    // Keyed by the agent, so a rule that spreads its models has one of them judge every case.
+    match super::models::ask(st, agent, agent.id, JUDGE_SYSTEM, prompt, 300).await {
+        Ok(text) => {
             let first = text.trim().lines().next().unwrap_or("").to_uppercase();
             let why = text.trim().lines().skip(1).collect::<Vec<_>>().join(" ").trim().to_string();
             (first.contains("PASS") && !first.contains("FAIL"), if why.is_empty() { first } else { why })

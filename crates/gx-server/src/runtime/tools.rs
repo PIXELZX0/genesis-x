@@ -46,9 +46,11 @@ pub struct AgentRow {
     pub character: String,
     /// `#rrggbb`; `None` is the character's own colour.
     pub character_color: Option<String>,
+    /// The model rule it runs on; `credential_id` and `model` are then the rule's first.
+    pub model_rule_id: Option<Uuid>,
 }
 
-pub const AGENT_COLS: &str = "id, org_id, team_id, name, description, system_prompt, credential_id, model, effort, tools, permissions, created_by, created_at, updated_at, mail_server_id, harness, character, character_color";
+pub const AGENT_COLS: &str = "id, org_id, team_id, name, description, system_prompt, credential_id, model, effort, tools, permissions, created_by, created_at, updated_at, mail_server_id, harness, character, character_color, model_rule_id";
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
 pub struct Perms {
@@ -456,7 +458,8 @@ impl AgentCtx {
             }
         }
         if !self.delegates.is_empty() {
-            v.push(super::delegate::spec(&self.delegates));
+            let turns = self.agent.harness().delegation.and_then(|d| d.max_turns);
+            v.push(super::delegate::spec(&self.delegates, turns.unwrap_or(super::harness::DEFAULT_DELEGATE_TURNS)));
         }
         if self.messages {
             v.push(super::message::spec(&self.kind, &self.peers));

@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Copy, Plus, Trash2, Wrench } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { api, del, post, put, type EmbeddingConfig, type Provider, type SpeechConfig } from '../api'
 import { Choice } from '../components/Choice'
+import { ModelRules } from '../components/ModelRules'
 import { Page } from '../components/Page'
+import { ProviderLimitsModal, shortLimits } from '../components/ProviderLimits'
 import { ProviderUsage } from '../components/ProviderUsage'
-import { Button, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Select, Tag, Td, Textarea, Th, CopyButton, Table } from '../components/ui'
+import { Button, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Select, Tag, Td, Textarea, Th, CopyButton, Table, cx } from '../components/ui'
 import { useOrg } from '../ctx'
 import { kindInfo, kindLabel, kinds, type ProviderKind } from '../providers'
 import { t } from '../i18n'
@@ -14,9 +16,16 @@ export default function Providers() {
   const { org, isAdmin } = useOrg()
   const qc = useQueryClient()
   const [adding, setAdding] = useState(false)
+  const [limiting, setLimiting] = useState<Provider | null>(null)
   const [tests, setTests] = useState<Record<string, string | { ok: boolean; text: string }>>({})
   const list = useQuery({ queryKey: ['providers', org.id], queryFn: () => api<Provider[]>(`/api/orgs/${org.id}/providers`) })
-  const remove = useMutation({ mutationFn: (id: string) => del(`/api/providers/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['providers', org.id] }) })
+  const remove = useMutation({
+    mutationFn: (id: string) => del(`/api/providers/${id}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['providers', org.id] })
+      qc.invalidateQueries({ queryKey: ['model-rules', org.id] })
+    },
+  })
   async function test(id: string) {
     setTests((s) => ({ ...s, [id]: t('providers.testing') }))
     try {
@@ -51,9 +60,10 @@ export default function Providers() {
             <thead>
               <tr>
                 <Th className="w-[200px]">{t('col.name')}</Th>
-                <Th className="w-[170px]">{t('col.kind')}</Th>
+                <Th className="w-[150px]">{t('col.kind')}</Th>
                 <Th>{t('col.models')}</Th>
-                <Th className="w-[160px]">{t('col.key')}</Th>
+                <Th className="w-[190px]">{t('col.limits')}</Th>
+                <Th className="w-[130px]">{t('col.key')}</Th>
                 <Th className="w-[70px]">{t('col.agents')}</Th>
                 <Th className="w-[220px]" />
               </tr>
@@ -80,6 +90,9 @@ export default function Providers() {
                       {p.models.length > 2 && <Tag>+{p.models.length - 2}</Tag>}
                     </span>
                   </Td>
+                  <Td>
+                    <Limits p={p} onEdit={isAdmin ? () => setLimiting(p) : undefined} />
+                  </Td>
                   <Td className="font-mono text-[12px] text-fg-3">
                     <div className="truncate" title={p.key_hint ?? undefined}>
                       {p.key_hint ?? '—'}
@@ -105,11 +118,33 @@ export default function Providers() {
           </Table>
         )}
       </Panel>
+      {list.data && list.data.length > 0 && <ModelRules providers={list.data} isAdmin={isAdmin} />}
       {list.data && list.data.length > 0 && <ProviderUsage providers={list.data} />}
       {list.data && list.data.length > 0 && <Embeddings providers={list.data} isAdmin={isAdmin} />}
       {list.data && list.data.length > 0 && <Speech providers={list.data} isAdmin={isAdmin} />}
       {adding && <AddProvider onClose={() => setAdding(false)} />}
+      {limiting && <ProviderLimitsModal provider={limiting} onClose={() => setLimiting(null)} />}
     </Page>
+  )
+}
+
+/** A provider's limits in short; admins click them to change them. */
+function Limits({ p, onEdit }: { p: Provider; onEdit?: () => void }) {
+  const set = shortLimits(p.limits)
+  const text = set.length > 0 && set.map((s, i) => (
+    <Fragment key={i}>
+      {i > 0 && ' '}
+      <span className="whitespace-nowrap">
+        {s}
+        {i < set.length - 1 && ' ·'}
+      </span>
+    </Fragment>
+  ))
+  if (!onEdit) return <span className="font-mono text-[12px] text-fg-3">{text || '—'}</span>
+  return (
+    <button type="button" onClick={onEdit} aria-label={t('limits.title', { name: p.name })} className={cx('hit cursor-pointer text-left font-mono text-[12px] hover:text-fg max-md:text-right', text ? 'text-fg-2' : 'text-fg-3 underline decoration-line-strong underline-offset-4')}>
+      {text || t('limits.set')}
+    </button>
   )
 }
 

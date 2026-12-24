@@ -6,7 +6,7 @@ import { api, del, patch, post, put, type Agent, type LongTermMemory, type Memor
 import { AgentPlugins } from '../components/AgentPlugins'
 import { AgentMcp } from '../components/AgentMcp'
 import { Character, CharacterPicker, ColorPicker } from '../components/Character'
-import { ModelSelect } from '../components/NewAgent'
+import { ModelPicker } from '../components/ModelPicker'
 import { kindInfo } from '../providers'
 import { NewVmModal, TeamSelect } from '../components/NewVm'
 import { NewMailboxModal, useMailHosts } from '../components/MailHosts'
@@ -192,6 +192,7 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
         team_id: f.team_id,
         credential_id: f.credential_id,
         model: f.model,
+        model_rule_id: f.model_rule_id,
         effort: f.effort,
         system_prompt: f.system_prompt,
         tools: f.tools,
@@ -238,18 +239,7 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
             <Field label={t('common.team')}>
               <TeamSelect value={f.team_id ?? ''} onChange={(id) => setF({ ...f, team_id: id || null })} allowNone={isAdmin} />
             </Field>
-            <Field label={t('common.provider')}>
-              <Select value={f.credential_id ?? ''} onChange={(e) => setF({ ...f, credential_id: e.target.value })}>
-                {providers.data?.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label={t('common.model')}>
-              <ModelSelect provider={provider} value={f.model} onChange={(m) => setF({ ...f, model: m })} />
-            </Field>
+            <ModelPicker value={{ credential_id: f.credential_id, model: f.model, model_rule_id: f.model_rule_id }} onChange={(m) => setF({ ...f, ...m })} />
           </div>
           <Field label={t('agent.description')}>
             <Input value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder={t('agent.descriptionPh')} />

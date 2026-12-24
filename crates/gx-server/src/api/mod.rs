@@ -13,6 +13,7 @@ pub mod keys;
 pub mod mail;
 pub mod mail_hosts;
 pub mod mcp;
+pub mod model_rules;
 pub mod nodes;
 pub mod orgs;
 pub mod passkeys;
@@ -101,6 +102,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/orgs/{org}/providers/chatgpt/device/poll", post(providers::chatgpt_device_poll))
         .route("/api/providers/{id}", axum::routing::patch(providers::update).delete(providers::delete))
         .route("/api/providers/{id}/test", post(providers::test))
+        .route("/api/orgs/{org}/model-rules", get(model_rules::list).post(model_rules::create))
+        .route("/api/model-rules/{id}", put(model_rules::update).delete(model_rules::delete))
         // Plugin repositories
         .route("/api/orgs/{org}/plugin-repos", get(plugins::list_repos).post(plugins::add_repo))
         .route("/api/plugin-repos/{id}", delete(plugins::delete_repo))

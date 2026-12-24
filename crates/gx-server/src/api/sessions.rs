@@ -158,6 +158,12 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
         }
         None => None,
     };
+    let model_rule: Option<String> = match agent.model_rule_id {
+        Some(r) => {
+            sqlx::query_scalar("SELECT name FROM model_rules WHERE id = $1").bind(r).fetch_optional(&st.db).await?
+        }
+        None => None,
+    };
     // The final answer, for API callers polling a task.
     let result = history
         .iter()
@@ -166,7 +172,7 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
         .map(|(_, m)| m.text())
         .filter(|t| !t.is_empty());
     Ok(Json(json!({
-        "id": s.id, "agent": { "id": agent.id, "name": agent.name, "model": agent.model },
+        "id": s.id, "agent": { "id": agent.id, "name": agent.name, "model": agent.model, "model_rule": model_rule },
         "kind": s.kind, "title": s.title, "status": s.status, "error": extra.0,
         "mine": created_by == Some(actor.user_id),
         "input_tokens": extra.1, "output_tokens": extra.2, "created_at": extra.3,
@@ -357,8 +363,11 @@ pub async fn events(
 
 async fn pump(st: AppState, mut ws: WebSocket, id: Uuid, status: String) {
     let mut rx = st.runtime.subscribe(id);
-    if ws.send(Message::Text(json!({ "type": "status", "status": status }).to_string().into())).await.is_err() {
-        return;
+    let now = [Some(json!({ "type": "status", "status": status })), st.runtime.waiting(id)];
+    for ev in now.into_iter().flatten() {
+        if ws.send(Message::Text(ev.to_string().into())).await.is_err() {
+            return;
+        }
     }
     loop {
         tokio::select! {

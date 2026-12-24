@@ -232,6 +232,8 @@ function Conversation({ id }: { id: string }) {
   const [compacting, setCompacting] = useState(false)
   const [context, setContext] = useState<ContextBreakdownData | null>(null)
   const [fallback, setFallback] = useState<string | null>(null)
+  // The provider whose limit the run waits at.
+  const [waitingAt, setWaitingAt] = useState<string | null>(null)
   const [inbox, setInbox] = useState<SteerItem[]>([])
   useEffect(() => setInbox(s.data?.inbox ?? []), [s.data])
   const [plan, setPlan] = useState<Plan | null>(null)
@@ -285,6 +287,8 @@ function Conversation({ id }: { id: string }) {
       ws = new WebSocket(wsUrl(`/api/sessions/${id}/events`))
       ws.onmessage = (e) => {
         const ev = JSON.parse(e.data)
+        // Anything the run does after waiting at a provider's limit means it got room.
+        if (!['steer', 'approval', 'approval_decided'].includes(ev.type)) setWaitingAt(ev.type === 'model_wait' ? ev.provider : null)
         switch (ev.type) {
           case 'status':
             setStatus(ev.status)
@@ -402,6 +406,7 @@ function Conversation({ id }: { id: string }) {
   const busy = status === 'running' || status === 'queued'
   const cancel = useMutation({ mutationFn: () => post(`/api/sessions/${id}/cancel`) })
   const d = s.data
+  const model = d?.agent.model_rule ?? d?.agent.model
   const nav = useNavigate()
   const loc = useLocation()
   const [reply, setReply] = useState<Quoted | null>(null)
@@ -487,10 +492,10 @@ function Conversation({ id }: { id: string }) {
               <h1 className="truncate text-[15px] font-semibold">{d?.agent.name}</h1>
               <div className="flex min-w-0 items-center gap-1.5 text-[12px] text-fg-3">
                 <RunState status={status} className="font-medium" />
-                {(d?.title || d?.agent.model) && <span aria-hidden>·</span>}
+                {(d?.title || model) && <span aria-hidden>·</span>}
                 <span className="truncate">
                   <span className="hidden md:inline">
-                    {d?.agent.model}
+                    {model}
                     {d?.title ? ' · ' : ''}
                   </span>
                   {d?.title}
@@ -581,7 +586,7 @@ function Conversation({ id }: { id: string }) {
               busy={busy}
               actions={!elsewhere || !!d?.channel}
               ctx={{ results, live, approvals, children, messaged, durations, scripted, artifacts, openArtifact, onArtifact: showArtifact }}
-              working={busy && !streaming && <p className="animate-pulse font-mono text-[12px] text-fg-3">{compacting ? t('chat.compacting') : status === 'queued' ? t('chat.queued') : t('chat.working')}</p>}
+              working={busy && !streaming && <p className="animate-pulse font-mono text-[12px] text-fg-3">{compacting ? t('chat.compacting') : waitingAt ? t('chat.waitingAtLimit', { provider: waitingAt }) : status === 'queued' ? t('chat.queued') : t('chat.working')}</p>}
             />
             {inbox.map((q) => (
               <Queued key={q.id} item={q} sessionId={id} />

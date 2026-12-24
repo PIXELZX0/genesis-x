@@ -45,6 +45,63 @@ Other providers have no such endpoint. The server asks at most once a minute per
 
 Gateways and Anthropic can point at another address with **Custom endpoint** (for example a self-hosted OrcaRouter Lite).
 
+### Limits per provider
+
+**Limits** in a provider's row caps how much agents may use it, all of them together. Empty means no limit.
+
+| Limit | `limits` field | Counts |
+|---|---|---|
+| Requests at the same time | `max_concurrent` | Model responses running at once. A place is held only while the model answers, not while tools run |
+| Requests per minute | `requests_per_minute` | Requests started in the last 60 seconds |
+| Tokens per minute | `tokens_per_minute` | Input and output tokens of the last 60 seconds, cached input included. An estimate (about four characters a token) until the answer says what it was. A request larger than the whole limit runs alone |
+| Requests per day | `requests_per_day` | Answered requests of the last 24 hours, plus those running |
+| Longest wait | `max_wait_secs` | How long a request waits for room, 0–3600 seconds (default 300). 0 never waits |
+
+A request over a limit waits its turn, first come, first served; the chat says so meanwhile. When the longest wait is over, or the day is used up, the run moves on to another model (a model rule's or a fallback) or ends with an error that names the limit. Agent turns, compaction, memory and skill reviews, the eval judge and embeddings count toward the limits; speech to text, **Test** and the model list do not. An embedding waits at most 10 seconds, then the search goes by keywords. The last minute and the running requests are counted in memory, so a restart of the server starts them from zero. Repeats the server makes itself after a 429 or 5xx are not counted again.
+
+**Usage and limits** shows how many requests run and wait right now, and the last minute, beside the limits. In the API, `PATCH /api/providers/{id}` with `{"limits": {"max_concurrent": 2, "requests_per_minute": 60}}` replaces all of a provider's limits (`{}` clears them), `POST /api/orgs/{org}/providers` takes `limits` too, and the lists return them.
+
+### Model rules
+
+A **model rule** is a small graph of models, of one or several providers, under a name. Admins draw it on a canvas (**Providers › Model rules**); members can look at it. In an agent's **Settings**, pick the rule in place of a provider; everyone who may edit the agent can choose any rule of the organization. A change to a rule reaches all its agents with their next run.
+
+Every request comes in at **Request** and follows the wires:
+
+- A **model** node has two outputs. A run that is on the model leaves along **fails** when it fails (the errors that move on are those of [model fallbacks](agents.md#model-fallbacks-and-budgets)) and along **at limit** when its provider has no room under the limits above. The two can lead to different models.
+- A **split** node gives each conversation one of its branches, as often as the branch's weight (1–100) says. The conversation stays on that branch, so the prompt cache keeps working.
+
+Without a wire on **fails**, another branch of a split on the way takes over, then the models that were passed over only because they were full, then the agent's own model fallbacks. Without a wire on **at limit**, another branch of a split takes over when the split says **Another branch** (`next`, the default); with **Wait** (`wait`), and outside splits, the run waits for room up to the provider's longest wait, which then counts as a failure. When every model along the **at limit** wires is full, the run takes whichever has room first. Wires may lead back: a model that failed is not tried again in the same run. A run that moved on stays on that model until it ends; the next run starts from the rule again.
+
+On the canvas, **+** at an output adds what comes next; drag from an output to a node to connect it, or onto the canvas to add one there. Point at a wire to insert a node into it or delete it. The panel beside the canvas sets the same connections without dragging. Undo is <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Z</kbd>, save <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>S</kbd>, duplicate <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>D</kbd>. Changes that are not saved stay in the browser tab.
+
+The agent also carries the rule's first model as its `credential_id` and `model`: apps that do not know rules show it, and the agent goes on with it when the rule is deleted. Saving another model there takes the agent off the rule. Models of a deleted provider stay on the canvas, marked, and runs pass them over as if they had failed.
+
+In the API: `GET` and `POST /api/orgs/{org}/model-rules`, `PUT` and `DELETE /api/model-rules/{id}`; `PUT` replaces the rule. The body is its name and graph:
+
+```json
+{
+  "name": "Main",
+  "graph": {
+    "nodes": [
+      { "id": "start", "type": "start" },
+      { "id": "spread", "type": "split", "weights": [3, 1], "on_limit": "next" },
+      { "id": "a", "type": "model", "credential_id": "…", "model": "…" },
+      { "id": "b", "type": "model", "credential_id": "…", "model": "…" }
+    ],
+    "edges": [
+      { "from": "start", "port": "out", "to": "spread" },
+      { "from": "spread", "port": "0", "to": "a" },
+      { "from": "spread", "port": "1", "to": "b" },
+      { "from": "a", "port": "fail", "to": "b" }
+    ]
+  }
+}
+```
+
+Wires leave from `out` of the start, `fail` and `limit` of a model, and the index of a branch of a split; each output has at most one. A rule has up to 40 nodes, exactly one of them the start, and a split up to 10 branches. Nodes may have an `x` and `y`; without any the canvas lays them out. The answer also lists `models`, those requests can reach. Agents take `model_rule_id` when they are created and changed; `null` goes back to `credential_id` and `model`.
+
+### Embeddings and speech
+
 **Embeddings** (agent memory) use one provider and model per organization. Supported: Voyage AI (default `voyage-4`; also `voyage-4-large`, `voyage-4-lite`, `voyage-code-4`, `voyage-3.5`, …, sent with `input_type` query or document), Gemini and Vertex AI (default `gemini-embedding-001`), Bedrock (`amazon.titan-embed-text-v2:0`, or `cohere.*`), OpenCode Zen and Go (default `qwen3-embedding-8b`; the panel lists the embedding models your plan offers, such as `text-embedding-3-small` and `gemini-embedding-2`), and the OpenAI-compatible `/embeddings` endpoint of other gateways and `openai_compat` (OpenRouter and Vercel default `openai/text-embedding-3-small`, OpenAI `text-embedding-3-small`). Anthropic, ChatGPT (Codex), ElevenLabs, SubQ, Groq, Cerebras, DeepSeek, Moonshot, Z.ai, Canopy Wave and Coral Bricks have no embeddings API. Changing the model re-embeds memories as agents next use them.
 
 **Speech to text** also uses one provider and model per organization (**Providers › Speech to text**), with an optional language (an ISO-639 code such as `ko`; empty detects it). People dictate with the microphone button in the panel's chats, the iPhone, iPad and Mac app, and the Apple Watch app, and voice notes sent to agents on Telegram reach them as `(voice message) …` text.
