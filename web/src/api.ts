@@ -334,14 +334,30 @@ export interface UseLimits {
 
 export const DEFAULT_MAX_WAIT_SECS = 300
 
-/** Models agents run on instead of one: in order, or spread over the sessions by weight. */
+/** What a node of a model rule does. Its wires leave from: start `out`, model `fail` and `limit`, split `0`, `1`, … */
+export type RuleNodeKind =
+  | { type: 'start' }
+  | ({ type: 'model' } & Fallback)
+  /** Each conversation gets one branch by weight. At a limit: use another branch, or wait for this one. */
+  | { type: 'split'; weights: number[]; on_limit: 'next' | 'wait' }
+export type RuleNode = { id: string; x: number; y: number } & RuleNodeKind
+export interface RuleEdge {
+  from: string
+  port: string
+  to: string
+}
+export interface RuleGraph {
+  nodes: RuleNode[]
+  edges: RuleEdge[]
+}
+
+/** Models agents run on instead of one: requests follow the wires of its graph. */
 export interface ModelRule {
   id: string
   name: string
-  strategy: 'order' | 'balance'
-  /** At a provider's limit: use the next model, or wait for this one. */
-  on_limit: 'next' | 'wait'
-  models: (Fallback & { provider: string; kind: ProviderKind; weight: number })[]
+  graph: RuleGraph
+  /** Those requests can reach, the first one first. */
+  models: (Fallback & { provider: string; kind: ProviderKind })[]
   agent_count: number
 }
 

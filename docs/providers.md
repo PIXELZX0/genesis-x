@@ -63,16 +63,42 @@ A request over a limit waits its turn, first come, first served; the chat says s
 
 ### Model rules
 
-A **model rule** bundles one to ten models, of one or several providers, under a name (**Providers › Model rules**, admins only). In an agent's **Settings**, pick the rule in place of a provider; everyone who may edit the agent can choose any rule of the organization. A change to a rule reaches all its agents with their next run.
+A **model rule** is a small graph of models, of one or several providers, under a name. Admins draw it on a canvas (**Providers › Model rules**); members can look at it. In an agent's **Settings**, pick the rule in place of a provider; everyone who may edit the agent can choose any rule of the organization. A change to a rule reaches all its agents with their next run.
 
-- **In order** (`order`): runs use the first model, and the next one when it fails (the errors that move on are those of [model fallbacks](agents.md#model-fallbacks-and-budgets)).
-- **Spread** (`balance`): each conversation gets one of the models, as often as its weight (1–100) says, and stays on it, so the prompt cache keeps working. The others take over when it fails.
+Every request comes in at **Request** and follows the wires:
 
-**When a provider is at its limit** (`on_limit`) decides what a run does at the limits above: **Use the next model** (`next`, the default) takes the next model that has room and waits only when none has; **Wait for this model** (`wait`) waits up to the provider's longest wait first. A run that moved on stays on that model until it ends; the next run starts from the rule again.
+- A **model** node has two outputs. A run that is on the model leaves along **fails** when it fails (the errors that move on are those of [model fallbacks](agents.md#model-fallbacks-and-budgets)) and along **at limit** when its provider has no room under the limits above. The two can lead to different models.
+- A **split** node gives each conversation one of its branches, as often as the branch's weight (1–100) says. The conversation stays on that branch, so the prompt cache keeps working.
 
-The agent's own model fallbacks come after the models of its rule. The agent also carries the rule's first model as its `credential_id` and `model`: apps that do not know rules show it, and the agent goes on with it when the rule is deleted. Saving another model there takes the agent off the rule. Deleting a provider takes its models out of the rules.
+Without a wire on **fails**, another branch of a split on the way takes over, then the models that were passed over only because they were full, then the agent's own model fallbacks. Without a wire on **at limit**, another branch of a split takes over when the split says **Another branch** (`next`, the default); with **Wait** (`wait`), and outside splits, the run waits for room up to the provider's longest wait, which then counts as a failure. When every model along the **at limit** wires is full, the run takes whichever has room first. Wires may lead back: a model that failed is not tried again in the same run. A run that moved on stays on that model until it ends; the next run starts from the rule again.
 
-In the API: `GET` and `POST /api/orgs/{org}/model-rules`, `PUT` and `DELETE /api/model-rules/{id}`, with `{"name": "Main", "strategy": "order", "on_limit": "next", "models": [{"credential_id": "…", "model": "…", "weight": 1}]}`; `PUT` replaces the rule. Agents take `model_rule_id` when they are created and changed; `null` goes back to `credential_id` and `model`.
+On the canvas, **+** at an output adds what comes next; drag from an output to a node to connect it, or onto the canvas to add one there. Point at a wire to insert a node into it or delete it. The panel beside the canvas sets the same connections without dragging. Undo is <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Z</kbd>, save <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>S</kbd>, duplicate <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>D</kbd>. Changes that are not saved stay in the browser tab.
+
+The agent also carries the rule's first model as its `credential_id` and `model`: apps that do not know rules show it, and the agent goes on with it when the rule is deleted. Saving another model there takes the agent off the rule. Models of a deleted provider stay on the canvas, marked, and runs pass them over as if they had failed.
+
+In the API: `GET` and `POST /api/orgs/{org}/model-rules`, `PUT` and `DELETE /api/model-rules/{id}`; `PUT` replaces the rule. The body is its name and graph:
+
+```json
+{
+  "name": "Main",
+  "graph": {
+    "nodes": [
+      { "id": "start", "type": "start" },
+      { "id": "spread", "type": "split", "weights": [3, 1], "on_limit": "next" },
+      { "id": "a", "type": "model", "credential_id": "…", "model": "…" },
+      { "id": "b", "type": "model", "credential_id": "…", "model": "…" }
+    ],
+    "edges": [
+      { "from": "start", "port": "out", "to": "spread" },
+      { "from": "spread", "port": "0", "to": "a" },
+      { "from": "spread", "port": "1", "to": "b" },
+      { "from": "a", "port": "fail", "to": "b" }
+    ]
+  }
+}
+```
+
+Wires leave from `out` of the start, `fail` and `limit` of a model, and the index of a branch of a split; each output has at most one. A rule has up to 40 nodes, exactly one of them the start, and a split up to 10 branches. Nodes may have an `x` and `y`; without any the canvas lays them out. The answer also lists `models`, those requests can reach. Agents take `model_rule_id` when they are created and changed; `null` goes back to `credential_id` and `model`.
 
 ### Embeddings and speech
 

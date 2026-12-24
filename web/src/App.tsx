@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { Navigate, Outlet, Route, Routes, useParams } from 'react-router-dom'
 import { ApiError } from './api'
 import { Announcer } from './components/a11y'
@@ -34,6 +35,9 @@ import Storage from './pages/Storage'
 import Widgets from './pages/Widgets'
 import { t } from './i18n'
 import { useRoomEvents } from './rooms'
+
+/** With the canvas library, which no other page needs. */
+const RuleEditor = lazy(() => import('./pages/RuleEditor'))
 
 function Shell() {
   const me = useMe()
@@ -100,6 +104,14 @@ export default function App() {
         <Route path="more" element={<More />} />
         <Route path="members" element={<Members />} />
         <Route path="providers" element={<Providers />} />
+        <Route
+          path="providers/rules/:id"
+          element={
+            <Suspense fallback={null}>
+              <RuleEditor />
+            </Suspense>
+          }
+        />
         <Route path="plugins" element={<Plugins />} />
         <Route path="email" element={<Email />} />
         <Route path="vault" element={<Vault />} />

@@ -28,6 +28,7 @@ pub mod policy;
 pub mod prompt;
 pub mod review;
 pub mod rooms;
+pub mod rule_graph;
 pub mod schedules;
 pub mod script;
 pub mod skill_review;

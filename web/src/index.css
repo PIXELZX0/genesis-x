@@ -1,3 +1,5 @@
+/* The canvas library's styles come after the reset and give way to everything of ours. */
+@layer theme, base, xyflow, components, utilities;
 @import 'tailwindcss';
 @import '@fontsource-variable/geist';
 @import '@fontsource-variable/geist-mono';
@@ -139,6 +141,44 @@ input[type='search']::-webkit-search-cancel-button { display: none; }
 /* A row of tabs or chips wider than the screen slides sideways. */
 .slide-x { overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
 .slide-x::-webkit-scrollbar { display: none; }
+}
+
+/* The canvas of a model rule (pages/RuleEditor.tsx). */
+@layer components {
+.rule-canvas {
+  --xy-background-color: transparent;
+  --xy-attribution-background-color: transparent;
+  background: radial-gradient(90rem 50rem at 50% 0%, #151517, var(--color-bg) 70%);
+}
+.rule-canvas .react-flow__attribution { color: var(--color-fg-3); }
+.rule-node {
+  background: linear-gradient(180deg, #202022, #171718);
+  /* Its edge is a shadow: a border would push the ports off their wires. */
+  --edge: var(--color-line-strong);
+  box-shadow: 0 0 0 1px var(--edge), 0 1px 0 #ffffff0d inset, 0 8px 24px -8px #000000b3;
+  transition: box-shadow 0.15s;
+}
+.react-flow__node:hover .rule-node { --edge: #5c5c5c; }
+.react-flow__node:focus-visible { outline: none; }
+.react-flow__node .rule-node.is-wrong { --edge: var(--color-err); }
+.react-flow__node .rule-node.is-selected, .react-flow__node:focus-visible .rule-node { box-shadow: 0 0 0 1.5px var(--color-ink), 0 0 0 5px #ffffff1f, 0 12px 32px -8px #000; }
+/* Ports: a ring in the wire's colour where one leaves, a bar where one comes in. */
+.rule-canvas .react-flow__handle { z-index: 1; }
+.rule-canvas .rule-out { width: 12px; height: 12px; border: 2px solid currentColor; border-radius: 99px; background: var(--color-bg); transition: background-color 0.15s, scale 0.15s; }
+.rule-canvas .rule-in { left: 0; width: 8px; height: 20px; border: 0; border-radius: 3px; background: var(--color-fg-3); transition: background-color 0.15s, scale 0.15s; }
+.rule-canvas .react-flow__handle::after { content: ''; position: absolute; inset: -8px; }
+.rule-canvas .rule-out::after { inset: -7px -6px -7px -12px; }
+.rule-canvas .rule-out.connectable:hover, .rule-canvas .rule-out.connectingfrom { background: currentColor; scale: 1.25; }
+.rule-canvas .rule-in.connectable:hover, .rule-canvas .rule-in.connectingto { background: var(--color-ink); scale: 1.25; }
+@media (pointer: coarse) { .rule-canvas .rule-in::after { inset: -14px; } }
+/* A wire being drawn runs under the nodes, and the one it is over lights up. */
+.rule-canvas svg.react-flow__connectionline { z-index: 0; }
+.rule-canvas:has(.react-flow__connection) .react-flow__node:hover .rule-node { --edge: var(--color-ink); }
+.rule-canvas .rule-stub:has(+ .connectingfrom) > .rule-lead { visibility: hidden; }
+/* A picked wire shows which way it runs. */
+.rule-canvas .rule-flow { stroke-dasharray: 8 6; animation: rule-flow 0.6s linear infinite; }
+@keyframes rule-flow { to { stroke-dashoffset: -14; } }
+@media (prefers-reduced-motion: reduce) { .rule-canvas .rule-flow { animation: none; } }
 }
 
 /* With the keyboard up on a short screen the tab bar makes room for what is being typed. */

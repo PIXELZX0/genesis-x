@@ -272,8 +272,8 @@ pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uui
     org_access(&st.db, &actor, org).await?.require_admin()?;
     sqlx::query("DELETE FROM provider_credentials WHERE id = $1").bind(id).execute(&st.db).await?;
     st.runtime.throttle.forget(id);
-    // Its models left the model rules with it: agents on those rules go on with the rest.
-    super::model_rules::sync_agents(&st.db, org).await?;
+    // Runs skip its models in the model rules; agents that showed one show the next.
+    super::model_rules::sync_agents(&mut *st.db.acquire().await?, org).await?;
     audit::record(&st.db, Some(org), By::User(&actor), "provider.delete", &name).await;
     Ok(Json(json!({ "ok": true })))
 }
