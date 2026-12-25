@@ -277,11 +277,15 @@ pub(crate) fn generative_ids(v: &Value, list_key: &str) -> Vec<crate::ModelInfo>
         .unwrap_or_default()
 }
 
-pub(crate) async fn list_models(http: &reqwest::Client, p: &Provider) -> Result<Vec<crate::ModelInfo>, LlmError> {
+/// The whole model list as Google writes it, models that do not chat included.
+pub(crate) async fn model_list(http: &reqwest::Client, p: &Provider) -> Result<Value, LlmError> {
     let key = p.key().ok_or_else(|| LlmError::Config("Gemini API key missing".into()))?;
     let ep = Endpoint::new(format!("{}/models?pageSize=1000", base(p))).header("x-goog-api-key", key);
-    let v = crate::json_body(crate::send_with_retry(ep.get(http)).await?).await?;
-    Ok(generative_ids(&v, "models"))
+    crate::json_body(crate::send_with_retry(ep.get(http)).await?).await
+}
+
+pub(crate) async fn list_models(http: &reqwest::Client, p: &Provider) -> Result<Vec<crate::ModelInfo>, LlmError> {
+    Ok(generative_ids(&model_list(http, p).await?, "models"))
 }
 
 #[cfg(test)]

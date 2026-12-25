@@ -184,7 +184,7 @@ function Embeddings({ providers, isAdmin }: { providers: Provider[]; isAdmin: bo
             <Select search value={f.credential_id} disabled={!isAdmin} onChange={(id) => setF({ credential_id: id, model: '' })} options={[{ value: '', label: t('embeddings.off') }, ...eligible.map((p) => ({ value: p.id, label: p.name, hint: kindLabel(p.kind) }))]} />
           </Field>
           <Field label={t('embeddings.model')}>
-            <SuggestInput mono className="w-full" options={suggested} value={f.model} disabled={!isAdmin || !f.credential_id} onChange={(model) => setF({ ...f, model })} placeholder={f.credential_id ? placeholder : ''} />
+            <SuggestInput mono className="w-full" options={suggested?.models ?? []} value={f.model} disabled={!isAdmin || !f.credential_id} onChange={(model) => setF({ ...f, model })} placeholder={f.credential_id ? placeholder : ''} />
           </Field>
           {isAdmin && (
             <Button variant="primary" type="submit" disabled={save.isPending}>
@@ -201,15 +201,15 @@ function Embeddings({ providers, isAdmin }: { providers: Provider[]; isAdmin: bo
   )
 }
 
-/** Model ids the provider offers, for a model field to suggest. */
+/** The models of the right type a provider offers, for a model field to suggest. */
 function useSuggestedModels(provider: string, use: 'embedding' | 'speech') {
   const q = useQuery({
     queryKey: ['suggested-models', provider, use],
-    queryFn: () => api<{ models: string[] }>(`/api/providers/${provider}/suggested-models?for=${use}`),
+    queryFn: () => api<{ models: string[]; live_models?: string[] }>(`/api/providers/${provider}/suggested-models?for=${use}`),
     enabled: !!provider,
     staleTime: 5 * 60_000,
   })
-  return q.data?.models ?? []
+  return q.data
 }
 
 function Speech({ providers, isAdmin }: { providers: Provider[]; isAdmin: boolean }) {
@@ -222,7 +222,7 @@ function Speech({ providers, isAdmin }: { providers: Provider[]; isAdmin: boolea
   }, [cfg.data, f])
   const save = useMutation({
     mutationFn: () =>
-      put<{ ok: boolean; model?: string }>(`/api/orgs/${org.id}/speech`, {
+      put<{ ok: boolean; model?: string; live_error?: string | null }>(`/api/orgs/${org.id}/speech`, {
         credential_id: f?.credential_id || null,
         model: f?.model.trim() || null,
         live_model: f?.live_model.trim() || null,
@@ -252,10 +252,10 @@ function Speech({ providers, isAdmin }: { providers: Provider[]; isAdmin: boolea
             <Select search value={f.credential_id} disabled={!isAdmin} onChange={(id) => setF({ ...f, credential_id: id, model: '', live_model: '' })} options={[{ value: '', label: t('speech.off') }, ...eligible.map((p) => ({ value: p.id, label: p.name, hint: kindLabel(p.kind) }))]} />
           </Field>
           <Field label={t('speech.model')}>
-            <SuggestInput mono className="w-full" options={suggested} value={f.model} disabled={!isAdmin || !f.credential_id} onChange={(model) => setF({ ...f, model })} placeholder={f.credential_id ? defaults?.model || t('speech.modelPh') : ''} />
+            <SuggestInput mono className="w-full" options={suggested?.models ?? []} value={f.model} disabled={!isAdmin || !f.credential_id} onChange={(model) => setF({ ...f, model })} placeholder={f.credential_id ? defaults?.model || t('speech.modelPh') : ''} />
           </Field>
           <Field label={t('speech.liveModel')}>
-            <SuggestInput mono className="w-full" options={suggested} value={f.live_model} disabled={!isAdmin || !picked?.transcribes_live} onChange={(live_model) => setF({ ...f, live_model })} placeholder={picked?.transcribes_live ? defaults?.live_model || '' : '—'} />
+            <SuggestInput mono className="w-full" options={suggested?.live_models ?? []} value={f.live_model} disabled={!isAdmin || !picked?.transcribes_live} onChange={(live_model) => setF({ ...f, live_model })} placeholder={picked?.transcribes_live ? defaults?.live_model || '' : '—'} />
           </Field>
           <Field label={t('speech.language')}>
             <Input mono value={f.language} disabled={!isAdmin || !f.credential_id} onChange={(e) => setF({ ...f, language: e.target.value })} placeholder={t('speech.languagePh')} maxLength={8} />
@@ -268,6 +268,7 @@ function Speech({ providers, isAdmin }: { providers: Provider[]; isAdmin: boolea
         </form>
       )}
       <ErrorText error={save.error} />
+      {save.data?.live_error && <p className="text-[12.5px] leading-relaxed text-warn">{t('speech.liveFailed', { error: save.data.live_error })}</p>}
       <p className="text-[12.5px] leading-relaxed text-fg-3">
         {save.data?.model ? t('speech.saved', { model: save.data.model }) + ' ' : ''}
         {t('speech.hint')}{' '}

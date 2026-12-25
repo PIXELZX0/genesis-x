@@ -18,7 +18,7 @@ public struct SpeechConfig: Codable, Hashable, Sendable {
     }
 
     public let enabled: Bool
-    /// Whether the provider transcribes as people speak (ElevenLabs).
+    /// Whether the provider transcribes as people speak (ElevenLabs, OpenAI, Gemini).
     public let live: Bool
     public let credential_id: ID?
     public let model: String?
