@@ -1158,7 +1158,7 @@ pub async fn memory_suggestions(
 
 #[derive(Deserialize)]
 pub struct DecideSuggestion {
-    apply: bool,
+    pub(super) apply: bool,
 }
 
 pub async fn decide_suggestion(

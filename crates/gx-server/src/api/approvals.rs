@@ -123,8 +123,8 @@ pub async fn for_session(st: &AppState, actor: &Actor, session: Uuid) -> ApiResu
 
 #[derive(Deserialize)]
 pub struct DecideBody {
-    approve: bool,
-    note: Option<String>,
+    pub(super) approve: bool,
+    pub(super) note: Option<String>,
 }
 
 pub async fn decide(

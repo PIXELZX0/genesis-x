@@ -116,6 +116,30 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid
     })))
 }
 
+/// Drafts and proposed changes the person may publish or discard, in full.
+/// Those written by the agents in `not_by` are left out.
+pub(super) async fn waiting(st: &AppState, acc: &Access, not_by: &[Uuid]) -> ApiResult<Vec<Value>> {
+    let rows: Vec<Row> = sqlx::query_as(&format!(
+        "{SELECT} WHERE s.org_id = $1 AND (s.status = 'draft' OR s.pending_body IS NOT NULL)
+           AND NOT COALESCE(CASE WHEN s.status = 'draft' THEN s.created_by_agent ELSE s.pending_agent END = ANY($2), FALSE)
+         ORDER BY s.name"
+    ))
+    .bind(acc.org_id)
+    .bind(not_by)
+    .fetch_all(&st.db)
+    .await?;
+    let agents = agent_choices(st, acc.org_id).await?;
+    let mut out = Vec::new();
+    for r in rows {
+        if can_edit(st, acc, &r).await? {
+            let mut v = row_json(&r, &agents, true, true);
+            v["type"] = json!("skill");
+            out.push(v);
+        }
+    }
+    Ok(out)
+}
+
 async fn load(st: &AppState, actor: &Actor, id: Uuid) -> ApiResult<(Row, Access)> {
     let r: Row = sqlx::query_as(&format!("{SELECT} WHERE s.id = $1"))
         .bind(id)
