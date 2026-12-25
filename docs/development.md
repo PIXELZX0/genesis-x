@@ -33,6 +33,8 @@ The panel draws its own controls, so they look and work the same in every browse
 
 `required` and `type="email"` still work on a form's fields: `components/FieldErrors.tsx` shows what is wrong in place of the browser's bubble.
 
+Each page is a file of its own, so the panel opens without waiting for the others: add one in `App.tsx` with `page(path, () => import(…))` (`page.ts`). Load a component that brings a large library with it through `apart(…)` (`apart.tsx`), as the terminal and the remote desktop are. `npm run build` also writes a Brotli and a gzip copy of each file; the server sends the smallest one the browser takes.
+
 ## Current limitations
 
 - The control plane assumes a **single instance**. The task queue is in Postgres and could scale out, but node connections and the event bus live in process memory.

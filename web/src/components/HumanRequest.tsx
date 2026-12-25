@@ -9,7 +9,7 @@ import { useVault } from '../pages/Vault'
 import { Select } from './Select'
 import { Button, ErrorText, Field, Input, Segmented } from './ui'
 import { VaultGate } from './VaultGate'
-import { VncView } from './VncView'
+import { VncView } from './LazyViews'
 
 /** Whether an approval is a request for a person to act (a secret, the screen) rather than decide. */
 export const isHumanRequest = (a?: Approval) => a?.kind === 'secret' || a?.kind === 'takeover'

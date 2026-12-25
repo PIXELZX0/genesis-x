@@ -1,17 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Camera, File, Folder, LoaderCircle, Play, RotateCw, Send, Square, SquareTerminal, Trash2, ArrowUp, UserPlus } from 'lucide-react'
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, del, fileSize, post, type Transfer, type Vm } from '../api'
 import { AgentCharacter } from '../components/Character'
 import { shortImage } from '../components/Choice'
 import { Page } from '../components/Page'
-import { TerminalView } from '../components/TerminalView'
+import { TerminalView, VncView } from '../components/LazyViews'
 import { askConfirm } from '../components/dialogs'
 import { Select } from '../components/Select'
 import { Button, Empty, ErrorText, Field, IconButton, Input, Modal, PageHeader, Panel, Status, Tabs, Tag, Td, Th, Table, RowLink } from '../components/ui'
 import { VmAgentsModal } from '../components/VmAgents'
-import { VncView } from '../components/VncView'
 import { useOrg } from '../ctx'
 import { ago, clock, duration, mem } from '../format'
 import { t, tr } from '../i18n'
@@ -30,6 +29,11 @@ export default function VmDetail() {
   const [snapping, setSnapping] = useState(false)
   const [assigning, setAssigning] = useState(false)
   const onSize = useCallback((s: string) => setSize(s), [])
+  // Next to the computer itself, not after it.
+  useEffect(() => {
+    if (tab === 'terminal') TerminalView.load()
+    if (tab === 'desktop') VncView.load()
+  }, [tab])
   const vm = useQuery({ queryKey: ['vm', id], queryFn: () => api<Vm>(`/api/vms/${id}`), refetchInterval: 5000 })
   const power = useMutation({
     mutationFn: (action: string) => post(`/api/vms/${id}/power`, { action }),
