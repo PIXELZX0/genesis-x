@@ -13,8 +13,8 @@ use axum::{
     response::Response,
     Json,
 };
-use gx_llm::ContentBlock;
-use serde::Deserialize;
+use gx_llm::{ContentBlock, Role};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -57,10 +57,26 @@ pub(crate) async fn load(
             return Err(crate::error::forbidden());
         }
     }
-    Ok((runtime::SessionRow { id: s.0, agent_id: s.1, org_id: s.2, kind: s.3, title: s.4, status: s.5 }, agent, s.6))
+    Ok((runtime::SessionRow { id: s.0, org_id: s.2, kind: s.3, title: s.4, status: s.5 }, agent, s.6))
 }
 
-pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Value>> {
+/// A session as `get` answers. Its messages, most of the answer and a megabyte in a long
+/// chat, are written out as they are instead of being copied into a `Value` first.
+#[derive(Serialize)]
+pub struct Detail {
+    #[serde(flatten)]
+    session: Value,
+    messages: Vec<DetailMessage>,
+}
+
+#[derive(Serialize)]
+struct DetailMessage {
+    id: i64,
+    role: Role,
+    content: Vec<ContentBlock>,
+}
+
+pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>) -> ApiResult<Json<Detail>> {
     let (s, agent, created_by) = load(&st, &actor, id).await?;
     let history = runtime::load_history(&st, id).await?;
     type CallRow = (String, Option<String>, Option<i32>, chrono::DateTime<chrono::Utc>);
@@ -165,13 +181,9 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
         None => None,
     };
     // The final answer, for API callers polling a task.
-    let result = history
-        .iter()
-        .rev()
-        .find(|(_, m)| m.role == gx_llm::Role::Assistant)
-        .map(|(_, m)| m.text())
-        .filter(|t| !t.is_empty());
-    Ok(Json(json!({
+    let result =
+        history.iter().rev().find(|(_, m)| m.role == Role::Assistant).map(|(_, m)| m.text()).filter(|t| !t.is_empty());
+    let session = json!({
         "id": s.id, "agent": { "id": agent.id, "name": agent.name, "model": agent.model, "model_rule": model_rule },
         "kind": s.kind, "title": s.title, "status": s.status, "error": extra.0,
         "mine": created_by == Some(actor.user_id),
@@ -180,7 +192,6 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
         // What filled the model's context on the latest request (runtime/context.rs).
         "context": extra.6,
         "result": result,
-        "messages": history.into_iter().map(|(mid, m)| json!({ "id": mid, "role": m.role, "content": m.content })).collect::<Vec<_>>(),
         "approvals": approvals,
         "plan": plan,
         "inbox": inbox,
@@ -202,7 +213,9 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
             "parent": parent, "id": cid, "name": name, "about": runtime::policy::about(&name, &input),
             "is_error": is_error, "duration_ms": ms,
         })).collect::<Vec<_>>(),
-    })))
+    });
+    let messages = history.into_iter().map(|(id, m)| DetailMessage { id, role: m.role, content: m.content }).collect();
+    Ok(Json(Detail { session, messages }))
 }
 
 #[derive(Deserialize)]

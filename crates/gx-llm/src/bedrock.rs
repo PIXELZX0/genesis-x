@@ -398,9 +398,9 @@ impl Accumulator {
             }
             "contentBlockDelta" => {
                 let d = &v["delta"];
-                let append = |b: &mut Value, k: &str, s: &str| {
-                    let cur = b[k].as_str().unwrap_or("").to_string();
-                    b[k] = json!(cur + s);
+                let append = |b: &mut Value, k: &str, s: &str| match &mut b[k] {
+                    Value::String(cur) => cur.push_str(s),
+                    empty => *empty = s.into(),
                 };
                 if let Some(t) = d["text"].as_str() {
                     let b = self.slot(i);
@@ -502,6 +502,9 @@ pub(crate) async fn stream(http: &reqwest::Client, p: &Provider, req: ChatReques
         };
         if batch.iter().any(|e| matches!(e, Err(_) | Ok(StreamEvent::Done { .. }))) {
             st.finished = true;
+            if st.acc.done {
+                crate::anthropic::read_to_end(std::mem::replace(&mut st.bytes, futures::stream::empty().boxed()));
+            }
         }
         Some((futures::stream::iter(batch), st))
     })

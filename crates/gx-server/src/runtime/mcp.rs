@@ -14,7 +14,11 @@ use crate::{mcp_oauth, plugins, state::AppState, vmops};
 use gx_proto::vm::{Image, VmOutput, VmRequest};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -32,6 +36,13 @@ pub struct McpRow {
     /// An OAuth grant, sealed (see `mcp_oauth`).
     pub oauth_enc: Option<Vec<u8>>,
 }
+
+/// For servers people added. Connections stay open for the next call only briefly: many
+/// servers close theirs after five seconds, and a call that meets one being closed is
+/// lost, as sending it again could run its tool twice.
+static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder().pool_idle_timeout(Duration::from_secs(4)).build().expect("http client")
+});
 
 /// The columns of an `McpRow`.
 pub const ROW_COLS: &str = "id, name, transport, command, args, url, env_enc, created_by_agent, oauth_enc";
@@ -396,12 +407,13 @@ impl McpSet {
     ) -> Result<(Option<String>, Value), String> {
         let url = s.row.url.clone().ok_or("MCP server has no URL")?;
         // A server an agent added is checked on every call (DNS may change) and may not
-        // redirect: it must not reach the control plane's own network.
+        // redirect: it must not reach the control plane's own network. It gets a new
+        // connection each time, as one kept open would go around the check.
         let client = if s.row.created_by_agent.is_some() {
             public_url(&url).await?;
             reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().map_err(|e| e.to_string())?
         } else {
-            reqwest::Client::new()
+            HTTP.clone()
         };
         let mut retried = false;
         loop {

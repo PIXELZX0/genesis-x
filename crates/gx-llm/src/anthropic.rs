@@ -161,15 +161,15 @@ where
     F: FnMut(&str) -> Result<Vec<StreamEvent>, LlmError> + Send + 'static,
 {
     struct St<S, F> {
-        events: S,
+        /// None once the message is complete or failed.
+        events: Option<S>,
         parse: F,
-        done: bool,
     }
-    futures::stream::unfold(St { events, parse, done: false }, |mut st| async move {
-        if st.done {
-            return None;
-        }
-        let batch: Vec<Result<StreamEvent, LlmError>> = match st.events.next().await {
+    futures::stream::unfold(St { events: Some(events), parse }, |mut st| async move {
+        let mut events = st.events.take()?;
+        let next = events.next().await;
+        let ended = next.is_none();
+        let batch: Vec<Result<StreamEvent, LlmError>> = match next {
             Some(Ok(ev)) => match (st.parse)(&ev.data) {
                 Ok(evs) => evs.into_iter().map(Ok).collect(),
                 Err(e) => vec![Err(e)],
@@ -181,13 +181,24 @@ where
                 Err(e) => vec![Err(e)],
             },
         };
-        if batch.iter().any(|e| matches!(e, Err(_) | Ok(StreamEvent::Done { .. }))) {
-            st.done = true;
+        let done = batch.iter().any(|e| matches!(e, Ok(StreamEvent::Done { .. })));
+        if done && !ended {
+            read_to_end(events);
+        } else if !done && batch.iter().all(Result::is_ok) {
+            st.events = Some(events);
         }
         Some((futures::stream::iter(batch), st))
     })
     .flatten()
     .boxed()
+}
+
+/// Read what is left of a response after its last event: only the mark of its end. The
+/// connection takes the next call once the response was read to there, and is closed if not.
+pub(crate) fn read_to_end<S: futures::Stream + Send + Unpin + 'static>(mut events: S) {
+    tokio::spawn(tokio::time::timeout(std::time::Duration::from_secs(5), async move {
+        while events.next().await.is_some() {}
+    }));
 }
 
 #[derive(Default)]
@@ -233,9 +244,10 @@ impl Accumulator {
                 let i = v["index"].as_u64().unwrap_or(0) as usize;
                 let Some(block) = self.blocks.get_mut(i) else { return Ok(out) };
                 let d = &v["delta"];
-                let append = |block: &mut Value, key: &str, s: &str| {
-                    let cur = block[key].as_str().unwrap_or("").to_string();
-                    block[key] = Value::String(cur + s);
+                // In place: a long answer comes in thousands of pieces.
+                let append = |block: &mut Value, key: &str, s: &str| match &mut block[key] {
+                    Value::String(cur) => cur.push_str(s),
+                    empty => *empty = s.into(),
                 };
                 match d["type"].as_str().unwrap_or("") {
                     "text_delta" => {

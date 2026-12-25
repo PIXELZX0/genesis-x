@@ -31,6 +31,7 @@ pub use speech::{
 pub use types::*;
 
 use futures::stream::BoxStream;
+use std::sync::LazyLock;
 
 pub type EventStream = BoxStream<'static, Result<StreamEvent, LlmError>>;
 
@@ -324,8 +325,13 @@ impl Gateway {
 }
 
 impl Provider {
+    /// One client for all calls, so that a call goes over the connection an earlier one
+    /// left open. A new connection takes two round trips (TCP, TLS) before the request.
     fn http() -> reqwest::Client {
-        reqwest::Client::builder().connect_timeout(std::time::Duration::from_secs(15)).build().expect("http client")
+        static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
+            reqwest::Client::builder().connect_timeout(std::time::Duration::from_secs(15)).build().expect("http client")
+        });
+        HTTP.clone()
     }
 
     fn key(&self) -> Option<&str> {
@@ -575,6 +581,7 @@ pub fn secret_hint(kind: ProviderKind, secret: &str) -> String {
 /// Retry transient HTTP failures (429, 5xx, 529) before any bytes are streamed.
 async fn send_with_retry(builder: reqwest::RequestBuilder) -> Result<reqwest::Response, LlmError> {
     let mut delay = std::time::Duration::from_millis(800);
+    let mut resent = false;
     for attempt in 0..4 {
         let req = builder.try_clone().ok_or_else(|| LlmError::Protocol("request not cloneable".into()))?;
         match req.send().await {
@@ -598,6 +605,11 @@ async fn send_with_retry(builder: reqwest::RequestBuilder) -> Result<reqwest::Re
                 tracing::warn!("LLM connection error, retrying: {e}");
                 tokio::time::sleep(delay).await;
                 delay *= 2;
+            }
+            // The server may have been closing the connection an earlier call left open.
+            Err(e) if attempt < 3 && e.is_request() && !resent => {
+                tracing::debug!("LLM connection closed, sending again: {e}");
+                resent = true;
             }
             Err(e) => return Err(LlmError::Http(e.to_string())),
         }
