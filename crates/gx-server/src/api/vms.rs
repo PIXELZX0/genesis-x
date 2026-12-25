@@ -150,7 +150,8 @@ pub async fn get(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>)
     v["can_manage"] = json!(a.can_manage(vm.team_id, vm.creator()));
     let recent: Vec<(String, String, Option<String>, bool, chrono::DateTime<chrono::Utc>, Option<i32>, Uuid)> =
         sqlx::query_as(
-            "SELECT t.name, a.name, t.output, t.is_error, t.started_at, t.duration_ms, t.session_id
+            // As much of the output as its first line below can take (160 characters and a line break).
+            "SELECT t.name, a.name, left(t.output, 162), t.is_error, t.started_at, t.duration_ms, t.session_id
          FROM tool_calls t JOIN sessions s ON s.id = t.session_id JOIN agents a ON a.id = s.agent_id
          WHERE t.vm_id = $1 ORDER BY t.started_at DESC LIMIT 20",
         )

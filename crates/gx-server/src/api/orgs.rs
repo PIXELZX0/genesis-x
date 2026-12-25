@@ -482,10 +482,20 @@ pub async fn overview(State(st): State<AppState>, actor: Actor, Path(org): Path<
     .bind(org)
     .fetch_one(&st.db)
     .await?;
+    // Going runs first, then the latest others. Each half is read from its end of an index;
+    // sorting by both at once would read every session of the organization.
     let active: Vec<(Uuid, String, String, String, String, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
-        "SELECT s.id, a.name, s.kind, s.title, s.status, s.updated_at FROM sessions s JOIN agents a ON a.id = s.agent_id
-         WHERE s.org_id = $1 AND ($2 OR a.team_id IS NULL OR a.team_id = ANY($3))
-         ORDER BY (s.status IN ('running','queued')) DESC, s.updated_at DESC LIMIT 12",
+        "SELECT id, name, kind, title, status, updated_at FROM (
+           (SELECT s.id, a.name, s.kind, s.title, s.status, s.updated_at, true AS going
+            FROM sessions s JOIN agents a ON a.id = s.agent_id
+            WHERE s.org_id = $1 AND s.status IN ('running', 'queued') AND ($2 OR a.team_id IS NULL OR a.team_id = ANY($3))
+            ORDER BY s.updated_at DESC LIMIT 12)
+           UNION ALL
+           (SELECT s.id, a.name, s.kind, s.title, s.status, s.updated_at, false
+            FROM sessions s JOIN agents a ON a.id = s.agent_id
+            WHERE s.org_id = $1 AND s.status NOT IN ('running', 'queued') AND ($2 OR a.team_id IS NULL OR a.team_id = ANY($3))
+            ORDER BY s.updated_at DESC LIMIT 12)
+         ) x ORDER BY going DESC, updated_at DESC LIMIT 12",
     )
     .bind(org)
     .bind(admin)
@@ -493,8 +503,14 @@ pub async fn overview(State(st): State<AppState>, actor: Actor, Path(org): Path<
     .fetch_all(&st.db)
     .await?;
     let usage: Vec<(chrono::NaiveDate, i64)> = sqlx::query_as(
-        "SELECT d::date, COALESCE((SELECT SUM(input_tokens + output_tokens) FROM sessions s WHERE s.org_id = $1 AND s.created_at::date = d::date), 0)::int8
-         FROM generate_series(current_date - 6, current_date, interval '1 day') d ORDER BY d",
+        // A session is never last changed before it was created, so `updated_at` (indexed)
+        // finds the week's sessions.
+        "SELECT d::date, COALESCE(u.tokens, 0)::int8
+         FROM generate_series(current_date - 6, current_date, interval '1 day') d
+         LEFT JOIN (SELECT created_at::date AS day, SUM(input_tokens + output_tokens) AS tokens FROM sessions
+                    WHERE org_id = $1 AND updated_at >= current_date - 6 AND created_at >= current_date - 6 GROUP BY 1
+                   ) u ON u.day = d::date
+         ORDER BY d",
     )
     .bind(org)
     .fetch_all(&st.db)
@@ -562,31 +578,44 @@ pub async fn sessions(
     let a = org_access(&st.db, &actor, org).await?;
     let teams: Vec<Uuid> = a.teams.keys().copied().collect();
     type Row = (Uuid, Uuid, String, String, String, String, Option<String>, chrono::DateTime<chrono::Utc>, bool);
-    let rows: Vec<Row> =
-        sqlx::query_as(&format!(
-            "SELECT * FROM (
-               SELECT {distinct} s.id, a.id AS agent_id, a.name, s.kind, s.title, s.status, u.name AS by_name, s.updated_at, s.created_by IS NOT DISTINCT FROM $5 AS mine
-               FROM sessions s JOIN agents a ON a.id = s.agent_id LEFT JOIN users u ON u.id = s.created_by
-               WHERE s.org_id = $1 AND ($2 OR a.team_id IS NULL OR a.team_id = ANY($3))
-                 AND ($4::uuid IS NULL OR a.id = $4)
-                 AND (s.kind NOT IN ('chat', 'room', 'agent') OR s.created_by = $5 OR $2)
-                 AND s.parent_session_id IS NULL AND s.kind <> 'eval' {chats}
-                 AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id)
-               ORDER BY {order}
-             ) x ORDER BY x.updated_at DESC LIMIT $6",
-            distinct = if q.per_agent { "DISTINCT ON (a.id)" } else { "" },
-            // The chat list opens an agent's conversation, never its sessions for chat rooms
-            // or with other agents, which nobody writes in directly.
-            chats = if q.per_agent { "AND s.kind NOT IN ('room', 'agent')" } else { "" },
-            order = if q.per_agent {
-                // The caller's conversation is written to in its latest session (by when
-                // it was started, as the thread has it), even when an earlier one changed since.
-                "a.id, (s.kind = 'chat' AND s.created_by = $5) DESC,
-                 CASE WHEN s.kind = 'chat' AND s.created_by = $5 THEN s.created_at END DESC NULLS LAST, s.updated_at DESC"
-            } else {
-                "s.updated_at DESC"
-            },
-        ))
+    const COLS: &str =
+        "s.id, a.id, a.name, s.kind, s.title, s.status, u.name, s.updated_at, s.created_by IS NOT DISTINCT FROM $5";
+    let sql = if q.per_agent {
+        // The caller's conversation is written to in its latest session (by when it was
+        // started, as the thread has it), even when an earlier one changed since. The chat
+        // list opens an agent's conversation, never its sessions for chat rooms or with
+        // other agents, which nobody writes in directly. Each agent's session is looked up
+        // by itself, so the list does not read the sessions it leaves out.
+        format!(
+            "SELECT {COLS}
+             FROM agents a JOIN sessions s ON s.id = COALESCE(
+               (SELECT s.id FROM sessions s
+                WHERE s.agent_id = a.id AND s.created_by = $5 AND s.kind = 'chat' AND s.parent_session_id IS NULL
+                  AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id)
+                ORDER BY s.created_at DESC LIMIT 1),
+               (SELECT s.id FROM sessions s
+                WHERE s.agent_id = a.id AND s.kind NOT IN ('eval', 'room', 'agent') AND s.parent_session_id IS NULL
+                  AND (s.kind <> 'chat' OR s.created_by = $5 OR $2)
+                  AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id)
+                ORDER BY s.updated_at DESC LIMIT 1))
+             LEFT JOIN users u ON u.id = s.created_by
+             WHERE a.org_id = $1 AND ($2 OR a.team_id IS NULL OR a.team_id = ANY($3)) AND ($4::uuid IS NULL OR a.id = $4)
+             ORDER BY s.updated_at DESC LIMIT $6"
+        )
+    } else {
+        // Whether a session has messages is asked per session, newest first, until the list
+        // is full. As an EXISTS, Postgres would join all messages of the database first.
+        format!(
+            "SELECT {COLS}
+             FROM sessions s JOIN agents a ON a.id = s.agent_id LEFT JOIN users u ON u.id = s.created_by
+             WHERE s.org_id = $1 AND ($2 OR a.team_id IS NULL OR a.team_id = ANY($3)) AND ($4::uuid IS NULL OR a.id = $4)
+               AND (s.kind NOT IN ('chat', 'room', 'agent') OR s.created_by = $5 OR $2)
+               AND s.parent_session_id IS NULL AND s.kind <> 'eval'
+               AND (SELECT true FROM messages m WHERE m.session_id = s.id LIMIT 1)
+             ORDER BY s.updated_at DESC LIMIT $6"
+        )
+    };
+    let rows: Vec<Row> = sqlx::query_as(&sql)
         .bind(org)
         .bind(a.is_admin())
         .bind(&teams)

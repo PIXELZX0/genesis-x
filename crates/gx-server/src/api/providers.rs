@@ -515,23 +515,21 @@ pub async fn usage(
     axum::extract::Query(q): axum::extract::Query<UsageQuery>,
 ) -> ApiResult<Json<Value>> {
     org_access(&st.db, &actor, org).await?;
-    let tally = |w: &str| {
+    let window = |alias: &str, w: &str| {
         format!(
-            "COUNT(u.id) FILTER (WHERE u.at > now() - interval '{w}'),
-             COALESCE(SUM(u.input_tokens) FILTER (WHERE u.at > now() - interval '{w}'), 0)::BIGINT,
-             COALESCE(SUM(u.output_tokens) FILTER (WHERE u.at > now() - interval '{w}'), 0)::BIGINT,
-             COALESCE(SUM(u.cache_read_tokens) FILTER (WHERE u.at > now() - interval '{w}'), 0)::BIGINT"
+            "CROSS JOIN LATERAL (
+               SELECT COUNT(*) AS n, COALESCE(SUM(input_tokens), 0)::BIGINT AS i, COALESCE(SUM(output_tokens), 0)::BIGINT AS o,
+                      COALESCE(SUM(cache_read_tokens), 0)::BIGINT AS c
+               FROM provider_usage WHERE credential_id = p.id AND at > now() - interval '{w}') {alias}"
         )
     };
     let rows: Vec<UsageRow> = sqlx::query_as(&format!(
-        "SELECT p.id, p.kind, {}, {}, {}
-         FROM provider_credentials p
-         LEFT JOIN provider_usage u ON u.credential_id = p.id AND u.at > now() - interval '30 days'
-         WHERE p.org_id = $1
-         GROUP BY p.id, p.kind, p.created_at ORDER BY p.created_at",
-        tally("5 hours"),
-        tally("7 days"),
-        tally("30 days")
+        "SELECT p.id, p.kind, h.n, h.i, h.o, h.c, w.n, w.i, w.o, w.c, m.n, m.i, m.o, m.c
+         FROM provider_credentials p {} {} {}
+         WHERE p.org_id = $1 ORDER BY p.created_at",
+        window("h", "5 hours"),
+        window("w", "7 days"),
+        window("m", "30 days")
     ))
     .bind(org)
     .fetch_all(&st.db)
