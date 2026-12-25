@@ -6,22 +6,27 @@ import { useOrg } from '../ctx'
 import { Choice, shortImage } from './Choice'
 import { ModelPicker, type PickedModel } from './ModelPicker'
 import { TeamSelect } from './NewVm'
-import { Button, Checkbox, ErrorText, Field, Input, Modal, Select, Textarea } from './ui'
+import { Select } from './Select'
+import { Button, Checkbox, ErrorText, Field, Input, Modal, Textarea } from './ui'
 import { t, tr } from '../i18n'
 
+const CUSTOM = '__custom'
+
+/** A provider's models, searched by typing; any other id can be typed too. */
 export function ModelSelect({ provider, value, onChange }: { provider?: Provider; value: string; onChange: (v: string) => void }) {
   const models = provider?.models ?? []
   const custom = !!value && !models.includes(value)
   return (
     <div className="flex gap-2">
-      <Select aria-label={t('col.model')} value={custom ? '__custom' : value} onChange={(e) => onChange(e.target.value === '__custom' ? '' : e.target.value)} className="font-mono text-[13px]">
-        {models.map((m) => (
-          <option key={m} value={m}>
-            {m}
-          </option>
-        ))}
-        <option value="__custom">{t('model.other')}</option>
-      </Select>
+      <Select
+        mono
+        search
+        label={t('col.model')}
+        value={custom ? CUSTOM : value}
+        onChange={(v) => onChange(v === CUSTOM ? '' : v)}
+        own={(id) => t('rules.useId', { id })}
+        options={[...models.map((m) => ({ value: m, label: m })), { value: CUSTOM, label: t('model.other') }]}
+      />
       {(custom || models.length === 0) && <Input aria-label={t('model.idPlaceholder')} mono value={value} onChange={(e) => onChange(e.target.value)} placeholder={t('model.idPlaceholder')} />}
     </div>
   )

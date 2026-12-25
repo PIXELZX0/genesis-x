@@ -9,6 +9,7 @@ import { api, chatProviders, post, put, type ModelRule, type Provider, type Prov
 import { announce, PHONE, useMedia, usePageTitle } from '../components/a11y'
 import { useModelRules } from '../components/ModelPicker'
 import { Page } from '../components/Page'
+import { askConfirm } from '../components/dialogs'
 import { Button, cx, Empty, ErrorText } from '../components/ui'
 import { useOrg } from '../ctx'
 import { t } from '../i18n'
@@ -254,8 +255,8 @@ function Editor({ id, rule, providers, readOnly }: { id: string; rule?: ModelRul
     if (!name.trim()) return nameField.current?.focus()
     save.mutate()
   }
-  const discard = () => {
-    if (!confirm(t('rules.discardConfirm'))) return
+  const discard = async () => {
+    if (!(await askConfirm(t('rules.discardConfirm'), t('rules.discard')))) return
     setName(saved.name)
     reset(saved.graph)
     setPicked(NONE)
@@ -268,7 +269,7 @@ function Editor({ id, rule, providers, readOnly }: { id: string; rule?: ModelRul
   const keys = useRef<(e: KeyboardEvent) => void>(() => {})
   keys.current = (e) => {
     if (e.defaultPrevented || e.isComposing || document.querySelector('[aria-modal=true]')) return
-    const typing = e.target instanceof Element && !!e.target.closest('input:not([type=range]), textarea, select')
+    const typing = e.target instanceof Element && !!e.target.closest('input:not([type=range]), textarea, [role=combobox]')
     const mod = e.metaKey || e.ctrlKey
     const k = e.key.toLowerCase()
     const run = (f: () => void) => {

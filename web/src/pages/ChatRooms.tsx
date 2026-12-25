@@ -9,6 +9,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, del, patch, post, type Agent, type Member } from '../api'
 import { MessageText, SendButton, messageBox, roundTool, sends } from '../components/MessageBox'
+import { askConfirm, askText } from '../components/dialogs'
 import { Button, Checkbox, copyText, cx, Dot, ErrorText, Field, Input, Modal, RowMenu, SearchBox, Segmented, Tag } from '../components/ui'
 import { useOrg } from '../ctx'
 import { clock } from '../format'
@@ -443,7 +444,7 @@ export function RoomView({ id }: { id: string }) {
                     <ArrowUpRight size={14} />
                   </button>
                 )}
-                <button title={t('rooms.removeAgent')} className="hit cursor-pointer text-fg-3 opacity-0 group-hover:opacity-100 hover:text-err focus-visible:opacity-100 pointer-coarse:opacity-100" aria-label={`${a.name}: ${t('rooms.removeAgent')}`} disabled={removeAgent.isPending} onClick={() => confirm(t('rooms.removeAgentConfirm', { name: a.name })) && removeAgent.mutate(a.agent_id)}>
+                <button title={t('rooms.removeAgent')} className="hit cursor-pointer text-fg-3 opacity-0 group-hover:opacity-100 hover:text-err focus-visible:opacity-100 pointer-coarse:opacity-100" aria-label={`${a.name}: ${t('rooms.removeAgent')}`} disabled={removeAgent.isPending} onClick={async () => (await askConfirm(t('rooms.removeAgentConfirm', { name: a.name }), t('rooms.removeAgent'))) && removeAgent.mutate(a.agent_id)}>
                   <X size={14} />
                 </button>
               </div>
@@ -469,7 +470,7 @@ export function RoomView({ id }: { id: string }) {
           <Button variant="ghost" icon={<Bot size={14} />} className="justify-start" onClick={() => setAddingAgents(true)}>
             {t('rooms.addAgents')}
           </Button>
-          <Button variant="ghost" icon={<LogOut size={14} />} className="justify-start !text-err" disabled={leave.isPending} onClick={() => confirm(t('rooms.leaveConfirm')) && leave.mutate()}>
+          <Button variant="ghost" icon={<LogOut size={14} />} className="justify-start !text-err" disabled={leave.isPending} onClick={async () => (await askConfirm(t('rooms.leaveConfirm'), t('rooms.leave'))) && leave.mutate()}>
             {t('rooms.leave')}
           </Button>
           <ErrorText error={leave.error ?? rename.error} />
@@ -489,8 +490,8 @@ export function RoomView({ id }: { id: string }) {
               {d?.kind === 'group' && <Users size={15} aria-hidden className="shrink-0 text-fg-2" />}
               <h1 className="truncate">{d?.title}</h1>
               {d?.kind === 'group' && (
-                <button type="button" title={t('rooms.rename')} aria-label={t('rooms.rename')} className="hit cursor-pointer text-fg-3 hover:text-fg" onClick={() => {
-                  const n = prompt(t('rooms.renamePrompt'), d.name)
+                <button type="button" title={t('rooms.rename')} aria-label={t('rooms.rename')} className="hit cursor-pointer text-fg-3 hover:text-fg" onClick={async () => {
+                  const n = await askText({ title: t('rooms.rename'), label: t('rooms.renamePrompt'), action: t('common.save'), value: d.name ?? '', optional: true })
                   if (n !== null) rename.mutate(n)
                 }}>
                   <Pencil size={13} />

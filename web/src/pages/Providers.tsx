@@ -7,7 +7,9 @@ import { ModelRules } from '../components/ModelRules'
 import { Page } from '../components/Page'
 import { ProviderLimitsModal, shortLimits } from '../components/ProviderLimits'
 import { ProviderUsage } from '../components/ProviderUsage'
-import { Button, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Select, Tag, Td, Textarea, Th, CopyButton, Table, cx } from '../components/ui'
+import { askConfirm } from '../components/dialogs'
+import { Select, SuggestInput } from '../components/Select'
+import { Button, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Tag, Td, Textarea, Th, CopyButton, Table, cx } from '../components/ui'
 import { useOrg } from '../ctx'
 import { kindInfo, kindLabel, kinds, type ProviderKind } from '../providers'
 import { t } from '../i18n'
@@ -106,7 +108,7 @@ export default function Providers() {
                         <Button size="sm" onClick={() => test(p.id)}>
                           {t('providers.test')}
                         </Button>
-                        <button type="button" title={t('common.delete')} aria-label={`${p.name}: ${t('common.delete')}`} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('providers.deleteConfirm', { name: p.name })) && remove.mutate(p.id)}>
+                        <button type="button" title={t('common.delete')} aria-label={`${p.name}: ${t('common.delete')}`} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={async () => (await askConfirm(t('providers.deleteConfirm', { name: p.name }), t('common.delete'))) && remove.mutate(p.id)}>
                           <Trash2 size={15} />
                         </button>
                       </span>
@@ -160,6 +162,7 @@ function Embeddings({ providers, isAdmin }: { providers: Provider[]; isAdmin: bo
     mutationFn: () => put<{ ok: boolean; dimensions?: number }>(`/api/orgs/${org.id}/embedding`, { credential_id: f?.credential_id || null, model: f?.model.trim() || null }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['embedding', org.id] }),
   })
+  const suggested = useSuggestedModels((isAdmin && f?.credential_id) || '', 'embedding')
   const eligible = providers.filter((p) => p.embeds)
   const picked = providers.find((p) => p.id === f?.credential_id)
   const placeholder = (picked && cfg.data?.defaults[picked.kind]) || t('embeddings.modelPh')
@@ -178,18 +181,10 @@ function Embeddings({ providers, isAdmin }: { providers: Provider[]; isAdmin: bo
           }}
         >
           <Field label={t('embeddings.provider')}>
-            <Select value={f.credential_id} disabled={!isAdmin} onChange={(e) => setF({ credential_id: e.target.value, model: '' })}>
-              <option value="">{t('embeddings.off')}</option>
-              {eligible.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} · {kindLabel(p.kind)}
-                </option>
-              ))}
-            </Select>
+            <Select search value={f.credential_id} disabled={!isAdmin} onChange={(id) => setF({ credential_id: id, model: '' })} options={[{ value: '', label: t('embeddings.off') }, ...eligible.map((p) => ({ value: p.id, label: p.name, hint: kindLabel(p.kind) }))]} />
           </Field>
           <Field label={t('embeddings.model')}>
-            <Input mono list="embedding-models" value={f.model} disabled={!isAdmin || !f.credential_id} onChange={(e) => setF({ ...f, model: e.target.value })} placeholder={f.credential_id ? placeholder : ''} />
-            <Suggestions id="embedding-models" provider={isAdmin ? f.credential_id : ''} use="embedding" />
+            <SuggestInput mono className="w-full" options={suggested} value={f.model} disabled={!isAdmin || !f.credential_id} onChange={(model) => setF({ ...f, model })} placeholder={f.credential_id ? placeholder : ''} />
           </Field>
           {isAdmin && (
             <Button variant="primary" type="submit" disabled={save.isPending}>
@@ -206,21 +201,15 @@ function Embeddings({ providers, isAdmin }: { providers: Provider[]; isAdmin: bo
   )
 }
 
-/** Model ids the provider offers, as a datalist for a model field. */
-function Suggestions({ id, provider, use }: { id: string; provider: string; use: 'embedding' | 'speech' }) {
+/** Model ids the provider offers, for a model field to suggest. */
+function useSuggestedModels(provider: string, use: 'embedding' | 'speech') {
   const q = useQuery({
     queryKey: ['suggested-models', provider, use],
     queryFn: () => api<{ models: string[] }>(`/api/providers/${provider}/suggested-models?for=${use}`),
     enabled: !!provider,
     staleTime: 5 * 60_000,
   })
-  return (
-    <datalist id={id}>
-      {q.data?.models.map((m) => (
-        <option key={m} value={m} />
-      ))}
-    </datalist>
-  )
+  return q.data?.models ?? []
 }
 
 function Speech({ providers, isAdmin }: { providers: Provider[]; isAdmin: boolean }) {
@@ -241,6 +230,7 @@ function Speech({ providers, isAdmin }: { providers: Provider[]; isAdmin: boolea
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['speech', org.id] }),
   })
+  const suggested = useSuggestedModels((isAdmin && f?.credential_id) || '', 'speech')
   const eligible = providers.filter((p) => p.transcribes)
   const picked = providers.find((p) => p.id === f?.credential_id)
   const defaults = picked ? cfg.data?.defaults[picked.kind] : undefined
@@ -259,21 +249,13 @@ function Speech({ providers, isAdmin }: { providers: Provider[]; isAdmin: boolea
           }}
         >
           <Field label={t('speech.provider')}>
-            <Select value={f.credential_id} disabled={!isAdmin} onChange={(e) => setF({ ...f, credential_id: e.target.value, model: '', live_model: '' })}>
-              <option value="">{t('speech.off')}</option>
-              {eligible.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} · {kindLabel(p.kind)}
-                </option>
-              ))}
-            </Select>
+            <Select search value={f.credential_id} disabled={!isAdmin} onChange={(id) => setF({ ...f, credential_id: id, model: '', live_model: '' })} options={[{ value: '', label: t('speech.off') }, ...eligible.map((p) => ({ value: p.id, label: p.name, hint: kindLabel(p.kind) }))]} />
           </Field>
           <Field label={t('speech.model')}>
-            <Input mono list="speech-models" value={f.model} disabled={!isAdmin || !f.credential_id} onChange={(e) => setF({ ...f, model: e.target.value })} placeholder={f.credential_id ? defaults?.model || t('speech.modelPh') : ''} />
-            <Suggestions id="speech-models" provider={isAdmin ? f.credential_id : ''} use="speech" />
+            <SuggestInput mono className="w-full" options={suggested} value={f.model} disabled={!isAdmin || !f.credential_id} onChange={(model) => setF({ ...f, model })} placeholder={f.credential_id ? defaults?.model || t('speech.modelPh') : ''} />
           </Field>
           <Field label={t('speech.liveModel')}>
-            <Input mono list="speech-models" value={f.live_model} disabled={!isAdmin || !picked?.transcribes_live} onChange={(e) => setF({ ...f, live_model: e.target.value })} placeholder={picked?.transcribes_live ? defaults?.live_model || '' : '—'} />
+            <SuggestInput mono className="w-full" options={suggested} value={f.live_model} disabled={!isAdmin || !picked?.transcribes_live} onChange={(live_model) => setF({ ...f, live_model })} placeholder={picked?.transcribes_live ? defaults?.live_model || '' : '—'} />
           </Field>
           <Field label={t('speech.language')}>
             <Input mono value={f.language} disabled={!isAdmin || !f.credential_id} onChange={(e) => setF({ ...f, language: e.target.value })} placeholder={t('speech.languagePh')} maxLength={8} />

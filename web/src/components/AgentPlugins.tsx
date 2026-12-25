@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, del, patch, post, type Agent, type InstalledPlugin } from '../api'
 import { t } from '../i18n'
+import { askConfirm } from './dialogs'
 import { Button, Empty, ErrorText, Input, Panel, Tag, Toggle, cx } from './ui'
 
 /** The agent's Plugins tab: installed plugins, their settings, updates. */
@@ -90,7 +91,7 @@ export function AgentPlugins({ agent }: { agent: Agent }) {
                   <span className="pt-[3px] text-[12px] text-fg-3">{p.repo_removed ? t('agentPlugins.repoRemoved') : t('agentPlugins.upToDate')}</span>
                 )}
                 {manage && (
-                  <button title={t('common.delete')} className="cursor-pointer pt-[3px] text-fg-3 hover:text-err" onClick={() => confirm(t('agentPlugins.removeConfirm', { name: p.name, agent: agent.name })) && remove.mutate(p)}>
+                  <button title={t('common.delete')} className="cursor-pointer pt-[3px] text-fg-3 hover:text-err" onClick={async () => (await askConfirm(t('agentPlugins.removeConfirm', { name: p.name, agent: agent.name }), t('common.delete'))) && remove.mutate(p)}>
                     <Trash2 size={14} />
                   </button>
                 )}

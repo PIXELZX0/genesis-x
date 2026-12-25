@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 import { Hash, MessagesSquare, Plus, Send, X } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { api, del, patch, post, type Agent } from '../api'
+import { askConfirm, showError } from '../components/dialogs'
 import { Button, Copyable, ErrorText, Field, Input, Modal, Panel, RowMenu, Segmented, Toggle, cx } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago } from '../format'
@@ -346,7 +347,7 @@ function describe(c: Channel) {
 function ChannelMenu({ channel, onEdit }: { channel: Channel; onEdit: () => void }) {
   const qc = useQueryClient()
   const remove = useMutation({ mutationFn: () => del(`/api/channels/${channel.id}`), onSettled: () => refresh(qc) })
-  const detach = useMutation({ mutationFn: () => post(`/api/channels/${channel.id}/assign`, { agent_id: null }), onError: (e) => alert((e as Error).message), onSettled: () => refresh(qc) })
+  const detach = useMutation({ mutationFn: () => post(`/api/channels/${channel.id}/assign`, { agent_id: null }), onError: showError, onSettled: () => refresh(qc) })
   return (
     <RowMenu
       items={[
@@ -354,9 +355,9 @@ function ChannelMenu({ channel, onEdit }: { channel: Channel; onEdit: () => void
         !!channel.request_url && { label: t('channels.copyUrl'), onClick: () => navigator.clipboard?.writeText(channel.request_url!) },
         channel.agent && channel.kind !== 'plugin' && {
           label: t('accounts.detach'),
-          onClick: () => confirm(t('accounts.detachConfirm', { name: channel.name, agent: channel.agent!.name })) && detach.mutate(),
+          onClick: async () => (await askConfirm(t('accounts.detachConfirm', { name: channel.name, agent: channel.agent!.name }), t('accounts.detach'))) && detach.mutate(),
         },
-        { label: t('common.delete'), danger: true, onClick: () => confirm(t('channels.deleteConfirm', { name: channel.name })) && remove.mutate() },
+        { label: t('common.delete'), danger: true, onClick: async () => (await askConfirm(t('channels.deleteConfirm', { name: channel.name }), t('common.delete'))) && remove.mutate() },
       ]}
     />
   )

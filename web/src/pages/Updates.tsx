@@ -3,6 +3,7 @@ import { ArrowUpRight, CircleArrowUp, RefreshCw } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
 import { api, post, type NodeUpdate, type UpdateInfo, type Updates as UpdatesData } from '../api'
 import { Page } from '../components/Page'
+import { askConfirm } from '../components/dialogs'
 import { Button, cx, Dot, Empty, ErrorText, Panel, Status, Td, Th, Table } from '../components/ui'
 import { SettingsShell } from './Settings'
 import { useOrg } from '../ctx'
@@ -105,7 +106,7 @@ export default function Updates() {
               <span className="flex items-center gap-3">
                 <span className="font-mono text-[11px] text-fg-3">{t('updates.nodesMeta', { n: d.nodes.length, behind: d.nodes.filter((n) => n.newer).length })}</span>
                 {updatable > 0 && (
-                  <Button size="sm" icon={<CircleArrowUp size={13} />} disabled={updateAll.isPending} onClick={() => confirm(t('updates.updateAllConfirm', { n: updatable, v: d.latest?.version ?? '' })) && updateAll.mutate()}>
+                  <Button size="sm" icon={<CircleArrowUp size={13} />} disabled={updateAll.isPending} onClick={async () => (await askConfirm(t('updates.updateAllConfirm', { n: updatable, v: d.latest?.version ?? '' }), t('updates.updateAll', { n: updatable }), 'plain')) && updateAll.mutate()}>
                     {t('updates.updateAll', { n: updatable })}
                   </Button>
                 )}

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { useState } from 'react'
 import { api, del, patch, post, type Agent } from '../api'
+import { askConfirm } from '../components/dialogs'
 import { Button, Copyable, ErrorText, Field, Input, Modal, Panel, RowMenu, Segmented, Toggle, cx } from '../components/ui'
 import { ago } from '../format'
 import { t, tr } from '../i18n'
@@ -107,7 +108,7 @@ function HookMenu({ agent, hook, onEdit, onSecret }: { agent: Agent; hook: Hook;
           { label: t('common.edit'), onClick: onEdit },
           { label: t('hooks.test'), onClick: () => test.mutate() },
           { label: t('hooks.rotate'), onClick: () => rotate.mutate() },
-          { label: t('common.delete'), danger: true, onClick: () => confirm(t('hooks.deleteConfirm', { url: hook.url })) && remove.mutate() },
+          { label: t('common.delete'), danger: true, onClick: async () => (await askConfirm(t('hooks.deleteConfirm', { url: hook.url }), t('common.delete'))) && remove.mutate() },
         ]}
       />
       {result && (

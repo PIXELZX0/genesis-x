@@ -3,30 +3,25 @@ import { useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, post, put, type Agent, type NodeInfo, type Vm } from '../api'
 import { useOrg } from '../ctx'
+import { AgentSelect } from './Character'
 import { Choice, CUSTOM_SIZE, shortImage, SIZES } from './Choice'
 import { TriangleAlert } from 'lucide-react'
-import { Button, ErrorText, Field, Input, Modal, Select } from './ui'
+import { Select } from './Select'
+import { Button, ErrorText, Field, Input, Modal } from './ui'
 import { mem } from '../format'
 import { t } from '../i18n'
 
 export function TeamSelect({ value, onChange, allowNone }: { value: string; onChange: (v: string) => void; allowNone: boolean }) {
   const { org } = useOrg()
   return (
-    <Select value={value} onChange={(e) => onChange(e.target.value)}>
-      {allowNone && <option value="">{t('team.none')}</option>}
-      {org.teams.map((t) => (
-        <option key={t.id} value={t.id}>
-          {t.name}
-        </option>
-      ))}
-    </Select>
+    <Select search value={value} onChange={onChange} options={[...(allowNone ? [{ value: '', label: t('team.none') }] : []), ...org.teams.map((x) => ({ value: x.id, label: x.name }))]} />
   )
 }
 
 /** An input with its unit shown inside, on the right. */
 function Unit({ unit, children }: { unit: string; children: ReactNode }) {
   return (
-    <div className="relative [&_input]:pr-14 [&_input::-webkit-inner-spin-button]:appearance-none [&_input::-webkit-outer-spin-button]:appearance-none [&_input]:[appearance:textfield]">
+    <div className="relative [&_input]:pr-14">
       {children}
       <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 font-mono text-[11.5px] text-fg-3">{unit}</span>
     </div>
@@ -167,29 +162,25 @@ export function NewVmModal({ onClose, attachTo }: { onClose: () => void; attachT
       )}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label={t('common.node')}>
-          <Select value={node} onChange={(e) => setNode(e.target.value)} disabled={!me.is_superadmin}>
-            <option value="">{host ? t('newVm.pickNode') : t('newVm.autoNode')}</option>
-            {online
-              .filter((n) => host || !n.host_computer)
-              .map((n) => {
-                const block = host ? hostBlock(n) : null
-                return (
-                  <option key={n.id} value={n.id} disabled={!!block}>
-                    {block ?? (host ? `${n.name} · ${n.capacity.cpus ?? '?'} vCPU · ${mem(n.capacity.memory_mb ?? 0)}` : n.name)}
-                  </option>
-                )
-              })}
-          </Select>
+          <Select
+            search
+            value={node}
+            onChange={setNode}
+            disabled={!me.is_superadmin}
+            placeholder={host ? t('newVm.pickNode') : undefined}
+            options={[
+              ...(host ? [] : [{ value: '', label: t('newVm.autoNode') }]),
+              ...online
+                .filter((n) => host || !n.host_computer)
+                .map((n) => {
+                  const block = host ? hostBlock(n) : null
+                  return { value: n.id, label: block ?? n.name, hint: host && !block ? `${n.capacity.cpus ?? '?'} vCPU · ${mem(n.capacity.memory_mb ?? 0)}` : undefined, disabled: !!block }
+                }),
+            ]}
+          />
         </Field>
         <Field label={t('newVm.attach')}>
-          <Select value={agent} onChange={(e) => setAgent(e.target.value)} disabled={!!attachTo}>
-            <option value="">{t('common.none')}</option>
-            {agentChoices.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </Select>
+          <AgentSelect value={agent} onChange={setAgent} disabled={!!attachTo} agents={agentChoices} none={t('common.none')} />
         </Field>
       </div>
       {host && (

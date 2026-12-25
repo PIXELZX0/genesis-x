@@ -5,6 +5,7 @@ import { api, del, patch, post, type MailDomain, type MailHost, type MailServer,
 import { ConnectHostModal, hostsKey, NewMailboxModal, useMailHosts } from '../components/MailHosts'
 import { Page } from '../components/Page'
 import { SmtpFields, securityLabel, smtpBody, smtpForm, smtpReady, testText } from '../components/SmtpFields'
+import { askConfirm } from '../components/dialogs'
 import { Button, Checkbox, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Segmented, Tag, Td, Textarea, Th, Toggle, Table } from '../components/ui'
 import { useOrg } from '../ctx'
 import { t } from '../i18n'
@@ -119,7 +120,7 @@ export default function Email() {
                         <button title={t('common.edit')} className="hit cursor-pointer text-fg-3 hover:text-fg" onClick={() => setEditing(m)}>
                           <Pencil size={14} />
                         </button>
-                        <button title={t('common.delete')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => (m.mailbox && m.mail_host ? setDeleting(m) : confirm(t('email.deleteConfirm', { name: m.name, n: m.agent_count })) && remove.mutate(m.id))}>
+                        <button title={t('common.delete')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={async () => (m.mailbox && m.mail_host ? setDeleting(m) : (await askConfirm(t('email.deleteConfirm', { name: m.name, n: m.agent_count }), t('common.delete'))) && remove.mutate(m.id))}>
                           <Trash2 size={15} />
                         </button>
                       </span>
@@ -181,7 +182,7 @@ function MailHostsPanel() {
         </thead>
         <tbody>
           {hosts.data.map((h) => (
-            <HostRow key={h.id} host={h} admin={isAdmin} onNew={() => setCreating(h)} onEdit={() => setEditing(h)} onDisconnect={() => confirm(t('mailhost.disconnectConfirm', { name: h.name })) && disconnect.mutate(h.id)} />
+            <HostRow key={h.id} host={h} admin={isAdmin} onNew={() => setCreating(h)} onEdit={() => setEditing(h)} onDisconnect={async () => (await askConfirm(t('mailhost.disconnectConfirm', { name: h.name }), t('mailhost.disconnect'))) && disconnect.mutate(h.id)} />
           ))}
         </tbody>
       </Table>

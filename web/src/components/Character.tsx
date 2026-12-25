@@ -4,6 +4,8 @@ import { Pipette } from 'lucide-react'
 import { api, type Agent } from '../api'
 import { useOrg } from '../ctx'
 import { t } from '../i18n'
+import { ColorWell } from './ColorWell'
+import { Select, type SelectProps } from './Select'
 import { cx } from './ui'
 
 /** The characters agents appear as, in the server's order (rendered by design/characters). */
@@ -74,6 +76,12 @@ export function AgentCharacter({ id, size, working, className }: { id?: string |
   return <Character character={a?.character} color={a?.character_color} size={size} working={working} className={className} />
 }
 
+/** A dropdown of agents, each with its character. `none` is the choice of no agent, when there is one. */
+export function AgentSelect({ agents, none, ...p }: Omit<SelectProps<string>, 'options' | 'search'> & { agents: Agent[]; none?: string }) {
+  const options = agents.map((a) => ({ value: a.id, label: a.name, icon: <Character character={a.character} color={a.character_color} size={20} /> }))
+  return <Select {...p} search options={none === undefined ? options : [{ value: '', label: none }, ...options]} />
+}
+
 export function CharacterPicker({ value, color, onChange, disabled }: { value: string; color?: string | null; onChange: (c: CharacterId) => void; disabled?: boolean }) {
   return (
     <div role="radiogroup" aria-label={t('agent.character')} className="flex flex-wrap gap-2">
@@ -122,10 +130,9 @@ export function ColorPicker({ character, value, onChange, disabled }: { characte
           style={{ background: shown }}
         />
       ))}
-      <label title={t('color.custom')} className={cx(swatch(custom, disabled), 'focus-within:outline focus-within:outline-ink')} style={{ background: custom ? now : 'conic-gradient(#f5402c, #ffc21a, #2fbf8f, #16b8d8, #4f8dff, #9a7bff, #ff8db4, #f5402c)' }}>
+      <ColorWell label={t('color.custom')} value={value ?? own} disabled={disabled} onChange={onChange} className={swatch(custom, disabled)} style={{ background: custom ? now : 'conic-gradient(#f5402c, #ffc21a, #2fbf8f, #16b8d8, #4f8dff, #9a7bff, #ff8db4, #f5402c)' }}>
         <Pipette size={13} strokeWidth={2.5} className={custom ? 'text-white mix-blend-difference' : 'text-black'} />
-        <input type="color" aria-label={t('color.custom')} value={value ?? own} disabled={disabled} onChange={(e) => onChange(e.target.value)} className={cx('absolute inset-0 size-full opacity-0', !disabled && 'cursor-pointer')} />
-      </label>
+      </ColorWell>
     </div>
   )
 }

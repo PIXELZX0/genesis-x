@@ -5,7 +5,9 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api, del, patch, post, type Agent, type CustomWidget } from '../api'
 import { Character } from '../components/Character'
 import { Page } from '../components/Page'
-import { Button, cx, ErrorText, Field, Input, Modal, PageHeader, Segmented, Select, Tag, Textarea } from '../components/ui'
+import { askConfirm } from '../components/dialogs'
+import { Select } from '../components/Select'
+import { Button, cx, ErrorText, Field, Input, Modal, PageHeader, Segmented, Tag, Textarea } from '../components/ui'
 import { families, HOME_FAMILIES, WidgetView, type Family } from '../components/widget/Widget'
 import { SAMPLES } from '../components/widget/samples'
 import { useOrg } from '../ctx'
@@ -287,7 +289,7 @@ export function WidgetDetail({ w, onClose }: { w: CustomWidget; onClose: () => v
       width={640}
       footer={
         <>
-          <Button variant="danger" icon={<Trash2 size={14} />} disabled={remove.isPending} onClick={() => confirm(t('widgets.deleteConfirm', { name: w.name })) && remove.mutate()}>
+          <Button variant="danger" icon={<Trash2 size={14} />} disabled={remove.isPending} onClick={async () => (await askConfirm(t('widgets.deleteConfirm', { name: w.name }), t('common.delete'))) && remove.mutate()}>
             {t('common.delete')}
           </Button>
           <span className="flex-1" />
@@ -338,14 +340,7 @@ export function WidgetDetail({ w, onClose }: { w: CustomWidget; onClose: () => v
               {w.refresh.computer?.name && <Tag>{w.refresh.computer.name}</Tag>}
             </div>
             <div className="flex items-center gap-3">
-              <Select aria-label={t('widgets.refresh')} className="w-[200px]" value={w.refresh.every_minutes ?? 0} onChange={(e) => save.mutate({ every_minutes: Number(e.target.value) || null })}>
-                {EVERY.map((m) => (
-                  <option key={m} value={m}>
-                    {everyLabel(m)}
-                  </option>
-                ))}
-                <option value={0}>{t('widgets.paused')}</option>
-              </Select>
+              <Select label={t('widgets.refresh')} className="w-[200px]" value={String(w.refresh.every_minutes ?? 0)} onChange={(m) => save.mutate({ every_minutes: Number(m) || null })} options={[...EVERY.map((m) => ({ value: String(m), label: everyLabel(m) })), { value: '0', label: t('widgets.paused') }]} />
               {w.refresh.next_at && w.refresh.every_minutes && (
                 <span className="font-mono text-[11.5px] text-fg-3">{t('widgets.next', { time: new Date(w.refresh.next_at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) })}</span>
               )}

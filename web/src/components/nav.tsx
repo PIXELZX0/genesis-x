@@ -4,6 +4,7 @@ import { AtSign, BookOpen, Bot, Database, FileClock, HardDrive, KeyRound, Layout
 import { useNavigate } from 'react-router-dom'
 import { post } from '../api'
 import { useOrg } from '../ctx'
+import { askText } from './dialogs'
 import { t } from '../i18n'
 import { usePendingApprovals } from './Approval'
 import { useRooms } from '../rooms'
@@ -69,7 +70,7 @@ export function useAccountActions() {
       nav('/login')
     },
     async newOrg() {
-      const name = prompt(t('menu.orgNamePrompt'))
+      const name = (await askText({ title: t('menu.newOrg'), label: t('menu.orgNamePrompt'), action: t('common.create') }))?.trim()
       if (!name) return false
       const o = await post<{ id: string }>('/api/orgs', { name })
       await qc.invalidateQueries({ queryKey: ['me'] })

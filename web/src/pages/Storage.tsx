@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { api, del, fileSize, patch, post, type Bucket, type BucketListing, type BucketTest, type SavedFile } from '../api'
 import { TeamSelect } from '../components/NewVm'
 import { Page } from '../components/Page'
+import { askConfirm } from '../components/dialogs'
 import { Button, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Segmented, Tag, Td, Th, Toggle, Table } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago } from '../format'
@@ -144,7 +145,7 @@ export default function Storage() {
                           <button title={t('common.edit')} className="hit cursor-pointer text-fg-3 hover:text-fg" onClick={() => setEditing(b)}>
                             <Pencil size={14} />
                           </button>
-                          <button title={t('common.delete')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('storage.deleteConfirm', { name: b.name, n: b.agent_count })) && remove.mutate(b.id)}>
+                          <button title={t('common.delete')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={async () => (await askConfirm(t('storage.deleteConfirm', { name: b.name, n: b.agent_count }), t('mailhost.disconnect'))) && remove.mutate(b.id)}>
                             <Trash2 size={15} />
                           </button>
                         </>

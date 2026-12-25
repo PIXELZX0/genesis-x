@@ -6,7 +6,8 @@ import { useOrg } from '../ctx'
 import { until } from '../format'
 import { t } from '../i18n'
 import { useVault } from '../pages/Vault'
-import { Button, ErrorText, Field, Input, Segmented, Select } from './ui'
+import { Select } from './Select'
+import { Button, ErrorText, Field, Input, Segmented } from './ui'
 import { VaultGate } from './VaultGate'
 import { VncView } from './VncView'
 
@@ -173,14 +174,7 @@ function VaultPick({ kind, value, onChange }: { kind: 'login' | 'api_key'; value
   if (vault.data && !items.length) return <span className="text-[12.5px] text-fg-3">{t('human.secret.noItems')}</span>
   return (
     <Field label={t('human.secret.pick')}>
-      <Select value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">—</option>
-        {items.map((i) => (
-          <option key={i.id} value={i.id}>
-            {[i.name, i.username, i.sites?.join(', ')].filter(Boolean).join(' · ')}
-          </option>
-        ))}
-      </Select>
+      <Select search value={value} onChange={onChange} options={items.map((i) => ({ value: i.id, label: i.name, hint: [i.username, i.sites?.join(', ')].filter(Boolean).join(' · ') }))} />
     </Field>
   )
 }

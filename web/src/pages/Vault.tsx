@@ -6,6 +6,8 @@ import { AgentCharacter } from '../components/Character'
 import { Choice } from '../components/Choice'
 import { Page } from '../components/Page'
 import { LockButton, VaultGate, useVaultLock } from '../components/VaultGate'
+import { askConfirm } from '../components/dialogs'
+import { Select } from '../components/Select'
 import { Button, Tick, CopyButton, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, SearchBox, Tag, Td, Textarea, Th, cx, Table, RowLink } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago } from '../format'
@@ -180,7 +182,7 @@ function ItemModal({ item, onClose }: { item: VaultItem | null; onClose: () => v
         ) : (
           <>
             {item && (
-              <Button variant="danger" className="mr-auto" icon={<Trash2 size={14} />} onClick={() => confirm(t('vault.deleteConfirm', { name: item.name })) && remove.mutate()}>
+              <Button variant="danger" className="mr-auto" icon={<Trash2 size={14} />} onClick={async () => (await askConfirm(t('vault.deleteConfirm', { name: item.name }), t('common.delete'))) && remove.mutate()}>
                 {t('common.delete')}
               </Button>
             )}
@@ -228,20 +230,14 @@ function ItemModal({ item, onClose }: { item: VaultItem | null; onClose: () => v
       )}
       {item?.kind === 'login' && <Passkeys item={item} />}
       {!ro && (
-        <Field label={t('vault.scope')} hint={t('vault.scopeHint')}>
+        <Field group label={t('vault.scope')} hint={t('vault.scopeHint')}>
           <div className="flex gap-3">
             <Choice title={t('vault.scope.personal')} sub={t('vault.scope.personalSub')} active={scope === 'personal'} onClick={() => setScope('personal')} />
             {org.teams.length > 0 && <Choice title={t('vault.scope.team')} sub={t('vault.scope.teamSub')} active={scope === 'team'} onClick={() => setScope('team')} />}
             {isAdmin && <Choice title={t('vault.scope.org')} sub={t('vault.scope.orgSub')} active={scope === 'org'} onClick={() => setScope('org')} />}
           </div>
           {scope === 'team' && (
-            <select value={teamId} onChange={(e) => setTeamId(e.target.value)} className="mt-2 h-[34px] w-full rounded-ui border border-line-strong bg-transparent px-3 text-[14px] [&>option]:bg-surface">
-              {org.teams.map((tm) => (
-                <option key={tm.id} value={tm.id}>
-                  {tm.name}
-                </option>
-              ))}
-            </select>
+            <Select search label={t('common.team')} value={teamId} onChange={setTeamId} className="mt-2" options={org.teams.map((tm) => ({ value: tm.id, label: tm.name }))} />
           )}
         </Field>
       )}
@@ -403,7 +399,7 @@ function Passkeys({ item }: { item: VaultItem }) {
                 </p>
               </div>
               {item.can_manage && (
-                <button type="button" title={t('common.delete')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('vault.deletePasskeyConfirm', { site: p.rp_id })) && remove.mutate(p.id)}>
+                <button type="button" title={t('common.delete')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={async () => (await askConfirm(t('vault.deletePasskeyConfirm', { site: p.rp_id }), t('common.delete'))) && remove.mutate(p.id)}>
                   <Trash2 size={14} />
                 </button>
               )}

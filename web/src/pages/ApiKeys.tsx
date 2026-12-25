@@ -4,7 +4,9 @@ import { useState } from 'react'
 import { api, del, post, type ApiKey } from '../api'
 import { Choice } from '../components/Choice'
 import { Page } from '../components/Page'
-import { Button, Copyable, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Select, Tag, Td, Th, Table } from '../components/ui'
+import { askConfirm } from '../components/dialogs'
+import { Select } from '../components/Select'
+import { Button, Copyable, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Tag, Td, Th, Table } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago, clock } from '../format'
 import { t, tr } from '../i18n'
@@ -62,7 +64,7 @@ export default function ApiKeys() {
                   <Td className="font-mono text-[12px] text-fg-3">{clock(k.created_at)}</Td>
                   <Td className="font-mono text-[12px] text-fg-3">{k.last_used_at ? t('time.ago', { t: ago(k.last_used_at) }) : t('time.never')}</Td>
                   <Td>
-                    <button title={t('keys.revoke')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('keys.revokeConfirm', { name: k.name })) && revoke.mutate(k.id)}>
+                    <button title={t('keys.revoke')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={async () => (await askConfirm(t('keys.revokeConfirm', { name: k.name }), t('keys.revoke'))) && revoke.mutate(k.id)}>
                       <Trash2 size={15} />
                     </button>
                   </Td>
@@ -122,12 +124,16 @@ function NewKey({ onClose }: { onClose: () => void }) {
             </div>
           </Field>
           <Field label={t('keys.expiresLabel')}>
-            <Select value={expires} onChange={(e) => setExpires(e.target.value)}>
-              <option value="30">{t('keys.in30')}</option>
-              <option value="90">{t('keys.in90')}</option>
-              <option value="365">{t('keys.inYear')}</option>
-              <option value="">{t('keys.neverOpt')}</option>
-            </Select>
+            <Select
+              value={expires}
+              onChange={setExpires}
+              options={[
+                { value: '30', label: t('keys.in30') },
+                { value: '90', label: t('keys.in90') },
+                { value: '365', label: t('keys.inYear') },
+                { value: '', label: t('keys.neverOpt') },
+              ]}
+            />
           </Field>
           <ErrorText error={create.error} />
         </>

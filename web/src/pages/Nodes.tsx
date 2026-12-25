@@ -3,6 +3,7 @@ import { HardDrive, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { api, del, patch, post, type NodeInfo } from '../api'
 import { Page } from '../components/Page'
+import { askConfirm } from '../components/dialogs'
 import { Button, Copyable, Empty, ErrorText, Field, Input, Meter, Modal, PageHeader, Panel, Status, Tag, Td, Th, Table } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago, mem } from '../format'
@@ -87,7 +88,7 @@ export default function Nodes() {
                         <button title={t('nodes.rename')} className="hit cursor-pointer text-fg-3 hover:text-fg" onClick={() => setRenaming(n)}>
                           <Pencil size={15} />
                         </button>
-                        <button title={t('nodes.remove')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('nodes.removeConfirm', { name: n.name })) && remove.mutate(n.id)}>
+                        <button title={t('nodes.remove')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={async () => (await askConfirm(t('nodes.removeConfirm', { name: n.name }), t('nodes.remove'))) && remove.mutate(n.id)}>
                           <Trash2 size={15} />
                         </button>
                       </div>

@@ -3,7 +3,8 @@ import { useState } from 'react'
 import { api, patch, post, type MailDomain, type MailHost, type MailHostKind } from '../api'
 import { useOrg } from '../ctx'
 import { t } from '../i18n'
-import { Button, ErrorText, Field, Input, Modal, Segmented, Select, Textarea } from './ui'
+import { Select } from './Select'
+import { Button, ErrorText, Field, Input, Modal, Segmented, Textarea } from './ui'
 
 export const KINDS: { id: MailHostKind; label: string }[] = [
   { id: 'mailcow', label: 'Mailcow' },
@@ -136,13 +137,7 @@ export function NewMailboxModal({ host: fixed, initial, onClose, onCreated }: { 
     >
       {!fixed && (hosts.data?.length ?? 0) > 1 && (
         <Field label={t('mailhost.host')}>
-          <Select value={host?.id ?? ''} onChange={(e) => setHostId(e.target.value)}>
-            {hosts.data?.map((h) => (
-              <option key={h.id} value={h.id}>
-                {h.name} · {kindLabel(h.kind)}
-              </option>
-            ))}
-          </Select>
+          <Select search value={host?.id ?? ''} onChange={setHostId} options={(hosts.data ?? []).map((h) => ({ value: h.id, label: h.name, hint: kindLabel(h.kind) }))} />
         </Field>
       )}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_220px]">
@@ -150,14 +145,7 @@ export function NewMailboxModal({ host: fixed, initial, onClose, onCreated }: { 
           <Input value={local} onChange={(e) => setLocal(e.target.value)} placeholder="billing" className="font-mono" autoFocus />
         </Field>
         <Field label={t('mailhost.domain')}>
-          <Select value={picked} onChange={(e) => setDomain(e.target.value)} disabled={!active.length} className="font-mono">
-            {active.length === 0 && <option value="">{domains.isLoading ? '…' : t('mailhost.noDomains')}</option>}
-            {active.map((d) => (
-              <option key={d.domain} value={d.domain}>
-                @{d.domain}
-              </option>
-            ))}
-          </Select>
+          <Select mono search value={picked} onChange={setDomain} disabled={!active.length} placeholder={domains.isLoading ? '…' : active.length ? undefined : t('mailhost.noDomains')} options={active.map((d) => ({ value: d.domain, label: `@${d.domain}` }))} />
         </Field>
       </div>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

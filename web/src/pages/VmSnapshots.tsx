@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Camera, LoaderCircle, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { api, del, post, type Vm } from '../api'
+import { askConfirm } from '../components/dialogs'
 import { Button, Empty, ErrorText, Field, IconButton, Input, Modal, Td, Th, Table } from '../components/ui'
 import { ago } from '../format'
 import { t } from '../i18n'
@@ -94,12 +95,12 @@ export function Snapshots({ vm }: { vm: Vm }) {
                       </span>
                     )}
                     {s.status === 'ready' && d.can_manage && (
-                      <Button size="sm" disabled={restore.isPending} onClick={() => confirm(t('snap.restoreConfirm', { name: s.name, vm: vm.name })) && restore.mutate(s)}>
+                      <Button size="sm" disabled={restore.isPending} onClick={async () => (await askConfirm(t('snap.restoreConfirm', { name: s.name, vm: vm.name }), t('snap.restore'))) && restore.mutate(s)}>
                         {restore.isPending && restore.variables?.id === s.id ? t('snap.restoring') : t('snap.restore')}
                       </Button>
                     )}
                     {s.status !== 'creating' && d.can_manage && (
-                      <IconButton title={t('common.delete')} onClick={() => confirm(t('snap.deleteConfirm', { name: s.name })) && remove.mutate(s)}>
+                      <IconButton title={t('common.delete')} onClick={async () => (await askConfirm(t('snap.deleteConfirm', { name: s.name }), t('common.delete'))) && remove.mutate(s)}>
                         <Trash2 size={14} />
                       </IconButton>
                     )}

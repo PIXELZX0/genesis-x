@@ -7,7 +7,9 @@ import { AgentCharacter } from '../components/Character'
 import { shortImage } from '../components/Choice'
 import { Page } from '../components/Page'
 import { TerminalView } from '../components/TerminalView'
-import { Button, Empty, ErrorText, Field, IconButton, Input, Modal, PageHeader, Panel, Select, Status, Tabs, Tag, Td, Th, Table, RowLink } from '../components/ui'
+import { askConfirm } from '../components/dialogs'
+import { Select } from '../components/Select'
+import { Button, Empty, ErrorText, Field, IconButton, Input, Modal, PageHeader, Panel, Status, Tabs, Tag, Td, Th, Table, RowLink } from '../components/ui'
 import { VmAgentsModal } from '../components/VmAgents'
 import { VncView } from '../components/VncView'
 import { useOrg } from '../ctx'
@@ -75,7 +77,7 @@ export default function VmDetail() {
                   {t('vm.stop')}
                 </Button>
               )}
-              <IconButton title={t('vm.delete')} onClick={() => confirm(t('vm.deleteConfirm', { name: v.name })) && remove.mutate()}>
+              <IconButton title={t('vm.delete')} onClick={async () => (await askConfirm(t('vm.deleteConfirm', { name: v.name }), t('vm.delete'))) && remove.mutate()}>
                 <Trash2 size={15} />
               </IconButton>
             </>
@@ -299,14 +301,7 @@ function SendModal({ vm, item, base, onClose }: { vm: Vm; item: { path: string; 
             </div>
           </Field>
           <Field label={t('transfer.to')} hint={t('transfer.toHint')}>
-            <Select value={target?.id ?? ''} onChange={(e) => setTo(e.target.value)} disabled={targets.length === 0}>
-              {targets.length === 0 && <option value="">{t('transfer.noTargets')}</option>}
-              {targets.map((x) => (
-                <option key={x.id} value={x.id}>
-                  {x.name} · {x.node_name ?? x.status}
-                </option>
-              ))}
-            </Select>
+            <Select search value={target?.id ?? ''} onChange={setTo} disabled={targets.length === 0} placeholder={t('transfer.noTargets')} options={targets.map((x) => ({ value: x.id, label: x.name, hint: x.node_name ?? x.status }))} />
           </Field>
           <Field label={t('transfer.path', { name: target?.name ?? '…' })} hint={t('transfer.pathHint')}>
             <Input mono value={toPath} onChange={(e) => setToPath(e.target.value)} />
