@@ -1,17 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Camera, File, Folder, LoaderCircle, Play, RotateCw, Send, Square, SquareTerminal, Trash2, ArrowUp, UserPlus } from 'lucide-react'
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, del, fileSize, post, type Transfer, type Vm } from '../api'
 import { AgentCharacter } from '../components/Character'
 import { shortImage } from '../components/Choice'
 import { Page } from '../components/Page'
-import { TerminalView } from '../components/TerminalView'
+import { TerminalView, VncView } from '../components/LazyViews'
 import { askConfirm } from '../components/dialogs'
 import { Select } from '../components/Select'
 import { Button, Empty, ErrorText, Field, IconButton, Input, Modal, PageHeader, Panel, Status, Tabs, Tag, Td, Th, Table, RowLink } from '../components/ui'
 import { VmAgentsModal } from '../components/VmAgents'
-import { VncView } from '../components/VncView'
 import { useOrg } from '../ctx'
 import { ago, clock, duration, mem } from '../format'
 import { t, tr } from '../i18n'
@@ -30,6 +29,11 @@ export default function VmDetail() {
   const [snapping, setSnapping] = useState(false)
   const [assigning, setAssigning] = useState(false)
   const onSize = useCallback((s: string) => setSize(s), [])
+  // Next to the computer itself, not after it.
+  useEffect(() => {
+    if (tab === 'terminal') TerminalView.load()
+    if (tab === 'desktop') VncView.load()
+  }, [tab])
   const vm = useQuery({ queryKey: ['vm', id], queryFn: () => api<Vm>(`/api/vms/${id}`), refetchInterval: 5000 })
   const power = useMutation({
     mutationFn: (action: string) => post(`/api/vms/${id}/power`, { action }),
@@ -104,7 +108,8 @@ export default function VmDetail() {
           ]}
         />
       </div>
-      <div className="mt-4 grid min-h-[560px] flex-1 grid-cols-1 grid-rows-[minmax(420px,70dvh)_auto] lg:grid-rows-none lg:grid-cols-[minmax(0,1fr)_320px] gap-6">
+      {/* Side by side, both are as high as the window leaves: a long list of agents scrolls, it does not stretch the screen next to it. */}
+      <div className="mt-4 grid min-h-[560px] flex-1 grid-cols-1 grid-rows-[minmax(420px,70dvh)_auto] lg:grid-rows-[minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_320px] gap-6">
         <div className="flex min-h-0 flex-col overflow-hidden rounded-ui border border-line">
           {tab === 'terminal' && (
             <>
@@ -122,8 +127,8 @@ export default function VmDetail() {
           {tab === 'activity' && <Activity vm={v} />}
           {tab === 'snapshots' && <Snapshots vm={v} />}
         </div>
-        <div className="flex flex-col gap-6">
-          <Panel title={t('vm.details')} bodyClass="px-4 py-2">
+        <div className="flex flex-col gap-6 lg:min-h-0">
+          <Panel title={t('vm.details')} className="shrink-0" bodyClass="px-4 py-2">
             {(
               [
                 [t('common.node'), v.node_name ?? '—'],
@@ -141,6 +146,8 @@ export default function VmDetail() {
           </Panel>
           <Panel
             title={t('vm.attached')}
+            className="lg:flex lg:min-h-0 lg:flex-col"
+            bodyClass="lg:min-h-0 lg:overflow-y-auto"
             action={
               <button type="button" onClick={() => setAssigning(true)} className="flex cursor-pointer items-center gap-1.5 text-[12.5px] text-fg-2 hover:text-fg">
                 <UserPlus size={13} /> {t('vmAgents.assign')}

@@ -94,22 +94,22 @@ impl AgentRow {
     }
 }
 
+#[derive(sqlx::FromRow)]
 pub struct Attached {
+    #[sqlx(flatten)]
     pub vm: vmops::Vm,
     pub is_default: bool,
 }
 
 pub async fn attached_vms(st: &AppState, agent: Uuid) -> anyhow::Result<Vec<Attached>> {
-    let rows: Vec<(Uuid, bool)> = sqlx::query_as("SELECT vm_id, is_default FROM agent_vms WHERE agent_id = $1")
-        .bind(agent)
-        .fetch_all(&st.db)
-        .await?;
-    let mut out = Vec::new();
-    for (id, d) in rows {
-        if let Ok(vm) = vmops::get(st, id).await {
-            out.push(Attached { vm, is_default: d });
-        }
-    }
+    let mut out: Vec<Attached> = sqlx::query_as(&format!(
+        "SELECT {}, av.is_default FROM {} JOIN agent_vms av ON av.vm_id = v.id WHERE av.agent_id = $1",
+        vmops::COLS,
+        vmops::FROM
+    ))
+    .bind(agent)
+    .fetch_all(&st.db)
+    .await?;
     out.sort_by(|a, b| b.is_default.cmp(&a.is_default).then(a.vm.name.cmp(&b.vm.name)));
     Ok(out)
 }
@@ -182,6 +182,7 @@ impl AgentCtx {
         st: &AppState,
         agent_id: Uuid,
         session: Uuid,
+        kind: &str,
         limits: Option<&super::delegate::Limits>,
     ) -> Result<Self, RunError> {
         let mut agent: AgentRow = sqlx::query_as(&format!("SELECT {AGENT_COLS} FROM agents WHERE id = $1"))
@@ -235,20 +236,14 @@ impl AgentCtx {
         let peers = super::message::targets(st, &agent).await;
         let owner = super::device::owner(st, session).await?;
         let device_owner = owner.clone().filter(|_| agent.has("device"));
-        let kind: String = sqlx::query_scalar("SELECT kind FROM sessions WHERE id = $1")
-            .bind(session)
-            .fetch_optional(&st.db)
-            .await
-            .map_err(re)?
-            .unwrap_or_default();
         Ok(Self {
             buckets,
             device_owner,
             widget_owner: owner,
             peers,
-            chat: limits.is_none() && !matches!(kind.as_str(), "room" | "agent"),
+            chat: limits.is_none() && !matches!(kind, "room" | "agent"),
             messages: limits.is_none() && kind != "eval",
-            kind,
+            kind: kind.to_string(),
             st: st.clone(),
             perms,
             agent,

@@ -372,7 +372,7 @@ pub async fn ask(
                 if let Some(p) = &permit {
                     p.settle(&usage);
                 }
-                super::add_agent_usage(st, agent.id, (credential, &model), &usage).await;
+                super::add_usage(st, None, agent.id, (credential, &model), &usage, None).await;
                 return Ok(Message { role: Role::Assistant, content }.text());
             }
             Err(e) if e.can_fall_back() && lineup.fail() => {

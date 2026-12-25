@@ -1,45 +1,50 @@
-import { lazy, Suspense } from 'react'
+import { useEffect } from 'react'
 import { Navigate, Outlet, Route, Routes, useParams } from 'react-router-dom'
 import { ApiError } from './api'
+import { apart } from './apart'
 import { Announcer } from './components/a11y'
 import { Dialogs } from './components/dialogs'
 import { FieldErrors } from './components/FieldErrors'
+import { MarkdownFile } from './components/LazyMarkdown'
 import { Sidebar } from './components/Sidebar'
 import { TabBar } from './components/TabBar'
 import { OrgProvider, useMe } from './ctx'
-import AgentDetail from './pages/AgentDetail'
-import Agents from './pages/Agents'
-import ApiKeys from './pages/ApiKeys'
-import Approvals from './pages/Approvals'
-import Accounts from './pages/Accounts'
-import Skills, { SkillPage } from './pages/Skills'
-import AuditLog from './pages/AuditLog'
-import Automation from './pages/Automation'
-import Chat from './pages/Chat'
-import Artifacts, { ArtifactPage } from './pages/Artifacts'
-import Login from './pages/Login'
-import AppAuth from './pages/AppAuth'
-import Members from './pages/Members'
-import More from './pages/More'
-import Nodes from './pages/Nodes'
-import Email from './pages/Email'
-import SystemEmail from './pages/SystemEmail'
-import Updates from './pages/Updates'
-import SystemFiles from './pages/SystemFiles'
-import SystemSignup from './pages/SystemSignup'
-import Overview from './pages/Overview'
-import Plugins from './pages/Plugins'
-import Providers from './pages/Providers'
-import VmDetail from './pages/VmDetail'
-import Vms from './pages/Vms'
-import Vault from './pages/Vault'
-import Storage from './pages/Storage'
-import Widgets from './pages/Widgets'
 import { t } from './i18n'
+import { loadPages, page } from './page'
 import { useRoomEvents } from './rooms'
 
-/** With the canvas library, which no other page needs. */
-const RuleEditor = lazy(() => import('./pages/RuleEditor'))
+const Overview = page('/', () => import('./pages/Overview'))
+const Chat = page('/chat/*', () => (MarkdownFile.load(), import('./pages/Chat')))
+const Agents = page('/agents', () => import('./pages/Agents'))
+const AgentDetail = page('/agents/:id', () => import('./pages/AgentDetail'))
+const Vms = page('/computers', () => import('./pages/Vms'))
+const VmDetail = page('/computers/:id', () => import('./pages/VmDetail'))
+const Automation = page('/automation', () => import('./pages/Automation'))
+const Approvals = page('/approvals', () => import('./pages/Approvals'))
+const Skills = page('/skills', () => import('./pages/Skills'))
+const SkillPage = page('/skills/:id', () => import('./pages/Skills').then((m) => ({ default: m.SkillPage })))
+const Artifacts = page('/artifacts', () => import('./pages/Artifacts'))
+const ArtifactPage = page('/artifacts/:id', () => import('./pages/Artifacts').then((m) => ({ default: m.ArtifactPage })))
+const Widgets = page('/widgets', () => import('./pages/Widgets'))
+const Accounts = page('/accounts', () => import('./pages/Accounts'))
+const Plugins = page('/plugins', () => import('./pages/Plugins'))
+const Providers = page('/providers', () => import('./pages/Providers'))
+const Members = page('/members', () => import('./pages/Members'))
+const Vault = page('/vault', () => import('./pages/Vault'))
+const Storage = page('/storage', () => import('./pages/Storage'))
+const Email = page('/email', () => import('./pages/Email'))
+const ApiKeys = page('/keys', () => import('./pages/ApiKeys'))
+const Nodes = page('/nodes', () => import('./pages/Nodes'))
+const AuditLog = page('/audit', () => import('./pages/AuditLog'))
+const More = page('/more', () => import('./pages/More'))
+const SystemEmail = page('/settings/email', () => import('./pages/SystemEmail'))
+const SystemFiles = page('/settings/files', () => import('./pages/SystemFiles'))
+const SystemSignup = page('/settings/signup', () => import('./pages/SystemSignup'))
+const Updates = page('/settings/updates', () => import('./pages/Updates'))
+const Login = page('/login', () => import('./pages/Login'))
+const AppAuth = page('/app-auth', () => import('./pages/AppAuth'))
+/** With the canvas library, which no other page needs: loaded only when it is opened. */
+const RuleEditor = apart(() => import('./pages/RuleEditor').then((m) => m.default))
 
 function Shell() {
   const me = useMe()
@@ -57,6 +62,7 @@ function Shell() {
 /** The page between its navigation: a sidebar beside it, or on a phone a tab bar under it. */
 function Frame() {
   useRoomEvents()
+  useEffect(loadPages, [])
   return (
     <div className="app-shell flex h-full flex-col pt-[env(safe-area-inset-top)] md:flex-row">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-ui focus:bg-ink focus:px-4 focus:py-2 focus:text-[14px] focus:font-medium focus:text-on-ink">
@@ -116,14 +122,7 @@ function Pages() {
         <Route path="more" element={<More />} />
         <Route path="members" element={<Members />} />
         <Route path="providers" element={<Providers />} />
-        <Route
-          path="providers/rules/:id"
-          element={
-            <Suspense fallback={null}>
-              <RuleEditor />
-            </Suspense>
-          }
-        />
+        <Route path="providers/rules/:id" element={<RuleEditor />} />
         <Route path="plugins" element={<Plugins />} />
         <Route path="email" element={<Email />} />
         <Route path="vault" element={<Vault />} />

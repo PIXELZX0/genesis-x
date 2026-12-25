@@ -178,6 +178,7 @@ async fn main() -> anyhow::Result<()> {
 
     let app = api::router()
         .fallback(web::serve)
+        .layer(web::compression())
         .layer(axum::extract::DefaultBodyLimit::max(32 << 20))
         .layer(tower_http::trace::TraceLayer::new_for_http())
         .with_state(st.clone());

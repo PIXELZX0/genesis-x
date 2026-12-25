@@ -160,10 +160,9 @@ impl Runtime {
     }
 }
 
-#[derive(Debug, Clone, sqlx::FromRow)]
+#[derive(Debug, Clone)]
 pub struct SessionRow {
     pub id: Uuid,
-    pub agent_id: Uuid,
     pub org_id: Uuid,
     pub kind: String,
     pub title: String,
@@ -610,33 +609,45 @@ fn re(e: impl std::fmt::Display) -> RunError {
 }
 
 pub async fn load_history(st: &AppState, session: Uuid) -> anyhow::Result<Vec<(i64, Message)>> {
-    let rows: Vec<(i64, String, Value)> =
-        sqlx::query_as("SELECT id, role, content FROM messages WHERE session_id = $1 ORDER BY id")
+    Ok(load_from(st, session, i64::MIN).await?.0)
+}
+
+/// Memories recalled for messages of a session, by message id: '' where nothing matched,
+/// no entry where they were not looked up. Each is attached to its message in every later
+/// request too, so the prompt keeps the same bytes and the provider's prompt cache keeps
+/// matching.
+type Recalls = HashMap<i64, String>;
+
+/// The messages of a session from one of them on, and what was recalled for them.
+async fn load_from(st: &AppState, session: Uuid, from: i64) -> anyhow::Result<(Vec<(i64, Message)>, Recalls)> {
+    let rows: Vec<(i64, String, sqlx::types::Json<Vec<ContentBlock>>, Option<String>)> =
+        sqlx::query_as("SELECT id, role, content, recall FROM messages WHERE session_id = $1 AND id >= $2 ORDER BY id")
             .bind(session)
+            .bind(from)
             .fetch_all(&st.db)
             .await?;
-    rows.into_iter()
-        .map(|(id, role, content)| {
-            Ok((
-                id,
-                Message {
-                    role: if role == "user" { Role::User } else { Role::Assistant },
-                    content: serde_json::from_value(content)?,
-                },
-            ))
-        })
-        .collect()
+    let mut recalls = Recalls::new();
+    let mut history = Vec::with_capacity(rows.len());
+    for (id, role, content, recall) in rows {
+        let role = if role == "user" { Role::User } else { Role::Assistant };
+        history.push((id, Message { role, content: content.0 }));
+        if let Some(r) = recall {
+            recalls.insert(id, r);
+        }
+    }
+    Ok((history, recalls))
 }
 
 pub(crate) async fn save_message(st: &AppState, session: Uuid, m: &Message) -> anyhow::Result<i64> {
-    let (id,): (i64,) =
-        sqlx::query_as("INSERT INTO messages (session_id, role, content) VALUES ($1,$2,$3) RETURNING id")
-            .bind(session)
-            .bind(if m.role == Role::User { "user" } else { "assistant" })
-            .bind(pg_json(&m.content)?)
-            .fetch_one(&st.db)
-            .await?;
-    sqlx::query("UPDATE sessions SET updated_at = now() WHERE id = $1").bind(session).execute(&st.db).await?;
+    let id: i64 = sqlx::query_scalar(
+        "WITH s AS (UPDATE sessions SET updated_at = now() WHERE id = $1)
+         INSERT INTO messages (session_id, role, content) VALUES ($1, $2, $3) RETURNING id",
+    )
+    .bind(session)
+    .bind(if m.role == Role::User { "user" } else { "assistant" })
+    .bind(pg_json(&m.content)?)
+    .fetch_one(&st.db)
+    .await?;
     st.runtime
         .emit(session, json!({ "type": "message", "message": { "id": id, "role": m.role, "content": m.content } }));
     Ok(id)
@@ -683,21 +694,6 @@ fn error_results(ids: &[String], msg: &str) -> Message {
     }
 }
 
-/// Memories recalled for messages of the session, by message id. Each is attached to
-/// its message in every later request too, so the prompt keeps the same bytes and the
-/// provider's prompt cache keeps matching.
-async fn recalls(st: &AppState, session: Uuid) -> HashMap<i64, String> {
-    sqlx::query_as::<_, (i64, String)>(
-        "SELECT id, recall FROM messages WHERE session_id = $1 AND recall IS NOT NULL AND recall <> ''",
-    )
-    .bind(session)
-    .fetch_all(&st.db)
-    .await
-    .unwrap_or_default()
-    .into_iter()
-    .collect()
-}
-
 /// Recall memories related to the user message that started this run, once, and keep
 /// them with the message ('' when nothing matched).
 async fn recall_for(
@@ -705,7 +701,7 @@ async fn recall_for(
     session: Uuid,
     agent: &tools::AgentRow,
     history: &[(i64, Message)],
-    recalls: &mut HashMap<i64, String>,
+    recalls: &mut Recalls,
 ) {
     let Some((idx, text)) = history.iter().rev().find_map(|(i, m)| {
         let text: Vec<&str> = m
@@ -720,14 +716,8 @@ async fn recall_for(
     }) else {
         return;
     };
-    let done: Option<Option<String>> = sqlx::query_scalar("SELECT recall FROM messages WHERE id = $1")
-        .bind(idx)
-        .fetch_optional(&st.db)
-        .await
-        .ok()
-        .flatten();
-    if !matches!(done, Some(None)) {
-        return; // Recalled before (or the message is gone).
+    if recalls.contains_key(&idx) {
+        return; // Recalled before.
     }
     let block = match memory::recall(st, agent, &text).await {
         Some((block, names)) => {
@@ -737,9 +727,7 @@ async fn recall_for(
         None => String::new(),
     };
     let _ = sqlx::query("UPDATE messages SET recall = $2 WHERE id = $1").bind(idx).bind(&block).execute(&st.db).await;
-    if !block.is_empty() {
-        recalls.insert(idx, block);
-    }
+    recalls.insert(idx, block);
 }
 
 /// What the model is sent: the compaction summary (if any), then the messages after
@@ -747,7 +735,7 @@ async fn recall_for(
 fn request_messages(
     compaction: &Option<compact::Compaction>,
     history: &[(i64, Message)],
-    recalls: &HashMap<i64, String>,
+    recalls: &Recalls,
 ) -> Vec<Message> {
     let mut out = Vec::with_capacity(history.len() + 1);
     if let Some(c) = compaction {
@@ -778,7 +766,7 @@ fn request_messages(
                 content.retain(|p| !matches!(p, ToolResultPart::File { .. }));
             }
         }
-        if let Some(text) = recalls.get(id) {
+        if let Some(text) = recalls.get(id).filter(|t| !t.is_empty()) {
             m.content.push(ContentBlock::Text { text: text.clone() });
         }
         out.push(m);
@@ -808,52 +796,46 @@ fn normalize(history: Vec<Message>) -> Vec<Message> {
     out
 }
 
-async fn add_usage(st: &AppState, session: Uuid, agent: Uuid, by: (Option<Uuid>, &str), usage: &gx_llm::Usage) {
+/// Count a model call's tokens: in its session (if it was made for one), toward the
+/// agent's daily budget, and against the provider credential and model that served it
+/// (`by`), for the provider's usage windows. `context` is what filled the session's
+/// context on that call.
+///
+/// It runs on every turn, so it is one statement and one commit. It locks the agent
+/// first, as deleting an agent does, so that the two never wait for each other.
+pub(crate) async fn add_usage(
+    st: &AppState,
+    session: Option<Uuid>,
+    agent: Uuid,
+    (credential, model): (Option<Uuid>, &str),
+    usage: &gx_llm::Usage,
+    context: Option<&Value>,
+) {
     let _ = sqlx::query(
-        "UPDATE sessions SET input_tokens = input_tokens + $2, output_tokens = output_tokens + $3,
-                cache_read_tokens = cache_read_tokens + $4, cache_write_tokens = cache_write_tokens + $5 WHERE id = $1",
-    )
-    .bind(session)
-    .bind(usage.input_tokens as i64)
-    .bind(usage.output_tokens as i64)
-    .bind(usage.cache_read_tokens as i64)
-    .bind(usage.cache_write_tokens as i64)
-    .execute(&st.db)
-    .await;
-    add_agent_usage(st, agent, by, usage).await;
-}
-
-/// Count tokens toward the agent's daily budget, and log the call against the provider
-/// credential and model that served it (`by`), for the provider's usage windows.
-pub(crate) async fn add_agent_usage(st: &AppState, agent: Uuid, by: (Option<Uuid>, &str), usage: &gx_llm::Usage) {
-    if let (Some(credential), model) = by {
-        let _ = sqlx::query(
-            "INSERT INTO provider_usage (credential_id, agent_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
-        )
-        .bind(credential)
-        .bind(agent)
-        .bind(model)
-        .bind(usage.input_tokens as i64)
-        .bind(usage.output_tokens as i64)
-        .bind(usage.cache_read_tokens as i64)
-        .bind(usage.cache_write_tokens as i64)
-        .execute(&st.db)
-        .await;
-    }
-    let _ = sqlx::query(
-        "INSERT INTO agent_usage_daily (agent_id, day, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
-         VALUES ($1, (now() AT TIME ZONE 'UTC')::date, $2, $3, $4, $5)
+        "WITH a AS (SELECT id FROM agents WHERE id = $2 FOR KEY SHARE), s AS (
+            UPDATE sessions SET input_tokens = input_tokens + $5, output_tokens = output_tokens + $6,
+                cache_read_tokens = cache_read_tokens + $7, cache_write_tokens = cache_write_tokens + $8,
+                context = COALESCE($9, context) FROM a WHERE sessions.id = $1
+         ), p AS (
+            INSERT INTO provider_usage (credential_id, agent_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
+            SELECT c.id, a.id, $4, $5, $6, $7, $8 FROM a, provider_credentials c WHERE c.id = $3
+         )
+         INSERT INTO agent_usage_daily (agent_id, day, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
+         SELECT id, (now() AT TIME ZONE 'UTC')::date, $5, $6, $7, $8 FROM a
          ON CONFLICT (agent_id, day) DO UPDATE SET input_tokens = agent_usage_daily.input_tokens + EXCLUDED.input_tokens,
              output_tokens = agent_usage_daily.output_tokens + EXCLUDED.output_tokens,
              cache_read_tokens = agent_usage_daily.cache_read_tokens + EXCLUDED.cache_read_tokens,
              cache_write_tokens = agent_usage_daily.cache_write_tokens + EXCLUDED.cache_write_tokens",
     )
+    .bind(session)
     .bind(agent)
+    .bind(credential)
+    .bind(model)
     .bind(usage.input_tokens as i64)
     .bind(usage.output_tokens as i64)
     .bind(usage.cache_read_tokens as i64)
     .bind(usage.cache_write_tokens as i64)
+    .bind(context)
     .execute(&st.db)
     .await;
 }
@@ -946,7 +928,7 @@ async fn compact_now(
             if let Some(p) = &permit {
                 p.settle(&usage);
             }
-            add_usage(st, session, agent, (credential, model), &usage).await;
+            add_usage(st, Some(session), agent, (credential, model), &usage, None).await;
             (s, false)
         }
         Err(e) => {
@@ -1014,31 +996,30 @@ async fn fresh_codex_tokens(st: &AppState, cred: Uuid, secret: String) -> Result
     Ok(fresh)
 }
 
+/// What a run needs of its session.
+#[derive(sqlx::FromRow)]
+struct RunSession {
+    agent_id: Uuid,
+    org_id: Uuid,
+    kind: String,
+    limits: Option<Value>,
+}
+
 async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -> Result<Outcome, RunError> {
     if st.runtime.drain.is_cancelled() {
         return Ok(Outcome::Parked);
     }
-    let sess: SessionRow =
-        sqlx::query_as("SELECT id, agent_id, org_id, kind, title, status FROM sessions WHERE id = $1")
-            .bind(session)
-            .fetch_one(&st.db)
-            .await
-            .map_err(re)?;
-    sqlx::query("UPDATE sessions SET status = 'running', updated_at = now() WHERE id = $1")
-        .bind(session)
-        .execute(&st.db)
-        .await
-        .map_err(re)?;
+    let sess: RunSession = sqlx::query_as(
+        "UPDATE sessions SET status = 'running', updated_at = now() WHERE id = $1 RETURNING agent_id, org_id, kind, limits",
+    )
+    .bind(session)
+    .fetch_one(&st.db)
+    .await
+    .map_err(re)?;
     st.runtime.emit(session, json!({ "type": "status", "status": "running" }));
 
-    let limits: Option<delegate::Limits> =
-        sqlx::query_scalar::<_, Option<Value>>("SELECT limits FROM sessions WHERE id = $1")
-            .bind(session)
-            .fetch_one(&st.db)
-            .await
-            .map_err(re)?
-            .and_then(|v| serde_json::from_value(v).ok());
-    let ctx = tools::AgentCtx::load(st, sess.agent_id, session, limits.as_ref()).await?;
+    let limits: Option<delegate::Limits> = sess.limits.and_then(|v| serde_json::from_value(v).ok());
+    let ctx = tools::AgentCtx::load(st, sess.agent_id, session, &sess.kind, limits.as_ref()).await?;
     let harness = ctx.agent.harness();
     // The agent's model rule or its own model, then its fallbacks. Once a run moves on to
     // another model it stays there; the next run starts from the first again.
@@ -1049,10 +1030,8 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
     let mut lim = limits::for_run(st, lineup.current().credential, &lineup.current().model, &harness).await;
 
     let mut compaction = compact::latest(st, session).await.map_err(re)?;
-    let mut history: Vec<(i64, Message)> = load_history(st, session).await.map_err(re)?;
-    if let Some(c) = &compaction {
-        history.retain(|(id, _)| *id >= c.through);
-    }
+    let from = compaction.as_ref().map_or(i64::MIN, |c| c.through);
+    let (mut history, mut recall) = load_from(st, session, from).await.map_err(re)?;
     // From here on `history` is what the model sees; the stored messages keep whole results.
     let mut squeezer = squeeze::Squeezer::new(harness.compress_results());
     for (id, m) in &mut history {
@@ -1103,7 +1082,6 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
     let specs = ctx.specs().await;
     let system_parts = ctx.system_parts().await;
     let system: String = system_parts.iter().map(|(_, s)| s.as_str()).collect();
-    let mut recall = recalls(st, session).await;
     if ctx.agent.has("memory") {
         recall_for(st, session, &ctx.agent, &history, &mut recall).await;
     }
@@ -1115,6 +1093,8 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
     // The last response was cut off by the provider to be continued: parking there would
     // read as a finished answer.
     let mut paused = false;
+    // Whether a model answered in this run.
+    let mut got_on = false;
     'turns: for _ in (0..).take_while(|t| max_turns.is_none_or(|m| *t < m)) {
         if cancel.is_cancelled() {
             return Ok(Outcome::Cancelled);
@@ -1131,7 +1111,8 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
             history.push((id, m));
         }
         let step = st.runtime.step(session, cancel);
-        let mut est = compact::request_tokens(&system, &specs, &request_messages(&compaction, &history, &recall));
+        let mut messages = request_messages(&compaction, &history, &recall);
+        let mut est = compact::request_tokens(&system, &specs, &messages);
         if force_compact || est as f64 > lim.context_window as f64 * harness.compact_at() {
             force_compact = false;
             let done = tokio::select! {
@@ -1142,9 +1123,12 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
             if let Some(c) = done {
                 history.retain(|(id, _)| *id >= c.through);
                 compaction = Some(c);
-                est = compact::request_tokens(&system, &specs, &request_messages(&compaction, &history, &recall));
+                messages = request_messages(&compaction, &history, &recall);
+                est = compact::request_tokens(&system, &specs, &messages);
             }
         }
+        // Taken by the first request; one to another model after it failed makes them again.
+        let mut messages = Some(messages);
         // Why the run moves on to another model.
         let mut failure: Option<String> = None;
         let (content, stop, usage) = loop {
@@ -1185,7 +1169,7 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
             let req = ChatRequest {
                 model: lineup.current().model.clone(),
                 system: system.clone(),
-                messages: request_messages(&compaction, &history, &recall),
+                messages: messages.take().unwrap_or_else(|| request_messages(&compaction, &history, &recall)),
                 tools: specs.clone(),
                 // Within what the model allows, when its provider says.
                 max_tokens: lim.max_output.map_or(MAX_TOKENS, |m| m.min(u64::from(MAX_TOKENS)) as u32),
@@ -1229,7 +1213,6 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
             }
         };
         overflow_retried = false;
-        add_usage(st, session, sess.agent_id, (lineup.current().credential, &lineup.current().model), &usage).await;
         // What filled the context on this request, for the chat's context meter.
         let mut used = context::breakdown(&context::Inputs {
             model: &lineup.current().model,
@@ -1243,11 +1226,8 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
             compressed: squeezer.saved(&history),
         });
         used["reported_input_tokens"] = json!(usage.input_tokens);
-        let _ = sqlx::query("UPDATE sessions SET context = $2 WHERE id = $1")
-            .bind(session)
-            .bind(&used)
-            .execute(&st.db)
-            .await;
+        let by = (lineup.current().credential, lineup.current().model.as_str());
+        add_usage(st, Some(session), sess.agent_id, by, &usage, Some(&used)).await;
         st.runtime.emit(session, json!({ "type": "context", "context": used }));
         let mut assistant = Message { role: Role::Assistant, content };
         let assistant_id = save_message(st, session, &assistant).await.map_err(re)?;
@@ -1262,10 +1242,14 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
             .collect();
         history.push((assistant_id, assistant));
         // The run got on: what restarts it has lived through so far no longer count.
-        let _ = sqlx::query("UPDATE tasks SET attempts = 1 WHERE session_id = $1 AND status = 'running'")
+        if !std::mem::replace(&mut got_on, true) {
+            let _ = sqlx::query(
+                "UPDATE tasks SET attempts = 1 WHERE session_id = $1 AND status = 'running' AND attempts <> 1",
+            )
             .bind(session)
             .execute(&st.db)
             .await;
+        }
         paused = stop == StopReason::PauseTurn;
         match stop {
             StopReason::PauseTurn => continue,

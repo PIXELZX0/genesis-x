@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUpRight, Brain, CornerDownRight, Send, Circle, CircleAlert, CircleCheck, LoaderCircle, MessagesSquare, Copy, Download, Forward as ForwardIcon, GitBranch, GitFork, Hand, History, Hourglass, KeyRound, Layers, Check, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileCode, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Info, Monitor, Paperclip, Plug, Reply, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench, LayoutDashboard } from 'lucide-react'
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { flushSync } from 'react-dom'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type AgentMessageCall, type ArtifactInfo, type Block, type Approval, type ChatMessage, type Compaction, type ContextBreakdown as ContextBreakdownData, type SessionDetail, type SessionListItem, type Plan, type PlanStatus, type ScriptCall, type SteerItem, type SubagentRun, type ThreadPage, type ToolResultPart } from '../api'
 import { PHONE, announce, useMedia, usePageTitle } from '../components/a11y'
@@ -25,6 +26,7 @@ import { useRooms, type Room } from '../rooms'
 import { useFileLimits } from './SystemFiles'
 import { locale, t, tr } from '../i18n'
 import { widgetCard } from '../components/widget/ChatCard'
+import { Writing, useWritten } from '../writing'
 
 export default function Chat() {
   const { sessionId, roomId } = useParams()
@@ -207,12 +209,13 @@ function EarlierSession({ id, first, agentName, onReply, onForward, openArtifact
       onArtifact,
     }
   }, [d, arts.data, openArtifact, onArtifact])
+  const messages = useMemo(() => (d ? ownMessages(d, true) : []), [d])
   if (!d) return <div id={`session-${id}`} className="h-10" />
   const busy = d.status === 'running' || d.status === 'queued'
   return (
     <div id={`session-${id}`} className="flex flex-col gap-4">
       <SessionStart first={first} forked={d.forked_from} at={d.created_at} />
-      <Transcript sessionId={id} messages={ownMessages(d, true)} compactions={d.compactions ?? []} streaming="" thinking="" live={{}} busy={busy} actions ctx={ctx} agentName={agentName} onReply={onReply} onForward={onForward} working={busy && <p className="animate-pulse font-mono text-[12px] text-fg-3">{t('chat.working')}</p>} />
+      <Transcript sessionId={id} messages={messages} compactions={d.compactions ?? []} busy={busy} actions ctx={ctx} agentName={agentName} onReply={onReply} onForward={onForward} working={busy && <p className="animate-pulse font-mono text-[12px] text-fg-3">{t('chat.working')}</p>} />
     </div>
   )
 }
@@ -222,8 +225,7 @@ function Conversation({ id }: { id: string }) {
   const s = useQuery({ queryKey: ['session', id], queryFn: () => api<SessionDetail>(`/api/sessions/${id}`) })
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [status, setStatus] = useState('idle')
-  const [streaming, setStreaming] = useState('')
-  const [thinking, setThinking] = useState('')
+  const [writing] = useState(() => new Writing())
   const [live, setLive] = useState<Record<string, LiveTool>>({})
   const [scriptCalls, setScriptCalls] = useState<ScriptCall[]>([])
   const scripted = useMemo(() => byScript(scriptCalls), [scriptCalls])
@@ -263,6 +265,7 @@ function Conversation({ id }: { id: string }) {
     )
   const show = useRef(showArtifact)
   show.current = showArtifact
+  const onArtifact = useCallback<Ctx['onArtifact']>((aid, v) => show.current(aid, v), [])
 
   useEffect(() => {
     if (!s.data) return
@@ -295,17 +298,14 @@ function Conversation({ id }: { id: string }) {
             if (ev.status === 'running' || ev.status === 'queued') setError(null)
             break
           case 'text_delta':
-            setStreaming((t) => t + ev.text)
+            writing.add({ text: ev.text })
             break
           case 'thinking_delta':
-            setThinking((t) => t + ev.text)
+            writing.add({ thinking: ev.text })
             break
           case 'message':
             setMessages((m) => (m.some((x) => x.id === ev.message.id) ? m : [...m, ev.message]))
-            if (ev.message.role === 'assistant') {
-              setStreaming('')
-              setThinking('')
-            }
+            if (ev.message.role === 'assistant') writing.clear()
             break
           case 'tool_start':
             setLive((l) => ({ ...l, [ev.id]: { ...(l[ev.id] ?? {}), name: ev.name } }))
@@ -348,8 +348,7 @@ function Conversation({ id }: { id: string }) {
             break
           case 'retry':
             // The streamed turn failed: drop what it showed before it is tried again.
-            setStreaming('')
-            setThinking('')
+            writing.clear()
             setLive((l) => Object.fromEntries(Object.entries(l).filter(([, v]) => v.input || v.result)))
             break
           case 'model_fallback':
@@ -370,8 +369,7 @@ function Conversation({ id }: { id: string }) {
             break
           case 'done':
           case 'resync':
-            setStreaming('')
-            setThinking('')
+            writing.clear()
             setCompacting(false)
             setFallback(null)
             qc.invalidateQueries({ queryKey: ['session', id] })
@@ -389,12 +387,15 @@ function Conversation({ id }: { id: string }) {
       clearTimeout(retry)
       ws?.close()
     }
-  }, [id, qc])
+  }, [id, qc, writing])
 
-  useEffect(() => {
+  // Stay at the end while it is followed. At once with what makes the conversation longer: a
+  // scroll event that came between the two would look like the person had left the end.
+  const follow = useCallback(() => {
     const el = scroller.current
     if (el && stick.current) el.scrollTop = el.scrollHeight
-  }, [messages, streaming, thinking, live])
+  }, [])
+  useLayoutEffect(follow, [follow, messages, live])
 
   const results = useMemo(() => {
     const m: Record<string, Extract<Block, { type: 'tool_result' }>> = {}
@@ -446,17 +447,15 @@ function Conversation({ id }: { id: string }) {
   }, [anchor, id, sessions, thread.data, hasNextPage, isFetchingNextPage, fetchNextPage])
   const inner = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    // Earlier sessions load above: stay at the bottom while it is followed.
+    // Earlier sessions load above, and pictures get their size.
     const el = inner.current
     if (!el) return
-    const ro = new ResizeObserver(() => {
-      const sc = scroller.current
-      if (sc && stick.current) sc.scrollTop = sc.scrollHeight
-    })
+    const ro = new ResizeObserver(follow)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [])
-  const shown = d ? ownMessages({ ...d, messages }, threaded) : messages
+  }, [follow])
+  const shown = useMemo(() => (d ? ownMessages({ ...d, messages }, threaded) : messages), [d, messages, threaded])
+  const ctx = useMemo((): Ctx => ({ results, live, approvals, children, messaged, durations, scripted, artifacts, openArtifact, onArtifact }), [results, live, approvals, children, messaged, durations, scripted, artifacts, openArtifact, onArtifact])
   // Sessions nobody writes in from here: a subagent's, a channel's, a chat room's, or one with another agent.
   const elsewhere = !!(d?.parent || d?.channel || d?.room || d?.peer)
   const vmCalls = Object.values(live).map((t) => t.vm).filter(Boolean) as string[]
@@ -534,7 +533,7 @@ function Conversation({ id }: { id: string }) {
               </button>
             )}
             {earlier.map((x, i) => (
-              <EarlierSession key={x.id} id={x.id} first={i === 0 && !thread.hasNextPage} agentName={d?.agent.name ?? ''} onReply={setReply} onForward={setForwarding} openArtifact={openArtifact} onArtifact={showArtifact} />
+              <EarlierSession key={x.id} id={x.id} first={i === 0 && !thread.hasNextPage} agentName={d?.agent.name ?? ''} onReply={setReply} onForward={setForwarding} openArtifact={openArtifact} onArtifact={onArtifact} />
             ))}
             {threaded && d && (earlier.length > 0 || d.forked_from) && <SessionStart first={earlier.length === 0} forked={d.forked_from} at={d.created_at} />}
             {d?.parent && (
@@ -580,13 +579,13 @@ function Conversation({ id }: { id: string }) {
               onReply={setReply}
               onForward={setForwarding}
               compactions={compactions}
-              streaming={streaming}
-              thinking={thinking}
-              live={live}
+              writing={writing}
+              onWriting={follow}
+              scroller={scroller}
               busy={busy}
               actions={!elsewhere || !!d?.channel}
-              ctx={{ results, live, approvals, children, messaged, durations, scripted, artifacts, openArtifact, onArtifact: showArtifact }}
-              working={busy && !streaming && <p className="animate-pulse font-mono text-[12px] text-fg-3">{compacting ? t('chat.compacting') : waitingAt ? t('chat.waitingAtLimit', { provider: waitingAt }) : status === 'queued' ? t('chat.queued') : t('chat.working')}</p>}
+              ctx={ctx}
+              working={busy && <p className="animate-pulse font-mono text-[12px] text-fg-3">{compacting ? t('chat.compacting') : waitingAt ? t('chat.waitingAtLimit', { provider: waitingAt }) : status === 'queued' ? t('chat.queued') : t('chat.working')}</p>}
             />
             {inbox.map((q) => (
               <Queued key={q.id} item={q} sessionId={id} />
@@ -661,7 +660,7 @@ function turnEnd(messages: ChatMessage[], i: number) {
   return !next || (next.role === 'user' && hasWords(next))
 }
 
-function TurnActions({ sessionId, messages, index, agentName, onReply, onForward }: { sessionId: string; messages: ChatMessage[]; index: number; agentName: string; onReply?: (q: Quoted) => void; onForward?: (f: { source: ForwardSource } & Omit<Quoted, 'id'>) => void }) {
+const TurnActions = memo(function TurnActions({ sessionId, messages, index, agentName, onReply, onForward }: { sessionId: string; messages: ChatMessage[]; index: number; agentName: string; onReply?: (q: Quoted) => void; onForward?: (f: { source: ForwardSource } & Omit<Quoted, 'id'>) => void }) {
   const nav = useNavigate()
   const qc = useQueryClient()
   const [copied, setCopied] = useState(false)
@@ -707,7 +706,7 @@ function TurnActions({ sessionId, messages, index, agentName, onReply, onForward
       {fork.error && <ErrorText error={fork.error} />}
     </div>
   )
-}
+})
 
 function ForkBanner({ from, at }: { from: NonNullable<SessionDetail['forked_from']>; at: string }) {
   const inner = (
@@ -747,7 +746,7 @@ function CompactionMark({ c }: { c: Compaction }) {
   )
 }
 
-function UserMessage({ m, onReply, onForward }: { m: ChatMessage; onReply?: (q: Quoted) => void; onForward?: (f: { source: ForwardSource } & Omit<Quoted, 'id'>) => void }) {
+const UserMessage = memo(function UserMessage({ m, onReply, onForward }: { m: ChatMessage; onReply?: (q: Quoted) => void; onForward?: (f: { source: ForwardSource } & Omit<Quoted, 'id'>) => void }) {
   const { me } = useOrg()
   const [copied, setCopied] = useState(false)
   const all = (m.content.filter((b) => b.type === 'text') as { text: string }[]).filter((b) => !isSessionStart(b.text))
@@ -818,7 +817,7 @@ function UserMessage({ m, onReply, onForward }: { m: ChatMessage; onReply?: (q: 
       </div>
     </div>
   )
-}
+})
 
 type ToolUse = Extract<Block, { type: 'tool_use' }>
 interface Ctx {
@@ -839,7 +838,7 @@ interface Ctx {
 type Step = { key: string; kind: 'thinking'; text: string } | { key: string; kind: 'tool'; tool: ToolUse; live?: LiveTool }
 type Item =
   | { key: string; kind: 'step'; step: Step }
-  | { key: string; kind: 'text'; text: string }
+  | { key: string; kind: 'text'; text: string; growing?: boolean }
   | { key: string; kind: 'other'; el: ReactNode; user?: boolean }
 type Shown = Item | { key: string; kind: 'group'; items: (Step | { key: string; kind: 'text'; text: string })[]; active: boolean }
 
@@ -855,11 +854,20 @@ function thought(b: Block): string | null {
   return null
 }
 
-/**
- * The conversation, with the agent's thinking and tool calls folded into one line per run
- * of steps (text between two steps goes inside; the answer after the last one stays out).
- */
-function Transcript({ sessionId, messages, compactions, streaming, thinking, live, busy, actions, ctx, working, agentName, onReply, onForward }: { sessionId: string; messages: ChatMessage[]; compactions: Compaction[]; streaming: string; thinking: string; live: Record<string, LiveTool>; busy: boolean; actions: boolean; ctx: Ctx; working: ReactNode; agentName: string; onReply?: (q: Quoted) => void; onForward?: (f: { source: ForwardSource } & Omit<Quoted, 'id'>) => void }) {
+interface Told {
+  sessionId: string
+  messages: ChatMessage[]
+  compactions: Compaction[]
+  busy: boolean
+  actions: boolean
+  ctx: Ctx
+  agentName: string
+  onReply?: (q: Quoted) => void
+  onForward?: (f: { source: ForwardSource } & Omit<Quoted, 'id'>) => void
+}
+
+/** What the messages of a conversation show. */
+function told({ sessionId, messages, compactions, busy, actions, ctx, agentName, onReply, onForward }: Told): Item[] {
   const nodes: Item[] = []
   messages.forEach((m, i) => {
     for (const c of compactions.filter((c) => c.through_message_id === m.id)) nodes.push({ key: `c${c.id}`, kind: 'other', el: <CompactionMark c={c} /> })
@@ -906,17 +914,74 @@ function Transcript({ sessionId, messages, compactions, streaming, thinking, liv
     }
     if (actions && turnEnd(messages, i) && !(busy && i === messages.length - 1)) nodes.push({ key: `a${m.id}`, kind: 'other', el: <TurnActions sessionId={sessionId} messages={messages} index={i} agentName={agentName} onReply={onReply} onForward={onForward} /> })
   })
+  return nodes
+}
+
+/** The tool calls going on that are not in a message yet. */
+function goingOn(messages: ChatMessage[], ctx: Ctx): Item[] {
+  const calls = Object.entries(ctx.live).filter(([, l]) => l.name)
+  if (!calls.length) return []
+  const known = new Set(messages.flatMap((m) => m.content.map((b) => (b.type === 'tool_use' ? b.id : ''))))
+  return calls
+    .filter(([id]) => !known.has(id))
+    .map(([id, l]): Item => {
+      const tool: ToolUse = { type: 'tool_use', id, name: l.name, input: l.input ?? {} }
+      return isArtifactCall(l.name, l.input) && !l.result?.is_error ? { key: id, kind: 'other', el: <ArtifactCall tool={tool} ctx={ctx} /> } : { key: id, kind: 'step', step: { key: id, kind: 'tool', tool, live: l } }
+    })
+}
+
+/** How much of a conversation is drawn at a time, from its end back. */
+const AT_ONCE = 50
+
+/** The first thing of a conversation that is in view, and where. */
+function inView(scroller: HTMLElement | null | undefined) {
+  if (!scroller) return null
+  const { top } = scroller.getBoundingClientRect()
+  for (const el of scroller.firstElementChild?.children ?? []) {
+    const at = el.getBoundingClientRect()
+    if (at.bottom > top) return { el, top: at.top }
+  }
+  return null
+}
+
+/**
+ * How many of `total` parts of a conversation to draw. It opens at its end, so that is there at
+ * once however long the conversation is; the rest follows above it, bit by bit, and what the
+ * person looks at stays where it is.
+ */
+function useFill(total: number, scroller?: RefObject<HTMLElement | null>) {
+  const [drawn, setDrawn] = useState(scroller ? AT_ONCE : Infinity)
+  useEffect(() => {
+    if (!total || drawn === Infinity) return
+    const next = setTimeout(() => {
+      const el = scroller?.current
+      const was = inView(el)
+      flushSync(() => setDrawn(drawn < total ? drawn + AT_ONCE : Infinity))
+      // Not left to the browser: it does not do it at the very top, and Safari not at all.
+      if (el && was?.el.isConnected) el.scrollTop += was.el.getBoundingClientRect().top - was.top
+    }, 16) // a frame, so that the page keeps up with the person
+    return () => clearTimeout(next)
+  }, [drawn, total, scroller])
+  return drawn
+}
+
+/**
+ * The conversation, with the agent's thinking and tool calls folded into one line per run
+ * of steps (text between two steps goes inside; the answer after the last one stays out).
+ */
+function Transcript({ writing, onWriting, working, scroller, ...p }: Told & { writing?: Writing; onWriting?: () => void; working: ReactNode; scroller?: RefObject<HTMLElement | null> }) {
+  const { thinking, text } = useWritten(writing)
+  useLayoutEffect(() => onWriting?.(), [onWriting, thinking, text])
+  const { sessionId, messages, compactions, busy, actions, ctx, agentName, onReply, onForward } = p
+  // The same elements until something in them changes: React then passes over all of them
+  // while the answer grows below.
+  const before = useMemo(() => told({ sessionId, messages, compactions, busy, actions, ctx, agentName, onReply, onForward }), [sessionId, messages, compactions, busy, actions, ctx, agentName, onReply, onForward])
+  const calls = useMemo(() => goingOn(messages, ctx), [messages, ctx])
+  const nodes = [...before]
   // What the model is producing right now.
   if (thinking.trim()) nodes.push({ key: 'live-thinking', kind: 'step', step: { key: 'live-thinking', kind: 'thinking', text: thinking } })
-  if (streaming) nodes.push({ key: 'live-text', kind: 'text', text: streaming })
-  for (const [tid, l] of Object.entries(live)) {
-    if (!l.name || messages.some((m) => m.content.some((b) => b.type === 'tool_use' && b.id === tid))) continue
-    if (isArtifactCall(l.name, l.input) && !l.result?.is_error) {
-      nodes.push({ key: tid, kind: 'other', el: <ArtifactCall tool={{ type: 'tool_use', id: tid, name: l.name, input: l.input ?? {} }} ctx={ctx} /> })
-      continue
-    }
-    nodes.push({ key: tid, kind: 'step', step: { key: tid, kind: 'tool', tool: { type: 'tool_use', id: tid, name: l.name, input: l.input ?? {} }, live: l } })
-  }
+  if (text) nodes.push({ key: 'live-text', kind: 'text', text, growing: true })
+  nodes.push(...calls)
 
   const out: Shown[] = []
   let group: Extract<Shown, { kind: 'group' }> | null = null
@@ -946,19 +1011,20 @@ function Transcript({ sessionId, messages, compactions, streaming, thinking, liv
   const lastGroup = out.map((n) => n.kind === 'group').lastIndexOf(true)
   const activeGroup = busy && lastGroup > lastUser
   if (activeGroup) (out[lastGroup] as Extract<Shown, { kind: 'group' }>).active = true
+  const drawn = useFill(out.length, scroller)
 
   return (
     <>
-      {out.map((n) =>
+      {out.slice(-drawn).map((n) =>
         n.kind === 'group' ? (
           <Steps key={n.key} items={n.items} active={n.active} ctx={ctx} />
         ) : n.kind === 'text' ? (
-          <Markdown key={n.key} text={n.text} />
+          <Markdown key={n.key} text={n.text} growing={n.growing} />
         ) : n.kind === 'other' ? (
           <Fragment key={n.key}>{n.el}</Fragment>
         ) : null,
       )}
-      {!activeGroup && working}
+      {!activeGroup && !text && working}
     </>
   )
 }
@@ -987,7 +1053,7 @@ const READS = ['read_file', 'glob', 'grep']
 const EDITS = ['write_file', 'edit_file']
 
 /** A run of thinking and tool calls behind one line that says what happened. */
-function Steps({ items, active, ctx }: { items: (Step | { key: string; kind: 'text'; text: string })[]; active: boolean; ctx: Ctx }) {
+const Steps = memo(function Steps({ items, active, ctx }: { items: (Step | { key: string; kind: 'text'; text: string })[]; active: boolean; ctx: Ctx }) {
   const tools = items.filter((s) => s.kind === 'tool') as Extract<Step, { kind: 'tool' }>[]
   const failed = tools.filter((s) => ctx.results[s.tool.id]?.is_error ?? ctx.live[s.tool.id]?.result?.is_error).length
   const waitingOn = tools.map((s) => ctx.approvals[s.tool.id]).find((a, i) => a?.status === 'pending' && !ctx.results[tools[i].tool.id] && !ctx.live[tools[i].tool.id]?.result)
@@ -1033,7 +1099,7 @@ function Steps({ items, active, ctx }: { items: (Step | { key: string; kind: 'te
       )}
     </div>
   )
-}
+}, (a, b) => a.active === b.active && a.ctx === b.ctx && a.items.length === b.items.length && a.items.every((x, i) => x === b.items[i]))
 
 function Thinking({ text }: { text: string }) {
   const [all, setAll] = useState(false)
@@ -1187,7 +1253,7 @@ function fromAgents(m: ChatMessage): { agents: { from: string; conversation: str
       agents.push({ from: s.from, conversation: s.conversation, text })
     } else rest.push(b)
   }
-  return { agents, rest: { ...m, content: rest } }
+  return { agents, rest: agents.length ? { ...m, content: rest } : m }
 }
 
 /** The id of the org's agent with this name, for its character. */

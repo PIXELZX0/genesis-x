@@ -101,9 +101,15 @@ pub async fn stored(
             .ok()
             .flatten();
     let Some((map, at)) = row else { return (None, None, None) };
-    let e = entry(&map, model);
+    let (window, max_output) = reported(&map, model);
+    (window, max_output, at)
+}
+
+/// A model's window and output cap in the list kept of a provider's models.
+fn reported(map: &Value, model: &str) -> (Option<u64>, Option<u64>) {
+    let e = entry(map, model);
     let n = |k: &str| e.and_then(|e| e[k].as_u64()).filter(|n| *n > 0);
-    (n("context_window"), n("max_output"), at)
+    (n("context_window"), n("max_output"))
 }
 
 fn pick(harness: &Harness, model: &str, window: Option<u64>, max_output: Option<u64>) -> Limits {
@@ -115,9 +121,10 @@ fn pick(harness: &Harness, model: &str, window: Option<u64>, max_output: Option<
     Limits { context_window, source, max_output }
 }
 
-/// The limits for a model without asking the provider (for showing them).
-pub async fn known(st: &AppState, credential: Option<Uuid>, model: &str, harness: &Harness) -> Limits {
-    let (w, o, _) = stored(st, credential, model).await;
+/// The limits for a model without asking the provider (for showing them), from the list
+/// kept of its models (`provider_credentials.model_limits`).
+pub fn known(map: Option<&Value>, model: &str, harness: &Harness) -> Limits {
+    let (w, o) = map.map(|m| reported(m, model)).unwrap_or_default();
     pick(harness, model, w, o)
 }
 

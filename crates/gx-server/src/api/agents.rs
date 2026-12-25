@@ -18,8 +18,10 @@ use axum::{
     extract::{Path, Query, State},
     Json,
 };
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 pub const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
@@ -47,82 +49,107 @@ fn is_color(s: &str) -> bool {
 }
 
 async fn agent_json(st: &AppState, a: &AgentRow) -> ApiResult<Value> {
-    let vms: Vec<(Uuid, String, String, bool, Option<String>)> = sqlx::query_as(
-        "SELECT v.id, v.name, v.status, av.is_default, n.name FROM agent_vms av JOIN vms v ON v.id = av.vm_id
-         LEFT JOIN nodes n ON n.id = v.node_id WHERE av.agent_id = $1 ORDER BY av.is_default DESC, v.name",
+    Ok(agents_json(st, std::slice::from_ref(a)).await?.remove(0))
+}
+
+/// The agents as the API shows them, in the order given. Each query reads for all of
+/// them at once: a list costs as many queries as one agent.
+async fn agents_json(st: &AppState, agents: &[AgentRow]) -> ApiResult<Vec<Value>> {
+    let ids: Vec<Uuid> = agents.iter().map(|a| a.id).collect();
+    type Computer = (Uuid, Uuid, String, String, bool, Option<String>);
+    let mut vms: HashMap<Uuid, Vec<Value>> = HashMap::new();
+    let rows: Vec<Computer> = sqlx::query_as(
+        "SELECT av.agent_id, v.id, v.name, v.status, av.is_default, n.name FROM agent_vms av JOIN vms v ON v.id = av.vm_id
+         LEFT JOIN nodes n ON n.id = v.node_id WHERE av.agent_id = ANY($1) ORDER BY av.is_default DESC, v.name",
     )
-    .bind(a.id)
+    .bind(&ids)
     .fetch_all(&st.db)
     .await?;
-    let cred: Option<(String, String)> = match a.credential_id {
-        Some(c) => {
-            sqlx::query_as("SELECT name, kind FROM provider_credentials WHERE id = $1")
-                .bind(c)
-                .fetch_optional(&st.db)
-                .await?
-        }
-        None => None,
+    for (agent, id, name, status, default, node) in rows {
+        let vm = json!({ "id": id, "name": name, "status": status, "is_default": default, "node": node });
+        vms.entry(agent).or_default().push(vm);
+    }
+    let creds: Vec<Uuid> = agents.iter().filter_map(|a| a.credential_id).collect();
+    let creds: HashMap<Uuid, (String, String, Value)> = by_id(
+        sqlx::query_as("SELECT id, name, kind, model_limits FROM provider_credentials WHERE id = ANY($1)")
+            .bind(&creds)
+            .fetch_all(&st.db)
+            .await?,
+        |(id, name, kind, limits)| (id, (name, kind, limits)),
+    );
+    // Looked up per agent, not grouped over all their sessions: both are at the end of an index.
+    let activity: HashMap<Uuid, (Option<DateTime<Utc>>, bool)> = by_id(
+        sqlx::query_as(
+            "SELECT a.id, (SELECT MAX(s.updated_at) FROM sessions s WHERE s.agent_id = a.id),
+                    EXISTS (SELECT 1 FROM sessions s WHERE s.agent_id = a.id AND s.status IN ('running', 'queued'))
+             FROM unnest($1::uuid[]) AS a(id)",
+        )
+        .bind(&ids)
+        .fetch_all(&st.db)
+        .await?,
+        |(id, last, running)| (id, (last, running)),
+    );
+    type Usage = (Uuid, i64, i64, i64, i64, i64);
+    let usage: HashMap<Uuid, Usage> = by_id(
+        sqlx::query_as(
+            "SELECT agent_id, COALESCE(SUM(input_tokens) FILTER (WHERE day = t.today), 0)::int8,
+                    COALESCE(SUM(output_tokens) FILTER (WHERE day = t.today), 0)::int8,
+                    COALESCE(SUM(input_tokens), 0)::int8, COALESCE(SUM(cache_read_tokens), 0)::int8, COALESCE(SUM(cache_write_tokens), 0)::int8
+             FROM agent_usage_daily, (SELECT (now() AT TIME ZONE 'UTC')::date AS today) t
+             WHERE agent_id = ANY($1) AND day > t.today - 7 GROUP BY agent_id",
+        )
+        .bind(&ids)
+        .fetch_all(&st.db)
+        .await?,
+        |u: Usage| (u.0, u),
+    );
+    let rules: Vec<Uuid> = agents.iter().filter_map(|a| a.model_rule_id).collect();
+    let rules: HashMap<Uuid, String> = if rules.is_empty() {
+        HashMap::new()
+    } else {
+        let q = sqlx::query_as("SELECT id, name FROM model_rules WHERE id = ANY($1)").bind(&rules);
+        by_id(q.fetch_all(&st.db).await?, |r| r)
     };
-    let last: Option<(chrono::DateTime<chrono::Utc>,)> =
-        sqlx::query_as("SELECT MAX(updated_at) FROM sessions WHERE agent_id = $1 HAVING COUNT(*) > 0")
-            .bind(a.id)
-            .fetch_optional(&st.db)
-            .await?;
-    let running: (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM sessions WHERE agent_id = $1 AND status IN ('running','queued')")
-            .bind(a.id)
-            .fetch_one(&st.db)
-            .await?;
-    let mut v = serde_json::to_value(a).map_err(anyhow::Error::from)?;
-    v["permissions"] = json!(a.perms());
-    let h = a.harness();
-    v["harness"] = json!(h);
-    let lim = runtime::limits::known(st, a.credential_id, &a.model, &runtime::harness::Harness::default()).await;
-    v["harness_defaults"] = json!({
-        "context_window": lim.context_window,
-        "context_window_source": lim.source.as_str(),
-        "max_output": lim.max_output,
-        "compact_at": runtime::harness::DEFAULT_COMPACT_AT,
-        "max_turns": runtime::harness::DEFAULT_MAX_TURNS,
-    });
-    let today: Option<(i64, i64)> = sqlx::query_as(
-        "SELECT input_tokens, output_tokens FROM agent_usage_daily WHERE agent_id = $1 AND day = (now() AT TIME ZONE 'UTC')::date",
-    )
-    .bind(a.id)
-    .fetch_optional(&st.db)
-    .await?;
-    let (i, o) = today.unwrap_or_default();
-    v["usage_today"] = json!({ "input_tokens": i, "output_tokens": o });
-    let (wi, wr, ww): (i64, i64, i64) = sqlx::query_as(
-        "SELECT COALESCE(SUM(input_tokens), 0)::int8, COALESCE(SUM(cache_read_tokens), 0)::int8, COALESCE(SUM(cache_write_tokens), 0)::int8
-         FROM agent_usage_daily WHERE agent_id = $1 AND day > (now() AT TIME ZONE 'UTC')::date - 7",
-    )
-    .bind(a.id)
-    .fetch_one(&st.db)
-    .await?;
-    v["usage_week"] = json!({ "input_tokens": wi, "cache_read_tokens": wr, "cache_write_tokens": ww });
-    v["vms"] = json!(vms.into_iter().map(|(id, name, status, d, node)| json!({ "id": id, "name": name, "status": status, "is_default": d, "node": node })).collect::<Vec<_>>());
-    v["provider"] = json!(cred.map(|(n, k)| json!({ "name": n, "kind": k })));
-    let rule: Option<String> = match a.model_rule_id {
-        Some(r) => {
-            sqlx::query_scalar("SELECT name FROM model_rules WHERE id = $1").bind(r).fetch_optional(&st.db).await?
-        }
-        None => None,
+    let mails: Vec<Uuid> = agents.iter().filter_map(|a| a.mail_server_id).collect();
+    let mails: HashMap<Uuid, (String, String)> = if mails.is_empty() {
+        HashMap::new()
+    } else {
+        let q = sqlx::query_as("SELECT id, name, from_address FROM mail_servers WHERE id = ANY($1)").bind(&mails);
+        by_id(q.fetch_all(&st.db).await?, |(id, name, from)| (id, (name, from)))
     };
-    v["model_rule"] = json!(rule.map(|name| json!({ "id": a.model_rule_id, "name": name })));
-    let mail: Option<(String, String)> = match a.mail_server_id {
-        Some(m) => {
-            sqlx::query_as("SELECT name, from_address FROM mail_servers WHERE id = $1")
-                .bind(m)
-                .fetch_optional(&st.db)
-                .await?
-        }
-        None => None,
-    };
-    v["mail_server"] = json!(mail.map(|(n, f)| json!({ "name": n, "from_address": f })));
-    v["last_active"] = json!(last.map(|l| l.0));
-    v["status"] = json!(if running.0 > 0 { "running" } else { "idle" });
-    Ok(v)
+    let mut out = Vec::with_capacity(agents.len());
+    for a in agents {
+        let cred = a.credential_id.and_then(|c| creds.get(&c));
+        let lim = runtime::limits::known(cred.map(|c| &c.2), &a.model, &Harness::default());
+        let (last, running) = activity.get(&a.id).copied().unwrap_or_default();
+        let (_, i, o, wi, wr, ww) = usage.get(&a.id).copied().unwrap_or_default();
+        let rule = a.model_rule_id.and_then(|r| rules.get(&r));
+        let mail = a.mail_server_id.and_then(|m| mails.get(&m));
+        let mut v = serde_json::to_value(a).map_err(anyhow::Error::from)?;
+        v["permissions"] = json!(a.perms());
+        v["harness"] = json!(a.harness());
+        v["harness_defaults"] = json!({
+            "context_window": lim.context_window,
+            "context_window_source": lim.source.as_str(),
+            "max_output": lim.max_output,
+            "compact_at": runtime::harness::DEFAULT_COMPACT_AT,
+            "max_turns": runtime::harness::DEFAULT_MAX_TURNS,
+        });
+        v["usage_today"] = json!({ "input_tokens": i, "output_tokens": o });
+        v["usage_week"] = json!({ "input_tokens": wi, "cache_read_tokens": wr, "cache_write_tokens": ww });
+        v["vms"] = Value::Array(vms.remove(&a.id).unwrap_or_default());
+        v["provider"] = json!(cred.map(|(n, k, _)| json!({ "name": n, "kind": k })));
+        v["model_rule"] = json!(rule.map(|name| json!({ "id": a.model_rule_id, "name": name })));
+        v["mail_server"] = json!(mail.map(|(n, f)| json!({ "name": n, "from_address": f })));
+        v["last_active"] = json!(last);
+        v["status"] = json!(if running { "running" } else { "idle" });
+        out.push(v);
+    }
+    Ok(out)
+}
+
+fn by_id<R, V>(rows: Vec<R>, f: impl FnMut(R) -> (Uuid, V)) -> HashMap<Uuid, V> {
+    rows.into_iter().map(f).collect()
 }
 
 pub async fn load(st: &AppState, actor: &Actor, id: Uuid) -> ApiResult<(AgentRow, Access)> {
@@ -147,13 +174,11 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid
     .bind(&teams)
     .fetch_all(&st.db)
     .await?;
-    let mut out = Vec::with_capacity(rows.len());
-    for r in &rows {
-        let mut v = agent_json(&st, r).await?;
+    let mut out = agents_json(&st, &rows).await?;
+    for (v, r) in out.iter_mut().zip(&rows) {
         v["can_manage"] = json!(acc.can_manage(r.team_id, r.created_by));
-        out.push(v);
     }
-    Ok(Json(json!(out)))
+    Ok(Json(Value::Array(out)))
 }
 
 #[derive(Deserialize, Default)]
