@@ -36,7 +36,7 @@ impl ProviderKind {
         Some(match self {
             Self::Gemini | Self::Vertex => "gemini-embedding-001",
             Self::Bedrock => "amazon.titan-embed-text-v2:0",
-            Self::Openrouter | Self::Vercel => "openai/text-embedding-3-small",
+            Self::Openrouter | Self::Vercel | Self::Orcarouter => "openai/text-embedding-3-small",
             Self::OpenaiCompat | Self::Openai => "text-embedding-3-small",
             Self::Voyage => "voyage-4",
             // Multilingual, and served by both.
@@ -52,7 +52,7 @@ impl ProviderKind {
 pub(crate) const VOYAGE_BASE: &str = "https://api.voyageai.com";
 
 /// Voyage AI's current text embedding models (it has no model list endpoint).
-const VOYAGE_MODELS: &[&str] = &[
+pub(crate) const VOYAGE_MODELS: &[&str] = &[
     "voyage-4-large",
     "voyage-4",
     "voyage-4-lite",
@@ -123,34 +123,6 @@ impl Provider {
             return Err(LlmError::Protocol(format!("asked for {} embeddings, got {}", inputs.len(), out.len())));
         }
         Ok(out)
-    }
-
-    /// The embedding models the provider offers, for the panel's suggestions: Voyage
-    /// AI's known models, the `"type": "embedding"` entries of OpenCode Zen's and Go's
-    /// model lists, Venice's `?type=embedding` list and Vercel's, and OpenAI's current
-    /// models. Empty where the provider does not say.
-    pub async fn embedding_models(&self) -> Result<Vec<String>, LlmError> {
-        let http = Self::http();
-        Ok(match self.kind {
-            ProviderKind::Echo => vec!["echo".into()],
-            ProviderKind::Voyage => VOYAGE_MODELS.iter().map(|m| m.to_string()).collect(),
-            ProviderKind::Openai => {
-                ["text-embedding-3-small", "text-embedding-3-large"].iter().map(|m| m.to_string()).collect()
-            }
-            ProviderKind::OpencodeZen | ProviderKind::OpencodeGo | ProviderKind::Vercel => {
-                let g = gateway(self.kind).expect("OpenCode kinds and Vercel are gateways");
-                let ep = Endpoint::new(format!("{}{}", self.root(&g)?, g.models)).bearer(self.key());
-                let ep = self.gateway_headers(ep, None);
-                let v = post_json(ep.get(&http)).await?;
-                typed_ids(&v, "embedding")
-            }
-            ProviderKind::Venice => {
-                let g = gateway(self.kind).expect("Venice is a gateway");
-                let ep = Endpoint::new(format!("{}{}?type=embedding", self.root(&g)?, g.models)).bearer(self.key());
-                typed_ids(&post_json(ep.get(&http)).await?, "embedding")
-            }
-            kind => kind.default_embedding_model().map(|m| vec![m.to_string()]).unwrap_or_default(),
-        })
     }
 
     async fn embed_voyage(
@@ -289,17 +261,6 @@ where
     futures::stream::iter(calls).buffered(PARALLEL).collect::<Vec<_>>().await.into_iter().collect()
 }
 
-/// Ids of the entries of an OpenAI-style model list whose `type` is `kind`.
-pub(crate) fn typed_ids(v: &Value, kind: &str) -> Vec<String> {
-    v["data"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|m| m["type"].as_str() == Some(kind))
-        .filter_map(|m| m["id"].as_str().map(String::from))
-        .collect()
-}
-
 fn google_task(task: EmbedTask) -> &'static str {
     match task {
         EmbedTask::Document => "RETRIEVAL_DOCUMENT",
@@ -374,17 +335,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn defaults_and_typed_lists() {
+    fn defaults() {
         assert_eq!(ProviderKind::Voyage.default_embedding_model(), Some("voyage-4"));
         assert_eq!(ProviderKind::OpencodeGo.default_embedding_model(), Some("qwen3-embedding-8b"));
         assert!(ProviderKind::Voyage.embeds() && !ProviderKind::Voyage.chats());
-        let v = json!({ "data": [
-            { "id": "glm-5.3", "type": "chat" },
-            { "id": "qwen3-embedding-8b", "type": "embedding" },
-            { "id": "gpt-transcribe", "type": "transcription" },
-        ] });
-        assert_eq!(typed_ids(&v, "embedding"), vec!["qwen3-embedding-8b"]);
-        assert_eq!(typed_ids(&v, "transcription"), vec!["gpt-transcribe"]);
     }
 
     /// A one-shot HTTP server: answers the first request with `body` and hands back

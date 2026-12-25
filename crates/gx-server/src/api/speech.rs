@@ -18,7 +18,7 @@ use axum::{
     response::Response,
     Json,
 };
-use gx_llm::{Audio, LiveEvent, LiveInput, LiveOptions, Provider, ProviderKind};
+use gx_llm::{Audio, LiveEvent, LiveInput, LiveOptions, ModelType, Provider, ProviderKind};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -130,21 +130,36 @@ pub async fn set_config(
     let model = trimmed(b.model.as_deref())
         .or_else(|| kind.default_transcription_model().map(String::from))
         .ok_or_else(|| bad("enter a speech-to-text model id"))?;
-    let live_model = if kind.transcribes_live() {
-        trimmed(b.live_model.as_deref()).or_else(|| kind.default_live_model().map(String::from))
-    } else {
-        None
-    };
+    let asked_live = trimmed(b.live_model.as_deref()).filter(|_| kind.transcribes_live());
+    let mut live_model = asked_live.clone().or_else(|| kind.default_live_model().map(String::from));
     let language = trimmed(b.language.as_deref()).map(|l| l.to_lowercase());
     if language.as_deref().is_some_and(|l| l.len() > 8 || !l.chars().all(|c| c.is_ascii_alphabetic() || c == '-')) {
         return Err(bad("language must be an ISO-639 code such as ko or en"));
     }
-    // Check the key and the model with a moment of silence, so a mistake shows here.
+    // Check the models' types, then the key and the model with a moment of silence, so a
+    // mistake shows here.
     let provider = crate::runtime::provider_for(&st, Some(cred)).await.map_err(|e| bad(e.to_string()))?;
+    let catalog = provider.catalog().await;
+    catalog.check(&model, ModelType::Transcription).map_err(bad)?;
+    if let Some(m) = &live_model {
+        catalog.check(m, ModelType::LiveTranscription).map_err(bad)?;
+    }
     tokio::time::timeout(Duration::from_secs(60), provider.transcribe(&model, silence(), language.as_deref()))
         .await
         .map_err(|_| bad("the speech-to-text request timed out"))?
         .map_err(|e| bad(format!("{model}: {e}")))?;
+    // Live dictation needs a session of its own to open. Without one people still
+    // dictate by recording, so only a live model the admin asked for has to work.
+    let mut live_error = None;
+    if let Some(m) = &live_model {
+        if let Err(e) = try_live(&provider, m, language.clone()).await {
+            if asked_live.is_some() {
+                return Err(bad(format!("{m}: {e}")));
+            }
+            live_error = Some(format!("{m}: {e}"));
+            live_model = None;
+        }
+    }
     sqlx::query(
         "UPDATE organizations SET speech_credential_id = $2, speech_model = $3, speech_live_model = $4,
             speech_language = $5 WHERE id = $1",
@@ -157,7 +172,17 @@ pub async fn set_config(
     .execute(&st.db)
     .await?;
     audit::record(&st.db, Some(org), By::User(&actor), "org.speech.set", &format!("{name} · {model}")).await;
-    Ok(Json(json!({ "ok": true, "model": model, "live_model": live_model })))
+    Ok(Json(json!({ "ok": true, "model": model, "live_model": live_model, "live_error": live_error })))
+}
+
+/// Open a live session and end it at once.
+async fn try_live(p: &Provider, model: &str, language: Option<String>) -> Result<(), String> {
+    let opts = LiveOptions { model: model.into(), sample_rate: 16000, language };
+    match tokio::time::timeout(Duration::from_secs(30), p.transcribe_live(opts)).await {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => Err("the provider did not answer".into()),
+    }
 }
 
 /// Half a second of silence as a WAV file: 16 kHz, 16-bit mono.
@@ -350,8 +375,9 @@ pub struct ModelsQuery {
     r#for: Option<String>,
 }
 
-/// Model ids a provider offers for embeddings or speech to text, as suggestions for the
-/// model fields. Empty when the provider does not list them.
+/// Model ids a provider offers for embeddings or speech to text (recordings in `models`,
+/// live in `live_models`), as suggestions for the model fields. Only models of the type
+/// the field needs, and the provider's default where it does not list any.
 pub async fn provider_models(
     State(st): State<AppState>,
     actor: Actor,
@@ -365,24 +391,15 @@ pub async fn provider_models(
         .ok_or_else(|| AppError::NotFound("provider".into()))?;
     org_access(&st.db, &actor, org).await?.require_admin()?;
     let p = crate::runtime::provider_for(&st, Some(id)).await.map_err(|e| bad(e.to_string()))?;
-    let speech = q.r#for.as_deref() == Some("speech");
-    let list = async {
-        if speech {
-            p.transcription_models().await
-        } else if p.kind.embeds() {
-            p.embedding_models().await
-        } else {
-            Ok(vec![])
+    if q.r#for.as_deref() == Some("speech") {
+        if !p.kind.transcribes() {
+            return Ok(Json(json!({ "models": [], "live_models": [] })));
         }
-    };
-    let models = match tokio::time::timeout(Duration::from_secs(15), list).await {
-        Ok(Ok(m)) => m,
-        Ok(Err(e)) => {
-            tracing::debug!(%id, "could not list models: {e}");
-            vec![]
-        }
-        Err(_) => vec![],
-    };
+        let c = p.catalog().await;
+        let live = if p.kind.transcribes_live() { c.of_type(ModelType::LiveTranscription) } else { vec![] };
+        return Ok(Json(json!({ "models": c.of_type(ModelType::Transcription), "live_models": live })));
+    }
+    let models = if p.kind.embeds() { p.catalog().await.of_type(ModelType::Embedding) } else { vec![] };
     Ok(Json(json!({ "models": models })))
 }
 

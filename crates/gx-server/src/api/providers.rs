@@ -439,8 +439,10 @@ pub async fn set_embedding(
     let model = trimmed(b.model.as_deref())
         .or_else(|| kind.default_embedding_model().map(String::from))
         .ok_or_else(|| bad("enter an embedding model id"))?;
-    // Embed a sample so a wrong model or key fails here, not on the agent's first search.
+    // Check the model's type and embed a sample, so a wrong model or key fails here, not
+    // on the agent's first search.
     let provider = crate::runtime::provider_for(&st, Some(cred)).await.map_err(|e| bad(e.to_string()))?;
+    provider.catalog().await.check(&model, gx_llm::ModelType::Embedding).map_err(bad)?;
     let v = tokio::time::timeout(
         Duration::from_secs(30),
         provider.embed(&model, gx_llm::EmbedTask::Document, &["Genesis X embedding check".into()]),

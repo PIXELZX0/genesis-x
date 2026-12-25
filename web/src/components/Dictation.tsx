@@ -1,8 +1,9 @@
 /**
  * Dictation into a message box with the organization's speech-to-text model
- * (Providers › Speech to text). With a live model (ElevenLabs) the microphone streams
- * 16 kHz PCM to `/api/orgs/{org}/speech/live` and words appear while people speak;
- * otherwise the recording is sent to `/speech/transcribe` when they stop.
+ * (Providers › Speech to text). With a live model (ElevenLabs, OpenAI, Gemini) the
+ * microphone streams 16 kHz PCM to `/api/orgs/{org}/speech/live` and words appear
+ * while people speak; otherwise the recording is sent to `/speech/transcribe` when
+ * they stop.
  */
 import { useQuery } from '@tanstack/react-query'
 import { LoaderCircle, Mic } from 'lucide-react'
@@ -256,7 +257,12 @@ export function DictationStatus({ d }: { d: ReturnType<typeof useDictation> }) {
   return (
     <div className="flex min-w-0 items-center gap-2 px-3 pb-1 font-mono text-[12px] text-fg-3" data-testid="dictation-status">
       <span className="shrink-0">{d.state === 'transcribing' ? t('chat.transcribing') : t('chat.listening')}</span>
-      {d.partial && <span className="truncate text-fg-2">{d.partial}</span>}
+      {/* The newest words stay in view: a long sentence is cut at its start. */}
+      {d.partial && (
+        <span className="flex min-w-0 justify-end overflow-hidden whitespace-nowrap text-fg-2">
+          <span>{d.partial}</span>
+        </span>
+      )}
     </div>
   )
 }

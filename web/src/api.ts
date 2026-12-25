@@ -492,7 +492,7 @@ export interface EmbeddingConfig {
 /** The organization's speech-to-text model (`/api/orgs/{org}/speech`). */
 export interface SpeechConfig {
   enabled: boolean
-  /** Whether the provider transcribes while people speak. */
+  /** Whether people see their words while they speak; otherwise they record. */
   live: boolean
   credential_id: string | null
   model: string | null

@@ -7,6 +7,7 @@
 
 mod anthropic;
 mod bedrock;
+mod catalog;
 pub mod codex;
 mod echo;
 mod embed;
@@ -20,6 +21,7 @@ mod speech;
 mod types;
 mod vertex;
 
+pub use catalog::{Catalog, ModelType};
 pub use embed::{echo_embedding, EmbedTask, ECHO_DIMS};
 pub use models::ModelInfo;
 pub use quota::{Balance, Quota, QuotaWindow, WindowKind};

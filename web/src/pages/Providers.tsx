@@ -163,6 +163,7 @@ function Embeddings({ providers, isAdmin }: { providers: Provider[]; isAdmin: bo
   const eligible = providers.filter((p) => p.embeds)
   const picked = providers.find((p) => p.id === f?.credential_id)
   const placeholder = (picked && cfg.data?.defaults[picked.kind]) || t('embeddings.modelPh')
+  const suggested = useSuggestions(isAdmin ? (f?.credential_id ?? '') : '', 'embedding')
   if (!f) return null
 
   return (
@@ -189,7 +190,7 @@ function Embeddings({ providers, isAdmin }: { providers: Provider[]; isAdmin: bo
           </Field>
           <Field label={t('embeddings.model')}>
             <Input mono list="embedding-models" value={f.model} disabled={!isAdmin || !f.credential_id} onChange={(e) => setF({ ...f, model: e.target.value })} placeholder={f.credential_id ? placeholder : ''} />
-            <Suggestions id="embedding-models" provider={isAdmin ? f.credential_id : ''} use="embedding" />
+            <Options id="embedding-models" models={suggested?.models} />
           </Field>
           {isAdmin && (
             <Button variant="primary" type="submit" disabled={save.isPending}>
@@ -206,17 +207,21 @@ function Embeddings({ providers, isAdmin }: { providers: Provider[]; isAdmin: bo
   )
 }
 
-/** Model ids the provider offers, as a datalist for a model field. */
-function Suggestions({ id, provider, use }: { id: string; provider: string; use: 'embedding' | 'speech' }) {
-  const q = useQuery({
+/** The models of the right type a provider offers for embeddings, or for speech to text. */
+function useSuggestions(provider: string, use: 'embedding' | 'speech') {
+  return useQuery({
     queryKey: ['suggested-models', provider, use],
-    queryFn: () => api<{ models: string[] }>(`/api/providers/${provider}/suggested-models?for=${use}`),
+    queryFn: () => api<{ models: string[]; live_models?: string[] }>(`/api/providers/${provider}/suggested-models?for=${use}`),
     enabled: !!provider,
     staleTime: 5 * 60_000,
-  })
+  }).data
+}
+
+/** Model ids to pick from, as the datalist of a model field. */
+function Options({ id, models }: { id: string; models?: string[] }) {
   return (
     <datalist id={id}>
-      {q.data?.models.map((m) => (
+      {models?.map((m) => (
         <option key={m} value={m} />
       ))}
     </datalist>
@@ -233,7 +238,7 @@ function Speech({ providers, isAdmin }: { providers: Provider[]; isAdmin: boolea
   }, [cfg.data, f])
   const save = useMutation({
     mutationFn: () =>
-      put<{ ok: boolean; model?: string }>(`/api/orgs/${org.id}/speech`, {
+      put<{ ok: boolean; model?: string; live_error?: string | null }>(`/api/orgs/${org.id}/speech`, {
         credential_id: f?.credential_id || null,
         model: f?.model.trim() || null,
         live_model: f?.live_model.trim() || null,
@@ -244,6 +249,7 @@ function Speech({ providers, isAdmin }: { providers: Provider[]; isAdmin: boolea
   const eligible = providers.filter((p) => p.transcribes)
   const picked = providers.find((p) => p.id === f?.credential_id)
   const defaults = picked ? cfg.data?.defaults[picked.kind] : undefined
+  const suggested = useSuggestions(isAdmin ? (f?.credential_id ?? '') : '', 'speech')
   if (!f) return null
 
   return (
@@ -270,10 +276,11 @@ function Speech({ providers, isAdmin }: { providers: Provider[]; isAdmin: boolea
           </Field>
           <Field label={t('speech.model')}>
             <Input mono list="speech-models" value={f.model} disabled={!isAdmin || !f.credential_id} onChange={(e) => setF({ ...f, model: e.target.value })} placeholder={f.credential_id ? defaults?.model || t('speech.modelPh') : ''} />
-            <Suggestions id="speech-models" provider={isAdmin ? f.credential_id : ''} use="speech" />
+            <Options id="speech-models" models={suggested?.models} />
           </Field>
           <Field label={t('speech.liveModel')}>
-            <Input mono list="speech-models" value={f.live_model} disabled={!isAdmin || !picked?.transcribes_live} onChange={(e) => setF({ ...f, live_model: e.target.value })} placeholder={picked?.transcribes_live ? defaults?.live_model || '' : '—'} />
+            <Input mono list="speech-live-models" value={f.live_model} disabled={!isAdmin || !picked?.transcribes_live} onChange={(e) => setF({ ...f, live_model: e.target.value })} placeholder={picked?.transcribes_live ? defaults?.live_model || '' : '—'} />
+            <Options id="speech-live-models" models={suggested?.live_models} />
           </Field>
           <Field label={t('speech.language')}>
             <Input mono value={f.language} disabled={!isAdmin || !f.credential_id} onChange={(e) => setF({ ...f, language: e.target.value })} placeholder={t('speech.languagePh')} maxLength={8} />
@@ -286,6 +293,7 @@ function Speech({ providers, isAdmin }: { providers: Provider[]; isAdmin: boolea
         </form>
       )}
       <ErrorText error={save.error} />
+      {save.data?.live_error && <p className="text-[12.5px] leading-relaxed text-warn">{t('speech.liveFailed', { error: save.data.live_error })}</p>}
       <p className="text-[12.5px] leading-relaxed text-fg-3">
         {save.data?.model ? t('speech.saved', { model: save.data.model }) + ' ' : ''}
         {t('speech.hint')}{' '}
