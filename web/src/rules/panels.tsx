@@ -5,7 +5,8 @@ import { DEFAULT_MAX_WAIT_SECS, type Provider, type ProviderUsage, type RuleGrap
 import { TOUCH } from '../components/a11y'
 import { ModelSelect } from '../components/NewAgent'
 import { shortLimits } from '../components/ProviderLimits'
-import { Button, cx, Field, Input, Segmented, Select } from '../components/ui'
+import { Select } from '../components/Select'
+import { Button, cx, Field, Input, Segmented, Slider } from '../components/ui'
 import { t } from '../i18n'
 import { kindLabel } from '../providers'
 import { nodeLabel, portLabel, Pulse, Tile } from './canvas'
@@ -179,7 +180,7 @@ export function Inspector(p: InspectorProps) {
         )
       }
     >
-      <fieldset disabled={readOnly} className="flex min-w-0 flex-col gap-5 disabled:[&_:is(input,select)]:border-line-strong disabled:[&_:is(input,select)]:opacity-80">
+      <fieldset disabled={readOnly} className="flex min-w-0 flex-col gap-5 disabled:[&_:is(input,[role=combobox])]:border-line-strong disabled:[&_:is(input,[role=combobox])]:opacity-80">
         {n.type === 'start' && (
           <>
             <p className="text-[13px] leading-relaxed text-fg-2">{t('rules.startHelp')}</p>
@@ -210,26 +211,27 @@ function Next({ g, n, providers, port, label, hint, onLink, onExtend }: Inspecto
       })
   }, [g, n.id, providers])
   const select = (
-    <Select aria-label={label ? undefined : `${t('rules.branch', { n: Number(port) + 1 })}: ${t('rules.next')}`} value={to} onChange={(e) => (e.target.value === NEW ? onExtend(port) : onLink(port, e.target.value || null))}>
-      <option value="">{t('rules.nowhere')}</option>
-      {names.map((x) => (
-        <option key={x.id} value={x.id}>
-          {x.name}
-        </option>
-      ))}
-      <option value={NEW}>{t('rules.newNode')}</option>
-    </Select>
+    <Select
+      search
+      label={label ? undefined : `${t('rules.branch', { n: Number(port) + 1 })}: ${t('rules.next')}`}
+      value={to}
+      onChange={(id) => (id === NEW ? onExtend(port) : onLink(port, id || null))}
+      options={[{ value: '', label: t('rules.nowhere') }, ...names.map((x) => ({ value: x.id, label: x.name })), { value: NEW, label: t('rules.newNode') }]}
+    />
   )
   if (!label) return select
   return (
-    <label className="flex min-w-0 flex-col gap-2">
-      <span className="flex items-center gap-2 text-[13px] text-fg-2">
-        <span aria-hidden className="size-2 rounded-full" style={{ background: portColor(port) }} />
-        {label}
-      </span>
+    <Field
+      hint={!to && hint}
+      label={
+        <span className="flex items-center gap-2">
+          <span aria-hidden className="size-2 rounded-full" style={{ background: portColor(port) }} />
+          {label}
+        </span>
+      }
+    >
       {select}
-      {!to && hint && <span className="text-[12px] leading-relaxed text-fg-3">{hint}</span>}
-    </label>
+    </Field>
   )
 }
 
@@ -240,18 +242,13 @@ function ModelForm(p: InspectorProps & { n: Extract<RuleNode, { type: 'model' }>
   return (
     <>
       <Field label={t('common.provider')}>
-        <Select value={provider ? n.credential_id : ''} onChange={(e) => onChange({ type: 'model', credential_id: e.target.value, model: providers.find((x) => x.id === e.target.value)?.models[0] ?? '' }, null)}>
-          {!provider && (
-            <option value="" disabled>
-              {t('rules.noProvider')}
-            </option>
-          )}
-          {providers.map((x) => (
-            <option key={x.id} value={x.id}>
-              {x.name}
-            </option>
-          ))}
-        </Select>
+        <Select
+          search
+          value={provider ? n.credential_id : ''}
+          placeholder={t('rules.noProvider')}
+          onChange={(id) => onChange({ type: 'model', credential_id: id, model: providers.find((x) => x.id === id)?.models[0] ?? '' }, null)}
+          options={providers.map((x) => ({ value: x.id, label: x.name }))}
+        />
       </Field>
       <Field group label={t('common.model')}>
         <ModelSelect provider={provider} value={n.model} onChange={(model) => onChange({ type: 'model', credential_id: n.credential_id, model }, `model:${n.id}`)} />
@@ -306,7 +303,7 @@ function SplitForm(p: InspectorProps & { n: Extract<RuleNode, { type: 'split' }>
               )}
             </div>
             <div className="flex items-center gap-3">
-              <input type="range" min={1} max={MAX_WEIGHT} value={n.weights[i]} onChange={(e) => weigh(i, Number(e.target.value))} aria-label={`${t('rules.branch', { n: i + 1 })}: ${t('rules.weight')}`} className="h-1 min-w-0 flex-1 cursor-pointer accent-run disabled:opacity-60" />
+              <Slider min={1} max={MAX_WEIGHT} value={n.weights[i]} onChange={(e) => weigh(i, Number(e.target.value))} aria-label={`${t('rules.branch', { n: i + 1 })}: ${t('rules.weight')}`} className="min-w-0 flex-1" />
               <Weight value={n.weights[i]} label={`${t('rules.weight')} ${i + 1}`} onChange={(w) => weigh(i, w)} />
               <span className="w-9 shrink-0 text-right font-mono text-[12px] text-fg-2">{portLabel(n, id)}</span>
             </div>

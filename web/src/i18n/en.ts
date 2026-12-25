@@ -2148,6 +2148,18 @@ export const en = {
   "artifact.view": "View",
   "evals.checkKind": "Kind of check",
   "artifacts.kind": "Kind of artifact",
+  "common.ok": "OK",
+  "common.create": "Create",
+  "common.choose": "Choose…",
+  "common.noMatch": "Nothing matches.",
+  "dialog.failed": "That did not work",
+  "evals.importTitle": "Import a suite",
+  "evals.importDo": "Import",
+  "valid.required": "Fill this in.",
+  "valid.email": "Enter a valid email address.",
+  "color.area": "Saturation and brightness",
+  "color.hue": "Hue",
+  "color.code": "Color code",
 }
 
 export type Key = keyof typeof en

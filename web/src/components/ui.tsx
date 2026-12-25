@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom'
-import { ChevronDown, Ellipsis, X, Search } from 'lucide-react'
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
+import { Ellipsis, X, Search } from 'lucide-react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode, type TextareaHTMLAttributes } from 'react'
 import { Link } from 'react-router-dom'
 import { t, tr } from '../i18n'
 import { announce, useDialog, usePageTitle } from './a11y'
@@ -38,29 +38,32 @@ export function IconButton({ className, children, ...p }: ButtonHTMLAttributes<H
   )
 }
 
-const field = 'w-full rounded-ui border border-field bg-transparent px-3 text-[14px] placeholder:text-fg-3 focus:border-fg-2'
+export const field = 'rounded-ui border border-field bg-transparent px-3 text-[14px] placeholder:text-fg-3 focus:border-fg-2'
 
 export function Input({ className, mono, ...p }: InputHTMLAttributes<HTMLInputElement> & { mono?: boolean }) {
-  return <input {...p} className={cx(field, 'h-[34px] pointer-coarse:h-11', mono && 'font-mono text-[13px]', className)} />
+  return <input {...p} className={cx(field, 'h-[34px] w-full pointer-coarse:h-11', mono && 'font-mono text-[13px]', className)} />
 }
 
 export function Textarea({ className, ...p }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return <textarea {...p} className={cx(field, 'py-2 leading-relaxed resize-y min-h-[88px]', className)} />
+  return <textarea {...p} className={cx(field, 'w-full py-2 leading-relaxed resize-y min-h-[88px]', className)} />
 }
 
-export function Select({ className, children, ...p }: SelectHTMLAttributes<HTMLSelectElement>) {
-  return (
-    <div className={cx('relative min-w-0', className?.match(/\bw-\[[^\]]+\]/)?.[0] ?? 'w-full')}>
-      <select {...p} className={cx(field, 'h-[34px] pointer-coarse:h-11 appearance-none pr-9 [&>option]:bg-surface', className?.replace(/\bw-\[[^\]]+\]/, ''))}>
-        {children}
-      </select>
-      <ChevronDown size={15} className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-fg-2" />
-    </div>
-  )
+/** A slider, drawn as the rest of the panel; `track` fills it with something other than how far it is. */
+export function Slider({ className, track, value, min = 0, max = 100, ...p }: Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'value' | 'min' | 'max'> & { value: number; min?: number; max?: number; track?: string }) {
+  const at = max > min ? ((value - min) / (max - min)) * 100 : 0
+  return <input {...p} type="range" value={value} min={min} max={max} className={cx('slider', className)} style={{ '--at': `${at}%`, '--track': track } as CSSProperties} />
+}
+
+/** Pressing the name of a dropdown goes to it, as with any field, rather than open it. */
+function toDropdown(e: MouseEvent<HTMLLabelElement>) {
+  const control = e.currentTarget.control
+  if (!(control instanceof HTMLButtonElement) || control.role !== 'combobox' || (e.target as Element).closest('a, button, input, textarea')) return
+  e.preventDefault()
+  control.focus()
 }
 
 /** A named field. With `group` it holds several controls (choices, a value with its buttons) rather than one input. */
-export function Field({ label, hint, children, className, group }: { label: string; hint?: ReactNode; children: ReactNode; className?: string; group?: boolean }) {
+export function Field({ label, hint, children, className, group }: { label: ReactNode; hint?: ReactNode; children: ReactNode; className?: string; group?: boolean }) {
   const id = useId()
   if (group)
     return (
@@ -73,7 +76,7 @@ export function Field({ label, hint, children, className, group }: { label: stri
       </div>
     )
   return (
-    <label className={cx('flex min-w-0 flex-col gap-2', className)}>
+    <label onClick={toDropdown} className={cx('flex min-w-0 flex-col gap-2', className)}>
       <span className="text-[13px] text-fg-2">{label}</span>
       {children}
       {hint && <span className="text-[12px] text-fg-3">{hint}</span>}
@@ -296,44 +299,52 @@ export function Checkbox({ checked, onChange, label }: { checked: boolean; onCha
   )
 }
 
-/** A dialog: in the middle of a wide window, a sheet from the bottom of a phone. */
-export function Modal({ title, subtitle, onClose, children, footer, width = 520 }: { title: string; subtitle?: string; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number }) {
+/** The frame of every dialog: in the middle of a wide window, a sheet from the bottom of a phone. */
+export function Sheet({ role = 'dialog', labelledBy, describedBy, width, onClose, children }: { role?: 'dialog' | 'alertdialog'; labelledBy: string; describedBy?: string; width: number; onClose: () => void; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null)
-  const id = useId()
   useDialog(box, onClose)
   // In a portal, so a modal opened inside a form never submits that form.
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 pt-10 md:items-center md:p-6" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div
         ref={box}
-        role="dialog"
+        role={role}
         aria-modal="true"
-        aria-labelledby={`${id}t`}
-        aria-describedby={subtitle ? `${id}s` : undefined}
+        aria-labelledby={labelledBy}
+        aria-describedby={describedBy}
         tabIndex={-1}
         className="flex max-h-full w-full flex-col rounded-t-[20px] border border-b-0 border-line-strong bg-surface shadow-2xl md:w-(--w) md:rounded-[10px] md:border-b"
         style={{ '--w': `${width}px` } as CSSProperties}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-line px-5 pt-5 pb-4 md:px-6">
-          <div className="min-w-0">
-            <h2 id={`${id}t`} className="text-[17px] font-semibold break-words">
-              {title}
-            </h2>
-            {subtitle && (
-              <p id={`${id}s`} className="mt-1 text-[13px] text-fg-2">
-                {subtitle}
-              </p>
-            )}
-          </div>
-          <button type="button" onClick={onClose} aria-label={t('common.close')} className="hit mt-0.5 shrink-0 cursor-pointer text-fg-2 hover:text-fg">
-            <X size={18} aria-hidden />
-          </button>
-        </div>
-        <div className={cx('flex flex-col gap-4 overflow-y-auto overscroll-contain px-5 py-5 md:px-6', !footer && 'pb-[max(1.25rem,env(safe-area-inset-bottom))]')}>{children}</div>
-        {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:px-6">{footer}</div>}
+        {children}
       </div>
     </div>,
     document.body,
+  )
+}
+
+export function Modal({ title, subtitle, onClose, children, footer, width = 520 }: { title: string; subtitle?: string; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: number }) {
+  const id = useId()
+  return (
+    <Sheet labelledBy={`${id}t`} describedBy={subtitle ? `${id}s` : undefined} width={width} onClose={onClose}>
+      <div className="flex items-start justify-between gap-4 border-b border-line px-5 pt-5 pb-4 md:px-6">
+        <div className="min-w-0">
+          <h2 id={`${id}t`} className="text-[17px] font-semibold break-words">
+            {title}
+          </h2>
+          {subtitle && (
+            <p id={`${id}s`} className="mt-1 text-[13px] text-fg-2">
+              {subtitle}
+            </p>
+          )}
+        </div>
+        <button type="button" onClick={onClose} aria-label={t('common.close')} className="hit mt-0.5 shrink-0 cursor-pointer text-fg-2 hover:text-fg">
+          <X size={18} aria-hidden />
+        </button>
+      </div>
+      <div className={cx('flex flex-col gap-4 overflow-y-auto overscroll-contain px-5 py-5 md:px-6', !footer && 'pb-[max(1.25rem,env(safe-area-inset-bottom))]')}>{children}</div>
+      {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:px-6">{footer}</div>}
+    </Sheet>
   )
 }
 

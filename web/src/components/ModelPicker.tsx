@@ -3,7 +3,8 @@ import { api, chatProviders, type ModelRule, type Provider } from '../api'
 import { useOrg } from '../ctx'
 import { t } from '../i18n'
 import { ModelSelect } from './NewAgent'
-import { Field, Select } from './ui'
+import { Select, type Option } from './Select'
+import { Field } from './ui'
 
 /** What an agent runs on: a model of a provider, or a model rule. */
 export interface PickedModel {
@@ -39,33 +40,15 @@ export function ModelPicker({ value, onChange }: { value: PickedModel; onChange:
       onChange({ model_rule_id: null, credential_id: p.id, model: keep ? value.model : (p.models[0] ?? '') })
     }
   }
-  const options = providers.data?.map((p) => (
-    <option key={p.id} value={p.id}>
-      {p.name}
-    </option>
-  ))
+  const group = usable.length ? t('nav.providers') : undefined
+  const options: Option[] = [
+    ...usable.map((r) => ({ value: RULE + r.id, label: r.name, group: t('rules.title') })),
+    ...(providers.data ?? []).map((p) => ({ value: p.id, label: p.name, group })),
+  ]
   return (
     <>
       <Field label={usable.length ? t('model.providerOrRule') : t('common.provider')}>
-        <Select value={value.model_rule_id ? RULE + value.model_rule_id : (value.credential_id ?? '')} onChange={(e) => pick(e.target.value)}>
-          {!value.model_rule_id && !provider && <option value={value.credential_id ?? ''} disabled hidden />}
-          {usable.length ? (
-            <>
-              <optgroup label={t('rules.title')} className="bg-surface">
-                {usable.map((r) => (
-                  <option key={r.id} value={RULE + r.id}>
-                    {r.name}
-                  </option>
-                ))}
-              </optgroup>
-              <optgroup label={t('nav.providers')} className="bg-surface">
-                {options}
-              </optgroup>
-            </>
-          ) : (
-            options
-          )}
-        </Select>
+        <Select search value={value.model_rule_id ? RULE + value.model_rule_id : (value.credential_id ?? '')} onChange={pick} options={options} />
       </Field>
       {value.model_rule_id ? (
         <Field group label={t('col.models')}>

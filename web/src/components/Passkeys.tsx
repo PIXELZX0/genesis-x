@@ -5,6 +5,7 @@ import { api, del, patch } from '../api'
 import { clock, ago } from '../format'
 import { t } from '../i18n'
 import { addPasskey, passkeyBlocker, passkeyError, suggestName, type Passkey } from '../passkey'
+import { askConfirm, askText } from './dialogs'
 import { Button, Empty, ErrorText, Modal, Tag } from './ui'
 
 /** The signed-in user's passkeys: add one on this device, rename or remove them. */
@@ -75,14 +76,14 @@ export function Passkeys({ onClose }: { onClose: () => void }) {
               <button
                 title={t('passkey.rename')}
                 className="cursor-pointer text-fg-3 hover:text-fg"
-                onClick={() => {
-                  const name = prompt(t('passkey.renamePrompt'), p.name)?.trim()
+                onClick={async () => {
+                  const name = (await askText({ title: t('passkey.rename'), label: t('passkey.renamePrompt'), action: t('common.save'), value: p.name }))?.trim()
                   if (name && name !== p.name) rename.mutate({ id: p.id, name })
                 }}
               >
                 <Pencil size={15} />
               </button>
-              <button title={t('passkey.remove')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('passkey.removeConfirm', { name: p.name })) && remove.mutate(p.id)}>
+              <button title={t('passkey.remove')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={async () => (await askConfirm(t('passkey.removeConfirm', { name: p.name }), t('passkey.remove'))) && remove.mutate(p.id)}>
                 <Trash2 size={15} />
               </button>
             </div>

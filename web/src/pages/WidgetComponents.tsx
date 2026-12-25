@@ -3,6 +3,7 @@ import { Blocks, MessageCircle, Sparkles, Trash2 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { api, del, type WidgetComponent } from '../api'
 import { Character } from '../components/Character'
+import { askConfirm } from '../components/dialogs'
 import { Button, cx, ErrorText, Field, Modal, Tag } from '../components/ui'
 import { WidgetView } from '../components/widget/Widget'
 import { useOrg } from '../ctx'
@@ -99,7 +100,7 @@ function ComponentDetail({ c, onClose, onUse }: { c: WidgetComponent; onClose: (
       footer={
         <>
           {!c.builtin && (
-            <Button variant="danger" icon={<Trash2 size={14} />} disabled={remove.isPending} onClick={() => confirm(t('widgets.deleteComponentConfirm', { name: c.name })) && remove.mutate()}>
+            <Button variant="danger" icon={<Trash2 size={14} />} disabled={remove.isPending} onClick={async () => (await askConfirm(t('widgets.deleteComponentConfirm', { name: c.name }), t('common.delete'))) && remove.mutate()}>
               {t('common.delete')}
             </Button>
           )}

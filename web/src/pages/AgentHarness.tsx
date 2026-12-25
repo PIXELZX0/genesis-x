@@ -2,12 +2,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, Lock, Plus, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, patch, type Agent, type Fallback, type Harness, type PolicyAction, type PolicyRule, type Provider, chatProviders } from '../api'
-import { AgentCharacter } from '../components/Character'
+import { AgentCharacter, AgentSelect } from '../components/Character'
 import { ModelSelect } from '../components/NewAgent'
 import { HooksPanel } from './AgentHooks'
 import { useOrg } from '../ctx'
 import { compact } from '../format'
-import { ErrorText, Field, Input, Panel, Segmented, Select, Toggle, cx } from '../components/ui'
+import { Select, SuggestInput } from '../components/Select'
+import { ErrorText, Field, Input, Panel, Segmented, Toggle, cx } from '../components/ui'
 import { t, tr } from '../i18n'
 
 export const HARNESS_FORM = 'agent-harness'
@@ -125,15 +126,7 @@ const ACTIONS: PolicyAction[] = ['allow', 'ask', 'deny']
 const actionTone: Record<PolicyAction, string> = { allow: 'text-fg-2 border-line-strong', ask: 'text-warn border-warn/60', deny: 'text-err border-err/60' }
 
 function ActionSelect({ value, onChange, label }: { value: PolicyAction; onChange: (a: PolicyAction) => void; label: string }) {
-  return (
-    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value as PolicyAction)} className={cx('h-[24px] cursor-pointer rounded-[4px] border bg-transparent px-1.5 font-mono text-[11.5px] pointer-coarse:h-10', actionTone[value])}>
-      {ACTIONS.map((a) => (
-        <option key={a} value={a} className="bg-surface text-fg">
-          {tr('harness.action', a)}
-        </option>
-      ))}
-    </select>
-  )
+  return <Select bare label={label} value={value} onChange={onChange} options={ACTIONS.map((a) => ({ value: a, label: tr('harness.action', a) }))} className={cx('flex h-[24px] items-center gap-1 rounded-[4px] border px-1.5 text-[11.5px] pointer-coarse:h-10', actionTone[value])} />
 }
 
 function PolicyPanel({ h, set }: PanelProps) {
@@ -148,11 +141,6 @@ function PolicyPanel({ h, set }: PanelProps) {
   const cell = 'flex items-center gap-2 border-b border-line px-3 py-2'
   return (
     <Panel title={t('harness.policy')}>
-      <datalist id="gx-tools">
-        {TOOLS.map((x) => (
-          <option key={x} value={x} />
-        ))}
-      </datalist>
       <div className="grid grid-cols-[104px_minmax(0,1fr)_auto] md:grid-cols-[118px_minmax(0,1fr)_auto_auto]">
         <span className={cx(cell, 'label-caps bg-surface/40')}>{t('harness.tool')}</span>
         <span className={cx(cell, 'label-caps bg-surface/40')}>{t('harness.matches')}</span>
@@ -161,7 +149,7 @@ function PolicyPanel({ h, set }: PanelProps) {
         {rules.map((r, i) => (
           <div key={i} className="contents">
             <span className={cell}>
-              <input list="gx-tools" aria-label={`${t('harness.tool')} ${i + 1}`} value={r.tool} onChange={(e) => edit(i, { tool: e.target.value.trim() })} className="w-full min-w-0 bg-transparent font-mono text-[12.5px]" />
+              <SuggestInput bare options={TOOLS} aria-label={`${t('harness.tool')} ${i + 1}`} value={r.tool} onChange={(tool) => edit(i, { tool: tool.trim() })} className="w-full min-w-0 bg-transparent font-mono text-[12.5px]" />
             </span>
             <span className={cell}>
               <input aria-label={`${t('harness.matches')} ${i + 1}`} value={r.pattern} placeholder="*" onChange={(e) => edit(i, { pattern: e.target.value })} className="w-full min-w-0 bg-transparent font-mono text-[12.5px] text-fg-2 placeholder:text-fg-3" />
@@ -269,13 +257,13 @@ function FallbacksPanel({ agent, h, set }: PanelProps) {
           <div key={i} className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3 md:flex-nowrap">
             <span className="w-3 font-mono text-[12px] text-fg-3">{i + 1}</span>
             <div className="min-w-0 max-md:flex-1 md:w-[190px] md:shrink-0">
-              <Select aria-label={`${t('common.provider')} ${i + 1}`} value={f.credential_id} onChange={(e) => edit(i, { credential_id: e.target.value, model: providers.data?.find((p) => p.id === e.target.value)?.models[0] ?? '' })}>
-                {providers.data?.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </Select>
+              <Select
+                search
+                label={`${t('common.provider')} ${i + 1}`}
+                value={f.credential_id}
+                onChange={(id) => edit(i, { credential_id: id, model: providers.data?.find((p) => p.id === id)?.models[0] ?? '' })}
+                options={(providers.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
+              />
             </div>
             <div className="min-w-0 flex-1 max-md:order-last max-md:basis-full">
               <ModelSelect provider={provider} value={f.model} onChange={(model) => edit(i, { model })} />
@@ -335,6 +323,11 @@ function BudgetsPanel({ agent, h, set }: PanelProps) {
   )
 }
 
+/** "+ Add" at the end of a row of agents. */
+function AddAgent({ agents, onAdd }: { agents: Agent[]; onAdd: (id: string) => void }) {
+  return <AgentSelect bare label={t('common.add')} value="" onChange={onAdd} agents={agents} placeholder={`+ ${t('common.add')}`} className="flex h-[24px] items-center gap-1 rounded-[4px] px-1 text-[12px] text-fg-2 hover:text-fg pointer-coarse:h-10" />
+}
+
 function SubagentsPanel({ agent, h, set }: PanelProps) {
   const { org } = useOrg()
   const agents = useQuery({ queryKey: ['agents', org.id], queryFn: () => api<Agent[]>(`/api/orgs/${org.id}/agents`) })
@@ -368,19 +361,7 @@ function SubagentsPanel({ agent, h, set }: PanelProps) {
                 </span>
               ))}
               {others.length > 0 && (
-                <select
-                  aria-label={t('common.add')}
-                  value=""
-                  onChange={(e) => e.target.value && setD({ agents: [...chosen, e.target.value] })}
-                  className="h-[24px] cursor-pointer rounded-[4px] bg-transparent px-1 text-[12px] text-fg-2 hover:text-fg pointer-coarse:h-10"
-                >
-                  <option value="">+ {t('common.add')}</option>
-                  {others.map((a) => (
-                    <option key={a.id} value={a.id} className="bg-surface text-fg">
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
+                <AddAgent agents={others} onAdd={(id) => setD({ agents: [...chosen, id] })} />
               )}
               {chosen.length === 0 && others.length === 0 && <span className="text-[12px] text-fg-3">{t('harness.onlyItself')}</span>}
             </div>
@@ -431,19 +412,7 @@ function MessagingPanel({ agent, h, set }: PanelProps) {
               </span>
             ))}
             {others.length > 0 && (
-              <select
-                aria-label={t('common.add')}
-                value=""
-                onChange={(e) => e.target.value && set({ messaging: { agents: [...chosen, e.target.value] } })}
-                className="h-[24px] cursor-pointer rounded-[4px] bg-transparent px-1 text-[12px] text-fg-2 hover:text-fg pointer-coarse:h-10"
-              >
-                <option value="">+ {t('common.add')}</option>
-                {others.map((a) => (
-                  <option key={a.id} value={a.id} className="bg-surface text-fg">
-                    {a.name}
-                  </option>
-                ))}
-              </select>
+              <AddAgent agents={others} onAdd={(id) => set({ messaging: { agents: [...chosen, id] } })} />
             )}
             {chosen.length === 0 && <span className="text-[12px] text-fg-3">{others.length ? t('harness.messageNone') : t('harness.messageNoOthers')}</span>}
           </div>

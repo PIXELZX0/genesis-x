@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, del, patch, post, type Skill, type SkillDetail } from '../api'
 import { Page } from '../components/Page'
+import { askConfirm } from '../components/dialogs'
 import { Button, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Status, Tabs, Tag, Td, Textarea, Th, Table, RowLink } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago, dateTime } from '../format'
@@ -237,7 +238,7 @@ export function SkillPage() {
               </Button>
             )}
             {s.can_edit && !review && (
-              <Button icon={<Trash2 size={15} />} onClick={() => confirm(t('skills.deleteConfirm', { name: s.name })) && remove.mutate()}>
+              <Button icon={<Trash2 size={15} />} onClick={async () => (await askConfirm(t('skills.deleteConfirm', { name: s.name }), t('common.delete'))) && remove.mutate()}>
                 {t('common.delete')}
               </Button>
             )}

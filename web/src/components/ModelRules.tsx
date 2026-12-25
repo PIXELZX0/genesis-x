@@ -5,6 +5,7 @@ import { chatProviders, del, type Provider } from '../api'
 import { t } from '../i18n'
 import { RulePreview } from '../rules/Preview'
 import { useModelRules } from './ModelPicker'
+import { askConfirm } from './dialogs'
 import { ErrorText, Panel, RowLink, RowMenu, Table, Tag, Td, Th } from './ui'
 
 /** The organization's model rules: named graphs of models agents run on instead of one (pages/RuleEditor). */
@@ -81,7 +82,7 @@ export function ModelRules({ providers, isAdmin }: { providers: Provider[]; isAd
                         label={`${r.name}: ${t('common.more')}`}
                         items={[
                           { label: t('common.edit'), onClick: () => nav(`/providers/rules/${r.id}`) },
-                          { label: t('common.delete'), danger: true, onClick: () => confirm(t('rules.deleteConfirm', { name: r.name })) && remove.mutate(r.id) },
+                          { label: t('common.delete'), danger: true, onClick: async () => (await askConfirm(t('rules.deleteConfirm', { name: r.name }), t('common.delete'))) && remove.mutate(r.id) },
                         ]}
                       />
                     </span>

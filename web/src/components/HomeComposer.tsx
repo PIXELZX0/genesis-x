@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom'
 import { post, type Agent } from '../api'
 import { useOrg } from '../ctx'
 import { locale, t } from '../i18n'
-import { Character } from './Character'
+import { AgentSelect, Character } from './Character'
 import { DictationStatus, MicButton, joinText, useDictation } from './Dictation'
 import { MessageText, SendButton, messageBox, sends } from './MessageBox'
 import { ErrorText, cx } from './ui'
@@ -60,29 +60,22 @@ export function HomeComposer({ agents }: { agents: Agent[] }) {
         />
         <DictationStatus d={dictation} />
         <div className="flex items-center gap-1 p-1.5">
-          {/* The phone's own picker, drawn as the agent it has picked. */}
-          <label className="relative flex h-9 min-w-0 items-center gap-1.5 rounded-full pr-2.5 pl-1.5 text-[13px] text-fg-2 hover:bg-raised focus-within:outline-2 focus-within:outline-ink pointer-coarse:h-11">
+          {/* Drawn as the agent it has picked. */}
+          <AgentSelect
+            bare
+            label={t('home.agent')}
+            value={agent.id}
+            onChange={(id) => {
+              localStorage.setItem(LAST, id)
+              setPicked(id)
+            }}
+            agents={agents}
+            className="flex h-9 min-w-0 items-center gap-1.5 rounded-full pr-2.5 pl-1.5 text-[13px] text-fg-2 hover:bg-raised aria-expanded:bg-raised pointer-coarse:h-11"
+          >
             <Character character={agent.character} color={agent.character_color} size={26} />
-            <span aria-hidden className="truncate">
-              {agent.name}
-            </span>
+            <span className="truncate">{agent.name}</span>
             <ChevronDown size={14} aria-hidden className="shrink-0" />
-            <select
-              aria-label={t('home.agent')}
-              value={agent.id}
-              onChange={(e) => {
-                localStorage.setItem(LAST, e.target.value)
-                setPicked(e.target.value)
-              }}
-              className="absolute inset-0 size-full cursor-pointer opacity-0"
-            >
-              {agents.map((a) => (
-                <option key={a.id} value={a.id} className="bg-surface">
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          </AgentSelect>
           <span className="flex-1" />
           <MicButton d={dictation} />
           <SendButton label={t('chat.send')} disabled={!ready} />

@@ -2,6 +2,8 @@ import { lazy, Suspense } from 'react'
 import { Navigate, Outlet, Route, Routes, useParams } from 'react-router-dom'
 import { ApiError } from './api'
 import { Announcer } from './components/a11y'
+import { Dialogs } from './components/dialogs'
+import { FieldErrors } from './components/FieldErrors'
 import { Sidebar } from './components/Sidebar'
 import { TabBar } from './components/TabBar'
 import { OrgProvider, useMe } from './ctx'
@@ -77,6 +79,16 @@ function OldVmLink() {
 }
 
 export default function App() {
+  return (
+    <>
+      <Pages />
+      <Dialogs />
+      <FieldErrors />
+    </>
+  )
+}
+
+function Pages() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />

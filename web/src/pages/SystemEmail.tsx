@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { api, del, post, put, type MailTest, type SystemEmail as Settings } from '../api'
 import { Page } from '../components/Page'
 import { SmtpFields, smtpBody, smtpForm, smtpReady, testText, type SmtpForm } from '../components/SmtpFields'
+import { askConfirm } from '../components/dialogs'
 import { Button, Dot, Empty, ErrorText, Panel } from '../components/ui'
 import { SettingsShell } from './Settings'
 import { useOrg } from '../ctx'
@@ -73,7 +74,7 @@ export default function SystemEmail() {
               <ErrorText error={save.error ?? remove.error} />
               <div className="flex items-center justify-between">
                 {d.configured ? (
-                  <Button type="button" variant="ghost" className="!text-err" icon={<Trash2 size={14} />} onClick={() => confirm(t('sysmail.removeConfirm')) && remove.mutate()}>
+                  <Button type="button" variant="ghost" className="!text-err" icon={<Trash2 size={14} />} onClick={async () => (await askConfirm(t('sysmail.removeConfirm'), t('sysmail.remove'))) && remove.mutate()}>
                     {t('sysmail.remove')}
                   </Button>
                 ) : (

@@ -3,7 +3,9 @@ import { ArrowUpRight, Check, LoaderCircle, Minus, Play, Plus, Trash2, X } from 
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, del, post, put, type Agent } from '../api'
-import { Button, ErrorText, Field, Input, Modal, Panel, RowMenu, Segmented, Select, Textarea, cx } from '../components/ui'
+import { askConfirm, askText } from '../components/dialogs'
+import { Select } from '../components/Select'
+import { Button, ErrorText, Field, Input, Modal, Panel, RowMenu, Segmented, Textarea, cx } from '../components/ui'
 import { ago, clock, compact, duration } from '../format'
 import { t } from '../i18n'
 
@@ -85,15 +87,18 @@ export function EvalsTab({ agent }: { agent: Agent }) {
       qc.invalidateQueries({ queryKey: ['eval-runs'] })
     },
   })
-  const importJson = () => {
-    const text = prompt(t('evals.importPrompt'))
-    if (!text) return
-    try {
-      const v = JSON.parse(text)
-      setEditing(Array.isArray(v) ? v : v.cases ? { id: '', name: v.name ?? '', cases: v.cases, updated_at: '', last_run: null } : 'new')
-    } catch {
-      alert(t('evals.importBad'))
+  const importJson = async () => {
+    const check = (json: string) => {
+      try {
+        return JSON.parse(json) === null ? t('evals.importBad') : null
+      } catch {
+        return t('evals.importBad')
+      }
     }
+    const text = await askText({ title: t('evals.importTitle'), label: t('evals.importPrompt'), action: t('evals.importDo'), long: true, check })
+    if (!text) return
+    const v = JSON.parse(text)
+    setEditing(Array.isArray(v) ? v : v.cases ? { id: '', name: v.name ?? '', cases: v.cases, updated_at: '', last_run: null } : 'new')
   }
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] items-start gap-6">
@@ -234,7 +239,7 @@ function SuiteMenu({ agent, suite, onEdit }: { agent: Agent; suite: Suite; onEdi
       items={[
         { label: t('common.edit'), onClick: onEdit },
         { label: t('evals.copyJson'), onClick: () => navigator.clipboard?.writeText(JSON.stringify({ name: suite.name, cases: suite.cases }, null, 2)) },
-        { label: t('common.delete'), danger: true, onClick: () => confirm(t('evals.deleteConfirm', { name: suite.name })) && remove.mutate() },
+        { label: t('common.delete'), danger: true, onClick: async () => (await askConfirm(t('evals.deleteConfirm', { name: suite.name }), t('common.delete'))) && remove.mutate() },
       ]}
     />
   )
@@ -288,13 +293,7 @@ function SuiteModal({ agent, suite, onClose }: { agent: Agent; suite: Suite | nu
           <Textarea aria-label={t('evals.promptPh')} value={c.prompt} placeholder={t('evals.promptPh')} className="min-h-[64px]" onChange={(e) => setCase(i, { prompt: e.target.value })} />
           {c.checks.map((ch, j) => (
             <div key={j} className="flex items-center gap-2">
-              <Select aria-label={t('evals.checkKind')} className="w-[170px]" value={ch.type} onChange={(e) => setCase(i, { checks: c.checks.map((x, k) => (k === j ? { ...x, type: e.target.value as CheckType } : x)) })}>
-                {TYPES.map((x) => (
-                  <option key={x} value={x}>
-                    {t(`evals.type.${x}` as 'evals.type.contains')}
-                  </option>
-                ))}
-              </Select>
+              <Select label={t('evals.checkKind')} className="w-[170px] shrink-0" value={ch.type} onChange={(type) => setCase(i, { checks: c.checks.map((x, k) => (k === j ? { ...x, type } : x)) })} options={TYPES.map((x) => ({ value: x, label: t(`evals.type.${x}` as 'evals.type.contains') }))} />
               <Input aria-label={t(`evals.type.${ch.type}` as 'evals.type.contains')} mono value={ch.value} placeholder={t(`evals.ph.${ch.type}` as 'evals.ph.contains')} onChange={(e) => setCase(i, { checks: c.checks.map((x, k) => (k === j ? { ...x, value: e.target.value } : x)) })} />
               <button type="button" aria-label={t('common.delete')} className="hit cursor-pointer text-fg-3 hover:text-fg" onClick={() => setCase(i, { checks: c.checks.filter((_, k) => k !== j) })}>
                 <X size={15} />

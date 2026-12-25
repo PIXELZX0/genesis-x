@@ -6,6 +6,7 @@ import { api, del, patch, post, type CatalogPlugin, type InstalledPlugin, type P
 import { VarRow } from '../components/AgentPlugins'
 import { InstallPluginModal } from '../components/InstallPlugin'
 import { Page } from '../components/Page'
+import { askConfirm } from '../components/dialogs'
 import { Button, Dot, Empty, ErrorText, Input, PageHeader, Panel, SearchBox, Tag, Toggle, cx } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago } from '../format'
@@ -199,7 +200,7 @@ function Repositories({ repos, isAdmin, onChange }: { repos: PluginRepo[]; isAdm
             isAdmin && (
               <button
                 title={t('common.delete')}
-                onClick={() => confirm(t('plugins.removeConfirm', { repo: r.source })) && remove.mutate(r.id)}
+                onClick={async () => (await askConfirm(t('plugins.removeConfirm', { repo: r.source }), t('common.delete'))) && remove.mutate(r.id)}
                 className="cursor-pointer text-fg-3 hover:text-err"
               >
                 <Trash2 size={14} />
@@ -265,7 +266,7 @@ function OrgPlugins({ isAdmin, onChange }: { isAdmin: boolean; onChange: () => v
             </div>
             <Toggle checked={p.enabled} label={p.name} disabled={!isAdmin || toggle.isPending} onChange={() => toggle.mutate(p)} />
             {isAdmin && (
-              <button title={t('common.delete')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('plugins.orgRemoveConfirm', { name: p.name })) && remove.mutate(p)}>
+              <button title={t('common.delete')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={async () => (await askConfirm(t('plugins.orgRemoveConfirm', { name: p.name }), t('common.delete'))) && remove.mutate(p)}>
                 <Trash2 size={14} />
               </button>
             )}

@@ -50,16 +50,19 @@ body {
 }
 ::selection { background: #3b82f655; }
 * { scrollbar-width: thin; scrollbar-color: #333 transparent; }
-input, textarea, select, button { font: inherit; color: inherit; }
+input, textarea, button { font: inherit; color: inherit; }
 /* Where the keyboard is, always visible. */
 :focus-visible { outline: 2px solid var(--color-ink); outline-offset: 2px; }
-:is(input, textarea, select):focus-visible { outline-offset: -1px; }
+:is(input, textarea, [role='combobox']):focus-visible { outline-offset: -1px; }
 [tabindex="-1"]:focus-visible { outline: none; }
 /* A smaller text size makes phones zoom into the field. */
 @media (pointer: coarse) {
-  input, textarea, select { font-size: 16px !important; }
+  input, textarea { font-size: 16px !important; }
 }
 input[type='search']::-webkit-search-cancel-button { display: none; }
+/* Numbers are typed, or stepped with the arrow keys: the browser's tiny buttons are not ours. */
+input[type='number'] { appearance: textfield; }
+input[type='number']::-webkit-inner-spin-button, input[type='number']::-webkit-outer-spin-button { appearance: none; margin: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
   .animate-pulse { animation: none; }
@@ -138,6 +141,23 @@ input[type='search']::-webkit-search-cancel-button { display: none; }
   .table-box > table > tbody > tr > :is(td[data-lead], td[data-actions], td[colspan]) { grid-column: 1 / -1; }
 }
 
+/* A slider (components/ui.tsx `Slider`): filled up to where it is, or with its own `--track`. */
+.slider {
+  --size: 16px;
+  height: 20px;
+  margin: 0;
+  appearance: none;
+  cursor: pointer;
+  border-radius: 99px;
+  background: var(--track, linear-gradient(to right, var(--color-run) var(--at), var(--color-line-strong) var(--at))) center / 100% 4px no-repeat;
+}
+.slider[style*='--track:'] { background-size: 100% 10px; }
+.slider::-webkit-slider-thumb { appearance: none; width: var(--size); height: var(--size); border: 2px solid var(--color-bg); border-radius: 99px; background: var(--color-ink); box-shadow: 0 0 0 1px var(--color-line-strong); }
+.slider::-moz-range-thumb { box-sizing: border-box; width: var(--size); height: var(--size); border: 2px solid var(--color-bg); border-radius: 99px; background: var(--color-ink); box-shadow: 0 0 0 1px var(--color-line-strong); }
+.slider::-moz-range-track { background: none; }
+.slider:disabled { cursor: default; opacity: 0.6; }
+@media (pointer: coarse) { .slider { --size: 24px; height: 44px; } }
+
 /* A row of tabs or chips wider than the screen slides sideways. */
 .slide-x { overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
 .slide-x::-webkit-scrollbar { display: none; }
@@ -183,7 +203,7 @@ input[type='search']::-webkit-search-cancel-button { display: none; }
 
 /* With the keyboard up on a short screen the tab bar makes room for what is being typed. */
 @media (max-height: 560px) {
-  .app-shell:has(:is(textarea, input, select):focus) > .tab-bar { display: none; }
+  .app-shell:has(:is(textarea, input):focus) > .tab-bar { display: none; }
 }
 .label-caps { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-fg-3); }
 .xterm { padding: 12px; height: 100%; }
@@ -205,7 +225,8 @@ input[type='search']::-webkit-search-cancel-button { display: none; }
 .md li > ul, .md li > ol { margin: 0.25em 0; }
 .md li::marker { color: var(--color-fg-3); }
 .md ul.contains-task-list { list-style: none; padding-left: 0.2em; }
-.md .task-list-item input { margin-right: 0.5em; accent-color: var(--color-fg-2); vertical-align: -1px; }
+.md .task-list-item input { appearance: none; width: 14px; height: 14px; margin-right: 0.5em; border: 1px solid var(--color-field); border-radius: 3px; vertical-align: -2px; }
+.md .task-list-item input:checked { border-color: var(--color-ink); background: var(--color-ink) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230a0a0a' stroke-width='4'%3E%3Cpath d='M5 12l5 5L20 7'/%3E%3C/svg%3E") center / 10px no-repeat; }
 .md a { color: var(--color-fg); text-decoration: underline; text-decoration-color: var(--color-line-strong); text-underline-offset: 3px; }
 .md a:hover { text-decoration-color: var(--color-fg-2); }
 .md strong { font-weight: 600; }

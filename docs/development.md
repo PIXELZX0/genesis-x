@@ -22,6 +22,17 @@ An Android app lives in `android/`: a Jetpack Compose client for the same API, w
 
 The panel is available in English and Korean. It follows the browser language, and the account menu at the bottom of the sidebar switches it. Strings live in `web/src/i18n/`.
 
+The panel draws its own controls, so they look and work the same in every browser. Use these instead of the browser's:
+
+| Instead of | Use |
+|---|---|
+| `confirm()`, `prompt()`, `alert()` | `await askConfirm(…)`, `await askText(…)`, `showError(…)` from `components/dialogs.tsx` |
+| `<select>` | `Select` from `components/Select.tsx`; `AgentSelect` from `components/Character.tsx` for agents. Typing searches every list; pass `search` for lists that grow with what people add |
+| `<input list>` with `<datalist>` | `SuggestInput` from `components/Select.tsx` |
+| `<input type="range">`, `<input type="color">` | `Slider` from `components/ui.tsx`, `ColorWell` from `components/ColorWell.tsx` |
+
+`required` and `type="email"` still work on a form's fields: `components/FieldErrors.tsx` shows what is wrong in place of the browser's bubble.
+
 ## Current limitations
 
 - The control plane assumes a **single instance**. The task queue is in Postgres and could scale out, but node connections and the event bus live in process memory.

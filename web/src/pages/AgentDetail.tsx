@@ -19,7 +19,9 @@ import { MemoryReviewPanels } from './AgentMemoryReview'
 import { TOOL_META } from '../components/ToolIcons'
 import { AgentBuckets } from '../components/AgentBuckets'
 import { AgentVault } from './AgentVault'
-import { Button, Checkbox, Copyable, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, RowMenu, Segmented, Select, Status, Tabs, Tag, Td, Textarea, Th, Toggle, cx, Table, RowLink, SearchBox } from '../components/ui'
+import { askConfirm } from '../components/dialogs'
+import { Select } from '../components/Select'
+import { Button, Checkbox, Copyable, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, RowMenu, Segmented, Status, Tabs, Tag, Td, Textarea, Th, Toggle, cx, Table, RowLink, SearchBox } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago, clock, compact, dateTime, mem, until } from '../format'
 import { t, tr } from '../i18n'
@@ -153,14 +155,7 @@ function MailServerSelect({ value, onChange, agentName }: { value: string | null
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
       <Field label={t('agent.mailServer')} hint={hint}>
-        <Select value={value ?? ''} onChange={(e) => onChange(e.target.value || null)}>
-          <option value="">{t('common.none')}</option>
-          {servers.data?.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name} · {m.from_name ? `${m.from_name} <${m.from_address}>` : m.from_address}
-            </option>
-          ))}
-        </Select>
+        <Select search value={value ?? ''} onChange={(id) => onChange(id || null)} options={[{ value: '', label: t('common.none') }, ...(servers.data ?? []).map((m) => ({ value: m.id, label: m.name, hint: m.from_name ? `${m.from_name} <${m.from_address}>` : m.from_address }))]} />
       </Field>
       {isAdmin && !!hosts.data?.length && (
         <div className="flex items-end pb-[1px]">
@@ -282,7 +277,7 @@ function Settings({ agent, onSaved }: { agent: Agent; onSaved: () => void }) {
               <p className="text-[14px]">{t('agent.delete')}</p>
               <p className="text-[12.5px] text-fg-3">{t('agent.deleteBody')}</p>
             </div>
-            <Button type="button" variant="danger" onClick={() => confirm(t('agent.deleteConfirm', { name: agent.name })) && remove.mutate()}>
+            <Button type="button" variant="danger" onClick={async () => (await askConfirm(t('agent.deleteConfirm', { name: agent.name }), t('agent.delete'))) && remove.mutate()}>
               {t('common.delete')}
             </Button>
           </div>
@@ -612,9 +607,9 @@ function Memories({ agent }: { agent: Agent }) {
                   {agent.can_manage && (
                     <button
                       className="cursor-pointer text-fg-3 hover:text-err"
-                      onClick={(e) => {
+                      onClick={async (e) => {
                         e.stopPropagation()
-                        if (confirm(t('memory.deleteConfirm', { name: m.name }))) remove.mutate(m.name)
+                        if (await askConfirm(t('memory.deleteConfirm', { name: m.name }), t('common.delete'))) remove.mutate(m.name)
                       }}
                     >
                       <Trash2 size={14} />

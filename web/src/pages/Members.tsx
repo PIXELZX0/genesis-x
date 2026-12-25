@@ -3,7 +3,9 @@ import { Link2, MailCheck, Plus, Trash2, UserPlus, X } from 'lucide-react'
 import { useState } from 'react'
 import { api, del, patch, post, put, type Invite, type Member, type Team } from '../api'
 import { Page } from '../components/Page'
-import { Button, Copyable, ErrorText, Field, Input, Modal, PageHeader, Panel, Select, Tag, Td, Th, Table } from '../components/ui'
+import { askConfirm } from '../components/dialogs'
+import { Select } from '../components/Select'
+import { Button, Copyable, ErrorText, Field, Input, Modal, PageHeader, Panel, Tag, Td, Th, Table } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago, until } from '../format'
 import { t, tr } from '../i18n'
@@ -79,13 +81,17 @@ export default function Members() {
                   </Td>
                   <Td>
                     {isAdmin ? (
-                      <Select aria-label={`${m.name}: ${t('col.role')}`} value={m.role} onChange={(e) => setRole.mutate({ user: m.user_id, role: e.target.value })} className="text-[13px] not-pointer-coarse:!h-[30px]">
-                        <option value="owner" disabled={org.role !== 'owner'}>
-                          {t('roleOpt.owner')}
-                        </option>
-                        <option value="admin">{t('roleOpt.admin')}</option>
-                        <option value="member">{t('roleOpt.member')}</option>
-                      </Select>
+                      <Select
+                        size="sm"
+                        label={`${m.name}: ${t('col.role')}`}
+                        value={m.role}
+                        onChange={(role) => setRole.mutate({ user: m.user_id, role })}
+                        options={[
+                          { value: 'owner', label: t('roleOpt.owner'), disabled: org.role !== 'owner' },
+                          { value: 'admin', label: t('roleOpt.admin') },
+                          { value: 'member', label: t('roleOpt.member') },
+                        ]}
+                      />
                     ) : (
                       <span className="text-fg-2 capitalize">{tr('role', m.role)}</span>
                     )}
@@ -103,7 +109,7 @@ export default function Members() {
                   <Td className="font-mono text-[12px] text-fg-3">{m.last_active ? ago(m.last_active) : '—'}</Td>
                   <Td>
                     {(isAdmin || m.user_id === me.id) && (
-                      <button title={m.user_id === me.id ? t('members.leave') : t('members.remove')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(m.user_id === me.id ? t('members.leaveConfirm') : t('members.removeConfirm', { name: m.name })) && remove.mutate(m.user_id)}>
+                      <button title={m.user_id === me.id ? t('members.leave') : t('members.remove')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={async () => (await (m.user_id === me.id ? askConfirm(t('members.leaveConfirm'), t('members.leave')) : askConfirm(t('members.removeConfirm', { name: m.name }), t('members.remove')))) && remove.mutate(m.user_id)}>
                         <Trash2 size={15} />
                       </button>
                     )}
@@ -125,7 +131,7 @@ export default function Members() {
                       {tr('role', i.role)} · {i.expired ? t('members.inviteExpired') : t('members.inviteExpires', { in: until(i.expires_at) })}
                     </div>
                   </div>
-                  <button title={t('members.uninvite')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={() => confirm(t('members.uninviteConfirm', { email: i.email })) && uninvite.mutate(i.id)}>
+                  <button title={t('members.uninvite')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={async () => (await askConfirm(t('members.uninviteConfirm', { email: i.email }), t('members.uninvite'))) && uninvite.mutate(i.id)}>
                     <X size={15} />
                   </button>
                 </div>
@@ -152,7 +158,7 @@ export default function Members() {
                       agents: tm.max_agents != null ? `${tm.agent_count}/${tm.max_agents}` : tm.agent_count,
                     })}
                     {isAdmin && (
-                      <button className="cursor-pointer hover:text-err" title={t('members.deleteTeam')} onClick={() => confirm(t('members.deleteTeamConfirm', { name: tm.name })) && deleteTeam.mutate(tm.id)}>
+                      <button className="cursor-pointer hover:text-err" title={t('members.deleteTeam')} onClick={async () => (await askConfirm(t('members.deleteTeamConfirm', { name: tm.name }), t('members.deleteTeam'))) && deleteTeam.mutate(tm.id)}>
                         <Trash2 size={13} />
                       </button>
                     )}
@@ -164,10 +170,17 @@ export default function Members() {
                     <span>{m.name}</span>
                     <span className="flex items-center gap-2">
                       {canEdit ? (
-                        <Select value={m.role} onChange={(e) => setTeamMember.mutate({ team: tm.id, user: m.user_id, role: e.target.value })} className="h-[26px] w-[120px] text-[12px]">
-                          <option value="maintainer">{t('roleOpt.maintainer')}</option>
-                          <option value="member">{t('roleOpt.member')}</option>
-                        </Select>
+                        <Select
+                          size="sm"
+                          label={`${m.name}: ${t('col.role')}`}
+                          value={m.role}
+                          onChange={(role) => setTeamMember.mutate({ team: tm.id, user: m.user_id, role })}
+                          className="w-[120px]"
+                          options={[
+                            { value: 'maintainer', label: t('roleOpt.maintainer') },
+                            { value: 'member', label: t('roleOpt.member') },
+                          ]}
+                        />
                       ) : (
                         <span className="text-fg-2 capitalize">{tr('role', m.role)}</span>
                       )}
@@ -181,14 +194,7 @@ export default function Members() {
                 ))}
                 {canEdit && others.length > 0 && (
                   <div className="px-4 py-2">
-                    <Select aria-label={`${tm.name}: ${t('members.addToTeam')}`} value="" onChange={(e) => e.target.value && setTeamMember.mutate({ team: tm.id, user: e.target.value, role: 'member' })} className="h-[28px] text-[12.5px]">
-                      <option value="">{t('members.addToTeam')}</option>
-                      {others.map((m) => (
-                        <option key={m.user_id} value={m.user_id}>
-                          {m.name}
-                        </option>
-                      ))}
-                    </Select>
+                    <Select size="sm" search label={`${tm.name}: ${t('members.addToTeam')}`} value="" placeholder={t('members.addToTeam')} onChange={(user) => setTeamMember.mutate({ team: tm.id, user, role: 'member' })} options={others.map((m) => ({ value: m.user_id, label: m.name, hint: m.email }))} />
                   </div>
                 )}
                 {isAdmin && <TeamLimits team={tm} onSaved={refresh} />}
@@ -273,11 +279,15 @@ function AddMember({ onClose, onDone }: { onClose: () => void; onDone: () => voi
         <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoFocus />
       </Field>
       <Field label={t('members.role')}>
-        <Select value={role} onChange={(e) => setRole(e.target.value)}>
-          <option value="member">{t('members.roleMember')}</option>
-          <option value="admin">{t('members.roleAdmin')}</option>
-          {org.role === 'owner' && <option value="owner">{t('roleOpt.owner')}</option>}
-        </Select>
+        <Select
+          value={role}
+          onChange={setRole}
+          options={[
+            { value: 'member', label: t('members.roleMember') },
+            { value: 'admin', label: t('members.roleAdmin') },
+            ...(org.role === 'owner' ? [{ value: 'owner', label: t('roleOpt.owner') }] : []),
+          ]}
+        />
       </Field>
       <ErrorText error={add.error} />
     </Modal>

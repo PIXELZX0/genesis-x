@@ -6,7 +6,9 @@ import { api, del, type ArtifactDetail, type ArtifactInfo } from '../api'
 import { ARTIFACT_KINDS, ArtifactFrame, ArtifactView, ShareLabel, kindIcon, kindLabel } from '../components/Artifact'
 import { AgentCharacter } from '../components/Character'
 import { Page } from '../components/Page'
-import { Button, Empty, ErrorText, PageHeader, SearchBox, Segmented, Select } from '../components/ui'
+import { askConfirm } from '../components/dialogs'
+import { Select } from '../components/Select'
+import { Button, Empty, ErrorText, PageHeader, SearchBox, Segmented } from '../components/ui'
 import { useOrg } from '../ctx'
 import { ago, clock } from '../format'
 import { t, tr } from '../i18n'
@@ -30,14 +32,7 @@ export default function Artifacts() {
         <div className="flex flex-wrap items-center gap-3">
           <Segmented value={scope} onChange={setScope} options={[{ id: 'mine', label: t('artifacts.mine') }, { id: 'shared', label: t('artifacts.shared') }]} />
           <SearchBox value={q} onChange={setQ} placeholder={t('artifacts.search')} className="w-[280px]" />
-          <Select aria-label={t('artifacts.kind')} value={kind} onChange={(e) => setKind(e.target.value)} className="w-[160px]">
-            <option value="">{t('artifacts.allKinds')}</option>
-            {ARTIFACT_KINDS.map((k) => (
-              <option key={k} value={k}>
-                {kindLabel(k)}
-              </option>
-            ))}
-          </Select>
+          <Select label={t('artifacts.kind')} value={kind} onChange={setKind} className="w-[160px]" options={[{ value: '', label: t('artifacts.allKinds') }, ...ARTIFACT_KINDS.map((k) => ({ value: k, label: kindLabel(k) }))]} />
         </div>
         <ErrorText error={list.error} />
         {list.data && rows.length === 0 && (
@@ -120,7 +115,7 @@ export function ArtifactPage() {
                 </Button>
               )}
               {d.can_manage && (
-                <Button variant="danger" icon={<Trash2 size={14} />} disabled={remove.isPending} onClick={() => confirm(t('artifacts.deleteConfirm', { title: d.title })) && remove.mutate()}>
+                <Button variant="danger" icon={<Trash2 size={14} />} disabled={remove.isPending} onClick={async () => (await askConfirm(t('artifacts.deleteConfirm', { title: d.title }), t('common.delete'))) && remove.mutate()}>
                   {t('common.delete')}
                 </Button>
               )}
