@@ -19,7 +19,6 @@ pub mod orgs;
 pub mod passkeys;
 pub mod plugins;
 pub mod providers;
-pub mod review_mcp;
 pub mod rooms;
 pub mod sessions;
 pub mod skills;
@@ -249,8 +248,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/approvals/{id}", post(approvals::decide))
         .route("/api/approvals/{id}/secret", post(approvals::answer_secret))
         .route("/api/approvals/{id}/vnc", get(approvals::takeover_vnc))
-        // The same decisions, and memory and skill reviews, for an MCP client
-        .route("/api/review-mcp", post(review_mcp::serve))
         .route("/api/orgs/{org}/skills", get(skills::list).post(skills::create))
         .route("/api/skills/{id}", get(skills::get).patch(skills::update).delete(skills::delete))
         .route("/api/skills/{id}/publish", post(skills::publish))

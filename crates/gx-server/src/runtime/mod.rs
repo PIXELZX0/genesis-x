@@ -5,7 +5,6 @@
 //! `FOR UPDATE SKIP LOCKED` and run the session until the model stops calling tools.
 pub mod approvals;
 pub mod artifacts;
-pub mod auto_review;
 pub mod compact;
 pub mod context;
 pub mod delegate;
