@@ -5,6 +5,9 @@ import { useEffect, useRef, useState } from 'react'
 import { wsUrl } from '../api'
 import { t } from '../i18n'
 
+const OWN = '"Geist Mono Variable"'
+const PLAIN = 'ui-monospace, monospace'
+
 /** Interactive shell inside a VM, bridged over /api/vms/{id}/terminal. */
 export function TerminalView({ vmId, onSize }: { vmId: string; onSize?: (s: string) => void }) {
   const el = useRef<HTMLDivElement>(null)
@@ -13,8 +16,10 @@ export function TerminalView({ vmId, onSize }: { vmId: string; onSize?: (s: stri
 
   useEffect(() => {
     if (!el.current) return
+    // xterm measures a font when it is set, not again when its file arrives: ours is set once it is there.
+    const here = document.fonts.check(`13px ${OWN}`)
     const term = new Terminal({
-      fontFamily: '"Geist Mono Variable", ui-monospace, monospace',
+      fontFamily: here ? `${OWN}, ${PLAIN}` : PLAIN,
       fontSize: 13,
       lineHeight: 1.35,
       cursorBlink: true,
@@ -27,8 +32,10 @@ export function TerminalView({ vmId, onSize }: { vmId: string; onSize?: (s: stri
     const ws = new WebSocket(wsUrl(`/api/vms/${vmId}/terminal?cols=${term.cols}&rows=${term.rows}`))
     ws.binaryType = 'arraybuffer'
     const enc = new TextEncoder()
+    const tellSize = () => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }))
     ws.onopen = () => {
       setState('open')
+      tellSize() // it may have changed since the address was made
       term.focus()
     }
     ws.onmessage = (e) => term.write(typeof e.data === 'string' ? e.data : new Uint8Array(e.data))
@@ -39,12 +46,20 @@ export function TerminalView({ vmId, onSize }: { vmId: string; onSize?: (s: stri
     const d1 = term.onData((d) => ws.readyState === WebSocket.OPEN && ws.send(enc.encode(d)))
     const d2 = term.onResize(({ cols, rows }) => {
       onSize?.(`${cols}×${rows}`)
-      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'resize', cols, rows }))
+      tellSize()
     })
     onSize?.(`${term.cols}×${term.rows}`)
     const ro = new ResizeObserver(() => fit.fit())
     ro.observe(el.current)
+    let gone = false
+    const useOwn = () => {
+      if (gone) return
+      term.options.fontFamily = `${OWN}, ${PLAIN}`
+      fit.fit()
+    }
+    if (!here) document.fonts.load(`13px ${OWN}`).then(useOwn, () => {})
     return () => {
+      gone = true
       ro.disconnect()
       d1.dispose()
       d2.dispose()
