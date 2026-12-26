@@ -458,6 +458,7 @@ export const ko: Record<Key, string> = {
   'chat.sendToStart': '메시지를 보내 시작하세요. {name}은(는) 자기 컴퓨터에서 일해요.',
   'chat.queued': '대기 중…',
   'chat.working': '작업 중…',
+  'chat.toBottom': '맨 아래로',
   'chat.toolRunning': '실행 중',
   "chat.steps.thinking": "생각 중",
   "chat.steps.thought": "생각함",

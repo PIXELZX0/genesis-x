@@ -4,6 +4,7 @@ import { TOUCH, announce, usePageTitle } from '../components/a11y'
 import { AgentCharacter, Character } from '../components/Character'
 import { DictationStatus, MicButton, joinText, useDictation } from '../components/Dictation'
 import { ForwardModal, ForwardedBlock, QuoteCard, showMessage } from '../components/Forward'
+import { JumpToBottom } from '../components/JumpToBottom'
 import { Markdown } from '../components/LazyMarkdown'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -606,6 +607,7 @@ export function RoomView({ id }: { id: string }) {
             )}
           </div>
         </div>
+        <JumpToBottom scroller={scroller} onJump={() => (stick.current = true)} />
         {d && <RoomComposer room={d} reply={reply} onReplyDone={() => setReply(null)} onSent={() => (stick.current = true)} />}
       </div>
       <aside aria-label={t('rooms.members')} className="hidden w-[270px] shrink-0 flex-col xl:flex">

@@ -91,6 +91,7 @@ import io.genesisx.app.core.TranscriptItem
 import io.genesisx.app.core.Uploaded
 import io.genesisx.app.core.str
 import io.genesisx.app.core.t
+import io.genesisx.app.ui.JumpToBottom
 import io.genesisx.app.ui.AgentAvatar
 import io.genesisx.app.ui.ErrorText
 import io.genesisx.app.ui.GX
@@ -232,42 +233,45 @@ private fun Transcript(
         if (first || atBottom) list.scrollToItem((list.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
         first = false
     }
-    LazyColumn(modifier.fillMaxWidth(), state = list, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (d.threaded && threadMore) item("earlier") {
-            Box(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onEarlier).heightIn(min = 48.dp).padding(8.dp), contentAlignment = Alignment.Center) {
-                if (loadingEarlier) CircularProgressIndicator(Modifier.size(16.dp), color = GX.text3, strokeWidth = 2.dp)
-                else Text(t("rooms.older"), style = sans(13.sp, color = GX.text2))
+    Box(modifier.fillMaxWidth()) {
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (d.threaded && threadMore) item("earlier") {
+                Box(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onEarlier).heightIn(min = 48.dp).padding(8.dp), contentAlignment = Alignment.Center) {
+                    if (loadingEarlier) CircularProgressIndicator(Modifier.size(16.dp), color = GX.text3, strokeWidth = 2.dp)
+                    else Text(t("rooms.older"), style = sans(13.sp, color = GX.text2))
+                }
             }
-        }
-        earlier.forEachIndexed { i, e -> item("session-${e.id}") { EarlierSession(e.id, i == 0 && !threadMore, d.agent.name, onReply, onFork) } }
-        d.parent?.let { p ->
-            item("parent") { Banner(t("chat.subagentOf", "agent" to p.agent, "title" to p.title.ifEmpty { t("chat.new") })) { nav.push(Route.Conversation(p.id)) } }
-        }
-        item("start-${model.id}") { SessionStart(earlier.isEmpty() && !threadMore, d) }
-        if (s.messages.isEmpty() && earlier.isEmpty()) item("empty") {
-            Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                AgentAvatar(d.agent.id, d.agent.name, 72.dp)
-                Text(t("chat.sendToStart", "name" to d.agent.name), style = sans(15.sp, color = GX.text2), textAlign = TextAlign.Center)
-                // A suggestion fills the box below; the person sends it, or changes it first.
-                if (d.parent == null && d.channel == null) listOf("chat.starter.1", "chat.starter.2", "chat.starter.3").forEach { k ->
-                    val said = L.t(k)
-                    SecondaryButton(said) { onStart(said) }
+            earlier.forEachIndexed { i, e -> item("session-${e.id}") { EarlierSession(e.id, i == 0 && !threadMore, d.agent.name, onReply, onFork) } }
+            d.parent?.let { p ->
+                item("parent") { Banner(t("chat.subagentOf", "agent" to p.agent, "title" to p.title.ifEmpty { t("chat.new") })) { nav.push(Route.Conversation(p.id)) } }
+            }
+            item("start-${model.id}") { SessionStart(earlier.isEmpty() && !threadMore, d) }
+            if (s.messages.isEmpty() && earlier.isEmpty()) item("empty") {
+                Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AgentAvatar(d.agent.id, d.agent.name, 72.dp)
+                    Text(t("chat.sendToStart", "name" to d.agent.name), style = sans(15.sp, color = GX.text2), textAlign = TextAlign.Center)
+                    // A suggestion fills the box below; the person sends it, or changes it first.
+                    if (d.parent == null && d.channel == null) listOf("chat.starter.1", "chat.starter.2", "chat.starter.3").forEach { k ->
+                        val said = L.t(k)
+                        SecondaryButton(said) { onStart(said) }
+                    }
+                }
+            }
+            items(items, key = { "${model.id}-${it.key}" }) { TranscriptRow(model, s, it, d.agent.name, onReply, onFork) }
+            items(s.inbox, key = { "q${it.id}" }) { Queued(it, model) }
+            item("status") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (s.status == "waiting") Text(t("chat.waiting"), style = sans(14.sp, FontWeight.Medium, GX.warn))
+                    if (s.fallback != null && s.busy) Text(t("chat.fallback", "model" to s.fallback), style = mono(12.sp, color = GX.warn))
+                    if (s.busy && s.streaming.isEmpty() && items.none { it is TranscriptItem.Steps && it.active }) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(Modifier.size(12.dp), color = GX.text3, strokeWidth = 1.5.dp)
+                        Text(if (s.compacting) t("chat.compacting") else if (s.status == "queued") t("chat.queued") else t("chat.working"), style = mono(12.sp, color = GX.text3))
+                    }
+                    if (s.error != null && !s.busy) ErrorText(s.error)
                 }
             }
         }
-        items(items, key = { "${model.id}-${it.key}" }) { TranscriptRow(model, s, it, d.agent.name, onReply, onFork) }
-        items(s.inbox, key = { "q${it.id}" }) { Queued(it, model) }
-        item("status") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (s.status == "waiting") Text(t("chat.waiting"), style = sans(14.sp, FontWeight.Medium, GX.warn))
-                if (s.fallback != null && s.busy) Text(t("chat.fallback", "model" to s.fallback), style = mono(12.sp, color = GX.warn))
-                if (s.busy && s.streaming.isEmpty() && items.none { it is TranscriptItem.Steps && it.active }) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CircularProgressIndicator(Modifier.size(12.dp), color = GX.text3, strokeWidth = 1.5.dp)
-                    Text(if (s.compacting) t("chat.compacting") else if (s.status == "queued") t("chat.queued") else t("chat.working"), style = mono(12.sp, color = GX.text3))
-                }
-                if (s.error != null && !s.busy) ErrorText(s.error)
-            }
-        }
+        JumpToBottom(list)
     }
 }
 

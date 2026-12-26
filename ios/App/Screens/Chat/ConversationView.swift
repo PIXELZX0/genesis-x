@@ -25,6 +25,8 @@ struct ConversationView: View {
     @State private var forwarding: ForwardItem?
     /// What is written in the message box; a suggestion fills it.
     @State private var draft = ""
+    /// Reading further up than the end.
+    @State private var away = false
 
     init(id: String) {
         self.id = id
@@ -217,9 +219,12 @@ struct ConversationView: View {
                     .padding(.vertical, 14)
                     .frame(maxWidth: 780)
                     .frame(maxWidth: .infinity)
+                    .awayFromEnd($away)
+                    .id("transcript")
                 }
                 .defaultScrollAnchor(.bottom)
                 .scrollDismissesKeyboard(.interactively)
+                .jumpToBottom(away) { withAnimation { proxy.scrollTo("transcript", anchor: .bottom) } }
                 .task(id: anchor) {
                     // Opened at an earlier session: show it once the sessions above have loaded.
                     guard let a = anchor else { return }

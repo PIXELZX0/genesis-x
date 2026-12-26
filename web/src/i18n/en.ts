@@ -456,6 +456,7 @@ export const en = {
   'chat.sendToStart': 'Send a message to start. {name} works on its own computers.',
   'chat.queued': 'queued…',
   'chat.working': 'working…',
+  'chat.toBottom': 'Scroll to bottom',
   'chat.toolRunning': 'running',
   "chat.steps.thinking": "Thinking",
   "chat.steps.thought": "Thought",

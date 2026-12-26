@@ -532,3 +532,32 @@ enum AppSection: String, Hashable, CaseIterable, Identifiable {
     /// The iPhone's More tab: what the tab bar has no room for.
     static let more: [AppSection] = [.computers, .automation, .skills, .widgets, .vault]
 }
+
+extension View {
+    /// On a chat's scrolling content: says whether the reader is away from its end.
+    func awayFromEnd(_ away: Binding<Bool>) -> some View {
+        onGeometryChange(for: Bool.self) { p in
+            guard let seen = p.bounds(of: .scrollView) else { return false }
+            return p.size.height - seen.maxY > 80
+        } action: { away.wrappedValue = $0 }
+    }
+
+    /// On a chat's scroll view: the button back to its end, while `shown`.
+    func jumpToBottom(_ shown: Bool, action: @escaping () -> Void) -> some View {
+        overlay(alignment: .bottom) {
+            if shown {
+                Button(action: action) {
+                    Image(systemName: "arrow.down").font(.system(size: 16, weight: .semibold)).foregroundStyle(GX.text1)
+                        .frame(width: 40, height: 40)
+                        .background(Circle().fill(GX.raised))
+                        .overlay(Circle().stroke(GX.borderStrong, lineWidth: 1))
+                        .shadow(color: .black.opacity(0.45), radius: 6, y: 4)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(.bottom, 10)
+                .accessibilityLabel(t("chat.toBottom"))
+            }
+        }
+    }
+}

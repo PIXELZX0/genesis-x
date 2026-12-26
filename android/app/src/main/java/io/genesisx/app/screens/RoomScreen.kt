@@ -55,6 +55,7 @@ import io.genesisx.app.core.Fmt
 import io.genesisx.app.core.RoomDetail
 import io.genesisx.app.core.RoomMessage
 import io.genesisx.app.core.t
+import io.genesisx.app.ui.JumpToBottom
 import io.genesisx.app.ui.AgentAvatar
 import io.genesisx.app.ui.Avatar
 import io.genesisx.app.ui.ErrorText
@@ -130,36 +131,39 @@ fun RoomScreen(id: String) {
         }
         when {
             r != null -> {
-                LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (hasMore) item("older") {
-                        Box(Modifier.fillMaxWidth().clickable(role = Role.Button) {
-                            val first = messages.firstOrNull() ?: return@clickable
-                            scope.launch {
-                                loadingOlder = true
-                                runCatching { app.api.get<RoomDetail>("/api/rooms/$id", mapOf("before" to first.id.toString())) }
-                                    .onSuccess { d -> messages = d.messages + messages; hasMore = d.has_more }
-                                loadingOlder = false
-                            }
-                        }.heightIn(min = 48.dp).padding(8.dp), contentAlignment = Alignment.Center) {
-                            if (loadingOlder) CircularProgressIndicator(Modifier.size(16.dp), color = GX.text3, strokeWidth = 2.dp)
-                            else Text(t("rooms.older"), style = sans(13.sp, color = GX.text2))
-                        }
-                    }
-                    if (messages.isEmpty()) item("empty") {
-                        Text(if (r.kind == "team") t("rooms.teamEmptyBody", "team" to r.title) else t("rooms.emptyBody"),
-                            style = sans(14.sp, color = GX.text3), modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp))
-                    }
-                    messages.forEachIndexed { i, m ->
-                        val prev = messages.getOrNull(i - 1)
-                        val day = dayOf(m.created_at)
-                        if (prev == null || dayOf(prev.created_at) != day) item("d$day") { DayDivider(m.created_at) }
-                        val header = prev == null || prev.user_id != m.user_id || prev.agent_id != m.agent_id || dayOf(prev.created_at) != day
-                        item(m.id) {
-                            Box(Modifier.padding(top = if (header) 10.dp else 0.dp)) {
-                                RoomMessageRow(m, m.user_id != null && m.user_id == app.me?.id && m.agent_id == null, header) { reply = m }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (hasMore) item("older") {
+                            Box(Modifier.fillMaxWidth().clickable(role = Role.Button) {
+                                val first = messages.firstOrNull() ?: return@clickable
+                                scope.launch {
+                                    loadingOlder = true
+                                    runCatching { app.api.get<RoomDetail>("/api/rooms/$id", mapOf("before" to first.id.toString())) }
+                                        .onSuccess { d -> messages = d.messages + messages; hasMore = d.has_more }
+                                    loadingOlder = false
+                                }
+                            }.heightIn(min = 48.dp).padding(8.dp), contentAlignment = Alignment.Center) {
+                                if (loadingOlder) CircularProgressIndicator(Modifier.size(16.dp), color = GX.text3, strokeWidth = 2.dp)
+                                else Text(t("rooms.older"), style = sans(13.sp, color = GX.text2))
                             }
                         }
+                        if (messages.isEmpty()) item("empty") {
+                            Text(if (r.kind == "team") t("rooms.teamEmptyBody", "team" to r.title) else t("rooms.emptyBody"),
+                                style = sans(14.sp, color = GX.text3), modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp))
+                        }
+                        messages.forEachIndexed { i, m ->
+                            val prev = messages.getOrNull(i - 1)
+                            val day = dayOf(m.created_at)
+                            if (prev == null || dayOf(prev.created_at) != day) item("d$day") { DayDivider(m.created_at) }
+                            val header = prev == null || prev.user_id != m.user_id || prev.agent_id != m.agent_id || dayOf(prev.created_at) != day
+                            item(m.id) {
+                                Box(Modifier.padding(top = if (header) 10.dp else 0.dp)) {
+                                    RoomMessageRow(m, m.user_id != null && m.user_id == app.me?.id && m.agent_id == null, header) { reply = m }
+                                }
+                            }
+                        }
                     }
+                    JumpToBottom(list)
                 }
                 RoomComposer(r, reply, { reply = null }) { m -> messages = messages + m; scope.launch { list.animateScrollToItem(messages.size) } }
             }

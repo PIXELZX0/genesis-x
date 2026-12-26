@@ -446,6 +446,7 @@
  "chat.stopListening": "Stop",
  "chat.subagentNoReply": "A subagent's session. Its result goes back to the session that started it.",
  "chat.subagentOf": "Subagent of {agent} · {title}",
+ "chat.toBottom": "Scroll to bottom",
  "chat.tokensInOut": "{in} in · {out} out",
  "chat.tooManyFiles": "A message carries at most {n} files.",
  "chat.toolCalls": "Tool calls",

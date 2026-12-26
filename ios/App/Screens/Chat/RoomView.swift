@@ -19,6 +19,8 @@ struct RoomView: View {
     @State private var forwarding: ForwardItem?
     @State private var openedSession: String?
     @State private var openedRoom: ID?
+    /// Reading further up than the end.
+    @State private var away = false
 
     var body: some View {
         Group {
@@ -112,9 +114,12 @@ struct RoomView: View {
                     .padding(.vertical, 14)
                     .frame(maxWidth: 780)
                     .frame(maxWidth: .infinity)
+                    .awayFromEnd($away)
+                    .id("transcript")
                 }
                 .defaultScrollAnchor(.bottom)
                 .scrollDismissesKeyboard(.interactively)
+                .jumpToBottom(away) { withAnimation { proxy.scrollTo("transcript", anchor: .bottom) } }
                 .onChange(of: messages.last?.id) { _, last in
                     if let last { withAnimation { proxy.scrollTo(last, anchor: .bottom) } }
                 }

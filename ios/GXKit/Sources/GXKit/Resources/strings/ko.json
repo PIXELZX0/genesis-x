@@ -446,6 +446,7 @@
  "chat.stopListening": "정지",
  "chat.subagentNoReply": "서브에이전트의 세션이에요. 결과는 이 세션을 시작한 세션으로 돌아가요.",
  "chat.subagentOf": "{agent}의 서브에이전트 · {title}",
+ "chat.toBottom": "맨 아래로",
  "chat.tokensInOut": "입력 {in} · 출력 {out}",
  "chat.tooManyFiles": "메시지 하나에 파일은 {n}개까지 보낼 수 있어요.",
  "chat.toolCalls": "도구 호출",

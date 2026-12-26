@@ -12,6 +12,7 @@ import { AgentCharacter } from '../components/Character'
 import { ContextBreakdown } from '../components/ContextBreakdown'
 import { DictationStatus, MicButton, joinText, useDictation } from '../components/Dictation'
 import { ForwardModal, ForwardedBlock, QuoteCard, isSessionStart, parseFraming, parseSender, showMessage, type ForwardSource } from '../components/Forward'
+import { JumpToBottom } from '../components/JumpToBottom'
 import { Markdown } from '../components/LazyMarkdown'
 import { HumanRequest, isHumanRequest, requestOutcome } from '../components/HumanRequest'
 import { MessageText, SendButton, StopButton, messageBox, roundTool, sends } from '../components/MessageBox'
@@ -597,6 +598,7 @@ function Conversation({ id }: { id: string }) {
             {error && !busy && <ErrorText error={error} />}
           </div>
         </div>
+        <JumpToBottom scroller={scroller} onJump={() => (stick.current = true)} />
         {d?.parent ? (
           <p className="border-t border-line px-6 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-center text-[12.5px] text-fg-3">{t('chat.subagentNoReply')}</p>
         ) : d?.room ? (
