@@ -106,6 +106,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/providers/{id}", axum::routing::patch(providers::update).delete(providers::delete))
         .route("/api/providers/{id}/test", post(providers::test))
         .route("/api/orgs/{org}/model-rules", get(model_rules::list).post(model_rules::create))
+        .route("/api/orgs/{org}/model-rules/try-router", post(model_rules::try_router))
         .route("/api/model-rules/{id}", put(model_rules::update).delete(model_rules::delete))
         // Plugin repositories
         .route("/api/orgs/{org}/plugin-repos", get(plugins::list_repos).post(plugins::add_repo))

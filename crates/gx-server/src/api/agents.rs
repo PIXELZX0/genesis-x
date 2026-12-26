@@ -309,9 +309,9 @@ pub(crate) async fn check_credential(st: &AppState, org: Uuid, cred: Uuid) -> Ap
             .await?;
     match kind {
         None => Err(bad("unknown provider")),
-        // Some providers only embed or do speech.
+        // Some providers only embed, do speech or route.
         Some((name, kind)) if gx_llm::ProviderKind::parse(&kind).is_some_and(|k| !k.chats()) => {
-            Err(bad(format!("{name} cannot run agents: it is for embeddings or speech")))
+            Err(bad(format!("{name} cannot run agents: it is for embeddings, speech or routing")))
         }
         Some(_) => Ok(()),
     }

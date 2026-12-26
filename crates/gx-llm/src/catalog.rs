@@ -22,6 +22,8 @@ pub enum ModelType {
     Image,
     Video,
     Rerank,
+    /// Answers typed questions with probabilities (System One).
+    Decision,
     /// Anything else: voice conversations, moderation, music.
     Other,
 }
@@ -43,6 +45,7 @@ impl ModelType {
             Self::Image => "is an image model",
             Self::Video => "is a video model",
             Self::Rerank => "is a reranking model",
+            Self::Decision => "is a System One (decision) model",
             Self::Other => "is another type of model",
         }
     }
@@ -53,6 +56,7 @@ impl ModelType {
             Self::Transcription => "a speech-to-text model",
             Self::LiveTranscription => "a live speech-to-text model",
             Self::Speech => "a text-to-speech model",
+            Self::Decision => "a System One (decision) model",
             _ => "another model",
         }
     }
@@ -71,7 +75,8 @@ fn stated_word(w: &str) -> Option<ModelType> {
         "image" | "inpaint" | "upscale" => ModelType::Image,
         "video" => ModelType::Video,
         "rerank" | "reranker" | "reranking" => ModelType::Rerank,
-        "realtime" | "moderation" | "music" | "decision" | "decisions" => ModelType::Other,
+        "decision" | "decisions" => ModelType::Decision,
+        "realtime" | "moderation" | "music" => ModelType::Other,
         _ => return None,
     })
 }
@@ -130,6 +135,13 @@ fn named(id: &str) -> Vec<ModelType> {
     let starts = |w: &[&str]| w.iter().any(|w| name.starts_with(w));
     let token = |w: &[&str]| name.split(|c: char| !c.is_ascii_alphanumeric()).any(|t| w.contains(&t));
 
+    if decide::named(&id) {
+        return vec![ModelType::Decision];
+    }
+    // TypeSafe's router answers with the chat model it picks.
+    if starts(&["jev-router"]) {
+        return vec![ModelType::Chat];
+    }
     if token(&["tts"]) || starts(&["eleven_", "aura-", "orpheus", "kokoro"]) {
         return vec![ModelType::Speech];
     }
@@ -193,6 +205,11 @@ impl Catalog {
         Self { kind, models }
     }
 
+    /// What names alone tell, without asking the provider for its list.
+    pub fn by_name(kind: ProviderKind) -> Self {
+        Self::new(kind, Vec::new())
+    }
+
     /// What `model` can be used for; empty when nobody can tell without trying.
     pub fn types(&self, model: &str) -> Vec<ModelType> {
         let model = model.trim();
@@ -204,10 +221,14 @@ impl Catalog {
     fn types_of(&self, id: &str, entry: Option<&Value>) -> Vec<ModelType> {
         use ModelType::*;
         if self.kind == ProviderKind::Echo {
-            return vec![Chat, Embedding, Transcription, LiveTranscription, Speech];
+            return vec![Chat, Embedding, Transcription, LiveTranscription, Speech, Decision];
         }
         let by_name = named(id);
         let said = entry.map(stated).unwrap_or_default();
+        // Whatever TypeSafe names its next models: it has no other type.
+        if self.kind == ProviderKind::Typesafe {
+            return vec![Decision];
+        }
         // Vercel calls the models that only take live audio transcription models too;
         // the other lists have the ones that take recordings.
         if self.kind == ProviderKind::Vercel && said.contains(&Transcription) && live_only(id) {
@@ -246,6 +267,7 @@ impl Catalog {
             ModelType::Transcription => self.kind.default_transcription_model(),
             ModelType::LiveTranscription => self.kind.default_live_model(),
             ModelType::Speech => self.kind.default_speech_model(),
+            ModelType::Decision => self.kind.default_decision_model(),
             _ => None,
         };
         let usable = |id: &str| match self.kind {
@@ -322,6 +344,7 @@ impl Provider {
             ProviderKind::Vertex => {
                 (vertex::model_list(&http, self).await?["publisherModels"].take(), "name", "publishers/google/models/")
             }
+            ProviderKind::Typesafe => return decide::typesafe_list(&http, self).await,
             ProviderKind::Bedrock => {
                 (bedrock::model_list(&http, self, "").await?["modelSummaries"].take(), "modelId", "")
             }
@@ -385,6 +408,12 @@ mod tests {
             ("gpt-4o-mini-tts", Speech),
             ("gpt-image-1", Image),
             ("gpt-realtime-2", Other),
+            ("typesafe/jev-1.13", Decision),
+            ("~typesafe/jev-latest", Decision),
+            ("nimble:latest", Decision),
+            ("clef:cloud", Decision),
+            ("Microsoft-Decision-1", Decision),
+            ("typesafe/jev-router", Chat),
         ] {
             assert_eq!(named(id), vec![t], "{id}");
         }
@@ -451,6 +480,30 @@ mod tests {
         // OpenRouter takes recordings for a model that could also stream.
         assert_eq!(or.of_type(Transcription), ["openai/gpt-transcribe", "nvidia/nemotron-asr-streaming"]);
         assert!(or.check("openai/gpt-audio", Transcription).is_err());
+    }
+
+    #[test]
+    fn decision_models_are_told_from_the_ones_that_chat() {
+        let or = catalog(
+            ProviderKind::Openrouter,
+            json!([
+                { "id": "acme/judge", "architecture": { "output_modalities": ["decisions"] } },
+                { "id": "typesafe/jev-1.13", "architecture": { "output_modalities": ["decisions"] } },
+                { "id": "typesafe/jev-router", "architecture": { "output_modalities": ["text"] } },
+            ]),
+        );
+        assert_eq!(or.of_type(Decision), ["typesafe/jev-1.13", "acme/judge"]);
+        assert_eq!(
+            or.check("typesafe/jev-router", Decision).unwrap_err(),
+            "typesafe/jev-router is a chat model. This setting needs a System One (decision) model, such as typesafe/jev-1.13."
+        );
+        let names = Catalog::by_name(ProviderKind::Openrouter);
+        assert!(names.check("anthropic/claude-opus-5.5", Decision).is_err());
+        assert!(names.check("acme/judge", Decision).is_ok());
+        // Ollama serves both kinds in one untyped list.
+        assert!(!ProviderKind::OpenaiCompat.chats_with("nimble:latest"));
+        assert!(ProviderKind::Orcarouter.chats_with("typesafe/jev-router"));
+        assert!(Catalog::by_name(ProviderKind::OpenaiCompat).check("d1-omni:600m", Decision).is_ok());
     }
 
     #[test]

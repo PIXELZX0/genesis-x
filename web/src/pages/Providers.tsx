@@ -8,6 +8,7 @@ import { ModelRules } from '../components/ModelRules'
 import { Page } from '../components/Page'
 import { ProviderLimitsModal, shortLimits } from '../components/ProviderLimits'
 import { ProviderUsage } from '../components/ProviderUsage'
+import { useSuggestedModels } from '../components/suggested'
 import { askConfirm } from '../components/dialogs'
 import { Select, SuggestInput } from '../components/Select'
 import { Button, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Tag, Td, Textarea, Th, CopyButton, Table, cx } from '../components/ui'
@@ -206,17 +207,6 @@ function Embeddings({ providers, isAdmin }: { providers: Provider[]; isAdmin: bo
       </p>
     </Panel>
   )
-}
-
-/** The models of the right type a provider offers, for a model field to suggest. */
-function useSuggestedModels(provider: string, use: 'embedding' | 'speech' | 'voice', model = '') {
-  const q = useQuery({
-    queryKey: ['suggested-models', provider, use, model],
-    queryFn: () => api<{ models: string[]; live_models?: string[]; voices?: { id: string; name: string }[] }>(`/api/providers/${provider}/suggested-models?for=${use}${model ? `&model=${encodeURIComponent(model)}` : ''}`),
-    enabled: !!provider,
-    staleTime: 5 * 60_000,
-  })
-  return q.data
 }
 
 function Voice({ providers, isAdmin }: { providers: Provider[]; isAdmin: boolean }) {
@@ -503,7 +493,7 @@ function AddProvider({ onClose }: { onClose: () => void }) {
         )
       )}
       {kind === 'echo' && <p className="text-[13px] text-fg-2">{t('providers.echoBody', { code: 'run:' })}</p>}
-      {info.only && <p className="text-[13px] text-fg-2">{t(info.only === 'embeddings' ? 'prov.onlyEmbeddings' : 'prov.onlySpeech', { name: info.label })}</p>}
+      {info.only && <p className="text-[13px] text-fg-2">{t(({ embeddings: 'prov.onlyEmbeddings', speech: 'prov.onlySpeech', decisions: 'prov.onlyDecisions' } as const)[info.only], { name: info.label })}</p>}
       {kind !== 'echo' && !info.only && (
         <Field label={t('col.models')} hint={info.models.hint}>
           <Input mono value={f.models} onChange={(e) => setF({ ...f, models: e.target.value })} placeholder={info.models.placeholder} />

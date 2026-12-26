@@ -5,11 +5,14 @@ import type { RuleEdge, RuleGraph, RuleNode, RuleNodeKind } from '../api'
 export const MAX_NODES = 40
 export const MAX_BRANCHES = 10
 export const MAX_WEIGHT = 100
+export const MAX_ROUTE_NAME = 60
+export const MAX_ROUTE_DESCRIPTION = 500
+export const MAX_INSTRUCTIONS = 2000
 
 /** The canvas snaps to this, and every height below keeps middles on it. */
 export const GRID = 10
-/** How far a wire runs straight out of its port, under its label. */
-export const LEAD = 78
+/** How far a wire runs straight out of its port, under its label. The routes of a router have names of any length, cut to fit. */
+export const leadOf = (n: RuleNodeKind) => ({ start: 24, model: 78, split: 58, router: 122 })[n.type]
 /** The same for a wire that goes back: past everything that hangs on the outputs. */
 const BACK = 126
 const COLUMN = 180
@@ -22,13 +25,20 @@ export type Port = { id: string; y: number }
 export function size(n: RuleNodeKind): { w: number; h: number } {
   if (n.type === 'start') return { w: 150, h: 60 }
   if (n.type === 'model') return { w: 250, h: 80 }
-  const taller = PORT * (n.weights.length - 1) + 40 - 80
-  return { w: 180, h: 80 + 2 * GRID * Math.max(0, Math.ceil(taller / (2 * GRID))) }
+  const taller = PORT * (portIds(n).length - 1) + 40 - 80
+  return { w: n.type === 'router' ? 210 : 180, h: 80 + 2 * GRID * Math.max(0, Math.ceil(taller / (2 * GRID))) }
+}
+
+function portIds(n: RuleNodeKind): string[] {
+  if (n.type === 'start') return ['out']
+  if (n.type === 'model') return ['fail', 'limit']
+  if (n.type === 'split') return n.weights.map((_, i) => String(i))
+  return [...n.routes.map((_, i) => String(i)), 'else']
 }
 
 /** The outputs of a node, from the top, and how far down its right side each is. */
 export function ports(n: RuleNodeKind): Port[] {
-  const ids = n.type === 'start' ? ['out'] : n.type === 'model' ? ['fail', 'limit'] : n.weights.map((_, i) => String(i))
+  const ids = portIds(n)
   const middle = size(n).h / 2
   return ids.map((id, i) => ({ id, y: middle + (i - (ids.length - 1) / 2) * PORT }))
 }
@@ -49,6 +59,17 @@ export function clean(g: RuleGraph): RuleGraph {
       const at = { id: n.id, x: Math.round(n.x), y: Math.round(n.y) }
       if (n.type === 'model') return { ...at, type: n.type, credential_id: n.credential_id, model: n.model }
       if (n.type === 'split') return { ...at, type: n.type, weights: n.weights, on_limit: n.on_limit }
+      if (n.type === 'router')
+        return {
+          ...at,
+          type: n.type,
+          credential_id: n.credential_id,
+          model: n.model.trim(),
+          instructions: n.instructions.trim(),
+          routes: n.routes.map((r) => ({ name: r.name.trim(), description: r.description.trim() })),
+          min_probability: n.min_probability,
+          on_limit: n.on_limit,
+        }
       return { ...at, type: n.type }
     }),
     edges: g.edges.map(({ from, port, to }) => ({ from, port, to })),
@@ -114,7 +135,7 @@ export function insert(g: RuleGraph, wire: RuleEdge, kind: RuleNodeKind): { g: R
   if (target.x > source.x && room < 0) g = { ...g, nodes: g.nodes.map((n) => (n.x >= target.x && n.id !== source.id ? { ...n, x: n.x - room } : n)) }
   const made = add(g, kind, { x, y: target.y + size(target).h / 2 - s.h / 2 }, wire)
   let next = made.g
-  for (const p of ports(kind)) if (kind.type === 'model' || p.id === '0') next = connect(next, made.id, p.id, wire.to)
+  for (const p of ports(kind)) if (kind.type === 'model' || p.id === '0' || p.id === 'else') next = connect(next, made.id, p.id, wire.to)
   return { g: next, id: made.id }
 }
 
@@ -127,7 +148,7 @@ export function remove(g: RuleGraph, ids: Iterable<string>): RuleGraph {
       const to = wireOf(g, id, port)?.to
       return to === id ? undefined : to
     }
-    const on = n.type === 'split' ? ports(n).map((p) => out(p.id)).find(Boolean) : out('fail')
+    const on = n.type !== 'model' ? ports(n).map((p) => out(p.id)).find(Boolean) : out('fail')
     const edges = g.edges.flatMap((e) => {
       if (e.from === id) return []
       if (e.to !== id) return [e]
@@ -139,7 +160,7 @@ export function remove(g: RuleGraph, ids: Iterable<string>): RuleGraph {
   return g
 }
 
-/** Change what a node does. Branches keep their wires: `kept` lists the old index of each new branch. */
+/** Change what a node does. Branches and routes keep their wires: `kept` lists the old index of each new one. */
 export function change(g: RuleGraph, id: string, kind: RuleNodeKind, kept?: (number | null)[]): RuleGraph {
   const nodes = g.nodes.map((n) => {
     if (n.id !== id) return n
@@ -149,7 +170,7 @@ export function change(g: RuleGraph, id: string, kind: RuleNodeKind, kept?: (num
   })
   if (!kept) return { ...g, nodes }
   const edges = g.edges.flatMap((e) => {
-    if (e.from !== id) return [e]
+    if (e.from !== id || e.port === 'else') return [e]
     const i = kept.indexOf(Number(e.port))
     return i < 0 ? [] : [{ ...e, port: String(i) }]
   })
@@ -225,7 +246,7 @@ export function tidy(g: RuleGraph): RuleGraph {
 export const laidOut = (g: RuleGraph) => (g.nodes.length > 1 && g.nodes.every((n) => n.x === g.nodes[0].x && n.y === g.nodes[0].y) ? tidy(g) : g)
 
 /** The line of a wire and its middle. One that goes back runs along `lane`, below the nodes. */
-export function route(x1: number, y1: number, x2: number, y2: number, lane: number, lead = LEAD) {
+export function route(x1: number, y1: number, x2: number, y2: number, lane: number, lead: number) {
   let x = x1 + lead
   if (x2 >= x + 24) {
     const bend = Math.max(30, (x2 - x) * 0.55)
@@ -263,18 +284,27 @@ export function laneOf(g: RuleGraph, e: RuleEdge) {
 }
 
 /** Whether a wire goes back rather than on. */
-export const goesBack = (g: RuleGraph, e: RuleEdge) => nodeOf(g, e.to)!.x < nodeOf(g, e.from)!.x + size(nodeOf(g, e.from)!).w + LEAD + 24
+export const goesBack = (g: RuleGraph, e: RuleEdge) => {
+  const from = nodeOf(g, e.from)!
+  return nodeOf(g, e.to)!.x < from.x + size(from).w + leadOf(from) + 24
+}
 
-export type Problem = 'model' | 'provider' | 'start'
+export type Problem = 'model' | 'provider' | 'routes' | 'start'
+
+/** Every route has a name, and no two the same: the model answers with it. */
+const named = (routes: { name: string }[]) => new Set(routes.map((r) => r.name.trim()).filter(Boolean)).size === routes.length
 
 /** What keeps a rule from being saved: by node, the start among them. */
-export function problems(g: RuleGraph, providers: { id: string }[]): Map<string, Problem> {
+export function problems(g: RuleGraph, providers: { id: string; chats: boolean; decides: boolean }[]): Map<string, Problem> {
   const found = new Map<string, Problem>()
   const reached = reachable(g)
   for (const n of g.nodes) {
-    if (n.type === 'model' && !providers.some((p) => p.id === n.credential_id)) found.set(n.id, 'provider')
-    else if (n.type === 'model' && !n.model.trim()) found.set(n.id, 'model')
-    else if (n.type === 'start' && !g.nodes.some((m) => m.type === 'model' && reached.has(m.id))) found.set(n.id, 'start')
+    if (n.type === 'model' || n.type === 'router') {
+      const p = providers.find((p) => p.id === n.credential_id)
+      if (!p || !(n.type === 'model' ? p.chats !== false : p.decides)) found.set(n.id, 'provider')
+      else if (!n.model.trim()) found.set(n.id, 'model')
+      else if (n.type === 'router' && !named(n.routes)) found.set(n.id, 'routes')
+    } else if (n.type === 'start' && !g.nodes.some((m) => m.type === 'model' && reached.has(m.id))) found.set(n.id, 'start')
   }
   return found
 }

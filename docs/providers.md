@@ -32,6 +32,7 @@ Pick one under **Providers › Add provider**; keys and credentials are stored e
 | ElevenLabs | `elevenlabs` | API key with Speech to Text and Text to Speech access | Speech only: Scribe (recordings and live) and text to speech; agents cannot chat with it |
 | Cohere | `cohere` | API key | Speech to text only (Cohere Transcribe); agents cannot chat with it |
 | DashScope | `dashscope` | Alibaba Cloud Model Studio API key (international) | Speech only: Qwen3-ASR and Qwen3-TTS; agents cannot chat with it. For a key of another region set the custom endpoint |
+| TypeSafe | `typesafe` | API key | [Routing](#routers) only: its System One models (Jev) decide and write no text; agents cannot chat with it. Default `jev-latest` |
 | From a plugin | `plugin` | As the plugin says | An API described by a plugin that is installed for the whole organization; see [Model providers](plugins.md#model-providers) |
 | Echo | `echo` | none | Offline testing only: not offered under Add provider; create it through the API (`POST /api/orgs/{org}/providers` with `"kind": "echo"`) |
 
@@ -60,7 +61,7 @@ Gateways and Anthropic can point at another address with **Custom endpoint** (fo
 | Requests per day | `requests_per_day` | Answered requests of the last 24 hours, plus those running |
 | Longest wait | `max_wait_secs` | How long a request waits for room, 0–3600 seconds (default 300). 0 never waits |
 
-A request over a limit waits its turn, first come, first served; the chat says so meanwhile. When the longest wait is over, or the day is used up, the run moves on to another model (a model rule's or a fallback) or ends with an error that names the limit. Agent turns, compaction, memory and skill reviews, the eval judge and embeddings count toward the limits; speech to text, **Test** and the model list do not. An embedding waits at most 10 seconds, then the search goes by keywords. The last minute and the running requests are counted in memory, so a restart of the server starts them from zero. Repeats the server makes itself after a 429 or 5xx are not counted again.
+A request over a limit waits its turn, first come, first served; the chat says so meanwhile. When the longest wait is over, or the day is used up, the run moves on to another model (a model rule's or a fallback) or ends with an error that names the limit. Agent turns, compaction, memory and skill reviews, the eval judge, routers and embeddings count toward the limits; speech to text, **Test** and the model list do not. An embedding waits at most 10 seconds, then the search goes by keywords. The last minute and the running requests are counted in memory, so a restart of the server starts them from zero. Repeats the server makes itself after a 429 or 5xx are not counted again.
 
 **Usage and limits** shows how many requests run and wait right now, and the last minute, beside the limits. In the API, `PATCH /api/providers/{id}` with `{"limits": {"max_concurrent": 2, "requests_per_minute": 60}}` replaces all of a provider's limits (`{}` clears them), `POST /api/orgs/{org}/providers` takes `limits` too, and the lists return them.
 
@@ -72,8 +73,9 @@ Every request comes in at **Request** and follows the wires:
 
 - A **model** node has two outputs. A run that is on the model leaves along **fails** when it fails (the errors that move on are those of [model fallbacks](agents.md#model-fallbacks-and-budgets)) and along **at limit** when its provider has no room under the limits above. The two can lead to different models.
 - A **split** node gives each conversation one of its branches, as often as the branch's weight (1–100) says. The conversation stays on that branch, so the prompt cache keeps working.
+- A **router** node has a System One model read each message and pick one of its routes; see [Routers](#routers).
 
-Without a wire on **fails**, another branch of a split on the way takes over, then the models that were passed over only because they were full, then the agent's own model fallbacks. Without a wire on **at limit**, another branch of a split takes over when the split says **Another branch** (`next`, the default); with **Wait** (`wait`), and outside splits, the run waits for room up to the provider's longest wait, which then counts as a failure. When every model along the **at limit** wires is full, the run takes whichever has room first. Wires may lead back: a model that failed is not tried again in the same run. A run that moved on stays on that model until it ends; the next run starts from the rule again.
+Without a wire on **fails**, another branch of a split or route of a router on the way takes over, then the models that were passed over only because they were full, then the agent's own model fallbacks. Without a wire on **at limit**, another branch of a split takes over when the split says **Another branch** (`next`, the default), and the next likeliest route of a router when it says **Next likeliest** (`next` too); with **Wait** (`wait`), and outside splits and routers, the run waits for room up to the provider's longest wait, which then counts as a failure. When every model along the **at limit** wires is full, the run takes whichever has room first. Wires may lead back: a model that failed is not tried again in the same run. A run that moved on stays on that model until it ends; the next run starts from the rule again.
 
 On the canvas, **+** at an output adds what comes next; drag from an output to a node to connect it, or onto the canvas to add one there. Point at a wire to insert a node into it or delete it. The panel beside the canvas sets the same connections without dragging. Undo is <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Z</kbd>, save <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>S</kbd>, duplicate <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>D</kbd>. Changes that are not saved stay in the browser tab.
 
@@ -101,11 +103,46 @@ In the API: `GET` and `POST /api/orgs/{org}/model-rules`, `PUT` and `DELETE /api
 }
 ```
 
-Wires leave from `out` of the start, `fail` and `limit` of a model, and the index of a branch of a split; each output has at most one. A rule has up to 40 nodes, exactly one of them the start, and a split up to 10 branches. Nodes may have an `x` and `y`; without any the canvas lays them out. The answer also lists `models`, those requests can reach. Agents take `model_rule_id` when they are created and changed; `null` goes back to `credential_id` and `model`.
+Wires leave from `out` of the start, `fail` and `limit` of a model, the index of a branch of a split, and the index of a route or `else` of a router; each output has at most one. A rule has up to 40 nodes, exactly one of them the start, and a split up to 10 branches. Nodes may have an `x` and `y`; without any the canvas lays them out. The answer also lists `models`, those requests can reach. Agents take `model_rule_id` when they are created and changed; `null` goes back to `credential_id` and `model`.
+
+### Routers
+
+A **router** in a model rule sends each message to the model that suits it: hard work to a strong model, small talk to a fast one. A **System One** model decides. Such a model (a decision model) reads the message and a question with named answers, and says how likely each answer is; it writes no text, so it is fast and cheap. These providers have them:
+
+| Provider | Models |
+|---|---|
+| TypeSafe | `jev-latest` (default), `jev-preview`, or a version such as `jev-1.16` |
+| OpenRouter, OrcaRouter | `typesafe/jev-1.13` (default), or another decision model |
+| OpenAI-compatible | what the server offers at `/systemone` under the base URL: Ollama 0.35 or later (`http://…:11434/v1`) with `nimble` or `clef` |
+| Echo | `echo`, for tests: it takes the first route whose name is in the message |
+
+`typesafe/jev-router` on OpenRouter is not one of them: it is a model that chats, for model nodes.
+
+Give each **route** a name and say **which requests go there**; the model reads both. The **question** is optional (“Which route fits this request best?”). With **How likely a route has to be** above 0%, a message whose likeliest route stays below it leaves along **else**. So does one the model did not decide: an error, no room under its provider's limits within 5 seconds, or no answer within 15 seconds. The run never fails because of its router. When the likeliest route has no wire, **else** is taken too; without a wire on **else**, the likeliest route that has one. **Try a message** shows the probabilities and where a message goes, before the rule is saved.
+
+The router decides once per run, as the message arrives, and the run stays on that route's model until it ends, tool calls and approvals included. When that model fails, the next likeliest route takes over, and **else** last. As the next message may go to another model, a long conversation can lose its prompt cache; to keep conversations on one model, use a split.
+
+What the router's provider gets: the last message (up to 24,000 bytes), the names and types of its attachments, up to four messages before it (1,500 bytes each), the question, and the routes. It gets no tool calls, tool results or files. Memory and skill reviews and the eval judge go through the router as well, with their own request and instructions. The tokens count toward the agent's budget and the provider's use and limits; those of **Try a message** do not.
+
+In the graph:
+
+```json
+{
+  "id": "r", "type": "router", "credential_id": "…", "model": "jev-latest",
+  "instructions": "",
+  "routes": [
+    { "name": "Hard", "description": "Coding, analysis, planning" },
+    { "name": "Simple", "description": "Greetings, short questions" }
+  ],
+  "min_probability": 0.6, "on_limit": "next"
+}
+```
+
+Its outputs are `0`, `1`, … and `else`. It has 2 to 10 routes with names of their own (up to 60 characters), descriptions of up to 500 and a question of up to 2,000 characters. `POST /api/orgs/{org}/model-rules/try-router` with `{"router": {…}, "text": "…"}` (admins) answers with `probabilities`, in the order of the routes, and `latency_ms`.
 
 ### Embeddings and speech
 
-**Embeddings** (agent memory) use one provider and model per organization. Supported: Voyage AI (default `voyage-4`; also `voyage-4-large`, `voyage-4-lite`, `voyage-code-4`, `voyage-3.5`, …, sent with `input_type` query or document), Gemini and Vertex AI (default `gemini-embedding-001`), Bedrock (`amazon.titan-embed-text-v2:0`, or `cohere.*`), OpenCode Zen and Go (default `qwen3-embedding-8b`; the panel lists the embedding models your plan offers, such as `text-embedding-3-small` and `gemini-embedding-2`), and the OpenAI-compatible `/embeddings` endpoint of other gateways and `openai_compat` (OpenRouter, Vercel and OrcaRouter default `openai/text-embedding-3-small`, OpenAI `text-embedding-3-small`, Venice `text-embedding-bge-m3`). Anthropic, ChatGPT (Codex), ElevenLabs, Cohere, DashScope, SubQ, Groq, Cerebras, DeepSeek, Moonshot, Z.ai, Canopy Wave and Coral Bricks have no embeddings API. Changing the model re-embeds memories as agents next use them.
+**Embeddings** (agent memory) use one provider and model per organization. Supported: Voyage AI (default `voyage-4`; also `voyage-4-large`, `voyage-4-lite`, `voyage-code-4`, `voyage-3.5`, …, sent with `input_type` query or document), Gemini and Vertex AI (default `gemini-embedding-001`), Bedrock (`amazon.titan-embed-text-v2:0`, or `cohere.*`), OpenCode Zen and Go (default `qwen3-embedding-8b`; the panel lists the embedding models your plan offers, such as `text-embedding-3-small` and `gemini-embedding-2`), and the OpenAI-compatible `/embeddings` endpoint of other gateways and `openai_compat` (OpenRouter, Vercel and OrcaRouter default `openai/text-embedding-3-small`, OpenAI `text-embedding-3-small`, Venice `text-embedding-bge-m3`). Anthropic, ChatGPT (Codex), ElevenLabs, Cohere, DashScope, SubQ, Groq, Cerebras, DeepSeek, Moonshot, Z.ai, Canopy Wave, Coral Bricks and TypeSafe have no embeddings API. Changing the model re-embeds memories as agents next use them.
 
 **Speech to text** also uses one provider and model per organization (**Providers › Speech to text**), with an optional language (an ISO-639 code such as `ko`; empty detects it). It need not be the provider agents chat with. People dictate with the microphone button in the panel's chats, the iPhone, iPad and Mac app, and the Apple Watch app, and voice notes sent to agents on Telegram reach them as `(voice message) …` text.
 
@@ -127,7 +164,7 @@ Wires leave from `out` of the start, `fail` and `limit` of a model, and the inde
 
 Z.ai's transcription takes only WAV and MP3 of up to 30 seconds, which is not what browsers and phones record, so it is not offered.
 
-**Model types.** A model that chats cannot embed, and many that transcribe live take no recordings. The fields suggest only models of the type they need (`GET /api/providers/{id}/suggested-models?for=embedding` or `?for=speech`, which answers with `models` and `live_models`), and saving refuses a model known to be of another type, saying what it is. The type comes from the provider's model list where it states one (OpenRouter, Vercel, Venice, OpenCode Zen and Go, OrcaRouter, Bedrock, Gemini), otherwise from the model's name (`whisper-…`, `…-embedding-…`). When neither tells, as with a model of your own behind an OpenAI-compatible endpoint, the trial decides: saving embeds a sentence, transcribes half a second of silence and opens a live session. If a live model you left empty (the default) does not open, the setting is saved without live dictation and people record instead; one you typed in has to work.
+**Model types.** A model that chats cannot embed or route, and many that transcribe live take no recordings. The fields suggest only models of the type they need (`GET /api/providers/{id}/suggested-models?for=embedding`, `?for=decision`, or `?for=speech`, which answers with `models` and `live_models`), and saving refuses a model known to be of another type, saying what it is. The type comes from the provider's model list where it states one (OpenRouter, Vercel, Venice, OpenCode Zen and Go, OrcaRouter, Bedrock, Gemini), otherwise from the model's name (`whisper-…`, `…-embedding-…`, `jev-…`). When neither tells, as with a model of your own behind an OpenAI-compatible endpoint, the trial decides: saving embeds a sentence, transcribes half a second of silence and opens a live session. If a live model you left empty (the default) does not open, the setting is saved without live dictation and people record instead; one you typed in has to work.
 
 Live dictation goes through the control plane, so the provider's key never reaches a browser or device: the client opens `GET /api/orgs/{org}/speech/live?sample_rate=16000` (WebSocket), sends 16-bit little-endian mono PCM as binary messages and `{"type":"commit"}` or `{"type":"stop"}`, and gets `ready`, `partial` and `final` messages. Recordings go to `POST /api/orgs/{org}/speech/transcribe` as the request body (up to 25 MB), and the answer is `{"text": …}`. One live dictation runs for at most 15 minutes.
 

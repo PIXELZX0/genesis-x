@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { useState } from 'react'
-import { api, type Provider, type ProviderQuota, type ProviderUsage as Usage, type QuotaWindowKind, type UsageTally, type UseLimits } from '../api'
+import { api, ruleProviders, type Provider, type ProviderQuota, type ProviderUsage as Usage, type QuotaWindowKind, type UsageTally, type UseLimits } from '../api'
 import { compact, until } from '../format'
 import { useOrg } from '../ctx'
 import { t, tr } from '../i18n'
@@ -104,7 +104,7 @@ export function ProviderUsage({ providers }: { providers: Provider[] }) {
     }
   }
   const byId = new Map(q.data?.map((u) => [u.id, u]))
-  const rows = providers.filter((p) => p.chats !== false && byId.has(p.id))
+  const rows = ruleProviders(providers).filter((p) => byId.has(p.id))
   if (rows.length === 0) return null
 
   return (

@@ -58,6 +58,8 @@ impl Row {
             "transcribes": can(ProviderKind::transcribes),
             "transcribes_live": can(ProviderKind::transcribes_live),
             "speaks": can(ProviderKind::speaks),
+            "decides": can(ProviderKind::decides),
+            "decision_model": kind.as_ref().and_then(ProviderKind::default_decision_model),
             "plugin": plugin,
         })
     }

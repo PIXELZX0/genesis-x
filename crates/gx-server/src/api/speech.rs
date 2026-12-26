@@ -517,15 +517,17 @@ pub async fn transcribe_for_agent(st: &AppState, agent: Uuid, audio: Audio) -> a
 
 #[derive(Deserialize)]
 pub struct ModelsQuery {
-    /// `embedding` (default), `speech` (speech to text) or `voice` (text to speech).
+    /// `embedding` (default), `speech` (speech to text), `voice` (text to speech) or
+    /// `decision` (System One, for the routers of model rules).
     r#for: Option<String>,
     /// For `voice`: the model whose voices are wanted.
     model: Option<String>,
 }
 
 /// Model ids a provider offers for embeddings, speech to text (recordings in `models`,
-/// live in `live_models`) or text to speech (with the `voices` of a model), as suggestions for the model fields. Only models of the type
-/// the field needs, and the provider's default where it does not list any.
+/// live in `live_models`), text to speech (with the `voices` of a model) or decisions, as
+/// suggestions for the model fields. Only models of the type the field needs, and the
+/// provider's default where it does not list any.
 pub async fn provider_models(
     State(st): State<AppState>,
     actor: Actor,
@@ -555,6 +557,10 @@ pub async fn provider_models(
         let model =
             trimmed(q.model.as_deref()).or_else(|| p.kind.default_speech_model().map(String::from)).unwrap_or_default();
         return Ok(Json(json!({ "models": models, "voices": p.voices(&model).await })));
+    }
+    if q.r#for.as_deref() == Some("decision") {
+        let models = if p.kind.decides() { p.catalog().await.of_type(ModelType::Decision) } else { vec![] };
+        return Ok(Json(json!({ "models": models })));
     }
     let models = if p.kind.embeds() { p.catalog().await.of_type(ModelType::Embedding) } else { vec![] };
     Ok(Json(json!({ "models": models })))
