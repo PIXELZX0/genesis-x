@@ -71,9 +71,14 @@ pub fn own_origin<'a>(st: &AppState, headers: &'a axum::http::HeaderMap) -> Resu
 }
 
 /// What an API key's scopes allow. `*` = everything the user can do, `read` = GET only,
-/// `run` = read + start tasks / send messages (with attachments) / cancel.
+/// `run` = read + start tasks / send messages (with attachments) / cancel, `apis` = call
+/// the APIs plugins add, and nothing else.
 fn scope_allows(scopes: &[String], method: &axum::http::Method, path: &str) -> bool {
     if scopes.iter().any(|s| s == "*") {
+        return true;
+    }
+    let plugin_api = crate::plugin_api::is_path(path);
+    if plugin_api && scopes.iter().any(|s| s == "apis") {
         return true;
     }
     let read = method == axum::http::Method::GET;
@@ -84,7 +89,7 @@ fn scope_allows(scopes: &[String], method: &axum::http::Method, path: &str) -> b
         || path.ends_with("/messages")
         || path.ends_with("/attachments")
         || path.ends_with("/cancel");
-    method == axum::http::Method::POST && run_path && scopes.iter().any(|s| s == "run")
+    method == axum::http::Method::POST && run_path && !plugin_api && scopes.iter().any(|s| s == "run")
 }
 
 impl FromRequestParts<AppState> for Actor {
@@ -170,5 +175,8 @@ mod tests {
         assert!(scope_allows(&s(&["run"]), &Method::POST, "/api/agents/x/tasks"));
         assert!(scope_allows(&s(&["run"]), &Method::POST, "/api/sessions/x/attachments"));
         assert!(!scope_allows(&s(&["run"]), &Method::POST, "/api/orgs/x/vms"));
+        assert!(scope_allows(&s(&["apis"]), &Method::POST, "/api/orgs/x/plugin-api/crm/contacts"));
+        assert!(!scope_allows(&s(&["apis"]), &Method::GET, "/api/orgs/x/agents"));
+        assert!(!scope_allows(&s(&["run"]), &Method::POST, "/api/orgs/x/plugin-api/crm/tasks"));
     }
 }

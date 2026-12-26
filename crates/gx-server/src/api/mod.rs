@@ -32,7 +32,7 @@ pub mod widgets;
 
 use crate::state::AppState;
 use axum::{
-    routing::{delete, get, post, put},
+    routing::{any, delete, get, post, put},
     Router,
 };
 
@@ -115,6 +115,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/orgs/{org}/plugins", get(plugins::org_list).post(plugins::org_install))
         .route("/api/org-plugins/{pid}", axum::routing::patch(plugins::org_update).delete(plugins::org_remove))
         .route("/api/org-plugins/{pid}/update", post(plugins::org_upgrade))
+        // The APIs plugins add
+        .route("/api/orgs/{org}/plugin-api/{plugin}", any(crate::plugin_api::serve))
+        .route("/api/orgs/{org}/plugin-api/{plugin}/", any(crate::plugin_api::serve))
+        .route("/api/orgs/{org}/plugin-api/{plugin}/{*path}", any(crate::plugin_api::serve))
         // Mail servers (agents send email through them)
         .route("/api/orgs/{org}/mail-servers", get(mail::list).post(mail::create))
         .route("/api/mail-servers/{id}", axum::routing::patch(mail::update).delete(mail::delete))

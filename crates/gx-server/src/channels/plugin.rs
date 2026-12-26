@@ -108,7 +108,7 @@ impl Bridge {
     /// Call one of the bridge's tools on the agent's default computer.
     pub async fn call(&self, st: &AppState, tool: &str, args: Value) -> Result<Value, String> {
         let vm = default_vm(st, self.agent).await?;
-        self.set.call_json(st, &vm, tool, args).await
+        self.set.call_json(st, Some(&vm), tool, args).await
     }
 }
 

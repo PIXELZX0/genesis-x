@@ -936,6 +936,8 @@ export interface CatalogPlugin {
   hooks?: PluginHook[]
   /** Model providers it offers, once it is installed for the whole organization. */
   providers?: { name: string; title: string }[]
+  /** An HTTP API it adds, once it is installed for the whole organization. */
+  api?: PluginApi | null
   vars: PluginVar[]
   files?: number
   size?: number
@@ -960,6 +962,17 @@ export interface PluginRepo {
   synced_at: string | null
   error: string | null
   created_at: string
+}
+
+/** The HTTP API a plugin adds. `base_url`, `vm_id` and `open` are there for the organization's copy. */
+export interface PluginApi {
+  title?: string | null
+  description?: string | null
+  /** Its server runs on a computer an admin picks (`vm_id`). */
+  needs_computer: boolean
+  routes: { method: string; path: string; description?: string; access: 'member' | 'admin' | 'public'; open?: boolean }[]
+  base_url?: string
+  vm_id?: string | null
 }
 
 export interface PluginHook {
@@ -987,6 +1000,8 @@ export interface InstalledPlugin {
   hooks?: PluginHook[]
   /** Model providers it offers, once it is installed for the whole organization. */
   providers?: { name: string; title: string }[]
+  /** An HTTP API it adds, once it is installed for the whole organization. */
+  api?: PluginApi | null
   vars: (PluginVar & { set: boolean })[]
   update: { version: string | null } | null
   repo_removed: boolean

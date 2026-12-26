@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin packages **skills** (instructions, with any scripts and files they use) and **MCP servers** for agents. It can also add [channels](#channels), [hooks](#hooks) and [model providers](#model-providers). Plugins come from GitHub repositories:
+A plugin packages **skills** (instructions, with any scripts and files they use) and **MCP servers** for agents. It can also add [channels](#channels), [hooks](#hooks), [model providers](#model-providers) and an [HTTP API](#http-api). Plugins come from GitHub repositories:
 
 - Every organization has the official repository, [PIXELZX0/genesis-x-plugins](https://github.com/PIXELZX0/genesis-x-plugins). It cannot be removed.
 - Organization owners and admins add community repositories under **Plugins** (`owner/repo`, `owner/repo@ref`, or a github.com URL). Any public repository in the format below works, including Claude Code plugin marketplaces.
@@ -96,5 +96,55 @@ Every field is optional.
 - A plugin cannot be removed while the organization has providers from it; delete those first.
 - They are for chat models. Embeddings and speech need a built-in provider.
 - In the API: `GET /api/orgs/{org}/plugin-providers` lists what is offered, and `POST /api/orgs/{org}/providers` takes `"kind": "plugin"` with `plugin_id` and `plugin_provider`.
+
+## HTTP API
+
+A plugin can add an **HTTP API** to Genesis X with `api` in its `plugin.json` (inline, or the path of a JSON file). Install the plugin for the whole organization; its routes are then at `<public URL>/api/orgs/{org}/plugin-api/{plugin}/…`. The **API** button under **Plugins › For the organization** shows the address and the routes, and there admins pick the computer the API runs on.
+
+```json
+{
+  "name": "acme-crm",
+  "version": "1.0.0",
+  "api": {
+    "title": "Acme CRM",
+    "description": "Your CRM's contacts, for your own apps and forms.",
+    "command": "python3",
+    "args": ["${GX_PLUGIN_ROOT}/api.py"],
+    "env": { "CRM_TOKEN": "${CRM_TOKEN}" },
+    "workers": 2,
+    "routes": [
+      { "method": "GET", "path": "/contacts/{id}", "description": "One contact" },
+      { "method": "POST", "path": "/contacts", "description": "Add a contact", "access": "admin" },
+      { "method": "POST", "path": "/webhook", "description": "New leads from the website", "access": "public" }
+    ]
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `command`, `args`, `env` or `url`, `headers` | The server that answers: an MCP server, as in `.mcp.json`. A stdio one runs on the computer an admin picks, an http one is called from the control plane. `${VAR}` placeholders are settings filled in at install |
+| `workers` | Processes of a stdio server, 1 (default) to 8. Each answers one request at a time and shares no memory with the others |
+| `routes` | At least one, at most 100, tried in order. `method` may be `ANY`; `{name}` in `path` takes one segment, a last `{*rest}` the rest. `"GET /contacts"` is short for method and path |
+| `access` | Who may call a route, or all of them when set next to `routes`: `member` (default), `admin` or `public` |
+| `use` | On a route: Genesis X answers it instead of the plugin's server (below) |
+
+The server has one tool, `request`. It gets `method`, `path`, `route` (`"GET /contacts/{id}"`), `params`, `query`, `query_string`, `headers`, `body` (text exactly as sent, or null with `body_base64`), `caller` (`user_id`, `name`, `role`, `via`; null on an open public route) and `base_url`. It returns `{"status", "headers", "body"}`, where an object or list becomes JSON and a string text, or `body_base64` for bytes.
+
+- Callers send an API key (`Authorization: Bearer`) or are signed in to the panel. The key scope **Plugin APIs** (`apis`) allows these routes and nothing else, so give that one to other services.
+- A `public` route needs a sign-in like the others until an admin turns on **Open the public routes**. An update that adds public routes does not open the new ones. An open route is called by anyone: the plugin has to check the sender, for example by a signature over `body`.
+- The plugin never sees the caller's cookies or Genesis X API key. Of its response headers only common ones pass (no `Set-Cookie`), and its pages run in a sandbox apart from the panel.
+- Requests are at most 5 MB, and an answer takes at most 120 seconds. One API works on 32 requests at a time; more get a 503. A failure of the plugin is a 502, whose reason only signed-in callers see. Answers are not streamed.
+- The server starts with the first request. A new version, setting or computer replaces it.
+
+### The organization's models
+
+A route with `"use": "openai.models"` (`GET`) or `"use": "openai.chat_completions"` (`POST`) is answered by Genesis X with the organization's providers, in OpenAI's format. An API of only such routes needs no server and no computer, answers stream, and provider keys do not leave Genesis X. These routes cannot be `public`.
+
+The official `model-gateway` plugin is this and nothing more: install it for the organization, make a key with the scope **Plugin APIs**, and point an OpenAI client at `<address>/v1`.
+
+- `model` is `<provider>/<model>`, `rule/<name>` for a [model rule](providers.md), or a model id alone when a provider lists it. The response header `x-gx-model` names the model that answered.
+- Streaming, tools, pictures as `data:` URLs, `reasoning_effort` and token limits work. Sampling settings such as `temperature` are ignored. `n` above 1, `stop`, a forced `tool_choice` and JSON response formats are refused.
+- Calls keep to the provider's limits and count toward its usage, but not toward an agent's token budget.
 
 A marketplace entry may also point at another GitHub repository (`{"source": "github", "repo": "owner/repo"}`, or `url`/`git-subdir` with a github.com URL), which is fetched on install. A repository without a marketplace file but with a plugin at its root is one plugin. Private repositories and hosts other than GitHub are not supported. The official repository's `plugin-authoring` plugin documents the format in full.

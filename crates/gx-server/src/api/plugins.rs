@@ -11,6 +11,7 @@ use crate::{
     audit::{self, By},
     auth::Actor,
     error::{bad, ApiResult, AppError},
+    plugin_api::{self, Decl, Endpoint},
     plugins::{self, Plugin, Source, Var},
     rbac::org_access,
     state::AppState,
@@ -298,11 +299,15 @@ struct InstalledRow {
     hooks: Value,
     providers: Value,
     agent_id: Option<Uuid>,
+    org_id: Uuid,
+    api: Option<Value>,
+    api_vm: Option<Uuid>,
+    api_open: Vec<String>,
 }
 
 const INSTALLED_COLS: &str =
     "id, repo_id, source, name, version, description, digest, skills, mcp_servers, vars, env_enc,
-     enabled, installed_at, updated_at, channels, hooks, providers, agent_id";
+     enabled, installed_at, updated_at, channels, hooks, providers, agent_id, org_id, api, api_vm, api_open";
 
 /// Latest digests and versions in the organization's catalogs, by (repository, plugin).
 async fn latest(st: &AppState, org: Uuid) -> ApiResult<HashMap<(Uuid, String), (Option<String>, Option<String>)>> {
@@ -345,6 +350,11 @@ fn installed_json(
         };
         newer.then(|| json!({ "version": v }))
     });
+    // Only the organization's copy serves the plugin's API.
+    let api = r.api.and_then(|a| serde_json::from_value::<Decl>(a).ok()).map(|d| match r.agent_id {
+        None => plugin_api::installed_summary(st, r.org_id, &r.name, &d, r.api_vm, &r.api_open),
+        Some(_) => plugin_api::summary(&d),
+    });
     json!({
         "id": r.id, "repo_id": r.repo_id, "source": r.source, "name": r.name, "version": r.version,
         "description": r.description, "digest": r.digest, "enabled": r.enabled, "installed_at": r.installed_at,
@@ -356,6 +366,7 @@ fn installed_json(
         "channels": plugins::channel_summary(r.channels.as_object().unwrap_or(&Map::new())),
         "hooks": plugins::hook_summary(&serde_json::from_value::<Vec<plugins::HookDef>>(r.hooks).unwrap_or_default()),
         "providers": plugins::provider_summary(r.providers.as_object().unwrap_or(&Map::new())),
+        "api": api,
         "vars": vars,
         "update": update,
         "repo_removed": r.repo_id.is_none(),
@@ -466,8 +477,8 @@ async fn insert(
     let pid = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO agent_plugins (id, agent_id, org_id, repo_id, source, name, version, description, digest, skills,
-                                    mcp_servers, vars, bundle, env_enc, installed_by, channels, hooks, providers)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)",
+                                    mcp_servers, vars, bundle, env_enc, installed_by, channels, hooks, providers, api)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)",
     )
     .bind(pid)
     .bind(agent)
@@ -487,6 +498,7 @@ async fn insert(
     .bind(Value::Object(p.channels.clone()))
     .bind(json!(p.hooks))
     .bind(Value::Object(p.providers.clone()))
+    .bind(p.api.as_ref().map(|a| json!(a)))
     .execute(&st.db)
     .await
     .map_err(|e| match AppError::from(e) {
@@ -621,9 +633,52 @@ async fn load_org_installed(st: &AppState, actor: &Actor, pid: Uuid) -> ApiResul
 pub struct Patch {
     enabled: Option<bool>,
     env: Option<HashMap<String, Option<String>>>,
+    /// The computer the plugin's API runs on; null for none.
+    #[serde(default, deserialize_with = "agents::double")]
+    api_vm: Option<Option<Uuid>>,
+    /// Open the API's public routes, as they are now, to callers who are not signed in.
+    api_public: Option<bool>,
+}
+
+/// Set up the API of a plugin installed for the organization.
+async fn patch_api(st: &AppState, pid: Uuid, o: &Owned, b: &Patch) -> ApiResult<()> {
+    if b.api_vm.is_none() && b.api_public.is_none() {
+        return Ok(());
+    }
+    let api: Option<Value> = sqlx::query_scalar("SELECT api FROM agent_plugins WHERE id = $1 AND agent_id IS NULL")
+        .bind(pid)
+        .fetch_optional(&st.db)
+        .await?
+        .flatten();
+    let decl: Decl = api
+        .and_then(|a| serde_json::from_value(a).ok())
+        .ok_or_else(|| bad("only a plugin with an API, installed for the whole organization, has this setting"))?;
+    if let Some(vm) = b.api_vm {
+        if let Some(vm) = vm {
+            let (ours,): (bool,) = sqlx::query_as("SELECT EXISTS (SELECT 1 FROM vms WHERE id = $1 AND org_id = $2)")
+                .bind(vm)
+                .bind(o.org)
+                .fetch_one(&st.db)
+                .await?;
+            if !ours {
+                return Err(bad("unknown computer"));
+            }
+        }
+        sqlx::query("UPDATE agent_plugins SET api_vm = $2 WHERE id = $1").bind(pid).bind(vm).execute(&st.db).await?;
+    }
+    if let Some(public) = b.api_public {
+        sqlx::query("UPDATE agent_plugins SET api_open = $2 WHERE id = $1")
+            .bind(pid)
+            .bind(if public { decl.public_routes() } else { Vec::new() })
+            .execute(&st.db)
+            .await?;
+    }
+    Ok(())
 }
 
 async fn apply_patch(st: &AppState, actor: &Actor, pid: Uuid, o: Owned, b: Patch) -> ApiResult<Json<Value>> {
+    let before = Endpoint::load(st, pid).await?;
+    patch_api(st, pid, &o, &b).await?;
     if let Some(enabled) = b.enabled {
         sqlx::query("UPDATE agent_plugins SET enabled = $2 WHERE id = $1")
             .bind(pid)
@@ -640,7 +695,15 @@ async fn apply_patch(st: &AppState, actor: &Actor, pid: Uuid, o: Owned, b: Patch
             .execute(&st.db)
             .await?;
     }
-    audit::record(&st.db, Some(o.org), By::User(actor), &o.action("update"), &o.label()).await;
+    if let Some(e) = before {
+        e.retire(st, Endpoint::load(st, pid).await?.as_ref());
+    }
+    let what = match b.api_public {
+        Some(true) => format!("{} · public API routes opened", o.label()),
+        Some(false) => format!("{} · public API routes closed", o.label()),
+        None => o.label(),
+    };
+    audit::record(&st.db, Some(o.org), By::User(actor), &o.action("update"), &what).await;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -670,9 +733,13 @@ async fn apply_upgrade(st: &AppState, actor: &Actor, pid: Uuid, o: Owned) -> Api
     let repo = o.repo.ok_or_else(|| bad("the repository this plugin came from was removed"))?;
     let (p, source) = fetch(st, o.org, repo, &o.name).await?;
     let env = merge_env(decrypt_env(st, o.env.as_deref()), &HashMap::new(), &p.vars);
+    let before = Endpoint::load(st, pid).await?;
+    // Routes that stay public stay open; the admin has not seen the new ones.
+    let public = p.api.as_ref().map(Decl::public_routes).unwrap_or_default();
     sqlx::query(
         "UPDATE agent_plugins SET source = $2, version = $3, description = $4, digest = $5, skills = $6, mcp_servers = $7,
-                                  vars = $8, bundle = $9, env_enc = $10, channels = $11, hooks = $12, providers = $13, updated_at = now()
+                                  vars = $8, bundle = $9, env_enc = $10, channels = $11, hooks = $12, providers = $13, api = $14,
+                                  api_open = ARRAY(SELECT r FROM unnest(api_open) r WHERE r = ANY($15)), updated_at = now()
          WHERE id = $1",
     )
     .bind(pid)
@@ -688,8 +755,13 @@ async fn apply_upgrade(st: &AppState, actor: &Actor, pid: Uuid, o: Owned) -> Api
     .bind(Value::Object(p.channels.clone()))
     .bind(json!(p.hooks))
     .bind(Value::Object(p.providers.clone()))
+    .bind(p.api.as_ref().map(|a| json!(a)))
+    .bind(&public)
     .execute(&st.db)
     .await?;
+    if let Some(e) = before {
+        e.retire(st, Endpoint::load(st, pid).await?.as_ref());
+    }
     if let Some(a) = &o.agent {
         enable_mcp(st, a.id, &p).await?;
     }
@@ -729,6 +801,7 @@ async fn apply_remove(st: &AppState, actor: &Actor, pid: Uuid, o: Owned) -> ApiR
             used.join(", ")
         )));
     }
+    let before = Endpoint::load(st, pid).await?;
     let mut tx = st.db.begin().await?;
     sqlx::query(
         "UPDATE agent_channels c SET plugin_id = other.id, updated_at = now()
@@ -743,6 +816,9 @@ async fn apply_remove(st: &AppState, actor: &Actor, pid: Uuid, o: Owned) -> ApiR
     .await?;
     sqlx::query("DELETE FROM agent_plugins WHERE id = $1").bind(pid).execute(&mut *tx).await?;
     tx.commit().await?;
+    if let Some(e) = before {
+        e.retire(st, None);
+    }
     audit::record(&st.db, Some(o.org), By::User(actor), &o.action("remove"), &o.label()).await;
     Ok(Json(json!({ "ok": true })))
 }

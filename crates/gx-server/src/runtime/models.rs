@@ -161,12 +161,30 @@ impl Lineup {
             .map(|f| Choice { credential: Some(f.credential_id), model: f.model })
             .collect();
         let decided = match &rule {
-            Some(g) => route::decide(st, agent.id, g, &state).await,
+            Some(g) => route::decide(st, Some(agent.id), g, &state).await,
             None => Decisions::new(),
         };
         Ok(Self::new(rule.as_ref(), &decided, own.clone(), fallbacks.clone(), key)
             .or_else(|| Self::new(None, &decided, own, fallbacks, key))
             .expect("an agent has a model"))
+    }
+
+    /// The models of a rule alone, for work no agent does. None when it leads to no model.
+    /// `state` is what its routers read.
+    pub async fn of_rule(
+        st: &AppState,
+        graph: serde_json::Value,
+        key: Uuid,
+        state: serde_json::Value,
+    ) -> Option<Self> {
+        let g: Graph = serde_json::from_value(graph).ok()?;
+        let decided = route::decide(st, None, &g, &state).await;
+        Self::new(Some(&g), &decided, Choice { credential: None, model: String::new() }, Vec::new(), key)
+    }
+
+    /// One model alone.
+    pub fn of_model(choice: Choice) -> Self {
+        Self::new(None, &Decisions::new(), choice, Vec::new(), Uuid::nil()).expect("one model")
     }
 
     fn choice(&self, i: usize) -> &Choice {

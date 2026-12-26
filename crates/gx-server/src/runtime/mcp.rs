@@ -208,7 +208,8 @@ impl McpSet {
         self.servers.is_empty()
     }
 
-    /// One server outside the agent's tools: a plugin channel's bridge, declared by
+    /// One server outside the agent's tools: a plugin channel's bridge or the server of a
+    /// plugin's API, declared by
     /// `config` in plugin `idx` of `plugins`. A stdio bridge runs on the VM under the
     /// process name `id`.
     pub fn bridge(plugins: Arc<PluginSet>, idx: usize, id: Uuid, name: &str, config: &Value) -> Option<Self> {
@@ -219,12 +220,18 @@ impl McpSet {
 
     /// Call a tool of the first server and return its result as JSON: its
     /// `structuredContent`, else its text parsed as JSON (or as a string).
-    pub async fn call_json(&self, st: &AppState, vm: &vmops::Vm, tool: &str, args: Value) -> Result<Value, String> {
+    pub async fn call_json(
+        &self,
+        st: &AppState,
+        vm: Option<&vmops::Vm>,
+        tool: &str,
+        args: Value,
+    ) -> Result<Value, String> {
         if self.servers.is_empty() {
             return Err("no server".into());
         }
         let resp = self
-            .rpc(st, Some(vm), 0, json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": tool, "arguments": args } }))
+            .rpc(st, vm, 0, json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": tool, "arguments": args } }))
             .await?;
         let r = &resp["result"];
         let text: Vec<&str> = r["content"]

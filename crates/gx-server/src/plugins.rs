@@ -21,10 +21,13 @@
 //! * `hooks/hooks.json` (or `hooks` in the manifest), in Claude Code's format: commands
 //!   run on the agent's computer before and after tool calls (`PreToolUse`,
 //!   `PostToolUse`). See `crate::runtime::plugin_hooks`.
+//! * `api` in the manifest (inline, or the path of a JSON file): an HTTP API the plugin
+//!   adds to Genesis X, answered by a server of the plugin. See `crate::plugin_api`.
 //!
 //! Repositories are downloaded as one tarball from codeload.github.com, so syncing costs
 //! no GitHub API calls. Plugins a marketplace takes from another GitHub repository
 //! (`github`, `url` and `git-subdir` sources) are fetched from that repository on install.
+use crate::plugin_api::{self, Decl};
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -513,6 +516,8 @@ pub struct Plugin {
     pub hooks: Vec<HookDef>,
     /// Model providers by name, checked (`gx_llm::CustomApi`).
     pub providers: Map<String, Value>,
+    /// An HTTP API it adds.
+    pub api: Option<Decl>,
     pub vars: Vec<Var>,
     pub files: usize,
     pub size: usize,
@@ -874,6 +879,14 @@ pub fn read_plugin(tree: &Tree, dir: &str, entry: &Value) -> Result<Plugin, Stri
         }
         _ => Map::new(),
     };
+    let api = match manifest.get("api").or(entry.get("api")) {
+        None | Some(Value::Null) => None,
+        Some(Value::String(p)) => {
+            let v = tree.json(&at(p))?.ok_or_else(|| format!("the API file {p} is missing"))?;
+            Some(Decl::parse(v.get("api").unwrap_or(&v)).map_err(|e| format!("{p}: {e}"))?)
+        }
+        Some(v) => Some(Decl::parse(v)?),
+    };
     // Hooks: hooks/hooks.json, and the manifest's `hooks` (inline, or files).
     let mut hooks = Vec::new();
     let declared = manifest.get("hooks").or(entry.get("hooks"));
@@ -891,10 +904,13 @@ pub fn read_plugin(tree: &Tree, dir: &str, entry: &Value) -> Result<Plugin, Stri
         return Err(format!("the plugin has more than {MAX_HOOKS} hooks"));
     }
 
-    // Settings come from the MCP configurations. Hook commands are run by bash, which
+    // Settings come from the configurations of its MCP servers and its API's. Hook commands are run by bash, which
     // reads `${NAME}` from the environment itself, so they add none.
     let mut found = BTreeMap::new();
     walk_strings(&Value::Object(mcp.clone()), &mut |s| placeholders(s, &mut found));
+    if let Some(a) = &api {
+        walk_strings(&json!(a.server), &mut |s| placeholders(s, &mut found));
+    }
     let vars = found.into_iter().map(|(name, required)| Var { name, required }).collect();
 
     let (bundle, files, size, digest) = bundle(tree, dir)?;
@@ -910,6 +926,7 @@ pub fn read_plugin(tree: &Tree, dir: &str, entry: &Value) -> Result<Plugin, Stri
         channels,
         hooks,
         providers,
+        api,
         vars,
         files,
         size,
@@ -964,6 +981,7 @@ pub fn summary(p: &Plugin) -> Value {
         "channels": channel_summary(&p.channels),
         "hooks": hook_summary(&p.hooks),
         "providers": provider_summary(&p.providers),
+        "api": p.api.as_ref().map(plugin_api::summary),
         "vars": p.vars,
         "files": p.files,
         "size": p.size,
@@ -989,7 +1007,7 @@ fn listing_summary(l: &Listing) -> Value {
         "author": author(e),
         "homepage": str_field(e, "homepage"),
         "category": str_field(e, "category"),
-        "skills": [], "mcp": [], "channels": [], "hooks": [], "providers": [], "vars": [],
+        "skills": [], "mcp": [], "channels": [], "hooks": [], "providers": [], "api": null, "vars": [],
     })
 }
 
@@ -1229,6 +1247,23 @@ mod tests {
         ]);
         let m = marketplace(&bad, &src()).unwrap();
         assert!(read_plugin(&bad, "", &m.plugins[0].entry).err().unwrap().contains("matcher"));
+    }
+
+    #[test]
+    fn reads_an_api() {
+        let read = |m: &str, f: &str| {
+            let t = tree(&[(".genesis-x/plugin.json", m), ("api.json", f)]);
+            read_plugin(&t, "", &json!({}))
+        };
+        let api = r#"{"title":"CRM","command":"python3","args":["${GX_PLUGIN_ROOT}/api.py"],"env":{"DB":"${CRM_DB}"},"routes":["GET /contacts"]}"#;
+        let p = read(&format!(r#"{{"name":"crm","api":{api}}}"#), "{}").unwrap();
+        // Its server's placeholders are settings of the plugin.
+        assert_eq!(p.vars.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["CRM_DB"]);
+        assert_eq!(summary(&p)["api"]["routes"][0]["path"], "/contacts");
+        assert!(read(r#"{"name":"crm","api":"./api.json"}"#, api).unwrap().api.is_some());
+        assert!(read(r#"{"name":"crm","api":"./nope.json"}"#, api).is_err());
+        assert!(read(r#"{"name":"crm","api":{"command":"x"}}"#, "{}").err().unwrap().contains("routes"));
+        assert!(read(r#"{"name":"crm"}"#, "{}").unwrap().api.is_none());
     }
 
     #[test]

@@ -117,9 +117,10 @@ function NewKey({ onClose }: { onClose: () => void }) {
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="ci-pipeline" autoFocus />
           </Field>
           <Field group label={t('keys.scope')}>
-            <div className="flex gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Choice title={t('scope.run')} sub={t('keys.runSub')} active={scope === 'run'} onClick={() => setScope('run')} />
               <Choice title={t('scope.read')} sub={t('keys.readSub')} active={scope === 'read'} onClick={() => setScope('read')} />
+              <Choice title={t('scope.apis')} sub={t('keys.apisSub')} active={scope === 'apis'} onClick={() => setScope('apis')} />
               <Choice title={t('scope.*')} sub={t('keys.fullSub')} active={scope === '*'} onClick={() => setScope('*')} />
             </div>
           </Field>

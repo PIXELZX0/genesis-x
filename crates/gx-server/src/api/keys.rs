@@ -54,8 +54,8 @@ pub async fn create(
         return Err(bad("name is required"));
     }
     let scopes = if b.scopes.is_empty() { vec!["*".to_string()] } else { b.scopes };
-    if scopes.iter().any(|s| !["*", "read", "run"].contains(&s.as_str())) {
-        return Err(bad("scopes are *, read or run"));
+    if scopes.iter().any(|s| !["*", "read", "run", "apis"].contains(&s.as_str())) {
+        return Err(bad("scopes are *, read, run or apis"));
     }
     let key = token("gx_live_");
     let prefix: String = key.chars().take(12).collect();

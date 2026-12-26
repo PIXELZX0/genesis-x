@@ -5,6 +5,7 @@ import { useSearchParams } from 'react-router-dom'
 import { api, del, patch, post, type CatalogPlugin, type InstalledPlugin, type PluginHook, type PluginRepo } from '../api'
 import { VarRow } from '../components/AgentPlugins'
 import { InstallPluginModal } from '../components/InstallPlugin'
+import { PluginApiModal, apiNeedsSetup } from '../components/PluginApi'
 import { Page } from '../components/Page'
 import { askConfirm } from '../components/dialogs'
 import { Button, Dot, Empty, ErrorText, Input, PageHeader, Panel, SearchBox, Tag, Toggle, cx } from '../components/ui'
@@ -116,13 +117,14 @@ function RepoSection({ repo, q, onInstall }: { repo: PluginRepo; q: string; onIn
   )
 }
 
-export function offerTags(p: { skills: unknown[]; mcp: unknown[]; vars: unknown[]; channels?: { title: string }[]; providers?: { title: string }[]; hooks?: PluginHook[] }) {
+export function offerTags(p: { skills: unknown[]; mcp: unknown[]; vars: unknown[]; channels?: { title: string }[]; providers?: { title: string }[]; api?: unknown; hooks?: PluginHook[] }) {
   const tags: string[] = []
   const n = (k: string, c: number) => tr(k, c === 1 ? 'one' : 'other', { n: c })
   if (p.skills.length) tags.push(n('plugins.skills', p.skills.length))
   if (p.mcp.length) tags.push(t('plugins.mcp', { n: p.mcp.length }))
   for (const c of p.channels ?? []) tags.push(t('plugins.channelTag', { name: c.title }))
   for (const m of p.providers ?? []) tags.push(t('plugins.providerTag', { name: m.title }))
+  if (p.api) tags.push(t('plugins.apiTag'))
   for (const e of new Set((p.hooks ?? []).map((h) => h.event))) tags.push(t('plugins.hookTag', { event: e }))
   if (p.vars.length) tags.push(n('plugins.settings', p.vars.length))
   return tags
@@ -249,6 +251,8 @@ function OrgPlugins({ isAdmin, onChange }: { isAdmin: boolean; onChange: () => v
   const toggle = useMutation({ mutationFn: (p: InstalledPlugin) => patch(`/api/org-plugins/${p.id}`, { enabled: !p.enabled }), onSuccess: onChange })
   const upgrade = useMutation({ mutationFn: (p: InstalledPlugin) => post(`/api/org-plugins/${p.id}/update`), onSuccess: onChange })
   const remove = useMutation({ mutationFn: (p: InstalledPlugin) => del(`/api/org-plugins/${p.id}`), onSuccess: onChange })
+  const [showing, setShowing] = useState<string | null>(null)
+  const shown = list.data?.find((p) => p.id === showing)
   if (!list.data?.length) return null
   return (
     <Panel title={t('plugins.forOrganization')}>
@@ -267,6 +271,11 @@ function OrgPlugins({ isAdmin, onChange }: { isAdmin: boolean; onChange: () => v
               </div>
               <span className="truncate text-[12px] text-fg-3">{[p.version && `v${p.version}`, ...offerTags(p)].filter(Boolean).join(' · ')}</span>
             </div>
+            {p.api && (
+              <Button size="sm" className={cx(isAdmin && apiNeedsSetup(p.api) && 'border-warn/50 text-warn')} title={apiNeedsSetup(p.api) ? t('pluginApi.needsComputer') : t('pluginApi.title', { name: p.name })} onClick={() => setShowing(p.id)}>
+                API
+              </Button>
+            )}
             <Toggle checked={p.enabled} label={p.name} disabled={!isAdmin || toggle.isPending} onChange={() => toggle.mutate(p)} />
             {isAdmin && (
               <button title={t('common.delete')} className="hit cursor-pointer text-fg-3 hover:text-err" onClick={async () => (await askConfirm(t('plugins.orgRemoveConfirm', { name: p.name }), t('common.delete'))) && remove.mutate(p)}>
@@ -281,6 +290,7 @@ function OrgPlugins({ isAdmin, onChange }: { isAdmin: boolean; onChange: () => v
       ))}
       <ErrorText error={toggle.error ?? upgrade.error ?? remove.error} />
       <p className="p-4 text-[12px] leading-[1.45] text-fg-3">{t('plugins.orgNote')}</p>
+      {shown?.api && <PluginApiModal plugin={shown} api={shown.api} isAdmin={isAdmin} onChange={onChange} onClose={() => setShowing(null)} />}
     </Panel>
   )
 }

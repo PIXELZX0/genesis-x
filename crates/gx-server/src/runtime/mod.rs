@@ -58,7 +58,7 @@ use tokio::sync::{broadcast, Notify, OwnedSemaphorePermit, Semaphore};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use uuid::Uuid;
 
-const MAX_TOKENS: u32 = 64_000;
+pub(crate) const MAX_TOKENS: u32 = 64_000;
 
 /// Postgres `text` and `jsonb` refuse NUL (`\u0000`), which tool output such as
 /// `cat` of a binary file carries: it becomes U+FFFD before anything is stored.
@@ -837,6 +837,22 @@ pub(crate) async fn add_usage(
     .bind(usage.cache_read_tokens as i64)
     .bind(usage.cache_write_tokens as i64)
     .bind(context)
+    .execute(&st.db)
+    .await;
+}
+
+/// Count a model call no agent made (`crate::gateway`) toward its provider's usage.
+pub(crate) async fn add_api_usage(st: &AppState, credential: Option<Uuid>, model: &str, usage: &gx_llm::Usage) {
+    let _ = sqlx::query(
+        "INSERT INTO provider_usage (credential_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
+         SELECT id, $2, $3, $4, $5, $6 FROM provider_credentials WHERE id = $1",
+    )
+    .bind(credential)
+    .bind(model)
+    .bind(usage.input_tokens as i64)
+    .bind(usage.output_tokens as i64)
+    .bind(usage.cache_read_tokens as i64)
+    .bind(usage.cache_write_tokens as i64)
     .execute(&st.db)
     .await;
 }

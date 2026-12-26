@@ -97,8 +97,8 @@ pub fn question(n: &Kind) -> Option<Question> {
 }
 
 /// Let the routers requests can reach decide, all at once: those with the same model in one
-/// request. The tokens count toward the agent's day.
-pub async fn decide(st: &AppState, agent: Uuid, rule: &Graph, state: &Value) -> Decisions {
+/// request. The tokens count toward the day of the `agent` they decide for, if any.
+pub async fn decide(st: &AppState, agent: Option<Uuid>, rule: &Graph, state: &Value) -> Decisions {
     let mut asks: Vec<((Uuid, &str), Vec<(&str, Question)>)> = Vec::new();
     for n in rule.reached() {
         let Kind::Router { credential_id, model, .. } = &n.kind else { continue };
@@ -115,7 +115,7 @@ pub async fn decide(st: &AppState, agent: Uuid, rule: &Graph, state: &Value) -> 
         match answer.unwrap_or_else(|_| Err(format!("no answer within {} seconds", LONGEST.as_secs()))) {
             Ok(list) => nodes.into_iter().map(String::from).zip(list).collect(),
             Err(e) => {
-                tracing::warn!(%agent, "router model {model} did not decide: {e}");
+                tracing::warn!(?agent, "router model {model} did not decide: {e}");
                 Vec::new()
             }
         }
@@ -125,7 +125,7 @@ pub async fn decide(st: &AppState, agent: Uuid, rule: &Graph, state: &Value) -> 
 
 async fn ask(
     st: &AppState,
-    agent: Uuid,
+    agent: Option<Uuid>,
     credential: Uuid,
     model: &str,
     state: &Value,
@@ -136,7 +136,10 @@ async fn ask(
     let provider = provider_for(st, Some(credential)).await.map_err(|e| e.0)?;
     let (answers, usage) = provider.decide(model, state, questions).await.map_err(|e| e.to_string())?;
     permit.settle(&usage);
-    super::add_usage(st, None, agent, (Some(credential), model), &usage, None).await;
+    match agent {
+        Some(a) => super::add_usage(st, None, a, (Some(credential), model), &usage, None).await,
+        None => super::add_api_usage(st, Some(credential), model, &usage).await,
+    }
     Ok(answers)
 }
 

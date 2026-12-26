@@ -72,6 +72,7 @@ export function AgentPlugins({ agent }: { agent: Agent }) {
                   {(p.channels ?? []).map((c) => (
                     <Tag key={c.name}>{t('plugins.channelTag', { name: c.title })}</Tag>
                   ))}
+                  {p.api && <Tag>{t('plugins.apiTag')}</Tag>}
                   {(p.providers ?? []).map((m) => (
                     <Tag key={`provider-${m.name}`}>{t('plugins.providerTag', { name: m.title })}</Tag>
                   ))}
