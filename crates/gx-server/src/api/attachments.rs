@@ -836,6 +836,33 @@ pub async fn from_computer(
     Ok(Sent { id, name, media_type, size })
 }
 
+/// Keep bytes the server made (speech) with the session, as a file sent in the chat.
+pub async fn from_bytes(
+    st: &AppState,
+    org: Uuid,
+    session: Uuid,
+    name: &str,
+    media_type: &str,
+    data: &[u8],
+) -> Result<Sent, String> {
+    let id = Uuid::new_v4();
+    let size = data.len() as u64;
+    let row = NewRow { id, org, session, user: None, name, media_type, size };
+    let mut sink = Sink::create(st, row).await.map_err(|e| e.to_string())?;
+    let res = async {
+        sink.write(st, data).await?;
+        sink.finish(st).await?;
+        sqlx::query("UPDATE attachments SET sent = true WHERE id = $1").bind(id).execute(&st.db).await?;
+        anyhow::Ok(())
+    }
+    .await;
+    if let Err(e) = res {
+        discard(st, id).await;
+        return Err(format!("could not store the file: {e:#}"));
+    }
+    Ok(Sent { id, name: name.into(), media_type: media_type.into(), size })
+}
+
 /// The bytes of a file in a session, for delivering it to a channel, when it is at most
 /// `max` bytes (channels take smaller files than chats).
 pub async fn bytes(st: &AppState, id: Uuid, max: u64) -> anyhow::Result<Vec<u8>> {

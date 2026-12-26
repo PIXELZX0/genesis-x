@@ -1,6 +1,7 @@
-//! Speech to text for people: the organization's model (Providers › Speech to text),
-//! recordings sent to `transcribe`, and live dictation over a WebSocket that relays
-//! audio to the provider, so the provider's key never leaves the server.
+//! Speech, both ways, with the organization's models (Providers › Speech). Recordings
+//! go to `transcribe` and live dictation over a WebSocket that relays audio to the
+//! provider; `synthesize` reads text aloud, and agents do the same with their `speak`
+//! tool. The providers' keys never leave the server.
 use crate::{
     audit::{self, By},
     auth::Actor,
@@ -15,7 +16,7 @@ use axum::{
         Path, Query, State,
     },
     http::HeaderMap,
-    response::Response,
+    response::{IntoResponse, Response},
     Json,
 };
 use gx_llm::{Audio, LiveEvent, LiveInput, LiveOptions, ModelType, Provider, ProviderKind};
@@ -57,8 +58,38 @@ async fn load(st: &AppState, org: Uuid) -> ApiResult<(ConfigRow, Option<Config>)
     Ok((row, cfg))
 }
 
-/// What every member may know: whether dictation works, and live or not. Admins also
-/// see the provider and models.
+/// The organization's text-to-speech setting.
+struct VoiceConfig {
+    credential: Uuid,
+    model: String,
+    voice: Option<String>,
+}
+
+type VoiceRow = (Option<Uuid>, Option<String>, Option<String>, Option<String>, Option<String>);
+
+async fn load_voice(st: &AppState, org: Uuid) -> ApiResult<(VoiceRow, Option<VoiceConfig>)> {
+    let row: VoiceRow = sqlx::query_as(
+        "SELECT o.voice_credential_id, o.voice_model, o.voice_name, p.name, p.kind
+         FROM organizations o LEFT JOIN provider_credentials p ON p.id = o.voice_credential_id WHERE o.id = $1",
+    )
+    .bind(org)
+    .fetch_optional(&st.db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("organization".into()))?;
+    let cfg = match (row.0, &row.1) {
+        (Some(credential), Some(model)) => Some(VoiceConfig { credential, model: model.clone(), voice: row.2.clone() }),
+        _ => None,
+    };
+    Ok((row, cfg))
+}
+
+/// Whether the organization has a text-to-speech model, so its agents can speak.
+pub async fn has_voice(st: &AppState, org: Uuid) -> bool {
+    matches!(load_voice(st, org).await, Ok((_, Some(_))))
+}
+
+/// What every member may know: whether dictation works, live or not, and whether
+/// replies can be read aloud. Admins also see the providers and models.
 pub async fn get_config(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid>) -> ApiResult<Json<Value>> {
     org_access(&st.db, &actor, org).await?;
     let ((cred, model, live_model, language, name, kind), cfg) = load(&st, org).await?;
@@ -70,7 +101,22 @@ pub async fn get_config(State(st): State<AppState>, actor: Actor, Path(org): Pat
             (k.as_str().to_string(), v)
         })
         .collect();
+    let ((voice_cred, voice_model, voice_name, voice_provider, voice_kind), voice) = load_voice(&st, org).await?;
+    let voice_defaults: serde_json::Map<String, Value> = ProviderKind::all()
+        .filter_map(ProviderKind::parse)
+        .filter(|k| k.speaks())
+        .map(|k| (k.as_str().to_string(), json!({ "model": k.default_speech_model() })))
+        .collect();
     Ok(Json(json!({
+        "voice": {
+            "enabled": voice.is_some(),
+            "credential_id": voice_cred,
+            "model": voice_model,
+            "voice": voice_name,
+            "provider": voice_cred.map(|id| json!({ "id": id, "name": voice_provider, "kind": voice_kind })),
+            "defaults": voice_defaults,
+            "max_chars": gx_llm::MAX_SPEECH_CHARS,
+        },
         "enabled": cfg.is_some(),
         "live": cfg.as_ref().is_some_and(|c| c.live_model.is_some()),
         "credential_id": cred,
@@ -114,16 +160,7 @@ pub async fn set_config(
         audit::record(&st.db, Some(org), By::User(&actor), "org.speech.off", "").await;
         return Ok(Json(json!({ "ok": true })));
     };
-    let (owner, name, kind): (Uuid, String, String) =
-        sqlx::query_as("SELECT org_id, name, kind FROM provider_credentials WHERE id = $1")
-            .bind(cred)
-            .fetch_optional(&st.db)
-            .await?
-            .ok_or_else(|| AppError::NotFound("provider".into()))?;
-    if owner != org {
-        return Err(AppError::NotFound("provider".into()));
-    }
-    let kind = ProviderKind::parse(&kind).ok_or_else(|| bad("unknown provider kind"))?;
+    let (name, kind) = owned(&st, org, cred).await?;
     if !kind.transcribes() {
         return Err(bad(format!("{name} ({}) does not offer speech to text", kind.as_str())));
     }
@@ -173,6 +210,111 @@ pub async fn set_config(
     .await?;
     audit::record(&st.db, Some(org), By::User(&actor), "org.speech.set", &format!("{name} · {model}")).await;
     Ok(Json(json!({ "ok": true, "model": model, "live_model": live_model, "live_error": live_error })))
+}
+
+#[derive(Deserialize)]
+pub struct VoiceBody {
+    /// The provider to speak with; null turns text to speech off.
+    credential_id: Option<Uuid>,
+    model: Option<String>,
+    voice: Option<String>,
+}
+
+pub async fn set_voice(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(org): Path<Uuid>,
+    Json(b): Json<VoiceBody>,
+) -> ApiResult<Json<Value>> {
+    org_access(&st.db, &actor, org).await?.require_admin()?;
+    let save = |cred: Option<Uuid>, model: Option<String>, voice: Option<String>| {
+        sqlx::query(
+            "UPDATE organizations SET voice_credential_id = $2, voice_model = $3, voice_name = $4 WHERE id = $1",
+        )
+        .bind(org)
+        .bind(cred)
+        .bind(model)
+        .bind(voice)
+        .execute(&st.db)
+    };
+    let Some(cred) = b.credential_id else {
+        save(None, None, None).await?;
+        audit::record(&st.db, Some(org), By::User(&actor), "org.voice.off", "").await;
+        return Ok(Json(json!({ "ok": true })));
+    };
+    let (name, kind) = owned(&st, org, cred).await?;
+    if !kind.speaks() {
+        return Err(bad(format!("{name} ({}) does not offer text to speech", kind.as_str())));
+    }
+    let model = trimmed(b.model.as_deref())
+        .or_else(|| kind.default_speech_model().map(String::from))
+        .ok_or_else(|| bad("enter a text-to-speech model id"))?;
+    let voice = trimmed(b.voice.as_deref());
+    // Check the model's type, then say a word, so a mistake shows here.
+    let provider = crate::runtime::provider_for(&st, Some(cred)).await.map_err(|e| bad(e.to_string()))?;
+    provider.catalog().await.check(&model, ModelType::Speech).map_err(bad)?;
+    tokio::time::timeout(Duration::from_secs(60), provider.synthesize(&model, voice.as_deref(), "Hello."))
+        .await
+        .map_err(|_| bad("the text-to-speech request timed out"))?
+        .map_err(|e| bad(format!("{model}: {e}")))?;
+    save(Some(cred), Some(model.clone()), voice.clone()).await?;
+    audit::record(&st.db, Some(org), By::User(&actor), "org.voice.set", &format!("{name} · {model}")).await;
+    Ok(Json(json!({ "ok": true, "model": model, "voice": voice })))
+}
+
+/// The name and kind of a provider of this organization.
+async fn owned(st: &AppState, org: Uuid, cred: Uuid) -> ApiResult<(String, ProviderKind)> {
+    let (owner, name, kind): (Uuid, String, String) =
+        sqlx::query_as("SELECT org_id, name, kind FROM provider_credentials WHERE id = $1")
+            .bind(cred)
+            .fetch_optional(&st.db)
+            .await?
+            .ok_or_else(|| AppError::NotFound("provider".into()))?;
+    if owner != org {
+        return Err(AppError::NotFound("provider".into()));
+    }
+    Ok((name, ProviderKind::parse(&kind).ok_or_else(|| bad("unknown provider kind"))?))
+}
+
+/// Say `text` in the organization's voice.
+async fn say(st: &AppState, org: Uuid, text: &str) -> ApiResult<Audio> {
+    let (_, cfg) = load_voice(st, org).await?;
+    let cfg = cfg.ok_or_else(|| bad("text to speech is off: an admin picks a model in Providers › Text to speech"))?;
+    let p = crate::runtime::provider_for(st, Some(cfg.credential)).await.map_err(|e| bad(e.to_string()))?;
+    tokio::time::timeout(Duration::from_secs(600), p.synthesize(&cfg.model, cfg.voice.as_deref(), text))
+        .await
+        .map_err(|_| bad("the text-to-speech request timed out"))?
+        .map_err(|e| bad(format!("text to speech failed: {e}")))
+}
+
+/// Say `text` for an agent's `speak` tool.
+pub async fn speak_for_agent(st: &AppState, org: Uuid, text: &str) -> Result<Audio, String> {
+    say(st, org, &gx_llm::speakable(text)).await.map_err(|e| e.to_string())
+}
+
+#[derive(Deserialize)]
+pub struct SynthesizeBody {
+    /// Markdown is read as its words.
+    text: String,
+}
+
+/// Read text aloud: the reply is the audio. Text past the limit is left unread.
+pub async fn synthesize(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(org): Path<Uuid>,
+    Json(b): Json<SynthesizeBody>,
+) -> ApiResult<Response> {
+    org_access(&st.db, &actor, org).await?;
+    let mut text = gx_llm::speakable(&b.text);
+    if let Some((end, _)) = text.char_indices().nth(gx_llm::MAX_SPEECH_CHARS) {
+        text.truncate(end);
+    }
+    if text.is_empty() {
+        return Err(bad("there is nothing to read aloud"));
+    }
+    let audio = say(&st, org, &text).await?;
+    Ok(([(axum::http::header::CONTENT_TYPE, audio.media_type)], audio.bytes).into_response())
 }
 
 /// Open a live session and end it at once.
@@ -269,7 +411,8 @@ pub async fn live(
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
     let (cfg, p) = provider(&st, &actor, org).await?;
-    let model = cfg.live_model.clone().ok_or_else(|| bad("this provider does not transcribe live; send a recording"))?;
+    let model =
+        cfg.live_model.clone().ok_or_else(|| bad("this provider does not transcribe live; send a recording"))?;
     let sample_rate = q.sample_rate.unwrap_or(16000);
     if !gx_llm::LIVE_SAMPLE_RATES.contains(&sample_rate) {
         return Err(bad(format!("sample_rate must be one of {:?}", gx_llm::LIVE_SAMPLE_RATES)));
@@ -351,7 +494,9 @@ async fn close(mut ws: WebSocket, code: u16) {
     }
     let _ = tokio::time::timeout(Duration::from_secs(5), async {
         while let Some(Ok(m)) = ws.recv().await {
-            if matches!(m, Message::Close(_)) { break; }
+            if matches!(m, Message::Close(_)) {
+                break;
+            }
         }
     })
     .await;
@@ -360,7 +505,8 @@ async fn close(mut ws: WebSocket, code: u16) {
 /// Transcribe a recording an agent received (a voice note in a channel) with its
 /// organization's model; `None` when speech to text is off there.
 pub async fn transcribe_for_agent(st: &AppState, agent: Uuid, audio: Audio) -> anyhow::Result<Option<String>> {
-    let (org,): (Uuid,) = sqlx::query_as("SELECT org_id FROM agents WHERE id = $1").bind(agent).fetch_one(&st.db).await?;
+    let (org,): (Uuid,) =
+        sqlx::query_as("SELECT org_id FROM agents WHERE id = $1").bind(agent).fetch_one(&st.db).await?;
     let (_, Some(cfg)) = load(st, org).await.map_err(|e| anyhow::anyhow!("{e}"))? else { return Ok(None) };
     let p = crate::runtime::provider_for(st, Some(cfg.credential)).await.map_err(|e| anyhow::anyhow!("{e}"))?;
     let t = tokio::time::timeout(Duration::from_secs(180), p.transcribe(&cfg.model, audio, cfg.language.as_deref()))
@@ -371,12 +517,14 @@ pub async fn transcribe_for_agent(st: &AppState, agent: Uuid, audio: Audio) -> a
 
 #[derive(Deserialize)]
 pub struct ModelsQuery {
-    /// `embedding` (default) or `speech`.
+    /// `embedding` (default), `speech` (speech to text) or `voice` (text to speech).
     r#for: Option<String>,
+    /// For `voice`: the model whose voices are wanted.
+    model: Option<String>,
 }
 
-/// Model ids a provider offers for embeddings or speech to text (recordings in `models`,
-/// live in `live_models`), as suggestions for the model fields. Only models of the type
+/// Model ids a provider offers for embeddings, speech to text (recordings in `models`,
+/// live in `live_models`) or text to speech (with the `voices` of a model), as suggestions for the model fields. Only models of the type
 /// the field needs, and the provider's default where it does not list any.
 pub async fn provider_models(
     State(st): State<AppState>,
@@ -398,6 +546,15 @@ pub async fn provider_models(
         let c = p.catalog().await;
         let live = if p.kind.transcribes_live() { c.of_type(ModelType::LiveTranscription) } else { vec![] };
         return Ok(Json(json!({ "models": c.of_type(ModelType::Transcription), "live_models": live })));
+    }
+    if q.r#for.as_deref() == Some("voice") {
+        if !p.kind.speaks() {
+            return Ok(Json(json!({ "models": [], "voices": [] })));
+        }
+        let models = p.catalog().await.of_type(ModelType::Speech);
+        let model =
+            trimmed(q.model.as_deref()).or_else(|| p.kind.default_speech_model().map(String::from)).unwrap_or_default();
+        return Ok(Json(json!({ "models": models, "voices": p.voices(&model).await })));
     }
     let models = if p.kind.embeds() { p.catalog().await.of_type(ModelType::Embedding) } else { vec![] };
     Ok(Json(json!({ "models": models })))

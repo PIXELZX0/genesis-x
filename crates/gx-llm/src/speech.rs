@@ -1,3 +1,5 @@
+//! Speech, both ways; text to speech is in [`tts`].
+//!
 //! Speech to text. Recordings go to ElevenLabs Scribe, Gemini Transcribe (AI Studio and
 //! Vertex AI), Vercel's gateway or an OpenAI-style `/audio/transcriptions` (OpenAI, Groq,
 //! OpenRouter, Venice, OpenCode Zen and Whisper servers); live audio goes to ElevenLabs,
@@ -7,11 +9,16 @@
 //! text (what the speaker is saying now, revised as they go) and final text (a
 //! finished segment, after a pause or a commit) back. Each provider's protocol is a
 //! module of its own, and [`live::relay`] runs them all.
+mod convert;
+pub(crate) mod dashscope;
 mod elevenlabs;
 mod gemini;
 mod live;
 mod openai;
 mod pcm;
+mod tts;
+
+pub use tts::{speakable, Voice, MAX_SPEECH_CHARS};
 
 use crate::*;
 use base64::Engine;
@@ -25,8 +32,27 @@ use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message as WsMes
 /// `https://api.eu.residency.elevenlabs.io`.
 pub(crate) const ELEVENLABS_BASE: &str = "https://api.elevenlabs.io";
 
+/// Cohere's API root.
+pub(crate) const COHERE_BASE: &str = "https://api.cohere.com";
+
+/// The models of providers that only do speech, for their menus. Recordings and live
+/// audio first, speech last.
+pub(crate) const COHERE_MODELS: &[&str] =
+    &["cohere-transcribe-2.0", "cohere-transcribe-2.0-nano", "cohere-transcribe-03-2026"];
+pub(crate) const DASHSCOPE_MODELS: &[&str] = &["qwen3-asr-flash", "qwen3-tts-flash", "qwen3-tts-instruct-flash"];
+
 /// ElevenLabs' speech-to-text models: Scribe for recordings, the realtime ones for live audio.
-pub(crate) const ELEVENLABS_MODELS: &[&str] = &["scribe_v2", "scribe_v2_realtime", "scribe_v3", "scribe_v3_live"];
+pub(crate) const ELEVENLABS_MODELS: &[&str] = &[
+    "scribe_v2",
+    "scribe_v2_realtime",
+    "scribe_v3",
+    "scribe_v3_live",
+    "eleven_flash_v2_5",
+    "eleven_v4",
+    "eleven_v4_turbo",
+    "eleven_v3",
+    "eleven_multilingual_v2",
+];
 
 /// Sample rates live audio may be sent at. Providers that take fewer get it resampled.
 pub const LIVE_SAMPLE_RATES: &[u32] = &[8000, 16000, 22050, 24000, 44100, 48000];
@@ -49,6 +75,8 @@ impl ProviderKind {
                 | Self::Venice
                 | Self::OpencodeZen
                 | Self::OpenaiCompat
+                | Self::Cohere
+                | Self::Dashscope
                 | Self::Echo
         )
     }
@@ -67,6 +95,8 @@ impl ProviderKind {
             // Its own default, Parakeet, hears European languages only.
             Self::Venice => "openai/whisper-large-v3",
             Self::OpenaiCompat => "whisper-1",
+            Self::Cohere => "cohere-transcribe-2.0",
+            Self::Dashscope => "qwen3-asr-flash",
             Self::Echo => "echo",
             _ => return None,
         })
@@ -202,6 +232,8 @@ impl Provider {
             ProviderKind::Gemini => gemini::transcribe(&http, self, model, &audio, language).await,
             ProviderKind::Vertex => gemini::transcribe_vertex(&http, self, model, &audio, language).await,
             ProviderKind::Vercel => self.transcribe_vercel(&http, model, &audio, language).await,
+            ProviderKind::Cohere => self.transcribe_cohere(&http, model, &audio, language).await,
+            ProviderKind::Dashscope => dashscope::transcribe(&http, self, model, &audio, language).await,
             kind => {
                 let g = gateway(kind).expect("remaining transcribing kinds are gateways");
                 let ep = Endpoint::new(format!("{}{}/audio/transcriptions", self.root(&g)?, g.chat)).bearer(self.key());
@@ -249,6 +281,30 @@ impl Provider {
         }
         let v = json_body(send_with_retry(ep.post(http).timeout(FILE_WAIT).json(&body)).await?).await?;
         Ok(Transcript::new(v["text"].as_str().unwrap_or_default().into(), v["language"].as_str()))
+    }
+
+    /// Cohere reads fewer formats than browsers and phones record, and wants to be told
+    /// the language: `auto` has the 2.0 models find it.
+    async fn transcribe_cohere(
+        &self,
+        http: &reqwest::Client,
+        model: &str,
+        audio: &Audio,
+        language: Option<&str>,
+    ) -> Result<Transcript, LlmError> {
+        let key = self.key().ok_or_else(|| LlmError::Config("Cohere API key missing".into()))?;
+        let root = self.base_url.as_deref().map(str::trim).filter(|b| !b.is_empty()).unwrap_or(COHERE_BASE);
+        let ep = Endpoint::new(format!("{}/v2/audio/transcriptions", root.trim_end_matches('/'))).bearer(Some(key));
+        let audio = convert::for_cohere(audio)?;
+        if audio.bytes.len() > MAX_AUDIO_BYTES {
+            return Err(LlmError::Config("the recording is too long for Cohere (25 MB once converted)".into()));
+        }
+        let mut form = Multipart::new();
+        form.text("model", model);
+        form.text("language", &language.map_or_else(|| "auto".into(), base_language));
+        form.file("file", &audio.file_name(), &audio.media_type, &audio.bytes);
+        let v = form.send(http, &ep).await?;
+        Ok(Transcript::new(v["text"].as_str().unwrap_or_default().into(), language))
     }
 
     /// Open a live transcription.
@@ -308,6 +364,21 @@ pub(crate) async fn elevenlabs_models(http: &reqwest::Client, p: &Provider) -> R
     let ep = p.elevenlabs("/v1/single-use-token/realtime_scribe")?;
     json_body(send_with_retry(ep.post(http)).await?).await?;
     Ok(ELEVENLABS_MODELS.iter().map(|m| ModelInfo::bare(*m)).collect())
+}
+
+/// Cohere's and DashScope's menus: check the key, then return the known speech models.
+pub(crate) async fn known_models(http: &reqwest::Client, p: &Provider) -> Result<Vec<ModelInfo>, LlmError> {
+    let ids = if p.kind == ProviderKind::Cohere {
+        let key = p.key().ok_or_else(|| LlmError::Config("Cohere API key missing".into()))?;
+        let root = p.base_url.as_deref().map(str::trim).filter(|b| !b.is_empty()).unwrap_or(COHERE_BASE);
+        let ep = Endpoint::new(format!("{}/v1/models?page_size=1", root.trim_end_matches('/'))).bearer(Some(key));
+        send_with_retry(ep.get(http)).await?;
+        COHERE_MODELS
+    } else {
+        dashscope::check_key(http, p).await?;
+        DASHSCOPE_MODELS
+    };
+    Ok(ids.iter().map(|m| ModelInfo::bare(*m)).collect())
 }
 
 /// The echo provider's transcript: the bytes themselves when they are text (so tests

@@ -52,6 +52,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -142,6 +145,9 @@ fun ConversationScreen(sessionId: String) {
         model.follow()
     }
 
+    val voice by produceState(false, app.org?.id) { value = hasVoice(app) }
+    DisposableEffect(Unit) { onDispose { Speaker.stop() } }
+
     val d = model.detail
     Column(Modifier.fillMaxSize().background(GX.bg).imePadding()) {
         TopBar(
@@ -170,7 +176,7 @@ fun ConversationScreen(sessionId: String) {
         when {
             d != null -> {
                 val earlier = if (d.threaded) thread.filter { it.id != model.id } else emptyList()
-                Transcript(model, d, earlier, threadMore, loadingEarlier, Modifier.weight(1f),
+                CompositionLocalProvider(LocalVoice provides voice) { Transcript(model, d, earlier, threadMore, loadingEarlier, Modifier.weight(1f),
                     onEarlier = {
                         val first = thread.firstOrNull() ?: return@Transcript
                         scope.launch {
@@ -182,7 +188,7 @@ fun ConversationScreen(sessionId: String) {
                     },
                     onReply = { replyTo = it },
                     onFork = { nav.push(Route.Conversation(it)) },
-                    onStart = { draft = it })
+                    onStart = { draft = it }) }
                 if (d.parent == null && d.channel == null) Composer(model, d.agent.name, draft, { draft = it }, replyTo, { replyTo = null }) { next ->
                     if (d.threaded) id = next else nav.push(Route.Conversation(next))
                 }
@@ -333,6 +339,7 @@ private fun TranscriptRow(model: ConversationModel, s: ConversationState, item: 
             IconButton({ scope.launch { runCatching { model.fork(item.message.id) }.onSuccess(onFork).onFailure(app::check) } }, Modifier.size(44.dp)) {
                 Icon(Icons.AutoMirrored.Outlined.CallSplit, t("chat.fork"), tint = GX.text2, modifier = Modifier.size(18.dp))
             }
+            ListenButton("${model.id}/${item.message.id}", text)
         }
         is TranscriptItem.CompactionRow -> {
             val c = item.compaction
@@ -356,7 +363,8 @@ private fun TranscriptRow(model: ConversationModel, s: ConversationState, item: 
             if (files != null) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { files.forEach { FileCard(it, s.live[item.id]?.vm) } }
             else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 CircularProgressIndicator(Modifier.size(14.dp), color = GX.text3, strokeWidth = 2.dp)
-                Text(t("chat.sendingFile", "name" to (item.input.str("name") ?: item.input.str("path")?.substringAfterLast('/') ?: "")), style = sans(14.sp, color = GX.text2))
+                Text(if (item.input.str("path") == null && item.input.str("text") != null) t("chat.makingVoice")
+                    else t("chat.sendingFile", "name" to (item.input.str("name") ?: item.input.str("path")?.substringAfterLast('/') ?: "")), style = sans(14.sp, color = GX.text2))
             }
         }
         is TranscriptItem.Artifact -> {

@@ -98,6 +98,8 @@ pub fn router() -> Router<AppState> {
             post(speech::transcribe).layer(axum::extract::DefaultBodyLimit::max(gx_llm::MAX_AUDIO_BYTES + (1 << 20))),
         )
         .route("/api/orgs/{org}/speech/live", get(speech::live))
+        .route("/api/orgs/{org}/speech/voice", axum::routing::put(speech::set_voice))
+        .route("/api/orgs/{org}/speech/synthesize", post(speech::synthesize))
         .route("/api/orgs/{org}/providers/chatgpt/device", post(providers::chatgpt_device_start))
         .route("/api/orgs/{org}/providers/chatgpt/device/poll", post(providers::chatgpt_device_poll))
         .route("/api/providers/{id}", axum::routing::patch(providers::update).delete(providers::delete))

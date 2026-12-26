@@ -385,6 +385,9 @@ final class GXKitTests: XCTestCase {
         """.utf8))
         XCTAssertTrue(cfg.live)
         XCTAssertEqual(cfg.defaults?["openai_compat"]?.live_model, nil)
+        // Servers before 1.2.0 have no voice.
+        XCTAssertFalse(cfg.canSpeak)
+        XCTAssertTrue(try JSONDecoder().decode(SpeechConfig.self, from: Data(#"{"enabled":false,"live":false,"voice":{"enabled":true,"model":"tts"}}"#.utf8)).canSpeak)
         XCTAssertFalse(SpeechConfig.off.enabled)
 
         let ws = GXClient(baseURL: URL(string: "https://h")!, auth: .session("t")).socketRequest("/api/orgs/o/speech/live", query: ["sample_rate": "16000", "language": nil])
@@ -489,6 +492,15 @@ final class ThreadTests: XCTestCase {
         let p = try JSONDecoder().decode(ThreadPage.self, from: Data(#"{"sessions":[{"id":"a","title":"","status":"idle","created_at":"t","forked":false}],"has_more":true}"#.utf8))
         XCTAssertEqual(p.sessions.first?.id, "a")
         XCTAssertTrue(p.has_more)
+    }
+
+    func testVoiceMessageIsASentFile() {
+        var s = ConversationState()
+        s.messages = [
+            ChatMessage(id: 1, role: "assistant", content: [.toolUse(id: "v", name: "speak", input: ["text": .string("Done.")])]),
+            ChatMessage(id: 2, role: "user", content: [.toolResult(toolUseId: "v", content: [], isError: false)]),
+        ]
+        guard case .sentFiles("v", _) = s.transcript(actions: false).first else { return XCTFail("speak shows its file") }
     }
 
     func testTranscriptAfter() {

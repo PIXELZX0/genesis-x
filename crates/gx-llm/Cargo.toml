@@ -21,6 +21,8 @@ hmac.workspace = true
 ring = "0.17"
 bytes = "1"
 tokio-tungstenite.workspace = true
+# MP4 (AAC) recordings, decoded for providers that do not read them.
+symphonia = { version = "0.5", default-features = false, features = ["isomp4", "aac"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["full"] }

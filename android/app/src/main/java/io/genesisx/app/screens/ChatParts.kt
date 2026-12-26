@@ -106,6 +106,11 @@ fun FileCard(f: FileRef, vm: String? = null) {
     val ctx = LocalContext.current
     val act = rememberAction()
     val run = act.runner()
+    if (f.media_type.startsWith("audio/")) {
+        Box(Modifier.widthIn(max = 340.dp).clip(RoundedCornerShape(14.dp)).border(1.dp, GX.borderStrong, RoundedCornerShape(14.dp))
+            .clickable { run { ctx.openFile(cachedFile(ctx, app.api, f), f.media_type) } }.padding(horizontal = 8.dp, vertical = 8.dp)) { AudioRow(f) }
+        return
+    }
     Row(
         Modifier.widthIn(max = 340.dp).clip(RoundedCornerShape(14.dp)).border(1.dp, GX.borderStrong, RoundedCornerShape(14.dp))
             .clickable { run { ctx.openFile(cachedFile(ctx, app.api, f), f.media_type) } }.padding(horizontal = 12.dp, vertical = 10.dp),

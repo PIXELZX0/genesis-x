@@ -131,6 +131,8 @@ pub struct AgentCtx {
     /// Someone reads the session as a chat with the agent (not a subagent's, a chat
     /// room's or another agent's), so files it sends reach them.
     chat: bool,
+    /// It has `speak`: the organization has a voice, and someone reads the chat.
+    speaks: bool,
     /// Agents it may write to (`message`).
     peers: Vec<(Uuid, String, String)>,
     /// The session's kind (chat, channel, schedule, …).
@@ -234,6 +236,8 @@ impl AgentCtx {
         let vault = if agent.has("vault") { super::vault::Vault::load(st, agent_id).await } else { Default::default() };
         let buckets = if agent.has("storage") { super::storage::grants(st, agent_id).await } else { Vec::new() };
         let peers = super::message::targets(st, &agent).await;
+        let chat = limits.is_none() && !matches!(kind, "room" | "agent");
+        let speaks = chat && crate::api::speech::has_voice(st, agent.org_id).await;
         let owner = super::device::owner(st, session).await?;
         let device_owner = owner.clone().filter(|_| agent.has("device"));
         Ok(Self {
@@ -241,7 +245,8 @@ impl AgentCtx {
             device_owner,
             widget_owner: owner,
             peers,
-            chat: limits.is_none() && !matches!(kind, "room" | "agent"),
+            chat,
+            speaks,
             messages: limits.is_none() && kind != "eval",
             kind: kind.to_string(),
             st: st.clone(),
@@ -377,6 +382,13 @@ impl AgentCtx {
                     "name": { "type": "string", "description": "File name the person sees. Default: the file's own name." }
                 }), &["path"]),
             ));
+        }
+        if self.speaks {
+            v.push(ToolSpec {
+                name: "speak".into(),
+                description: format!("Say something to the person you are working for in a voice message: the text is spoken and sent as audio they can play in the chat (or the Slack or Telegram conversation). Use it when they ask to hear something, or when listening suits them better than reading. Write it as it should be said, in plain sentences without markdown, tables or addresses. At most {} characters.", gx_llm::MAX_SPEECH_CHARS),
+                input_schema: schema(json!({ "text": { "type": "string" } }), &["text"]),
+            });
         }
         if self.agent.has("browser") {
             v.push(spec("browser", "Control a Firefox browser on the computer; the page stays open between calls. Actions: navigate(url), click(selector), type(selector, text), press(key: Enter|Tab|Escape|Backspace|Arrow*), screenshot, get_text(selector?), eval(script), back. Selectors are CSS selectors. navigate, click and back return the page's title, address and frames, not its content: read it with get_text (the first 20 KB of the page or of selector). Take a screenshot to check layout, or when a selector does not work. For an element inside an iframe (a sign-in form embedded in the page, for one), pass frame: the iframe's CSS selector, as navigate and click list the page's frames; for an iframe inside an iframe, the selectors from the page down joined by >>.",
@@ -825,6 +837,11 @@ impl AgentCtx {
             (vec![ToolResultPart::Text { text: why }], true)
         } else if input.get(INVALID_JSON_KEY).is_some() {
             (vec![ToolResultPart::Text { text: "The tool input was not valid JSON (it may have been cut off). Call the tool again with complete arguments.".into() }], true)
+        } else if name == "speak" && self.speaks {
+            match self.speak(&input).await {
+                Ok(parts) => (parts, false),
+                Err(e) => (vec![ToolResultPart::Text { text: e }], true),
+            }
         } else if name == "send_file" && self.sends_files() {
             match self.send_file(&input).await {
                 Ok(parts) => (parts, false),
@@ -1221,6 +1238,35 @@ impl AgentCtx {
 
     fn sends_files(&self) -> bool {
         (self.agent.has("files") || self.agent.has("shell")) && self.chat
+    }
+
+    /// `speak`: the text in the organization's voice, sent like a file.
+    async fn speak(&self, input: &Value) -> Result<Vec<ToolResultPart>, String> {
+        let text = input["text"].as_str().filter(|t| !t.trim().is_empty()).ok_or("text is required")?;
+        let audio = crate::api::speech::speak_for_agent(&self.st, self.agent.org_id, text).await?;
+        let ext = match audio.media_type.as_str() {
+            "audio/mpeg" => "mp3",
+            "audio/ogg" => "ogg",
+            _ => "wav",
+        };
+        let sent = crate::api::attachments::from_bytes(
+            &self.st,
+            self.agent.org_id,
+            self.session,
+            &format!("voice.{ext}"),
+            &audio.media_type,
+            &audio.bytes,
+        )
+        .await?;
+        Ok(vec![
+            ToolResultPart::Text { text: "Sent the voice message. They can play it in the chat.".into() },
+            ToolResultPart::File {
+                id: sent.id.to_string(),
+                name: sent.name,
+                media_type: sent.media_type,
+                size: sent.size,
+            },
+        ])
     }
 
     /// `send_file`: reads the file off the computer and keeps it with the session. The

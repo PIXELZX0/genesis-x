@@ -318,6 +318,7 @@ export interface Provider {
   chats: boolean
   transcribes: boolean
   transcribes_live: boolean
+  speaks: boolean
   limits: UseLimits
 }
 
@@ -500,6 +501,19 @@ export interface SpeechConfig {
   language: string | null
   provider: { id: string; name: string; kind: string } | null
   defaults: Record<string, { model: string | null; live_model: string | null }>
+  /** Text to speech; servers before 1.2.0 send none. */
+  voice?: VoiceConfig
+}
+
+export interface VoiceConfig {
+  enabled: boolean
+  credential_id: string | null
+  model: string | null
+  /** null: the model's default voice. */
+  voice: string | null
+  provider: { id: string; name: string; kind: string } | null
+  defaults: Record<string, { model: string | null }>
+  max_chars: number
 }
 
 export interface Team {

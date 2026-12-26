@@ -42,6 +42,8 @@ final class Dictation {
         error = nil
         partial = ""
         state = .starting
+        // Or the microphone would hear what is being read out.
+        Speaker.shared.stop()
         Task {
             do {
                 guard await Self.permission() else { throw GXError(status: 0, message: t("ios.dictation.denied")) }

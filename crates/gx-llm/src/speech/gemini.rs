@@ -344,6 +344,95 @@ impl Protocol for Session {
     }
 }
 
+/// The audio part of a generateContent or Interactions reply, as a file: raw PCM gets a
+/// WAV header.
+fn spoken(data: &Value, media_type: &str) -> Result<Vec<u8>, LlmError> {
+    let bytes = tts::decode(data)?;
+    let t = media_type.to_ascii_lowercase();
+    if bytes.starts_with(b"RIFF") || !(t.starts_with("audio/l16") || t.starts_with("audio/pcm")) {
+        return Ok(bytes);
+    }
+    let rate = t.split(';').find_map(|p| p.trim().strip_prefix("rate=")?.parse().ok()).unwrap_or(24000);
+    Ok(super::convert::wav(rate, &bytes))
+}
+
+/// Speak with an AI Studio key.
+pub(super) async fn speak(
+    http: &reqwest::Client,
+    p: &Provider,
+    model: &str,
+    voice: &str,
+    text: &str,
+) -> Result<Vec<u8>, LlmError> {
+    let key = p.key().ok_or_else(|| LlmError::Config("Gemini API key missing".into()))?;
+    let ep = Endpoint::new(format!("{}/interactions", crate::gemini::base(p))).header("x-goog-api-key", key);
+    let body = json!({
+        "model": model.trim_start_matches("models/"),
+        "store": false,
+        "input": [{ "type": "user_input", "content": [{ "type": "text", "text": text }] }],
+        "response_format": { "type": "audio" },
+        "generation_config": { "speech_config": [{ "voice": voice }] },
+    });
+    let v = json_body(send_with_retry(ep.post(http).timeout(FILE_WAIT).json(&body)).await?).await?;
+    let audio = v["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|s| s["content"].as_array().into_iter().flatten())
+        .find(|c| c["type"] == "audio")
+        .ok_or_else(|| LlmError::Protocol("Gemini sent no audio".into()))?;
+    spoken(&audio["data"], audio["mime_type"].as_str().unwrap_or_default())
+}
+
+/// Speak on Vertex AI. The speech models run in `global`, `us` and `eu`.
+pub(super) async fn speak_vertex(
+    http: &reqwest::Client,
+    p: &Provider,
+    model: &str,
+    voice: &str,
+    text: &str,
+) -> Result<Vec<u8>, LlmError> {
+    let region = match vertex::region(p).as_str() {
+        r if r == "us" || r.starts_with("us-") => "us",
+        r if r == "eu" || r.starts_with("europe-") => "eu",
+        _ => "global",
+    };
+    let host = match p.base_url.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+        Some(b) => b.trim_end_matches('/').to_string(),
+        None if region == "global" => "https://aiplatform.googleapis.com".into(),
+        None => format!("https://aiplatform.{region}.rep.googleapis.com"),
+    };
+    let ep = match vertex::auth(http, p).await? {
+        vertex::Auth::Cloud { token, project } => Endpoint::new(format!(
+            "{host}/v1/projects/{project}/locations/{region}/publishers/google/models/{model}:generateContent"
+        ))
+        .bearer(Some(&token))
+        .header("x-goog-user-project", project),
+        vertex::Auth::ApiKey(key) => {
+            Endpoint::new(format!("{host}/v1/publishers/google/models/{model}:generateContent"))
+                .header("x-goog-api-key", key)
+        }
+    };
+    // The 2.x models name a voice the older way.
+    let voice_config = if model.starts_with("gemini-2") {
+        json!({ "prebuiltVoiceConfig": { "voiceName": voice } })
+    } else {
+        json!({ "voice": voice })
+    };
+    let body = json!({
+        "contents": [{ "role": "user", "parts": [{ "text": text }] }],
+        "generationConfig": { "responseModalities": ["AUDIO"], "speechConfig": { "voiceConfig": voice_config } },
+    });
+    let v = json_body(send_with_retry(ep.post(http).timeout(FILE_WAIT).json(&body)).await?).await?;
+    let audio = v["candidates"][0]["content"]["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find_map(|p| p.get("inlineData"))
+        .ok_or_else(|| LlmError::Protocol("Vertex AI sent no audio".into()))?;
+    spoken(&audio["data"], audio["mimeType"].as_str().unwrap_or_default())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

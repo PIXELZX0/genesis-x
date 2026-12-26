@@ -52,16 +52,19 @@ pub async fn send(token: &str, target: &Value, text: &str) -> anyhow::Result<()>
     Ok(())
 }
 
-/// Sends a file as a document.
+/// Sends a file as a document, and what the `speak` tool made as a voice message.
 pub async fn send_file(token: &str, target: &Value, name: &str, media_type: &str, data: Vec<u8>) -> anyhow::Result<()> {
     let chat = match &target["chat_id"] {
         Value::String(s) => s.clone(),
         v => v.to_string(),
     };
     let part = reqwest::multipart::Part::bytes(data).file_name(name.to_string()).mime_str(media_type)?;
-    let form = reqwest::multipart::Form::new().text("chat_id", chat).part("document", part);
+    // Voice messages take MP3 and Ogg; anything else goes as it is.
+    let voice = matches!((name, media_type), ("voice.mp3", "audio/mpeg") | ("voice.ogg", "audio/ogg"));
+    let (method, field) = if voice { ("sendVoice", "voice") } else { ("sendDocument", "document") };
+    let form = reqwest::multipart::Form::new().text("chat_id", chat).part(field, part);
     let res = HTTP
-        .post(format!("{}/bot{token}/sendDocument", base()))
+        .post(format!("{}/bot{token}/{method}", base()))
         .timeout(Duration::from_secs(300))
         .multipart(form)
         .send()
@@ -70,7 +73,7 @@ pub async fn send_file(token: &str, target: &Value, name: &str, media_type: &str
     let v: Value = res.json().await.unwrap_or(Value::Null);
     if v.get("ok") != Some(&Value::Bool(true)) {
         let why = v["description"].as_str().map(str::to_string).unwrap_or_else(|| format!("HTTP {status}"));
-        anyhow::bail!("Telegram sendDocument: {why}");
+        anyhow::bail!("Telegram {method}: {why}");
     }
     Ok(())
 }

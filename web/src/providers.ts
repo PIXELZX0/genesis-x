@@ -28,6 +28,8 @@ export type ProviderKind =
   | 'openai_compat'
   | 'voyage'
   | 'elevenlabs'
+  | 'cohere'
+  | 'dashscope'
   | 'echo'
 
 export interface KindInfo {
@@ -221,6 +223,18 @@ export const kinds = (): KindInfo[] => [
   {
     id: 'elevenlabs', label: 'ElevenLabs', sub: t('prov.sub.elevenlabs'), name: 'ElevenLabs', base: 'https://api.elevenlabs.io',
     secret: { label: t('prov.apiKey'), placeholder: 'sk_…', hint: t('prov.elevenlabs.secretHint') },
+    models: { placeholder: '', hint: '' },
+    effort: 'none', only: 'speech',
+  },
+  {
+    id: 'cohere', label: 'Cohere', sub: t('prov.sub.cohere'), name: 'Cohere', base: 'https://api.cohere.com',
+    secret: { label: t('prov.apiKey'), placeholder: '', hint: t('prov.cohere.secretHint') },
+    models: { placeholder: '', hint: '' },
+    effort: 'none', only: 'speech',
+  },
+  {
+    id: 'dashscope', label: 'DashScope', sub: t('prov.sub.dashscope'), name: 'Qwen', base: 'https://dashscope-intl.aliyuncs.com',
+    secret: { label: t('prov.apiKey'), placeholder: 'sk-…', hint: t('prov.dashscope.secretHint') },
     models: { placeholder: '', hint: '' },
     effort: 'none', only: 'speech',
   },

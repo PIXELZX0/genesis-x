@@ -108,6 +108,7 @@ pub fn subjects(tool: &str, input: &Value) -> Vec<String> {
     let s = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     match tool {
         "bash" => vec![s("command")],
+        "speak" => vec![s("text")],
         "script" => vec![s("code")],
         "read_file" | "write_file" | "edit_file" | "send_file" => vec![s("path")],
         "glob" | "grep" => vec![s("path")],

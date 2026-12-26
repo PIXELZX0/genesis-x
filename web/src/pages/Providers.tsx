@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Copy, Plus, Trash2, Wrench } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState } from 'react'
+import { forgetAudio, playAudio, readAloud, useAudio } from '../components/Audio'
 import { api, del, post, put, type EmbeddingConfig, type Provider, type SpeechConfig } from '../api'
 import { Choice } from '../components/Choice'
 import { ModelRules } from '../components/ModelRules'
@@ -124,6 +125,7 @@ export default function Providers() {
       {list.data && list.data.length > 0 && <ProviderUsage providers={list.data} />}
       {list.data && list.data.length > 0 && <Embeddings providers={list.data} isAdmin={isAdmin} />}
       {list.data && list.data.length > 0 && <Speech providers={list.data} isAdmin={isAdmin} />}
+      {list.data && list.data.length > 0 && <Voice providers={list.data} isAdmin={isAdmin} />}
       {adding && <AddProvider onClose={() => setAdding(false)} />}
       {limiting && <ProviderLimitsModal provider={limiting} onClose={() => setLimiting(null)} />}
     </Page>
@@ -202,14 +204,77 @@ function Embeddings({ providers, isAdmin }: { providers: Provider[]; isAdmin: bo
 }
 
 /** The models of the right type a provider offers, for a model field to suggest. */
-function useSuggestedModels(provider: string, use: 'embedding' | 'speech') {
+function useSuggestedModels(provider: string, use: 'embedding' | 'speech' | 'voice', model = '') {
   const q = useQuery({
-    queryKey: ['suggested-models', provider, use],
-    queryFn: () => api<{ models: string[]; live_models?: string[] }>(`/api/providers/${provider}/suggested-models?for=${use}`),
+    queryKey: ['suggested-models', provider, use, model],
+    queryFn: () => api<{ models: string[]; live_models?: string[]; voices?: { id: string; name: string }[] }>(`/api/providers/${provider}/suggested-models?for=${use}${model ? `&model=${encodeURIComponent(model)}` : ''}`),
     enabled: !!provider,
     staleTime: 5 * 60_000,
   })
   return q.data
+}
+
+function Voice({ providers, isAdmin }: { providers: Provider[]; isAdmin: boolean }) {
+  const { org } = useOrg()
+  const qc = useQueryClient()
+  const cfg = useQuery({ queryKey: ['speech', org.id], queryFn: () => api<SpeechConfig>(`/api/orgs/${org.id}/speech`) })
+  const [f, setF] = useState<{ credential_id: string; model: string; voice: string } | null>(null)
+  const saved = cfg.data?.voice
+  useEffect(() => {
+    if (saved) setF({ credential_id: saved.credential_id ?? '', model: saved.model ?? '', voice: saved.voice ?? '' })
+  }, [saved?.credential_id, saved?.model, saved?.voice])
+  const save = useMutation({
+    mutationFn: () => put<{ ok: boolean; model?: string }>(`/api/orgs/${org.id}/speech/voice`, { credential_id: f!.credential_id || null, model: f!.model, voice: f!.voice }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['speech', org.id] }),
+  })
+  const sample = useAudio('sample')
+  const eligible = providers.filter((p) => p.speaks)
+  const picked = eligible.find((p) => p.id === f?.credential_id)
+  const model = picked ? f?.model || saved?.defaults[picked.kind]?.model || '' : ''
+  const suggested = useSuggestedModels((isAdmin && f?.credential_id) || '', 'voice', model)
+  if (!f || !saved) return null
+  return (
+    <Panel className="mt-6" title={t('tts.title')} action={<span className="font-mono text-[11px] text-fg-3">{t('tts.meta')}</span>} bodyClass="flex flex-col gap-3 p-4">
+      {!eligible.length ? (
+        <p className="text-[13px] text-fg-2">{t('tts.none')}</p>
+      ) : (
+        <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 xl:grid-cols-[1.2fr_1fr_1fr_auto]">
+          <Field label={t('speech.provider')}>
+            <Select search value={f.credential_id} disabled={!isAdmin} onChange={(id) => setF({ credential_id: id, model: '', voice: '' })} options={[{ value: '', label: t('speech.off') }, ...eligible.map((p) => ({ value: p.id, label: p.name, hint: kindLabel(p.kind) }))]} />
+          </Field>
+          <Field label={t('speech.model')}>
+            <SuggestInput mono className="w-full" options={suggested?.models ?? []} value={f.model} disabled={!isAdmin || !f.credential_id} onChange={(m) => setF({ ...f, model: m, voice: '' })} placeholder={f.credential_id ? model || t('tts.modelPh') : ''} />
+          </Field>
+          <Field label={t('tts.voice')}>
+            <SuggestInput mono className="w-full" options={suggested?.voices?.map((v) => v.id) ?? []} value={f.voice} disabled={!isAdmin || !f.credential_id} onChange={(voice) => setF({ ...f, voice })} placeholder={f.credential_id ? t('tts.voicePh') : ''} />
+          </Field>
+          {isAdmin && (
+            <Button variant="primary" onClick={() => save.mutate()} disabled={save.isPending}>
+              {t('common.save')}
+            </Button>
+          )}
+        </div>
+      )}
+      <ErrorText error={save.error} />
+      {sample?.state === 'error' && <p className="text-[12.5px] text-err">{sample.error}</p>}
+      <p className="text-[12.5px] leading-relaxed text-fg-3">
+        {save.data?.model ? t('tts.saved', { model: save.data.model }) + ' ' : ''}
+        {t('tts.hint')}
+      </p>
+      {saved.enabled && (
+        <Button
+          className="w-fit"
+          onClick={() => {
+            // Fetched anew each time: the voice may have changed.
+            forgetAudio('sample')
+            void playAudio('sample', () => readAloud(org.id, t('tts.sampleText')))
+          }}
+        >
+          {sample?.state === 'loading' ? t('chat.preparingAudio') : t('tts.sample')}
+        </Button>
+      )}
+    </Panel>
+  )
 }
 
 function Speech({ providers, isAdmin }: { providers: Provider[]; isAdmin: boolean }) {

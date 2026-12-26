@@ -26,7 +26,8 @@ pub use embed::{echo_embedding, EmbedTask, ECHO_DIMS};
 pub use models::ModelInfo;
 pub use quota::{Balance, Quota, QuotaWindow, WindowKind};
 pub use speech::{
-    Audio, LiveEvent, LiveInput, LiveOptions, LiveTranscriber, Transcript, LIVE_SAMPLE_RATES, MAX_AUDIO_BYTES,
+    speakable, Audio, LiveEvent, LiveInput, LiveOptions, LiveTranscriber, Transcript, Voice, LIVE_SAMPLE_RATES,
+    MAX_AUDIO_BYTES, MAX_SPEECH_CHARS,
 };
 pub use types::*;
 
@@ -79,8 +80,12 @@ pub enum ProviderKind {
     OpenaiCompat,
     /// Voyage AI: embeddings only.
     Voyage,
-    /// ElevenLabs: speech to text (Scribe) only.
+    /// ElevenLabs: speech only, Scribe for text and its voices for speech.
     Elevenlabs,
+    /// Cohere: speech to text (Transcribe) only.
+    Cohere,
+    /// Alibaba Cloud Model Studio: Qwen's speech models only.
+    Dashscope,
     /// Offline provider for development and tests: echoes text and turns `run: <cmd>`
     /// into a `bash` tool call. Never talks to the network.
     Echo,
@@ -132,6 +137,8 @@ const KINDS: &[(ProviderKind, &str)] = &[
     (ProviderKind::OpenaiCompat, "openai_compat"),
     (ProviderKind::Voyage, "voyage"),
     (ProviderKind::Elevenlabs, "elevenlabs"),
+    (ProviderKind::Cohere, "cohere"),
+    (ProviderKind::Dashscope, "dashscope"),
     (ProviderKind::Echo, "echo"),
 ];
 
@@ -153,10 +160,10 @@ impl ProviderKind {
     pub fn needs_base_url(&self) -> bool {
         matches!(self, Self::OpenaiCompat)
     }
-    /// Whether agents can chat with the provider's models. Voyage AI and ElevenLabs only
-    /// embed or transcribe.
+    /// Whether agents can chat with the provider's models. Voyage AI only embeds, and
+    /// ElevenLabs, Cohere and DashScope are used for speech only.
     pub fn chats(&self) -> bool {
-        !matches!(self, Self::Voyage | Self::Elevenlabs)
+        !matches!(self, Self::Voyage | Self::Elevenlabs | Self::Cohere | Self::Dashscope)
     }
     /// Whether an id from the provider's model list is one agents can chat with. OpenAI
     /// and Groq list speech, image and safety models without marking them; SubQ's Snap
@@ -304,6 +311,8 @@ pub fn default_base_url(kind: ProviderKind) -> Option<&'static str> {
         ProviderKind::ChatgptCodex => Some(codex::BASE),
         ProviderKind::Voyage => Some(embed::VOYAGE_BASE),
         ProviderKind::Elevenlabs => Some(speech::ELEVENLABS_BASE),
+        ProviderKind::Cohere => Some(speech::COHERE_BASE),
+        ProviderKind::Dashscope => Some(speech::dashscope::BASE),
         _ => gateway(kind).map(|g| g.root).filter(|r| !r.is_empty()),
     }
 }
@@ -491,10 +500,9 @@ impl Provider {
             ProviderKind::Bedrock => bedrock::stream(&http, self, req).await,
             ProviderKind::ChatgptCodex => codex::stream(&http, self, req).await,
             ProviderKind::Echo => Ok(echo::stream(req)),
-            ProviderKind::Voyage | ProviderKind::Elevenlabs => Err(LlmError::Config(format!(
-                "{} cannot chat: use it for embeddings or speech to text",
-                self.kind.as_str()
-            ))),
+            ProviderKind::Voyage | ProviderKind::Elevenlabs | ProviderKind::Cohere | ProviderKind::Dashscope => {
+                Err(LlmError::Config(format!("{} cannot chat: use it for embeddings or speech", self.kind.as_str())))
+            }
             kind => {
                 let g = gateway(kind).expect("remaining kinds are gateways");
                 self.stream_gateway(&http, g, req).await
@@ -520,6 +528,7 @@ impl Provider {
             ProviderKind::Echo => Ok(vec![ModelInfo::bare("echo")]),
             ProviderKind::Voyage => embed::voyage_models(&http, self).await,
             ProviderKind::Elevenlabs => speech::elevenlabs_models(&http, self).await,
+            ProviderKind::Cohere | ProviderKind::Dashscope => speech::known_models(&http, self).await,
             kind => {
                 let g = gateway(kind).expect("remaining kinds are gateways");
                 let ep = Endpoint::new(format!("{}{}", self.root(&g)?, g.models)).bearer(self.key());

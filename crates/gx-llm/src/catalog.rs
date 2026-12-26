@@ -52,6 +52,7 @@ impl ModelType {
             Self::Embedding => "an embedding model",
             Self::Transcription => "a speech-to-text model",
             Self::LiveTranscription => "a live speech-to-text model",
+            Self::Speech => "a text-to-speech model",
             _ => "another model",
         }
     }
@@ -203,7 +204,7 @@ impl Catalog {
     fn types_of(&self, id: &str, entry: Option<&Value>) -> Vec<ModelType> {
         use ModelType::*;
         if self.kind == ProviderKind::Echo {
-            return vec![Chat, Embedding, Transcription, LiveTranscription];
+            return vec![Chat, Embedding, Transcription, LiveTranscription, Speech];
         }
         let by_name = named(id);
         let said = entry.map(stated).unwrap_or_default();
@@ -244,6 +245,7 @@ impl Catalog {
             ModelType::Embedding => self.kind.default_embedding_model(),
             ModelType::Transcription => self.kind.default_transcription_model(),
             ModelType::LiveTranscription => self.kind.default_live_model(),
+            ModelType::Speech => self.kind.default_speech_model(),
             _ => None,
         };
         let usable = |id: &str| match self.kind {
@@ -312,6 +314,8 @@ impl Provider {
             // Nothing to ask: neither lists its models.
             ProviderKind::Voyage => return Ok(known(embed::VOYAGE_MODELS)),
             ProviderKind::Elevenlabs => return Ok(known(speech::ELEVENLABS_MODELS)),
+            ProviderKind::Cohere => return Ok(known(speech::COHERE_MODELS)),
+            ProviderKind::Dashscope => return Ok(known(speech::DASHSCOPE_MODELS)),
             ProviderKind::Echo => return Ok(known(&["echo"])),
             ProviderKind::Anthropic | ProviderKind::ChatgptCodex => return Ok(Vec::new()),
             ProviderKind::Gemini => (gemini::model_list(&http, self).await?["models"].take(), "name", "models/"),

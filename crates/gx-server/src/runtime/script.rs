@@ -43,6 +43,7 @@ const DIRECT_ONLY: &[&str] = &[
     TOOL,
     "delegate_task",
     "send_file",
+    "speak",
     super::plan::TOOL,
     super::squeeze::TOOL,
     super::artifacts::TOOL,

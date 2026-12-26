@@ -72,7 +72,7 @@ print([h for h in hits if h.split("TODO", 1)[1].strip() not in known])
 ```
 
 - `tools.<name>(…)` takes the tool's usual arguments by name and returns the text of its result, a `str` with `.json()` and `.images`. A failed or refused call raises `ToolError`. `parallel(fn, items)` runs a function on several items at a time.
-- The agent lists the tools a script calls in `tools`; a call to any other is refused. Tools that show or ask something in the chat (`send_file`, `artifact`, `widget`, `message`, `delegate_task`, `update_plan`, `tool_output`, `request_secret`, `request_takeover`) cannot be called from a script.
+- The agent lists the tools a script calls in `tools`; a call to any other is refused. Tools that show or ask something in the chat (`send_file`, `artifact`, `widget`, `message`, `delegate_task`, `update_plan`, `tool_output`, `request_secret`, `request_takeover`, `speak`) cannot be called from a script.
 - A script runs for up to 10 minutes (5 by default) and makes up to 1,000 calls, 8 at a time. Stopping the run ends it.
 - It runs on the agent's computer, which needs `python3` (the standard images have it). Nodes and computers need no update.
 
@@ -243,6 +243,8 @@ API callers upload first and then send: `POST /api/sessions/{id}/attachments?nam
 ### Files from the agent
 
 Agents with the `shell` or `files` tools also get `send_file`. It reads a file from one of the agent's computers (`path`, relative to the home directory unless absolute; `name` to rename it; `computer` to pick the computer) and sends it to the person, up to the same size limit. Slack and Telegram take smaller files (100 MB and 50 MB here), and a file over that is reported in the conversation instead. A folder has to be packed into one archive first. The chat shows the file under the call with a **Download** button, and pictures with a preview. In a channel conversation (Telegram, Slack, or a plugin channel whose bridge can send files), the file follows the agent's reply as a document or an upload; if that fails, the conversation is told which file did not arrive. The server keeps the file with the conversation, like attachments, and `GET /api/attachments/{id}` downloads it. The tool result's `file` part (`{ "type": "file", id, name, media_type, size }`) carries its id; the model reads only the result's text. Subagents do not get the tool, because nobody reads their sessions as a chat.
+
+When the organization has a voice (**Providers › [Text to speech](providers.md#text-to-speech)**), an agent in a chat also gets `speak`: it says `text` in that voice and sends the audio like a file. The chat plays it where it is. On Telegram, MP3 and Ogg audio arrives as a voice message and WAV as a file. Subagents do not get the tool.
 
 ### Artifacts
 

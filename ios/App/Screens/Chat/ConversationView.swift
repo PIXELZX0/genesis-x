@@ -43,6 +43,9 @@ struct ConversationView: View {
         }
         .background(GX.bg.ignoresSafeArea())
         .task(id: model.id) { await run() }
+        // Replies have a Listen button when the organization has a voice.
+        .task(id: app.orgId) { await app.loadSpeech() }
+        .onDisappear { Speaker.shared.stop() }
         .inlineTitle()
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -338,7 +341,7 @@ private struct TranscriptRows: View {
                 UserBubble(message: m)
                     .contextMenu { userMenu(m) }
             case .actions(let i, let m):
-                TurnActions(text: s.turnText(i),
+                TurnActions(id: "\(model.id)/\(m.id)", text: s.turnText(i),
                             reply: canReply ? { onReply(ReplyTarget(id: m.id, who: agentName, text: s.turnText(i))) } : nil,
                             forward: canReply ? { onForward(ForwardItem(source: .message(m.id), who: agentName, text: s.turnText(i))) } : nil) {
                     await fork(m.id)
@@ -604,6 +607,7 @@ private struct ThinkingView: View {
 
 /// Copy the turn's answer, or start a new conversation from it.
 private struct TurnActions: View {
+    let id: String
     let text: String
     var reply: (() -> Void)?
     var forward: (() -> Void)?
@@ -625,6 +629,7 @@ private struct TurnActions: View {
     func row(compact: Bool) -> some View {
         HStack(spacing: 4) {
             if !text.isEmpty { CopyButton(text: text) }
+            ListenButton(id: id, text: text)
             if let reply {
                 Button(action: reply) {
                     if compact { Image(systemName: "arrowshape.turn.up.left") } else { Label(t("chat.reply"), systemImage: "arrowshape.turn.up.left") }
@@ -1448,13 +1453,17 @@ private struct SentFilesView: View {
 
     var body: some View {
         if let files {
-            ForEach(files) { SentFileCard(file: $0, vm: vm) }
+            ForEach(files) { f in
+                if Speaker.plays(f.media_type) { AudioCard(file: f) } else { SentFileCard(file: f, vm: vm) }
+            }
         } else {
             let path = input["path"]?.string ?? ""
             let name = input["name"]?.string ?? (path as NSString).lastPathComponent
             HStack(spacing: 10) {
                 Image(systemName: fileSymbol(name: name, type: "")).font(.system(size: 15)).foregroundStyle(GX.text3).frame(width: 36, height: 36)
-                Text(t("chat.sendingFile", ["name": name])).font(.gx(14)).foregroundStyle(GX.text2).lineLimit(1)
+                // A `speak` call has words and no path.
+                Text(path.isEmpty && input["text"] != nil ? t("chat.makingVoice") : t("chat.sendingFile", ["name": name]))
+                    .font(.gx(14)).foregroundStyle(GX.text2).lineLimit(1)
                 Spacer(minLength: 4)
                 ProgressView().controlSize(.small).tint(GX.text3)
             }

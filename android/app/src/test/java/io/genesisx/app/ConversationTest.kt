@@ -37,6 +37,13 @@ class ConversationTest {
         assertEquals(false, st.results["t1"]?.second)
     }
 
+    @Test fun voiceMessageIsASentFile() {
+        val st = ConversationState().load(detail).feed(
+            """{"type":"message","message":{"id":5,"role":"assistant","content":[{"type":"tool_use","id":"v","name":"speak","input":{"text":"Done."}}]}}""",
+        )
+        assertTrue(st.transcript(actions = false).last() is TranscriptItem.SentFiles)
+    }
+
     @Test fun liveEventsStreamThenSettle() {
         var st = ConversationState().load(detail).feed(
             """{"type":"status","status":"running"}""",

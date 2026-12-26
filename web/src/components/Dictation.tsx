@@ -10,6 +10,7 @@ import { LoaderCircle, Mic } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, wsUrl, type SpeechConfig } from '../api'
 import { t } from '../i18n'
+import { stopAudio } from './Audio'
 import { roundTool } from './MessageBox'
 import { cx } from './ui'
 
@@ -105,6 +106,8 @@ export function useDictation(orgId: string, onText: (text: string) => void) {
   useEffect(() => () => cleanup.current(), [])
 
   async function microphone() {
+    // Or the microphone would hear what is being read out.
+    stopAudio()
     if (!navigator.mediaDevices?.getUserMedia) throw new Error(t('chat.micUnavailable'))
     try {
       return await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } })

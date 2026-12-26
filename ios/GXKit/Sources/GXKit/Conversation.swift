@@ -269,7 +269,7 @@ public struct ConversationState: Sendable {
                     case .toolUse(let id, let name, let input) where name == "message" && input["to"]?.string != nil && input["action"]?.string != "list"
                         && !(results[id]?.isError ?? live[id]?.result?.isError ?? true):
                         nodes.append(.other(.message(id: id, input: input)))
-                    case .toolUse(let id, let name, let input) where name == "send_file" && !(results[id]?.isError ?? live[id]?.result?.isError ?? false):
+                    case .toolUse(let id, let name, let input) where (name == "send_file" || name == "speak") && !(results[id]?.isError ?? live[id]?.result?.isError ?? false):
                         nodes.append(.other(.sentFiles(id: id, input: input)))
                     case .toolUse(let id, let name, let input):
                         nodes.append(.step(.tool(id: id, name: name, input: input)))

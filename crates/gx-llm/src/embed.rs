@@ -21,6 +21,8 @@ impl ProviderKind {
             Self::Anthropic
                 | Self::ChatgptCodex
                 | Self::Elevenlabs
+                | Self::Cohere
+                | Self::Dashscope
                 | Self::Subq
                 | Self::Groq
                 | Self::Cerebras

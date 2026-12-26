@@ -17,7 +17,14 @@ public struct SpeechConfig: Codable, Hashable, Sendable {
         public let live_model: String?
     }
 
+    /// The voice replies are read in, and agents speak in (servers from 1.2.0).
+    public struct Voice: Codable, Hashable, Sendable {
+        public let enabled: Bool
+    }
+
     public let enabled: Bool
+    public let voice: Voice?
+    public var canSpeak: Bool { voice?.enabled ?? false }
     /// Whether the provider transcribes as people speak (ElevenLabs, OpenAI, Gemini).
     public let live: Bool
     public let credential_id: ID?
@@ -38,6 +45,7 @@ public struct SpeechConfig: Codable, Hashable, Sendable {
         provider = nil
         defaults = nil
         sample_rates = nil
+        voice = nil
     }
 
     /// The setting of a server without speech to text.
@@ -150,6 +158,16 @@ public extension GXClient {
     /// Transcribes a recording on disk without reading it into memory.
     func transcribe(org: ID, file: URL, contentType: String, language: String? = nil) async throws -> Transcript {
         try await upload("/api/orgs/\(org)/speech/transcribe", query: ["language": language], file: file, contentType: contentType)
+    }
+
+    /// The audio of `text` in the organization's voice.
+    func synthesize(org: ID, text: String) async throws -> Data {
+        var req = makeRequest("POST", "/api/orgs/\(org)/speech/synthesize", query: [:], body: try JSONEncoder().encode(["text": text]))
+        // A long reply takes a while to speak.
+        req.timeoutInterval = 600
+        let (d, resp) = try await perform(req)
+        guard (200..<300).contains(resp.statusCode) else { throw Self.error(resp.statusCode, d) }
+        return d
     }
 
     /// Opens live dictation. Send 16-bit little-endian mono PCM at `sampleRate` as data

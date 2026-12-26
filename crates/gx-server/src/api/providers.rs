@@ -48,6 +48,7 @@ pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid
             "chats": ProviderKind::parse(&kind).is_some_and(|k| k.chats()),
             "transcribes": ProviderKind::parse(&kind).is_some_and(|k| k.transcribes()),
             "transcribes_live": ProviderKind::parse(&kind).is_some_and(|k| k.transcribes_live()),
+            "speaks": ProviderKind::parse(&kind).is_some_and(|k| k.speaks()),
         }))
         .collect::<Vec<_>>())))
 }

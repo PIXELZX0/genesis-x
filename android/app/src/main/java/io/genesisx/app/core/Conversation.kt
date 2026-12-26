@@ -244,7 +244,7 @@ data class ConversationState(
                                 isArtifactCall(b.name, inp) && !failed(b.id, false) -> Node.O(TranscriptItem.Artifact(b.id, inp))
                                 b.name == "message" && isSaid(b.id, inp, results, live) -> Node.O(TranscriptItem.Text(b.id, inp.str("text") ?: ""))
                                 b.name == "message" && inp.str("to") != null && inp.str("action") != "list" && !failed(b.id, true) -> Node.O(TranscriptItem.Message(b.id, inp))
-                                b.name == "send_file" && !failed(b.id, false) -> Node.O(TranscriptItem.SentFiles(b.id, inp))
+                                (b.name == "send_file" || b.name == "speak") && !failed(b.id, false) -> Node.O(TranscriptItem.SentFiles(b.id, inp))
                                 else -> Node.S(Step.Tool(b.id, b.name, inp))
                             }
                         }

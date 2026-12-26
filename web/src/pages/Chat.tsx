@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUpRight, Brain, CornerDownRight, Send, Circle, CircleAlert, CircleCheck, LoaderCircle, MessagesSquare, Copy, Download, Forward as ForwardIcon, GitBranch, GitFork, Hand, History, Hourglass, KeyRound, Layers, Check, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileCode, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Info, Monitor, Paperclip, Plug, Reply, Server, SquarePen, SquareTerminal, Square, TriangleAlert, X, Wrench, LayoutDashboard } from 'lucide-react'
+import { ArrowUpRight, Brain, CornerDownRight, Send, Circle, CircleAlert, CircleCheck, LoaderCircle, MessagesSquare, Copy, Download, Forward as ForwardIcon, GitBranch, GitFork, Hand, History, Hourglass, KeyRound, Layers, Check, ChevronDown, ChevronRight, ChevronUp, FileArchive, FileCode, FileSpreadsheet, FileText, Globe, Image as ImageIcon, Info, Monitor, Paperclip, Plug, Reply, Server, SquarePen, SquareTerminal, Square, TriangleAlert, Volume2, X, Wrench, LayoutDashboard } from 'lucide-react'
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -18,6 +18,8 @@ import { MessageText, SendButton, StopButton, messageBox, roundTool, sends } fro
 import { RunState, runState } from '../components/RunState'
 import { Button, Dot, Empty, ErrorText, Modal, RowMenu, SearchBox, Tag, copyText, cx } from '../components/ui'
 import { useOrg } from '../ctx'
+import { AudioBar, playAudio, readAloud, stopAudio, useAudio } from '../components/Audio'
+import { useSpeechConfig } from '../components/Dictation'
 import { clock, compact, duration, until } from '../format'
 import { toolSummary as summary } from '../toolSummary'
 import { CallPreview, DecideButtons, decisionLabel } from '../components/Approval'
@@ -660,6 +662,24 @@ function turnEnd(messages: ChatMessage[], i: number) {
   return !next || (next.role === 'user' && hasWords(next))
 }
 
+/** Reads a reply aloud, where the organization has a voice. */
+function ListenButton({ id, text }: { id: string; text: string }) {
+  const { org } = useOrg()
+  const voice = useSpeechConfig(org.id).data?.voice
+  const now = useAudio(`reply/${id}`)
+  if (!voice?.enabled) return null
+  const on = now?.state === 'playing' || now?.state === 'loading'
+  return (
+    <>
+      <button type="button" className="flex cursor-pointer items-center gap-1.5 hover:text-fg" onClick={() => (on ? stopAudio() : void playAudio(`reply/${id}`, () => readAloud(org.id, text)))}>
+        {now?.state === 'loading' ? <LoaderCircle size={13} className="animate-spin" /> : on ? <Square size={13} /> : <Volume2 size={13} />}
+        {now?.state === 'loading' ? t('chat.preparingAudio') : on ? t('chat.stopListening') : t('chat.listen')}
+      </button>
+      {now?.state === 'error' && <span className="whitespace-normal text-err">{t('chat.listenFailed', { error: now.error ?? '' })}</span>}
+    </>
+  )
+}
+
 const TurnActions = memo(function TurnActions({ sessionId, messages, index, agentName, onReply, onForward }: { sessionId: string; messages: ChatMessage[]; index: number; agentName: string; onReply?: (q: Quoted) => void; onForward?: (f: { source: ForwardSource } & Omit<Quoted, 'id'>) => void }) {
   const nav = useNavigate()
   const qc = useQueryClient()
@@ -700,6 +720,7 @@ const TurnActions = memo(function TurnActions({ sessionId, messages, index, agen
           <ForwardIcon size={13} /> {t('chat.forward')}
         </button>
       )}
+      {text && <ListenButton id={`${sessionId}/${messages[index].id}`} text={text} />}
       <button type="button" title={t('chat.forkHint')} disabled={fork.isPending} className="flex cursor-pointer items-center gap-1.5 hover:text-fg disabled:opacity-50" onClick={() => fork.mutate()}>
         <GitBranch size={13} /> {t('chat.fork')}
       </button>
@@ -902,8 +923,8 @@ function told({ sessionId, messages, compactions, busy, actions, ctx, agentName,
           nodes.push({ key: b.id, kind: 'other', el: <MessageAgentCard input={b.input} result={ctx.results[b.id]} to={ctx.messaged[b.id]} /> })
         } else if (b.type === 'tool_use' && isArtifactCall(b.name, b.input) && !(ctx.results[b.id]?.is_error ?? ctx.live[b.id]?.result?.is_error)) {
           nodes.push({ key: b.id, kind: 'other', el: <ArtifactCall tool={b} ctx={ctx} /> })
-        } else if (b.type === 'tool_use' && b.name === 'send_file' && !(ctx.results[b.id]?.is_error ?? ctx.live[b.id]?.result?.is_error)) {
-          nodes.push({ key: b.id, kind: 'other', el: <SentFiles input={b.input} result={ctx.results[b.id]} live={ctx.live[b.id]} /> })
+        } else if (b.type === 'tool_use' && (b.name === 'send_file' || b.name === 'speak') && !(ctx.results[b.id]?.is_error ?? ctx.live[b.id]?.result?.is_error)) {
+          nodes.push({ key: b.id, kind: 'other', el: <SentFiles tool={b.name} input={b.input} result={ctx.results[b.id]} live={ctx.live[b.id]} /> })
         } else if (b.type === 'tool_use') {
           nodes.push({ key: b.id, kind: 'step', step: { key: b.id, kind: 'tool', tool: b } })
           // A widget or component the agent made or changed shows under its call.
@@ -1149,15 +1170,15 @@ function FileChip({ file }: { file: FileBlock }) {
 
 type SentPart = Extract<ToolResultPart, { type: 'file' }>
 
-/** A send_file call: the file the agent sent, to download (pictures show a preview). */
-function SentFiles({ input, result, live }: { input: Record<string, unknown>; result?: Extract<Block, { type: 'tool_result' }>; live?: LiveTool }) {
+/** A send_file or speak call: the file the agent sent, to download (pictures show a preview, audio plays). */
+function SentFiles({ tool, input, result, live }: { tool: string; input: Record<string, unknown>; result?: Extract<Block, { type: 'tool_result' }>; live?: LiveTool }) {
   const files = (result?.content.filter((p) => p.type === 'file') as SentPart[] | undefined) ?? live?.result?.files
   if (!files) {
     const name = String(input.name || String(input.path ?? '').split('/').pop() || '')
     return (
       <div className="flex h-[54px] w-full max-w-[440px] items-center gap-2.5 rounded-ui border border-line-strong px-3 text-[13px] text-fg-2">
         <span className="text-fg-3">{fileIcon(name, '', 16)}</span>
-        <span className="animate-pulse">{t('chat.sendingFile', { name })}</span>
+        <span className="animate-pulse">{tool === 'speak' ? t('chat.makingVoice') : t('chat.sendingFile', { name })}</span>
       </div>
     )
   }
@@ -1174,11 +1195,17 @@ function SentFiles({ input, result, live }: { input: Record<string, unknown>; re
               </a>
             )}
             <div className="flex items-center gap-2.5 px-3 py-2.5">
-              <span className="flex size-[34px] shrink-0 items-center justify-center rounded-[6px] bg-surface text-fg-2">{fileIcon(f.name, f.media_type, 16)}</span>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-[13px] font-medium">{f.name}</p>
-                <p className="truncate font-mono text-[11px] text-fg-3">{[ext, fileSize(f.size), live?.vm].filter(Boolean).join(' · ')}</p>
-              </div>
+              {f.media_type.startsWith('audio/') ? (
+                <AudioBar id={f.id} name={f.name} className="min-w-0 flex-1" />
+              ) : (
+                <>
+                  <span className="flex size-[34px] shrink-0 items-center justify-center rounded-[6px] bg-surface text-fg-2">{fileIcon(f.name, f.media_type, 16)}</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13px] font-medium">{f.name}</p>
+                    <p className="truncate font-mono text-[11px] text-fg-3">{[ext, fileSize(f.size), live?.vm].filter(Boolean).join(' · ')}</p>
+                  </div>
+                </>
+              )}
               <a href={href} download={f.name} className="flex h-7 shrink-0 items-center gap-1.5 rounded-[6px] border border-line-strong px-2.5 text-[12.5px] hover:bg-surface">
                 <Download size={13} /> {t('chat.download')}
               </a>
