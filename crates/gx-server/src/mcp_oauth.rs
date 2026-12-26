@@ -413,6 +413,42 @@ pub async fn read_rpc(resp: reqwest::Response, id: &Value) -> Result<Value, Stri
     }
 }
 
+fn refuses(status: reqwest::StatusCode) -> bool {
+    matches!(status, reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN)
+}
+
+/// Note in `p` that the server refused with `resp`, and how it wants to be signed in to.
+/// `given`: headers or a token were sent.
+async fn refused(p: &mut Probe, net: &Net, url: &str, resp: &reqwest::Response, given: bool, public_url: &str) {
+    let status = resp.status().as_u16();
+    let challenges: Vec<Challenge> = resp
+        .headers()
+        .get_all("www-authenticate")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(parse_www_authenticate)
+        .collect();
+    p.ok = false;
+    p.status = Some(status);
+    p.headers_refused = given;
+    p.oauth = discover(net, url, &challenges, public_url).await;
+    p.auth = if p.oauth.is_some() {
+        "oauth"
+    } else if challenges.iter().any(|c| c.scheme == "bearer") {
+        "bearer"
+    } else if challenges.iter().any(|c| c.scheme == "basic") {
+        "basic"
+    } else {
+        "unknown"
+    }
+    .into();
+    let why = challenges.iter().find_map(|c| c.params.get("error_description").or(c.params.get("error")));
+    p.error = Some(match why {
+        Some(w) => format!("HTTP {status}: {w}"),
+        None => format!("HTTP {status}"),
+    });
+}
+
 /// Test the HTTP MCP server at `url` with `headers` (and `bearer`, an OAuth access
 /// token): does it answer, how many tools, and if it refuses, how it wants to be
 /// signed in to.
@@ -455,31 +491,9 @@ pub async fn probe(
     };
     let status = resp.status();
     p.status = Some(status.as_u16());
-    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        let challenges: Vec<Challenge> = resp
-            .headers()
-            .get_all("www-authenticate")
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .flat_map(parse_www_authenticate)
-            .collect();
-        p.headers_refused = !headers.is_empty() || bearer.is_some();
-        p.oauth = discover(net, url, &challenges, public_url).await;
-        p.auth = if p.oauth.is_some() {
-            "oauth"
-        } else if challenges.iter().any(|c| c.scheme == "bearer") {
-            "bearer"
-        } else if challenges.iter().any(|c| c.scheme == "basic") {
-            "basic"
-        } else {
-            "unknown"
-        }
-        .into();
-        let why = challenges.iter().find_map(|c| c.params.get("error_description").or(c.params.get("error")).cloned());
-        p.error = Some(match why {
-            Some(w) => format!("HTTP {}: {w}", status.as_u16()),
-            None => format!("HTTP {}", status.as_u16()),
-        });
+    let given = !headers.is_empty() || bearer.is_some();
+    if refuses(status) {
+        refused(&mut p, net, url, &resp, given, public_url).await;
         return p;
     }
     if !status.is_success() {
@@ -522,6 +536,11 @@ pub async fn probe(
             msg["params"] = json!({ "cursor": c });
         }
         let Ok(r) = send(msg, sid.clone()).await else { break };
+        // Some servers greet anyone and ask for the sign-in only here.
+        if refuses(r.status()) {
+            refused(&mut p, net, url, &r, given, public_url).await;
+            break;
+        }
         if !r.status().is_success() {
             break;
         }
@@ -904,6 +923,50 @@ mod tests {
             redirect_uri(&panel_base(default, None, Some("gx.example.com"), Some("https"))),
             "https://gx.example.com/api/mcp/oauth/callback"
         );
+    }
+
+    /// A server at a local port: `initialize` answers anyone when `greets`, and the rest
+    /// needs `Authorization: Bearer good`.
+    async fn token_server(greets: bool, challenge: Option<&'static str>) -> String {
+        use axum::{http::HeaderMap, response::IntoResponse, routing::post, Json, Router};
+        let answer = move |headers: HeaderMap, Json(m): Json<Value>| async move {
+            let hello = m["method"] == "initialize";
+            if !(hello && greets) && headers.get("authorization").is_none_or(|a| a != "Bearer good") {
+                let mut h = HeaderMap::new();
+                if let Some(c) = challenge {
+                    h.insert("www-authenticate", c.parse().unwrap());
+                }
+                return (reqwest::StatusCode::UNAUTHORIZED, h).into_response();
+            }
+            let result = if hello { json!({ "serverInfo": { "name": "t" } }) } else { json!({ "tools": [{}, {}] }) };
+            Json(json!({ "jsonrpc": "2.0", "id": m["id"], "result": result })).into_response()
+        };
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/mcp", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, Router::new().route("/mcp", post(answer))).await });
+        url
+    }
+
+    #[tokio::test]
+    async fn finds_how_to_sign_in() {
+        let check = |url: String, token: Option<&'static str>| async move {
+            let net = Net::for_server(&url, false).await.unwrap();
+            let headers = token.map(|t| ("Authorization".to_string(), format!("Bearer {t}"))).into_iter().collect();
+            probe(&net, &url, &headers, None, "http://localhost:8080").await
+        };
+        // Refused at once, or only when it is asked for its tools.
+        for greets in [false, true] {
+            let url = token_server(greets, Some("Bearer realm=\"x\"")).await;
+            let p = check(url.clone(), None).await;
+            assert_eq!((p.ok, p.auth.as_str(), p.status, p.headers_refused), (false, "bearer", Some(401), false));
+            let p = check(url.clone(), Some("bad")).await;
+            assert_eq!((p.ok, p.auth.as_str(), p.headers_refused), (false, "bearer", true));
+            let p = check(url, Some("good")).await;
+            assert_eq!((p.ok, p.auth.as_str(), p.tools), (true, "headers", Some(2)));
+        }
+        // No word on how.
+        let p = check(token_server(false, None).await, None).await;
+        assert_eq!((p.ok, p.auth.as_str(), p.status), (false, "unknown", Some(401)));
     }
 
     #[test]

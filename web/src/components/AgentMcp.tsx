@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CircleCheck, CircleX, ExternalLink, Globe, KeyRound, KeySquare, PlugZap, RefreshCw, Trash2 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { CircleX, ExternalLink, Globe, KeyRound, KeySquare, PlugZap, RefreshCw, Trash2 } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { api, del, post, type Agent, type McpProbe, type McpServer } from '../api'
 import { t, tr } from '../i18n'
 import { Button, Copyable, Empty, ErrorText, Field, Input, Modal, Panel, Segmented, Tag, Textarea, cx } from './ui'
@@ -8,7 +8,7 @@ import { Button, Copyable, Empty, ErrorText, Field, Input, Modal, Panel, Segment
 type Form = { name: string; transport: 'stdio' | 'http'; command: string; args: string; url: string; env: string }
 const EMPTY: Form = { name: '', transport: 'stdio', command: '', args: '', url: '', env: '' }
 
-/** `KEY=value` (stdio) or `Name: value` (http) lines as an object. */
+/** `KEY=value` (an environment) or `Name: value` (HTTP headers) lines as an object. */
 function pairs(text: string, http: boolean) {
   return Object.fromEntries(
     text
@@ -74,52 +74,210 @@ function AuthLine({ m }: { m: McpServer }) {
   )
 }
 
-function Result({ p }: { p: McpProbe }) {
-  let icon = <CircleCheck size={14} className="text-ok" />
-  let title = t('mcp.test.ok')
-  let sub = ''
-  const lines: [string, string][] = []
-  if (p.ok) {
-    title = p.auth === 'none' ? t('mcp.test.okOpen') : t('mcp.test.ok')
-    if (p.server_name) lines.push([t('mcp.test.server'), [p.server_name, p.server_version].filter(Boolean).join(' ')])
-    if (p.tools != null) lines.push([t('mcp.test.tools'), String(p.tools)])
-    if (p.computer) lines.push([t('mcp.test.computer'), p.computer])
-  } else if (p.auth === 'oauth' && p.oauth) {
-    icon = <KeyRound size={14} className="text-warn" />
-    title = t('mcp.test.oauth')
-    sub = p.oauth.registration === 'manual' ? t('mcp.test.oauthManual', { issuer: host(p.oauth.server.issuer) }) : t('mcp.test.oauthSub', { status: String(p.status ?? 401) })
-    lines.push([t('mcp.test.server'), host(p.oauth.server.issuer)])
-    lines.push([t('mcp.test.client'), tr('mcp.test.reg', p.oauth.registration)])
-    if (p.oauth.registration !== 'manual') lines.push([t('mcp.test.resource'), host(p.oauth.resource)])
-  } else if (p.auth === 'bearer' || p.auth === 'basic') {
-    icon = <KeySquare size={14} className="text-warn" />
-    title = p.headers_refused ? t('mcp.test.refused') : t('mcp.test.token')
-    sub = p.headers_refused ? t('mcp.test.refusedSub') : p.auth === 'basic' ? t('mcp.test.basicSub') : t('mcp.test.tokenSub')
-    lines.push([t('mcp.test.answer'), `HTTP ${p.status ?? ''}`.trim()])
-    lines.push([t('mcp.test.asksFor'), p.auth === 'basic' ? 'Basic' : 'Bearer token'])
-    lines.push(['OAuth', t('mcp.test.notOffered')])
-  } else {
-    icon = <CircleX size={14} className="text-err" />
-    title = t('mcp.test.failed')
-    sub = p.error ?? ''
-    if (p.computer) lines.push([t('mcp.test.computer'), p.computer])
-  }
+/** What a check found, a name and a value a line. */
+function Facts({ lines }: { lines: [string, string][] }) {
+  return lines.map(([k, v]) => (
+    <div key={k} className="flex items-center gap-2 text-[12px]">
+      <span className="w-[92px] shrink-0 text-fg-3">{k}</span>
+      <span className="min-w-0 truncate font-mono text-fg">{v}</span>
+    </div>
+  ))
+}
+
+/** Why a server could not be reached, or did not answer as an MCP server. */
+function Failed({ p }: { p: McpProbe }) {
   return (
     <div className="flex flex-col gap-2 rounded-ui border border-line-strong bg-[#111] p-3">
       <div className="flex items-center gap-2 text-[13px] font-semibold">
-        {icon}
-        {title}
+        <CircleX size={14} className="text-err" />
+        {t('mcp.test.failed')}
       </div>
-      {sub && <p className="text-[12px] leading-[1.45] text-fg-2">{sub}</p>}
-      {lines.map(([k, v]) => (
-        <div key={k} className="flex items-center gap-2 text-[12px]">
-          <span className="w-[92px] shrink-0 text-fg-3">{k}</span>
-          <span className="min-w-0 truncate font-mono text-fg">{v}</span>
-        </div>
-      ))}
+      {p.error && <p className="text-[12px] leading-[1.45] text-fg-2">{p.error}</p>}
+      {p.computer && <Facts lines={[[t('mcp.test.computer'), p.computer]]} />}
     </div>
   )
 }
+
+/** A way to sign in to an HTTP server: OAuth, or what is sent in its headers. */
+type Method = 'oauth' | 'bearer' | 'basic' | 'headers'
+
+/** How a server that refused wants to be signed in to; null when it failed for another reason. */
+function methodFor(p: McpProbe): Method | null {
+  if (p.ok) return null
+  if (p.auth === 'oauth' && p.oauth) return 'oauth'
+  if (p.auth === 'bearer' || p.auth === 'basic') return p.auth
+  return p.status === 401 || p.status === 403 ? 'bearer' : null
+}
+
+type OAuthClient = { scope: string; client_id: string | null; client_secret: string | null }
+
+/**
+ * Signs in to an HTTP server that is being added, the way the check found it wants (`start`), or
+ * another way the person picks: many servers with OAuth take a token made on their site as well.
+ */
+function SignIn({ name, start, found, onHeaders, onAddAnyway, onOAuth, oauthPending, oauthError, onClose }: {
+  name: string
+  start: Method
+  /** The check without a sign-in, when there was one. */
+  found: McpProbe | null
+  /** Checks the server with these headers, and adds it when it answers. */
+  onHeaders: (headers: Record<string, string>) => Promise<McpProbe>
+  onAddAnyway: (headers: Record<string, string>) => Promise<unknown>
+  onOAuth: (client: OAuthClient) => void
+  oauthPending: boolean
+  oauthError: unknown
+  onClose: () => void
+}) {
+  const form = useId()
+  const [method, setMethod] = useState(start)
+  const [s, setS] = useState({ token: '', user: '', password: '', headers: '' })
+  const [scope, setScope] = useState<string | null>(null)
+  const [client, setClient] = useState({ id: '', secret: '' })
+  // What the server said it wants: at the first check, or to a token given without one.
+  const [asks, setAsks] = useState(found && methodFor(found) ? found : null)
+  const headers = (): Record<string, string> => {
+    if (method === 'headers') return pairs(s.headers, true)
+    if (method === 'basic') return { Authorization: `Basic ${base64(`${s.user}:${s.password}`)}` }
+    return { Authorization: `Bearer ${s.token.trim().replace(/^bearer\s+/i, '')}` }
+  }
+  const connect = useMutation({
+    mutationFn: async () => {
+      const p = await onHeaders(headers())
+      if (!asks && methodFor(p)) setAsks(p)
+      return p
+    },
+  })
+  const add = useMutation({ mutationFn: () => onAddAnyway(headers()) })
+  const edit = (next: Partial<typeof s>) => {
+    setS({ ...s, ...next })
+    connect.reset()
+  }
+
+  const tried = connect.data && !connect.data.ok ? connect.data : null
+  const oauth = asks?.oauth ?? null
+  const issuer = host(oauth?.server.issuer ?? '')
+  const manual = oauth?.registration === 'manual'
+  const methods: Method[] = [...(oauth ? ['oauth' as const] : []), ...(asks?.auth === 'basic' ? ['basic' as const] : []), 'bearer', 'headers']
+
+  let sub = t('mcp.signIn.subOwn')
+  if (method === 'oauth') sub = manual ? t('mcp.signIn.subManual', { issuer }) : t('mcp.signIn.sub')
+  else if (asks?.auth === 'bearer') sub = t('mcp.test.tokenSub')
+  else if (asks?.auth === 'basic') sub = t('mcp.test.basicSub')
+  else if (asks && !oauth) sub = t('mcp.test.unknownSub')
+
+  const ready = {
+    oauth: !manual || !!client.id.trim(),
+    bearer: !!s.token.trim(),
+    basic: !!s.user.trim(),
+    headers: Object.keys(pairs(s.headers, true)).length > 0,
+  }[method]
+  const busy = connect.isPending || add.isPending || oauthPending
+  const refused = tried && (tried.headers_refused ? t('mcp.test.refusedSub', { why: tried.error ?? '' }) : `${t('mcp.test.failed')}: ${tried.error ?? ''}`)
+  const submit = () => {
+    if (!ready || busy) return
+    if (method === 'oauth') onOAuth({ scope: scope ?? oauth?.scopes.join(' ') ?? '', client_id: client.id.trim() || null, client_secret: client.secret || null })
+    else connect.mutate()
+  }
+
+  return (
+    <Modal
+      title={t('mcp.signIn.title', { name })}
+      subtitle={sub}
+      onClose={onClose}
+      width={480}
+      footer={
+        <>
+          <Button onClick={onClose}>{t('common.cancel')}</Button>
+          {method !== 'oauth' && tried && !tried.headers_refused && (
+            <Button disabled={busy} onClick={() => add.mutate()}>
+              {t('mcp.addAnyway')}
+            </Button>
+          )}
+          <Button variant="primary" type="submit" form={form} icon={method === 'oauth' ? <ExternalLink size={14} /> : <PlugZap size={14} />} disabled={!ready || busy}>
+            {method === 'oauth' ? t('mcp.signIn.button') : connect.isPending ? t('mcp.connecting') : t('mcp.connect')}
+          </Button>
+        </>
+      }
+    >
+      <form
+        id={form}
+        className="flex flex-col gap-4"
+        onSubmit={(e) => {
+          e.preventDefault()
+          submit()
+        }}
+      >
+        <Segmented label={t('mcp.method')} value={method} onChange={(m) => (setMethod(m), connect.reset(), add.reset())} options={methods.map((m) => ({ id: m, label: t(`mcp.method.${m}`) }))} className="self-start" />
+        {method === 'oauth' && oauth ? (
+          manual ? (
+            <>
+              <p className="text-[12.5px] leading-[1.45] text-fg-2">{t('mcp.test.oauthManual', { issuer })}</p>
+              <Copyable value={asks?.redirect_uri ?? ''} />
+              <Field label={t('mcp.clientId')}>
+                <Input mono value={client.id} onChange={(e) => setClient({ ...client, id: e.target.value })} />
+              </Field>
+              <Field label={t('mcp.clientSecret')} hint={t('mcp.clientSecretHint')}>
+                <Input mono type="password" autoComplete="off" value={client.secret} onChange={(e) => setClient({ ...client, secret: e.target.value })} />
+              </Field>
+            </>
+          ) : (
+            <>
+              <div className="flex flex-col gap-2 rounded-ui border border-line bg-bg p-3">
+                <Facts
+                  lines={[
+                    [t('mcp.test.server'), issuer],
+                    [t('mcp.test.client'), tr('mcp.test.reg', oauth.registration)],
+                    [t('mcp.test.resource'), host(oauth.resource)],
+                  ]}
+                />
+              </div>
+              <Field label={t('mcp.scopes')} hint={t('mcp.scopesHint')}>
+                <Input mono value={scope ?? oauth.scopes.join(' ')} onChange={(e) => setScope(e.target.value)} />
+              </Field>
+              <p className="text-[12px] leading-[1.4] text-fg-3">{t('mcp.signIn.hint', { issuer, name })}</p>
+            </>
+          )
+        ) : (
+          <>
+            {asks && !oauth && (
+              <div className="flex flex-col gap-2 rounded-ui border border-line bg-bg p-3">
+                <Facts
+                  lines={[
+                    [t('mcp.test.answer'), `HTTP ${asks.status ?? 401}`],
+                    [t('mcp.test.asksFor'), asks.auth === 'basic' ? 'Basic' : asks.auth === 'bearer' ? 'Bearer token' : t('mcp.test.notSaid')],
+                    ['OAuth', t('mcp.test.notOffered')],
+                  ]}
+                />
+              </div>
+            )}
+            {method === 'bearer' ? (
+              <Field label={t('mcp.token')} hint={t('mcp.tokenHint')}>
+                <Input mono autoFocus type="password" autoComplete="off" value={s.token} onChange={(e) => edit({ token: e.target.value })} />
+              </Field>
+            ) : method === 'basic' ? (
+              <>
+                <Field label={t('smtp.username')}>
+                  <Input mono autoFocus autoComplete="off" value={s.user} onChange={(e) => edit({ user: e.target.value })} />
+                </Field>
+                <Field label={t('smtp.password')} hint={t('mcp.encrypted')}>
+                  <Input mono type="password" autoComplete="new-password" value={s.password} onChange={(e) => edit({ password: e.target.value })} />
+                </Field>
+              </>
+            ) : (
+              <Field label={t('mcp.headers')} hint={t('mcp.encrypted')}>
+                <Textarea autoFocus spellCheck={false} value={s.headers} onChange={(e) => edit({ headers: e.target.value })} placeholder="X-API-Key: …" className="min-h-[64px] font-mono text-[12.5px]" />
+              </Field>
+            )}
+          </>
+        )}
+        <ErrorText error={method === 'oauth' ? oauthError : (connect.error ?? add.error ?? refused)} />
+      </form>
+    </Modal>
+  )
+}
+
+/** Base64 of the text's UTF-8 bytes, for `Authorization: Basic`. */
+const base64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)))
 
 function host(u: string) {
   try {
@@ -134,8 +292,8 @@ export function AgentMcp({ agent }: { agent: Agent }) {
   const list = useQuery({ queryKey: ['mcp', agent.id], queryFn: () => api<McpServer[]>(`/api/agents/${agent.id}/mcp`) })
   const [f, setF] = useState<Form>(EMPTY)
   const [probe, setProbe] = useState<McpProbe | null>(null)
-  const [scope, setScope] = useState('')
-  const [client, setClient] = useState({ id: '', secret: '' })
+  /** The sign-in dialog is open, starting with this way to sign in. */
+  const [asking, setAsking] = useState<Method | null>(null)
   const [rowTest, setRowTest] = useState<Record<string, McpProbe | 'busy'>>({})
   const [signInError, setSignInError] = useState('')
   const refresh = () => {
@@ -143,63 +301,67 @@ export function AgentMcp({ agent }: { agent: Agent }) {
     qc.invalidateQueries({ queryKey: ['agent', agent.id] })
   }
   const http = f.transport === 'http'
-  const body = () => ({
+  /** `env`: the environment (stdio) or the headers (http) to use. */
+  const body = (env: Record<string, string>) => ({
     name: f.name,
     transport: f.transport,
     command: f.command || null,
     args: f.args.trim() ? f.args.trim().split(/\s+/) : [],
     url: f.url.trim() || null,
-    env: pairs(f.env, http),
+    env,
   })
   const change = (next: Partial<Form>) => {
     setF({ ...f, ...next })
     if ('transport' in next || 'url' in next || 'command' in next || 'args' in next) setProbe(null)
   }
+  const added = () => {
+    setF(EMPTY)
+    setProbe(null)
+    setAsking(null)
+    setSignInError('')
+    refresh()
+  }
+  /** Checks the server, and adds it when it answers. */
+  const tryWith = async (env: Record<string, string>) => {
+    const p = await post<McpProbe>(`/api/agents/${agent.id}/mcp/test`, body(env))
+    if (p.ok) {
+      const r = await post<{ id: string }>(`/api/agents/${agent.id}/mcp`, body(env))
+      setRowTest((t) => ({ ...t, [r.id]: p }))
+      added()
+    }
+    return p
+  }
+  const env = () => (http ? {} : pairs(f.env, false))
 
   /** Connect: check the server, then add it, or ask for the sign-in or token it needs. */
   const connect = useMutation({
     mutationFn: async () => {
       setSignInError('')
-      const p = await post<McpProbe>(`/api/agents/${agent.id}/mcp/test`, body())
+      const p = await tryWith(env())
+      if (p.ok) return
       setProbe(p)
-      setScope(p.oauth?.scopes.join(' ') ?? '')
-      if (!p.ok) return
-      const r = await post<{ id: string }>(`/api/agents/${agent.id}/mcp`, body())
-      setRowTest((t) => ({ ...t, [r.id]: p }))
-      setF(EMPTY)
-      setProbe(null)
-      refresh()
+      setAsking(methodFor(p))
     },
   })
   /** Adds it as it is, when the check failed (say, its computer is off). */
-  const add = useMutation({
-    mutationFn: () => post(`/api/agents/${agent.id}/mcp`, body()),
-    onSuccess: () => {
-      setF(EMPTY)
-      setProbe(null)
-      refresh()
-    },
-  })
+  const addWith = async (env: Record<string, string>) => {
+    await post(`/api/agents/${agent.id}/mcp`, body(env))
+    added()
+  }
+  const add = useMutation({ mutationFn: () => addWith(env()) })
   const signIn = useSignInWindow((ok, message) => {
-    refresh()
-    if (ok) {
-      setF(EMPTY)
-      setProbe(null)
-      setClient({ id: '', secret: '' })
-      setSignInError('')
-    } else if (message) setSignInError(message)
+    if (ok) added()
+    else {
+      refresh()
+      if (message) setSignInError(message)
+    }
   })
-  /** An OAuth sign-in: a new server (from the form) or a saved one (`serverId`). */
+  /** An OAuth sign-in: a new server (from the form) or a saved one (`server_id`). */
   const oauthSignIn = useMutation({
-    mutationFn: (serverId?: string) =>
+    mutationFn: (what: OAuthClient | { server_id: string }) =>
       signIn(async () => {
         setSignInError('')
-        const r = await post<{ authorize_url: string }>(
-          `/api/agents/${agent.id}/mcp/oauth`,
-          serverId
-            ? { server_id: serverId }
-            : { name: f.name, url: f.url.trim(), env: pairs(f.env, true), scope, client_id: client.id || null, client_secret: client.secret || null },
-        )
+        const r = await post<{ authorize_url: string }>(`/api/agents/${agent.id}/mcp/oauth`, 'server_id' in what ? what : { name: f.name, url: f.url.trim(), ...what })
         return r.authorize_url
       }),
   })
@@ -215,14 +377,8 @@ export function AgentMcp({ agent }: { agent: Agent }) {
     refresh()
   }
 
-  const oauth = !!probe && !probe.ok && probe.auth === 'oauth' && !!probe.oauth
-  const manual = oauth && probe?.oauth?.registration === 'manual'
-  const token = !!probe && !probe.ok && (probe.auth === 'bearer' || probe.auth === 'basic')
-  const failed = !!probe && !probe.ok && !oauth && !token
-  const closeSignIn = () => {
-    setProbe(null)
-    setSignInError('')
-  }
+  const failed = !!probe && !probe.ok && !methodFor(probe)
+  const ready = !!f.name.trim() && !!(http ? f.url : f.command).trim()
   const servers = list.data ?? []
 
   return (
@@ -273,7 +429,7 @@ export function AgentMcp({ agent }: { agent: Agent }) {
                   {agent.can_manage && (
                     <div className="flex items-center gap-3">
                       {expired ? (
-                        <Button size="sm" icon={<RefreshCw size={14} />} disabled={oauthSignIn.isPending} onClick={() => oauthSignIn.mutate(m.id)}>
+                        <Button size="sm" icon={<RefreshCw size={14} />} disabled={oauthSignIn.isPending} onClick={() => oauthSignIn.mutate({ server_id: m.id })}>
                           {t('mcp.reconnect')}
                         </Button>
                       ) : (
@@ -290,7 +446,7 @@ export function AgentMcp({ agent }: { agent: Agent }) {
               )
             })
           )}
-          {oauthSignIn.error && !oauth && (
+          {oauthSignIn.error && !asking && (
             <div className="p-4 pt-0">
               <ErrorText error={oauthSignIn.error} />
             </div>
@@ -316,90 +472,50 @@ export function AgentMcp({ agent }: { agent: Agent }) {
                 <Input mono value={f.url} onChange={(e) => change({ url: e.target.value })} placeholder="https://mcp.example.com/mcp" />
               </Field>
             )}
-            {(token || failed) && <Result p={probe!} />}
-            <Field label={http ? t('mcp.headers') : t('mcp.env')} hint={t('mcp.encrypted')}>
-              <Textarea
-                value={f.env}
-                onChange={(e) => change({ env: e.target.value })}
-                placeholder={http ? 'Authorization: Bearer …' : 'GITHUB_TOKEN=…'}
-                className={cx('min-h-[64px] font-mono text-[12.5px]', token && 'border-fg-2')}
-              />
-            </Field>
+            {!http && (
+              <Field label={t('mcp.env')} hint={t('mcp.encrypted')}>
+                <Textarea value={f.env} onChange={(e) => change({ env: e.target.value })} placeholder="GITHUB_TOKEN=…" className="min-h-[64px] font-mono text-[12.5px]" />
+              </Field>
+            )}
+            {failed && <Failed p={probe} />}
             <ErrorText error={connect.error ?? add.error} />
-            <Button
-              variant="primary"
-              icon={<PlugZap size={14} />}
-              disabled={!f.name.trim() || connect.isPending || add.isPending || (http ? !f.url.trim() : !f.command.trim())}
-              onClick={() => connect.mutate()}
-            >
+            <Button variant="primary" icon={<PlugZap size={14} />} disabled={!ready || connect.isPending || add.isPending} onClick={() => connect.mutate()}>
               {connect.isPending ? t('mcp.connecting') : t('mcp.connect')}
             </Button>
             {failed ? (
               <>
-                <Button disabled={!f.name.trim() || add.isPending} onClick={() => add.mutate()}>
+                <Button disabled={!ready || add.isPending} onClick={() => add.mutate()}>
                   {t('mcp.addAnyway')}
                 </Button>
                 <p className="text-[12px] leading-[1.4] text-fg-3">{t('mcp.addAnywayHint')}</p>
               </>
             ) : (
-              !token && <p className="text-[12px] leading-[1.4] text-fg-3">{t('mcp.connectHint')}</p>
+              <p className="text-[12px] leading-[1.4] text-fg-3">{t(http ? 'mcp.connectHint' : 'mcp.connectHintStdio')}</p>
+            )}
+            {http && ready && (
+              <button type="button" className="cursor-pointer self-start text-[12.5px] text-fg-2 underline underline-offset-4 hover:text-fg" onClick={() => setAsking('bearer')}>
+                {t('mcp.ownToken')}
+              </button>
             )}
           </Panel>
         )}
       </div>
-      {oauth && (
-        <Modal
-          title={t('mcp.signIn.title', { name: f.name })}
-          subtitle={manual ? t('mcp.signIn.subManual', { issuer: host(probe!.oauth!.server.issuer) }) : t('mcp.signIn.sub')}
-          onClose={closeSignIn}
-          width={480}
-          footer={
-            <>
-              <Button onClick={closeSignIn}>{t('common.cancel')}</Button>
-              <Button
-                variant="primary"
-                icon={<ExternalLink size={14} />}
-                disabled={oauthSignIn.isPending || (manual && !client.id.trim())}
-                onClick={() => oauthSignIn.mutate(undefined)}
-              >
-                {t('mcp.signIn.button')}
-              </Button>
-            </>
-          }
-        >
-          {manual ? (
-            <>
-              <p className="text-[12.5px] leading-[1.45] text-fg-2">{t('mcp.test.oauthManual', { issuer: host(probe!.oauth!.server.issuer) })}</p>
-              <Copyable value={probe!.redirect_uri ?? ''} />
-              <Field label={t('mcp.clientId')}>
-                <Input mono value={client.id} onChange={(e) => setClient({ ...client, id: e.target.value })} />
-              </Field>
-              <Field label={t('mcp.clientSecret')} hint={t('mcp.clientSecretHint')}>
-                <Input mono type="password" value={client.secret} onChange={(e) => setClient({ ...client, secret: e.target.value })} />
-              </Field>
-            </>
-          ) : (
-            <>
-              <div className="flex flex-col gap-2 rounded-ui border border-line bg-bg p-3">
-                {[
-                  [t('mcp.test.server'), host(probe!.oauth!.server.issuer)],
-                  [t('mcp.test.client'), tr('mcp.test.reg', probe!.oauth!.registration)],
-                  [t('mcp.test.resource'), host(probe!.oauth!.resource)],
-                ].map(([k, v]) => (
-                  <div key={k} className="flex items-center gap-2 text-[12px]">
-                    <span className="w-[92px] shrink-0 text-fg-3">{k}</span>
-                    <span className="min-w-0 truncate font-mono text-fg">{v}</span>
-                  </div>
-                ))}
-              </div>
-              <Field label={t('mcp.scopes')} hint={t('mcp.scopesHint')}>
-                <Input mono value={scope} onChange={(e) => setScope(e.target.value)} />
-              </Field>
-              <p className="text-[12px] leading-[1.4] text-fg-3">{t('mcp.signIn.hint', { issuer: host(probe!.oauth!.server.issuer), name: f.name })}</p>
-            </>
-          )}
-          <ErrorText error={oauthSignIn.error ?? (signInError || null)} />
-        </Modal>
+      {asking && (
+        <SignIn
+          name={f.name}
+          start={asking}
+          found={probe}
+          onHeaders={tryWith}
+          onAddAnyway={addWith}
+          onOAuth={(client) => oauthSignIn.mutate(client)}
+          oauthPending={oauthSignIn.isPending}
+          oauthError={oauthSignIn.error ?? (signInError || null)}
+          onClose={() => {
+            setAsking(null)
+            setSignInError('')
+            oauthSignIn.reset()
+          }}
+        />
       )}
     </div>
   )
