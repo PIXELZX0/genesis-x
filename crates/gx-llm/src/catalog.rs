@@ -317,7 +317,7 @@ impl Provider {
             ProviderKind::Cohere => return Ok(known(speech::COHERE_MODELS)),
             ProviderKind::Dashscope => return Ok(known(speech::DASHSCOPE_MODELS)),
             ProviderKind::Echo => return Ok(known(&["echo"])),
-            ProviderKind::Anthropic | ProviderKind::ChatgptCodex => return Ok(Vec::new()),
+            ProviderKind::Anthropic | ProviderKind::ChatgptCodex | ProviderKind::Plugin => return Ok(Vec::new()),
             ProviderKind::Gemini => (gemini::model_list(&http, self).await?["models"].take(), "name", "models/"),
             ProviderKind::Vertex => {
                 (vertex::model_list(&http, self).await?["publisherModels"].take(), "name", "publishers/google/models/")
@@ -520,13 +520,14 @@ mod tests {
         ] {
             let (url, req) =
                 embed::tests::serve_once(r#"{"data":[{"id":"openai/whisper-large-v3","type":"asr"}]}"#).await;
-            let p = Provider { kind, base_url: Some(url), api_key: Some("k".into()), region: None };
+            let p = Provider { kind, base_url: Some(url), api_key: Some("k".into()), region: None, custom: None };
             assert_eq!(p.catalog().await.of_type(Transcription), ["openai/whisper-large-v3"]);
             let req = req.await.unwrap();
             assert!(req.starts_with(path), "{req}");
         }
         // Nobody answers: the defaults are still suggested.
-        let p = Provider { kind: ProviderKind::OpenaiCompat, base_url: None, api_key: None, region: None };
+        let p =
+            Provider { kind: ProviderKind::OpenaiCompat, base_url: None, api_key: None, region: None, custom: None };
         assert_eq!(p.catalog().await.of_type(Embedding), ["text-embedding-3-small"]);
     }
 }

@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin packages **skills** (instructions, with any scripts and files they use) and **MCP servers** for agents. Plugins come from GitHub repositories:
+A plugin packages **skills** (instructions, with any scripts and files they use) and **MCP servers** for agents. It can also add [channels](#channels), [hooks](#hooks) and [model providers](#model-providers). Plugins come from GitHub repositories:
 
 - Every organization has the official repository, [PIXELZX0/genesis-x-plugins](https://github.com/PIXELZX0/genesis-x-plugins). It cannot be removed.
 - Organization owners and admins add community repositories under **Plugins** (`owner/repo`, `owner/repo@ref`, or a github.com URL). Any public repository in the format below works, including Claude Code plugin marketplaces.
@@ -24,7 +24,9 @@ plugins/x/.mcp.json                # {"mcpServers": {"name": {"command", "args",
 plugins/x/hooks/hooks.json         # optional: command hooks on tool calls (Claude Code's format)
 ```
 
-A plugin can also add **channels** with `channels` in its `plugin.json`: `{"name": {"title", "description", "command", "args", "env" | "url", "headers", "fields", "allowed_hint", "open"}}`. The server configuration is the channel's bridge; its `${VAR}` placeholders are the channel's settings, asked for when the channel is added. A bridge is an MCP server with the tools `identify`, `poll` (long poll from a cursor Genesis X keeps), `send` and, optionally, `send_file`; `plugin-authoring` describes them and the official `matrix` plugin is a complete example.
+## Channels
+
+A plugin can add **channels** with `channels` in its `plugin.json`: `{"name": {"title", "description", "command", "args", "env" | "url", "headers", "fields", "allowed_hint", "open"}}`. The server configuration is the channel's bridge; its `${VAR}` placeholders are the channel's settings, asked for when the channel is added. A bridge is an MCP server with the tools `identify`, `poll` (long poll from a cursor Genesis X keeps), `send` and, optionally, `send_file`; `plugin-authoring` describes them and the official `matrix` plugin is a complete example.
 
 ## Hooks
 
@@ -48,5 +50,51 @@ A plugin can run **command hooks** before and after the agent's tool calls, in C
 - These hooks are separate from the agent's webhooks (Harness › Hooks), which post to URLs and run after them.
 
 The official `context-sandbox` plugin uses them to keep large reads and command output out of the agent's context.
+
+## Model providers
+
+A plugin can offer **model providers**: APIs Genesis X has no kind of its own for. They are described by data alone, in `providers` of `plugin.json` (inline, or the path of a JSON file); no code of the plugin runs. Install the plugin for the whole organization, then admins find its providers under **Providers › Add provider › From plugins** and add each with a key. From there on it is a provider like any other: agents, model rules, fallbacks, limits and usage work with it.
+
+```json
+{
+  "name": "acme-models",
+  "version": "1.0.0",
+  "providers": {
+    "cloud": {
+      "title": "Acme Cloud",
+      "description": "Acme's hosted open models, billed to your Acme account.",
+      "api": "chat",
+      "base_url": "https://api.acme.ai/v1",
+      "headers": { "X-Client": "genesis-x" },
+      "key": { "label": "API key", "placeholder": "acme-…", "help": "From acme.ai › Settings › API keys." },
+      "models": ["acme-small", { "id": "acme-large", "context_window": 262144, "max_output": 32768 }],
+      "reasoning": "reasoning_content",
+      "effort": { "low": "low", "medium": "high", "high": "high", "xhigh": "max", "max": "max" }
+    }
+  }
+}
+```
+
+Every field is optional.
+
+| Field | Meaning |
+|---|---|
+| `title`, `description` | What people see under Add provider (the title defaults to the provider's name) |
+| `api` | The format the API speaks, and the path under `base_url`: `chat` (default; OpenAI Chat Completions, `/chat/completions`), `responses` (OpenAI Responses, `/responses`), `anthropic` (Messages, `/v1/messages`) or `gemini` (`/models/{model}:streamGenerateContent`) |
+| `base_url` | An http(s) URL. Leave it out when every customer has an address of their own: it is then asked for. Admins can always set another one with **Custom endpoint** |
+| `headers` | Sent with every request. `${API_KEY}` stands for the key; it is the only placeholder. When a header uses it, the key is sent there alone. Otherwise it goes where the format has it: `Authorization: Bearer` (`chat`, `responses`), `x-api-key` (`anthropic`) or `x-goog-api-key` (`gemini`) |
+| `key` | How the key is asked for: `label`, `placeholder`, `help`, and `required` (default `true`) |
+| `models` | Model ids, or objects with `id`, `context_window` and `max_output`. They fill the provider's model menu when the admin names none; the limits count where the API's own list gives none |
+| `models_path` | Where the model list is under `base_url`: `/models` by default, `/v1/models` for `anthropic`. `false` when the API has none; **Test** then sends a short request to the first model |
+| `reasoning` | `chat` only: the field in which the API wants a reply's earlier reasoning back, `reasoning_content` or `reasoning`. Without it reasoning is shown but not sent back |
+| `effort` | `chat` only: `true` sends the agent's effort as `reasoning_effort`, an object translates it (an effort it leaves out is not sent). Without it none is sent. The other formats send effort their own way |
+| `body` | `chat` and `responses` only: fields added to every request body |
+
+- Only the organization's copy of a plugin offers providers, because providers and their keys belong to the organization. A copy installed on single agents does not.
+- The key is stored encrypted with the provider, not with the plugin. It is sent to the address the installed version names, so read what changed before you **Update** a plugin whose repository you do not control.
+- A provider follows its plugin: an update changes the address and format for it too. While the plugin is turned off, or when a new version no longer has the provider, runs on it fail with an error that says so (model rules and fallbacks move on).
+- A plugin cannot be removed while the organization has providers from it; delete those first.
+- They are for chat models. Embeddings and speech need a built-in provider.
+- In the API: `GET /api/orgs/{org}/plugin-providers` lists what is offered, and `POST /api/orgs/{org}/providers` takes `"kind": "plugin"` with `plugin_id` and `plugin_provider`.
 
 A marketplace entry may also point at another GitHub repository (`{"source": "github", "repo": "owner/repo"}`, or `url`/`git-subdir` with a github.com URL), which is fetched on install. A repository without a marketplace file but with a plugin at its root is one plugin. Private repositories and hosts other than GitHub are not supported. The official repository's `plugin-authoring` plugin documents the format in full.

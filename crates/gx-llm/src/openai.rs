@@ -16,7 +16,7 @@ pub(crate) const OPAQUE: &str = "chat_reasoning";
 #[derive(Debug, Default)]
 pub(crate) struct ChatOpts {
     /// The provider kind, which tags the reasoning kept for replay.
-    pub kind: &'static str,
+    pub kind: std::borrow::Cow<'static, str>,
     /// Fields added to every body (an object, or null).
     pub extra: Value,
     /// The assistant-message field the provider wants its earlier reasoning back in
@@ -67,7 +67,7 @@ pub(crate) fn request_body(req: &ChatRequest, opts: &ChatOpts) -> Value {
                 }
                 if let Some(field) = opts.replay {
                     let kept = m.content.iter().find_map(|b| match b {
-                        ContentBlock::Opaque { provider, raw } if provider == OPAQUE && raw["kind"] == opts.kind => {
+                        ContentBlock::Opaque { provider, raw } if provider == OPAQUE && raw["kind"] == *opts.kind => {
                             raw["thinking"].as_str().or(raw["data"].as_str())
                         }
                         _ => None,
@@ -161,7 +161,7 @@ pub(crate) fn request_body(req: &ChatRequest, opts: &ChatOpts) -> Value {
 #[derive(Default)]
 pub(crate) struct Accumulator {
     /// Set to keep the reasoning as an [`OPAQUE`] block tagged with this kind.
-    keep_reasoning: Option<&'static str>,
+    keep_reasoning: Option<std::borrow::Cow<'static, str>>,
     hide_reasoning: bool,
     reasoning: String,
     text: String,
@@ -175,7 +175,7 @@ impl Accumulator {
     fn finish_event(&mut self) -> StreamEvent {
         self.done = true;
         let mut content = Vec::new();
-        if let Some(kind) = self.keep_reasoning.filter(|_| !self.reasoning.is_empty()) {
+        if let Some(kind) = self.keep_reasoning.as_ref().filter(|_| !self.reasoning.is_empty()) {
             let text = std::mem::take(&mut self.reasoning);
             let raw = if self.hide_reasoning {
                 json!({ "kind": kind, "type": "encrypted_reasoning", "data": text })
@@ -292,7 +292,7 @@ pub(crate) async fn stream_with(
     }
     let resp = crate::send_with_retry(ep.post(http).json(&body)).await?;
     let mut acc = Accumulator {
-        keep_reasoning: opts.replay.map(|_| opts.kind),
+        keep_reasoning: opts.replay.map(|_| opts.kind.clone()),
         hide_reasoning: opts.hidden_reasoning,
         ..Default::default()
     };
@@ -352,7 +352,7 @@ mod tests {
 
     #[test]
     fn reasoning_is_kept_and_goes_back_to_the_same_kind() {
-        let mut acc = Accumulator { keep_reasoning: Some("deepseek"), ..Default::default() };
+        let mut acc = Accumulator { keep_reasoning: Some("deepseek".into()), ..Default::default() };
         let mut evs = Vec::new();
         for l in [
             r#"{"choices":[{"index":0,"delta":{"reasoning_content":"Think "}}]}"#,
@@ -367,12 +367,12 @@ mod tests {
         assert!(matches!(&content[0], ContentBlock::Opaque { provider, raw }
             if provider == OPAQUE && raw["thinking"] == "Think hard." && raw["kind"] == "deepseek" && raw["type"] == "thinking"));
 
-        let deepseek = ChatOpts { kind: "deepseek", replay: Some("reasoning_content"), ..Default::default() };
+        let deepseek = ChatOpts { kind: "deepseek".into(), replay: Some("reasoning_content"), ..Default::default() };
         let b = request_body(&assistant_with(content.clone()), &deepseek);
         assert_eq!(b["messages"][1]["reasoning_content"], "Think hard.");
         assert_eq!(b["messages"][1]["content"], "Done");
         // Another kind with the same field gets an empty one, not DeepSeek's text.
-        let kimi = ChatOpts { kind: "moonshot", replay: Some("reasoning_content"), ..Default::default() };
+        let kimi = ChatOpts { kind: "moonshot".into(), replay: Some("reasoning_content"), ..Default::default() };
         assert_eq!(request_body(&assistant_with(content.clone()), &kimi)["messages"][1]["reasoning_content"], "");
         // Servers that are not asked to take it back never see the field.
         let b = request_body(&assistant_with(content.clone()), &ChatOpts::default());
@@ -381,7 +381,7 @@ mod tests {
 
     #[test]
     fn encrypted_reasoning_is_hidden_and_replayed_unchanged() {
-        let mut acc = Accumulator { keep_reasoning: Some("subq"), hide_reasoning: true, ..Default::default() };
+        let mut acc = Accumulator { keep_reasoning: Some("subq".into()), hide_reasoning: true, ..Default::default() };
         let mut evs = Vec::new();
         for l in [
             r#"{"choices":[{"index":0,"delta":{"reasoning":null}}]}"#,
@@ -396,7 +396,8 @@ mod tests {
         assert!(
             matches!(&content[0], ContentBlock::Opaque { raw, .. } if raw["data"] == "rt1.abc" && raw.get("thinking").is_none())
         );
-        let subq = ChatOpts { kind: "subq", replay: Some("reasoning"), hidden_reasoning: true, ..Default::default() };
+        let subq =
+            ChatOpts { kind: "subq".into(), replay: Some("reasoning"), hidden_reasoning: true, ..Default::default() };
         let b = request_body(&assistant_with(content.clone()), &subq);
         assert_eq!(b["messages"][1]["reasoning"], "rt1.abc");
         // No made-up `reasoning` where SubQ wrote none: it must decrypt what it gets.

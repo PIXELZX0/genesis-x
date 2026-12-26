@@ -72,6 +72,9 @@ export function AgentPlugins({ agent }: { agent: Agent }) {
                   {(p.channels ?? []).map((c) => (
                     <Tag key={c.name}>{t('plugins.channelTag', { name: c.title })}</Tag>
                   ))}
+                  {(p.providers ?? []).map((m) => (
+                    <Tag key={`provider-${m.name}`}>{t('plugins.providerTag', { name: m.title })}</Tag>
+                  ))}
                   {(p.hooks ?? []).map((h, i) => (
                     <Tag key={`hook-${i}`}>{h.matcher ? t('plugins.hookTagFor', { event: h.event, matcher: h.matcher }) : t('plugins.hookTag', { event: h.event })}</Tag>
                   ))}

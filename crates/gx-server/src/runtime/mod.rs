@@ -945,12 +945,31 @@ async fn compact_now(
 pub async fn provider_for(st: &AppState, credential: Option<Uuid>) -> Result<Provider, RunError> {
     let cred = credential.ok_or_else(|| RunError("this agent has no provider; pick one in its settings".into()))?;
     let (kind, base_url, region, api_key) = load_credential(st, cred).await?;
+    let custom = if kind == ProviderKind::Plugin.as_str() { Some(plugin_api(st, cred).await?.into()) } else { None };
     let kind = ProviderKind::parse(&kind).ok_or_else(|| RunError(format!("unknown provider kind {kind}")))?;
     let api_key = match (kind, api_key) {
         (ProviderKind::ChatgptCodex, Some(secret)) => Some(fresh_codex_tokens(st, cred, secret).await?),
         (_, k) => k,
     };
-    Ok(Provider { kind, base_url, api_key, region })
+    Ok(Provider { kind, base_url, api_key, region, custom })
+}
+
+/// What the plugin of a provider of kind `plugin` declares, as installed now.
+async fn plugin_api(st: &AppState, cred: Uuid) -> Result<gx_llm::CustomApi, RunError> {
+    let (plugin, enabled, name, decl): (String, bool, String, Option<Value>) = sqlx::query_as(
+        "SELECT p.name, p.enabled, c.plugin_provider, p.providers -> c.plugin_provider
+         FROM provider_credentials c JOIN agent_plugins p ON p.id = c.plugin_id WHERE c.id = $1",
+    )
+    .bind(cred)
+    .fetch_optional(&st.db)
+    .await
+    .map_err(re)?
+    .ok_or_else(|| RunError("the plugin of this provider was removed".into()))?;
+    if !enabled {
+        return Err(RunError(format!("this provider comes from the plugin {plugin}, which is turned off")));
+    }
+    let decl = decl.ok_or_else(|| RunError(format!("the plugin {plugin} no longer offers the provider {name}")))?;
+    crate::plugins::provider_api(&plugin, &name, &decl).map_err(RunError)
 }
 
 type Credential = (String, Option<String>, Option<String>, Option<String>);

@@ -296,12 +296,13 @@ struct InstalledRow {
     updated_at: chrono::DateTime<chrono::Utc>,
     channels: Value,
     hooks: Value,
+    providers: Value,
     agent_id: Option<Uuid>,
 }
 
 const INSTALLED_COLS: &str =
     "id, repo_id, source, name, version, description, digest, skills, mcp_servers, vars, env_enc,
-     enabled, installed_at, updated_at, channels, hooks, agent_id";
+     enabled, installed_at, updated_at, channels, hooks, providers, agent_id";
 
 /// Latest digests and versions in the organization's catalogs, by (repository, plugin).
 async fn latest(st: &AppState, org: Uuid) -> ApiResult<HashMap<(Uuid, String), (Option<String>, Option<String>)>> {
@@ -354,6 +355,7 @@ fn installed_json(
         "mcp": plugins::mcp_summary(r.mcp_servers.as_object().unwrap_or(&Map::new())),
         "channels": plugins::channel_summary(r.channels.as_object().unwrap_or(&Map::new())),
         "hooks": plugins::hook_summary(&serde_json::from_value::<Vec<plugins::HookDef>>(r.hooks).unwrap_or_default()),
+        "providers": plugins::provider_summary(r.providers.as_object().unwrap_or(&Map::new())),
         "vars": vars,
         "update": update,
         "repo_removed": r.repo_id.is_none(),
@@ -464,8 +466,8 @@ async fn insert(
     let pid = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO agent_plugins (id, agent_id, org_id, repo_id, source, name, version, description, digest, skills,
-                                    mcp_servers, vars, bundle, env_enc, installed_by, channels, hooks)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",
+                                    mcp_servers, vars, bundle, env_enc, installed_by, channels, hooks, providers)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)",
     )
     .bind(pid)
     .bind(agent)
@@ -484,6 +486,7 @@ async fn insert(
     .bind(actor.user_id)
     .bind(Value::Object(p.channels.clone()))
     .bind(json!(p.hooks))
+    .bind(Value::Object(p.providers.clone()))
     .execute(&st.db)
     .await
     .map_err(|e| match AppError::from(e) {
@@ -669,7 +672,7 @@ async fn apply_upgrade(st: &AppState, actor: &Actor, pid: Uuid, o: Owned) -> Api
     let env = merge_env(decrypt_env(st, o.env.as_deref()), &HashMap::new(), &p.vars);
     sqlx::query(
         "UPDATE agent_plugins SET source = $2, version = $3, description = $4, digest = $5, skills = $6, mcp_servers = $7,
-                                  vars = $8, bundle = $9, env_enc = $10, channels = $11, hooks = $12, updated_at = now()
+                                  vars = $8, bundle = $9, env_enc = $10, channels = $11, hooks = $12, providers = $13, updated_at = now()
          WHERE id = $1",
     )
     .bind(pid)
@@ -684,6 +687,7 @@ async fn apply_upgrade(st: &AppState, actor: &Actor, pid: Uuid, o: Owned) -> Api
     .bind(seal_env(st, &env))
     .bind(Value::Object(p.channels.clone()))
     .bind(json!(p.hooks))
+    .bind(Value::Object(p.providers.clone()))
     .execute(&st.db)
     .await?;
     if let Some(a) = &o.agent {
@@ -711,8 +715,20 @@ pub async fn org_upgrade(State(st): State<AppState>, actor: Actor, Path(pid): Pa
 
 /// Removes an installed plugin. Accounts that ran through it move to the copy their agent
 /// still has (its own, or the organization's) when that copy has the account type;
-/// the rest go with the plugin.
+/// the rest go with the plugin. Model providers do not: a plugin that still has any stays.
 async fn apply_remove(st: &AppState, actor: &Actor, pid: Uuid, o: Owned) -> ApiResult<Json<Value>> {
+    let used: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM provider_credentials WHERE plugin_id = $1 ORDER BY created_at")
+            .bind(pid)
+            .fetch_all(&st.db)
+            .await?;
+    if !used.is_empty() {
+        return Err(AppError::Conflict(format!(
+            "{} is in use by the model providers {}; delete them on the Providers page first",
+            o.name,
+            used.join(", ")
+        )));
+    }
     let mut tx = st.db.begin().await?;
     sqlx::query(
         "UPDATE agent_channels c SET plugin_id = other.id, updated_at = now()

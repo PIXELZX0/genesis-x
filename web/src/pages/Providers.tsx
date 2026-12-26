@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Copy, Plus, Trash2, Wrench } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { forgetAudio, playAudio, readAloud, useAudio } from '../components/Audio'
-import { api, del, post, put, type EmbeddingConfig, type Provider, type SpeechConfig } from '../api'
+import { api, del, post, put, type EmbeddingConfig, type PluginProvider, type Provider, type SpeechConfig } from '../api'
 import { Choice } from '../components/Choice'
 import { ModelRules } from '../components/ModelRules'
 import { Page } from '../components/Page'
@@ -12,7 +12,7 @@ import { askConfirm } from '../components/dialogs'
 import { Select, SuggestInput } from '../components/Select'
 import { Button, Dot, Empty, ErrorText, Field, Input, Modal, PageHeader, Panel, Tag, Td, Textarea, Th, CopyButton, Table, cx } from '../components/ui'
 import { useOrg } from '../ctx'
-import { kindInfo, kindLabel, kinds, type ProviderKind } from '../providers'
+import { kindInfo, kinds, pluginKind, providerLabel, type ProviderKind } from '../providers'
 import { t } from '../i18n'
 
 export default function Providers() {
@@ -79,7 +79,12 @@ export default function Providers() {
                     {p.base_url && <div className="truncate font-mono text-[11.5px] text-fg-3">{p.base_url}</div>}
                   </Td>
                   <Td className="text-fg-2">
-                    <div className="truncate">{kindLabel(p.kind)}</div>
+                    <div className="truncate">{providerLabel(p)}</div>
+                    {p.plugin && (
+                      <div title={p.plugin.name} className={cx('truncate font-mono text-[11.5px]', p.plugin.enabled && !p.plugin.missing ? 'text-fg-3' : 'text-warn')}>
+                        {t(!p.plugin.enabled ? 'providers.pluginOff' : p.plugin.missing ? 'providers.pluginMissing' : 'prov.fromPlugin', { name: p.plugin.name })}
+                      </div>
+                    )}
                     {kindInfo(p.kind)?.only && <div className="truncate font-mono text-[11.5px] text-fg-3">{t(`providers.use.${kindInfo(p.kind)!.only!}`)}</div>}
                     {p.region && <div className="truncate font-mono text-[11.5px] text-fg-3">{p.region}</div>}
                   </Td>
@@ -183,7 +188,7 @@ function Embeddings({ providers, isAdmin }: { providers: Provider[]; isAdmin: bo
           }}
         >
           <Field label={t('embeddings.provider')}>
-            <Select search value={f.credential_id} disabled={!isAdmin} onChange={(id) => setF({ credential_id: id, model: '' })} options={[{ value: '', label: t('embeddings.off') }, ...eligible.map((p) => ({ value: p.id, label: p.name, hint: kindLabel(p.kind) }))]} />
+            <Select search value={f.credential_id} disabled={!isAdmin} onChange={(id) => setF({ credential_id: id, model: '' })} options={[{ value: '', label: t('embeddings.off') }, ...eligible.map((p) => ({ value: p.id, label: p.name, hint: providerLabel(p) }))]} />
           </Field>
           <Field label={t('embeddings.model')}>
             <SuggestInput mono className="w-full" options={suggested?.models ?? []} value={f.model} disabled={!isAdmin || !f.credential_id} onChange={(model) => setF({ ...f, model })} placeholder={f.credential_id ? placeholder : ''} />
@@ -240,7 +245,7 @@ function Voice({ providers, isAdmin }: { providers: Provider[]; isAdmin: boolean
       ) : (
         <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 xl:grid-cols-[1.2fr_1fr_1fr_auto]">
           <Field label={t('speech.provider')}>
-            <Select search value={f.credential_id} disabled={!isAdmin} onChange={(id) => setF({ credential_id: id, model: '', voice: '' })} options={[{ value: '', label: t('speech.off') }, ...eligible.map((p) => ({ value: p.id, label: p.name, hint: kindLabel(p.kind) }))]} />
+            <Select search value={f.credential_id} disabled={!isAdmin} onChange={(id) => setF({ credential_id: id, model: '', voice: '' })} options={[{ value: '', label: t('speech.off') }, ...eligible.map((p) => ({ value: p.id, label: p.name, hint: providerLabel(p) }))]} />
           </Field>
           <Field label={t('speech.model')}>
             <SuggestInput mono className="w-full" options={suggested?.models ?? []} value={f.model} disabled={!isAdmin || !f.credential_id} onChange={(m) => setF({ ...f, model: m, voice: '' })} placeholder={f.credential_id ? model || t('tts.modelPh') : ''} />
@@ -314,7 +319,7 @@ function Speech({ providers, isAdmin }: { providers: Provider[]; isAdmin: boolea
           }}
         >
           <Field label={t('speech.provider')}>
-            <Select search value={f.credential_id} disabled={!isAdmin} onChange={(id) => setF({ ...f, credential_id: id, model: '', live_model: '' })} options={[{ value: '', label: t('speech.off') }, ...eligible.map((p) => ({ value: p.id, label: p.name, hint: kindLabel(p.kind) }))]} />
+            <Select search value={f.credential_id} disabled={!isAdmin} onChange={(id) => setF({ ...f, credential_id: id, model: '', live_model: '' })} options={[{ value: '', label: t('speech.off') }, ...eligible.map((p) => ({ value: p.id, label: p.name, hint: providerLabel(p) }))]} />
           </Field>
           <Field label={t('speech.model')}>
             <SuggestInput mono className="w-full" options={suggested?.models ?? []} value={f.model} disabled={!isAdmin || !f.credential_id} onChange={(model) => setF({ ...f, model })} placeholder={f.credential_id ? defaults?.model || t('speech.modelPh') : ''} />
@@ -357,10 +362,12 @@ function AddProvider({ onClose }: { onClose: () => void }) {
   const { org } = useOrg()
   const qc = useQueryClient()
   const [kind, setKind] = useState<ProviderKind>('anthropic')
+  const [from, setFrom] = useState<PluginProvider | null>(null)
+  const offered = useQuery({ queryKey: ['plugin-providers', org.id], queryFn: () => api<PluginProvider[]>(`/api/orgs/${org.id}/plugin-providers`) })
   const [f, setF] = useState({ name: '', base_url: '', region: '', api_key: '', models: '' })
   const [customBase, setCustomBase] = useState(false)
   const [pasteTokens, setPasteTokens] = useState(false)
-  const info = kindInfo(kind)
+  const info = from ? pluginKind(from) : kindInfo(kind)
   const name = f.name.trim() || info.label
   const models = f.models.split(/[\s,]+/).filter(Boolean)
   const done = () => {
@@ -372,6 +379,8 @@ function AddProvider({ onClose }: { onClose: () => void }) {
       post(`/api/orgs/${org.id}/providers`, {
         kind,
         name,
+        plugin_id: from?.plugin_id,
+        plugin_provider: from?.provider,
         base_url: f.base_url || null,
         region: f.region || null,
         api_key: f.api_key || null,
@@ -381,8 +390,11 @@ function AddProvider({ onClose }: { onClose: () => void }) {
   })
   const signIn = useChatgptSignIn(org.id, { name, models }, done)
   const deviceFlow = kind === 'chatgpt_codex' && !pasteTokens
-  const pick = (k: ProviderKind) => {
+  const pick = (k: ProviderKind, plugin: PluginProvider | null = null) => {
     setKind(k)
+    setFrom(plugin)
+    // An address or a key typed for one provider is never sent to another.
+    setF((f) => ({ ...f, base_url: '', region: '', api_key: '' }))
     setCustomBase(false)
     setPasteTokens(false)
     signIn.reset()
@@ -410,8 +422,19 @@ function AddProvider({ onClose }: { onClose: () => void }) {
         </>
       }
     >
+      {!!offered.data?.length && (
+        <div className="flex flex-col gap-2">
+          <span className="text-[13px] text-fg-2">{t('providers.fromPlugins')}</span>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {offered.data.map((p) => (
+              <Choice key={`${p.plugin_id} ${p.provider}`} title={p.title} sub={p.plugin} active={from?.plugin_id === p.plugin_id && from.provider === p.provider} onClick={() => pick('plugin', p)} />
+            ))}
+          </div>
+          {from?.description && <p className="text-[12px] text-fg-3">{from.description}</p>}
+        </div>
+      )}
       <div className="flex flex-col gap-2">
-        <span className="text-[13px] text-fg-2">{t('common.provider')}</span>
+        <span className="text-[13px] text-fg-2">{t(offered.data?.length ? 'providers.builtIn' : 'common.provider')}</span>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {kinds().filter((k) => !k.hidden).map((k) => (
             <Choice key={k.id} title={k.label} sub={k.sub} active={kind === k.id} onClick={() => pick(k.id)} />
@@ -429,9 +452,9 @@ function AddProvider({ onClose }: { onClose: () => void }) {
         )}
       </div>
       {info.region && <p className="-mt-2 text-[12px] text-fg-3">{info.region.hint}</p>}
-      {kind === 'openai_compat' && (
-        <Field label={t('providers.baseUrl')} hint={t('providers.baseUrlHint')}>
-          <Input mono value={f.base_url} onChange={(e) => setF({ ...f, base_url: e.target.value })} placeholder="http://localhost:11434/v1" />
+      {(kind === 'openai_compat' || (from && !from.base_url)) && (
+        <Field label={t('providers.baseUrl')} hint={from ? undefined : t('providers.baseUrlHint')}>
+          <Input mono value={f.base_url} onChange={(e) => setF({ ...f, base_url: e.target.value })} placeholder={from ? 'https://' : 'http://localhost:11434/v1'} />
         </Field>
       )}
       {deviceFlow ? (

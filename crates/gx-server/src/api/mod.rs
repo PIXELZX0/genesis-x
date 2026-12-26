@@ -89,6 +89,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/rooms/{id}/agents/{agent}", delete(rooms::remove_agent))
         // Providers
         .route("/api/orgs/{org}/providers", get(providers::list).post(providers::create))
+        .route("/api/orgs/{org}/plugin-providers", get(providers::plugin_types))
         .route("/api/orgs/{org}/providers/usage", get(providers::usage))
         .route("/api/orgs/{org}/embedding", get(providers::get_embedding).put(providers::set_embedding))
         .route("/api/providers/{id}/suggested-models", get(speech::provider_models))

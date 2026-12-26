@@ -8,7 +8,7 @@ import { shortLimits } from '../components/ProviderLimits'
 import { Select } from '../components/Select'
 import { Button, cx, Field, Input, Segmented, Slider } from '../components/ui'
 import { t } from '../i18n'
-import { kindLabel } from '../providers'
+import { providerLabel } from '../providers'
 import { nodeLabel, portLabel, Pulse, Tile } from './canvas'
 import { portColor } from './colors'
 import { canConnect, MAX_BRANCHES, MAX_NODES, MAX_WEIGHT, ports, share, wireOf } from './graph'
@@ -91,7 +91,7 @@ export function Palette({ g, providers, title, from, onAdd, onLink, onClose }: P
           </Group>
         )}
         {groups.map(({ p, models }) => (
-          <Group key={p.id} title={p.name} note={p.name === kindLabel(p.kind) ? undefined : kindLabel(p.kind)}>
+          <Group key={p.id} title={p.name} note={p.name === providerLabel(p) ? undefined : providerLabel(p)}>
             {models.map((m) => (
               <Item key={m} mono icon={<Tile small n={{ type: 'model', credential_id: p.id, model: m }} providers={providers} />} title={m} onClick={() => onAdd({ type: 'model', credential_id: p.id, model: m })} />
             ))}

@@ -511,6 +511,8 @@ pub struct Plugin {
     pub channels: Map<String, Value>,
     /// Command hooks on tool calls.
     pub hooks: Vec<HookDef>,
+    /// Model providers by name, checked (`gx_llm::CustomApi`).
+    pub providers: Map<String, Value>,
     pub vars: Vec<Var>,
     pub files: usize,
     pub size: usize,
@@ -523,6 +525,7 @@ pub struct Plugin {
 pub const HOOK_EVENTS: &[&str] = &["PreToolUse", "PostToolUse"];
 const HOOK_FILE: &str = "hooks/hooks.json";
 const MAX_HOOKS: usize = 32;
+const MAX_PROVIDERS: usize = 32;
 
 /// One command hook of a plugin, from Claude Code's hooks format.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -730,6 +733,34 @@ pub fn channel_summary(channels: &Map<String, Value>) -> Vec<Value> {
         .collect()
 }
 
+/// Model providers from a manifest's `providers`: an object by name.
+fn provider_decls(o: &Map<String, Value>) -> Result<Map<String, Value>, String> {
+    let mut out = Map::new();
+    for (name, v) in o {
+        if !valid_name(name) {
+            return Err(format!("{name:?} is not a valid provider name"));
+        }
+        let api = gx_llm::CustomApi::parse(v).map_err(|e| format!("the provider {name}: {e}"))?;
+        out.insert(name.clone(), json!(api));
+    }
+    if out.len() > MAX_PROVIDERS {
+        return Err(format!("the plugin has more than {MAX_PROVIDERS} providers"));
+    }
+    Ok(out)
+}
+
+/// A stored provider declaration, ready to call.
+pub fn provider_api(plugin: &str, name: &str, decl: &Value) -> Result<gx_llm::CustomApi, String> {
+    let mut api = gx_llm::CustomApi::parse(decl).map_err(|e| format!("the provider {name} of {plugin}: {e}"))?;
+    api.id = format!("{plugin}:{name}");
+    Ok(api)
+}
+
+/// A provider as catalogs and installed-plugin lists show it.
+pub fn provider_summary(providers: &Map<String, Value>) -> Vec<Value> {
+    providers.iter().map(|(n, p)| json!({ "name": n, "title": str_field(p, "title").unwrap_or(n) })).collect()
+}
+
 /// The transport a server configuration uses: stdio, http, or an unsupported one.
 pub fn transport(c: &Value) -> &str {
     if c.get("command").is_some() {
@@ -833,6 +864,16 @@ pub fn read_plugin(tree: &Tree, dir: &str, entry: &Value) -> Result<Plugin, Stri
             .unwrap_or_default(),
         _ => Map::new(),
     };
+    let declared = manifest.get("providers").or(entry.get("providers"));
+    let providers = match declared {
+        Some(Value::Object(o)) => provider_decls(o)?,
+        Some(Value::String(p)) => {
+            let v = tree.json(&at(p))?.ok_or_else(|| format!("the providers file {p} is missing"))?;
+            let o = v.get("providers").and_then(Value::as_object).or(v.as_object());
+            provider_decls(o.ok_or_else(|| format!("{p} is not a JSON object"))?)?
+        }
+        _ => Map::new(),
+    };
     // Hooks: hooks/hooks.json, and the manifest's `hooks` (inline, or files).
     let mut hooks = Vec::new();
     let declared = manifest.get("hooks").or(entry.get("hooks"));
@@ -868,6 +909,7 @@ pub fn read_plugin(tree: &Tree, dir: &str, entry: &Value) -> Result<Plugin, Stri
         mcp,
         channels,
         hooks,
+        providers,
         vars,
         files,
         size,
@@ -921,6 +963,7 @@ pub fn summary(p: &Plugin) -> Value {
         "mcp": mcp_summary(&p.mcp),
         "channels": channel_summary(&p.channels),
         "hooks": hook_summary(&p.hooks),
+        "providers": provider_summary(&p.providers),
         "vars": p.vars,
         "files": p.files,
         "size": p.size,
@@ -946,7 +989,7 @@ fn listing_summary(l: &Listing) -> Value {
         "author": author(e),
         "homepage": str_field(e, "homepage"),
         "category": str_field(e, "category"),
-        "skills": [], "mcp": [], "channels": [], "hooks": [], "vars": [],
+        "skills": [], "mcp": [], "channels": [], "hooks": [], "providers": [], "vars": [],
     })
 }
 
@@ -1128,6 +1171,28 @@ mod tests {
         assert!(back.contains(&"skills/x/scripts/run.sh".to_string()));
         // Same files, same digest.
         assert_eq!(read_plugin(&t, "", &json!({})).unwrap().digest, p.digest);
+    }
+
+    #[test]
+    fn reads_providers() {
+        let read = |manifest: &str, file: &str| {
+            let t = tree(&[(".genesis-x/plugin.json", manifest), ("llm.json", file)]);
+            read_plugin(&t, "", &json!({}))
+        };
+        let p = read(
+            r#"{"name":"acme","providers":{"cloud":{"title":"Acme","base_url":"https://api.acme.ai/v1/","headers":{"X-Key":"${API_KEY}"}}}}"#,
+            "{}",
+        )
+        .unwrap();
+        assert_eq!(p.providers["cloud"]["base_url"], "https://api.acme.ai/v1");
+        assert_eq!(provider_summary(&p.providers), [json!({ "name": "cloud", "title": "Acme" })]);
+        // The key belongs to the provider, not to the plugin's settings.
+        assert!(p.vars.is_empty());
+        let p = read(r#"{"name":"acme","providers":"./llm.json"}"#, r#"{"providers":{"a":{},"b":{"api":"gemini"}}}"#);
+        assert_eq!(p.unwrap().providers.len(), 2);
+        let e = read(r#"{"name":"acme","providers":{"cloud":{"base_url":"acme"}}}"#, "{}").err().unwrap();
+        assert!(e.contains("cloud") && e.contains("base_url"), "{e}");
+        assert!(read(r#"{"name":"acme","providers":"nope.json"}"#, "{}").is_err());
     }
 
     #[test]

@@ -5,7 +5,7 @@ use futures::StreamExt;
 use serde_json::{json, Value};
 
 pub(crate) const DEFAULT_BASE: &str = "https://api.anthropic.com";
-const API_VERSION: &str = "2026-10-21";
+pub(crate) const API_VERSION: &str = "2026-10-21";
 const VERTEX_VERSION: &str = "vertex-2023-10-16";
 /// Server-side refusal fallback; sent for models that support it on the first-party API.
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";

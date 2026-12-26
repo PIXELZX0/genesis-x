@@ -32,6 +32,7 @@ Pick one under **Providers › Add provider**; keys and credentials are stored e
 | ElevenLabs | `elevenlabs` | API key with Speech to Text and Text to Speech access | Speech only: Scribe (recordings and live) and text to speech; agents cannot chat with it |
 | Cohere | `cohere` | API key | Speech to text only (Cohere Transcribe); agents cannot chat with it |
 | DashScope | `dashscope` | Alibaba Cloud Model Studio API key (international) | Speech only: Qwen3-ASR and Qwen3-TTS; agents cannot chat with it. For a key of another region set the custom endpoint |
+| From a plugin | `plugin` | As the plugin says | An API described by a plugin that is installed for the whole organization; see [Model providers](plugins.md#model-providers) |
 | Echo | `echo` | none | Offline testing only: not offered under Add provider; create it through the API (`POST /api/orgs/{org}/providers` with `"kind": "echo"`) |
 
 **Usage and limits** on the Providers page shows each provider's use, counted from the calls Genesis X made (requests and tokens in the last 5 hours, 7 days and 30 days, kept 35 days), and, where the provider reports it, what is left:

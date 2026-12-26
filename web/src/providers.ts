@@ -1,4 +1,5 @@
 /** Provider kinds the server supports (gx_llm::ProviderKind), with what each needs. */
+import type { PluginProvider } from './api'
 import { t } from './i18n'
 
 export type ProviderKind =
@@ -30,6 +31,7 @@ export type ProviderKind =
   | 'elevenlabs'
   | 'cohere'
   | 'dashscope'
+  | 'plugin'
   | 'echo'
 
 export interface KindInfo {
@@ -48,7 +50,7 @@ export interface KindInfo {
   effortHint?: string
   /** Set for providers agents cannot chat with: what they are for instead. */
   only?: 'embeddings' | 'speech'
-  /** Not offered under Add provider; still shown for ones that exist (tests). */
+  /** Not a choice of its own under Add provider: Echo is for tests, and plugins' providers are listed by name. */
   hidden?: boolean
 }
 
@@ -239,6 +241,11 @@ export const kinds = (): KindInfo[] => [
     effort: 'none', only: 'speech',
   },
   {
+    id: 'plugin', label: t('prov.plugin'), sub: '', name: '', base: null, secret: null,
+    models: { placeholder: '', hint: '' },
+    effort: 'some', hidden: true,
+  },
+  {
     id: 'echo', label: 'Echo', sub: t('prov.sub.echo'), name: 'Echo', base: null, secret: null,
     models: { placeholder: '', hint: '' },
     effort: 'none', hidden: true,
@@ -248,3 +255,20 @@ export const kinds = (): KindInfo[] => [
 export const kindInfo = (k: ProviderKind): KindInfo => kinds().find((x) => x.id === k)!
 
 export const kindLabel = (k: string) => kinds().find((x) => x.id === k)?.label ?? k
+
+/** What a provider is called by its make: the kind, or the title its plugin gives it. */
+export const providerLabel = (p: { kind: string; plugin?: { title: string } | null }) => p.plugin?.title ?? kindLabel(p.kind)
+
+/** The Add provider form of a provider a plugin offers. */
+export const pluginKind = (p: PluginProvider): KindInfo => ({
+  id: 'plugin',
+  label: p.title,
+  sub: t('prov.fromPlugin', { name: p.plugin }),
+  name: p.title,
+  base: p.base_url,
+  secret: { label: p.key.label ?? t('prov.apiKey'), placeholder: p.key.placeholder ?? '', hint: p.key.help ?? undefined, optional: !p.key.required },
+  models: p.models.length
+    ? { placeholder: p.models.join(', '), hint: t('prov.plugin.models') }
+    : { placeholder: t('prov.optionalList'), hint: t(p.lists_models ? 'prov.compat.models' : 'prov.plugin.typeModels') },
+  effort: 'some',
+})

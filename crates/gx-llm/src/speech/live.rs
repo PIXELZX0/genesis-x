@@ -37,7 +37,9 @@ pub(super) async fn open(name: &str, ep: &Endpoint) -> Result<Socket, LlmError> 
     let url = ep.url.replacen("https://", "wss://", 1).replacen("http://", "ws://", 1);
     let mut req = url.into_client_request().map_err(|e| LlmError::Config(e.to_string()))?;
     for (k, v) in &ep.headers {
-        req.headers_mut().insert(*k, v.parse().map_err(|_| LlmError::Config("bad API key".into()))?);
+        let name = tokio_tungstenite::tungstenite::http::HeaderName::from_bytes(k.as_bytes())
+            .map_err(|_| LlmError::Config(format!("bad header {k}")))?;
+        req.headers_mut().insert(name, v.parse().map_err(|_| LlmError::Config("bad API key".into()))?);
     }
     match tokio::time::timeout(OPEN_WAIT, tokio_tungstenite::connect_async(req)).await {
         Err(_) => Err(LlmError::Http(format!("{name} did not answer"))),

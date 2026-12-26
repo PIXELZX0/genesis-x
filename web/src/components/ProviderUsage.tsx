@@ -5,7 +5,7 @@ import { api, type Provider, type ProviderQuota, type ProviderUsage as Usage, ty
 import { compact, until } from '../format'
 import { useOrg } from '../ctx'
 import { t, tr } from '../i18n'
-import { kindLabel } from '../providers'
+import { providerLabel } from '../providers'
 import { shortLimits } from './ProviderLimits'
 import { Panel, cx } from './ui'
 
@@ -126,7 +126,7 @@ export function ProviderUsage({ providers }: { providers: Provider[] }) {
             <div className="flex min-w-0 items-baseline gap-2">
               <span className="truncate text-[13.5px] font-medium">{p.name}</span>
               <span className="truncate text-[12px] text-fg-3">
-                {kindLabel(p.kind)}
+                {providerLabel(p)}
                 {u.quota?.plan && ` · ${u.quota.plan}`}
               </span>
             </div>

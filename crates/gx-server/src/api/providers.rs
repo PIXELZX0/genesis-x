@@ -16,41 +16,66 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use uuid::Uuid;
 
-type Row = (
-    Uuid,
-    String,
-    String,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Vec<String>,
-    chrono::DateTime<chrono::Utc>,
-    i64,
-    Value,
-);
+#[derive(sqlx::FromRow)]
+struct Row {
+    id: Uuid,
+    name: String,
+    kind: String,
+    base_url: Option<String>,
+    region: Option<String>,
+    key_hint: Option<String>,
+    models: Vec<String>,
+    created_at: chrono::DateTime<chrono::Utc>,
+    agents: i64,
+    use_limits: Value,
+    /// The plugin it comes from, and what that declares for it now.
+    plugin_id: Option<Uuid>,
+    plugin: Option<String>,
+    plugin_enabled: Option<bool>,
+    plugin_provider: Option<String>,
+    declared: Option<Value>,
+}
+
+impl Row {
+    fn json(self) -> Value {
+        let kind = ProviderKind::parse(&self.kind);
+        let can = |f: fn(&ProviderKind) -> bool| kind.as_ref().is_some_and(f);
+        let plugin = self.plugin_id.map(|id| {
+            let title = self.declared.as_ref().and_then(|d| d["title"].as_str()).or(self.plugin_provider.as_deref());
+            json!({
+                "id": id, "name": self.plugin, "enabled": self.plugin_enabled, "provider": self.plugin_provider,
+                "title": title,
+                // The installed version no longer has this provider.
+                "missing": self.declared.is_none(),
+            })
+        });
+        json!({
+            "id": self.id, "name": self.name, "kind": self.kind, "base_url": self.base_url, "region": self.region,
+            "key_hint": self.key_hint, "models": self.models, "created_at": self.created_at,
+            "agent_count": self.agents, "limits": self.use_limits,
+            "embeds": can(ProviderKind::embeds),
+            "chats": can(ProviderKind::chats),
+            "transcribes": can(ProviderKind::transcribes),
+            "transcribes_live": can(ProviderKind::transcribes_live),
+            "speaks": can(ProviderKind::speaks),
+            "plugin": plugin,
+        })
+    }
+}
 
 pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid>) -> ApiResult<Json<Value>> {
     org_access(&st.db, &actor, org).await?;
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT p.id, p.name, p.kind, p.base_url, p.region, p.key_hint, p.models, p.created_at,
-                (SELECT COUNT(*) FROM agents a WHERE a.credential_id = p.id), p.use_limits
-         FROM provider_credentials p WHERE p.org_id = $1 ORDER BY p.created_at",
+                (SELECT COUNT(*) FROM agents a WHERE a.credential_id = p.id) AS agents, p.use_limits,
+                p.plugin_id, g.name AS plugin, g.enabled AS plugin_enabled, p.plugin_provider,
+                g.providers -> p.plugin_provider AS declared
+         FROM provider_credentials p LEFT JOIN agent_plugins g ON g.id = p.plugin_id WHERE p.org_id = $1 ORDER BY p.created_at",
     )
     .bind(org)
     .fetch_all(&st.db)
     .await?;
-    Ok(Json(json!(rows
-        .into_iter()
-        .map(|(id, name, kind, base_url, region, hint, models, at, agents, limits)| json!({
-            "id": id, "name": name, "kind": kind, "base_url": base_url, "region": region, "key_hint": hint,
-            "models": models, "created_at": at, "agent_count": agents, "limits": limits,
-            "embeds": ProviderKind::parse(&kind).is_some_and(|k| k.embeds()),
-            "chats": ProviderKind::parse(&kind).is_some_and(|k| k.chats()),
-            "transcribes": ProviderKind::parse(&kind).is_some_and(|k| k.transcribes()),
-            "transcribes_live": ProviderKind::parse(&kind).is_some_and(|k| k.transcribes_live()),
-            "speaks": ProviderKind::parse(&kind).is_some_and(|k| k.speaks()),
-        }))
-        .collect::<Vec<_>>())))
+    Ok(Json(json!(rows.into_iter().map(Row::json).collect::<Vec<_>>())))
 }
 
 #[derive(Deserialize)]
@@ -63,6 +88,10 @@ pub struct Body {
     models: Option<Vec<String>>,
     /// How much it may be used; replaces all of the limits.
     limits: Option<UseLimits>,
+    /// For kind `plugin`: the plugin installed for the organization, and which of its
+    /// providers.
+    plugin_id: Option<Uuid>,
+    plugin_provider: Option<String>,
 }
 
 fn trimmed(s: Option<&str>) -> Option<String> {
@@ -120,11 +149,71 @@ struct NewProvider {
     secret: Option<String>,
     models: Vec<String>,
     limits: UseLimits,
+    plugin: Option<FromPlugin>,
+}
+
+/// The plugin's provider a new provider uses.
+struct FromPlugin {
+    id: Uuid,
+    provider: String,
+    api: gx_llm::CustomApi,
+}
+
+/// A provider a plugin offers. Only plugins installed for the whole organization count:
+/// providers and their keys are the organization's.
+async fn from_plugin(st: &AppState, org: Uuid, id: Uuid, provider: &str) -> ApiResult<FromPlugin> {
+    let (name, decl): (String, Option<Value>) = sqlx::query_as(
+        "SELECT name, providers -> $3 FROM agent_plugins WHERE id = $1 AND org_id = $2 AND agent_id IS NULL AND enabled",
+    )
+    .bind(id)
+    .bind(org)
+    .bind(provider)
+    .fetch_optional(&st.db)
+    .await?
+    .ok_or_else(|| bad("the plugin is not installed for the organization, or is turned off"))?;
+    let decl = decl.ok_or_else(|| bad(format!("the plugin {name} has no provider {provider:?}")))?;
+    let api = crate::plugins::provider_api(&name, provider, &decl).map_err(bad)?;
+    Ok(FromPlugin { id, provider: provider.to_string(), api })
+}
+
+/// `GET /api/orgs/{org}/plugin-providers`: the providers that plugins installed for the
+/// whole organization offer, for Add provider.
+pub async fn plugin_types(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid>) -> ApiResult<Json<Value>> {
+    org_access(&st.db, &actor, org).await?;
+    let rows: Vec<(Uuid, String, Value)> = sqlx::query_as(
+        "SELECT id, name, providers FROM agent_plugins
+         WHERE org_id = $1 AND agent_id IS NULL AND enabled AND providers <> '{}' ORDER BY name",
+    )
+    .bind(org)
+    .fetch_all(&st.db)
+    .await?;
+    let mut out = Vec::new();
+    for (id, plugin, providers) in rows {
+        for (name, decl) in providers.as_object().into_iter().flatten() {
+            let Ok(api) = crate::plugins::provider_api(&plugin, name, decl) else { continue };
+            out.push(json!({
+                "plugin_id": id,
+                "plugin": plugin,
+                "provider": name,
+                "title": api.title.as_deref().unwrap_or(name),
+                "description": api.description,
+                "api": api.api,
+                "base_url": api.base_url,
+                "key": api.key,
+                "models": api.models.iter().map(|m| &m.id).collect::<Vec<_>>(),
+                "lists_models": api.lists_models(),
+            }));
+        }
+    }
+    Ok(Json(json!(out)))
 }
 
 async fn insert(st: &AppState, actor: &Actor, org: Uuid, mut p: NewProvider) -> ApiResult<Uuid> {
     if p.models.is_empty() {
-        p.models = default_models(p.kind);
+        p.models = match &p.plugin {
+            Some(g) => g.api.models.iter().map(|m| m.id.clone()).collect(),
+            None => default_models(p.kind),
+        };
     }
     let mut listed = None;
     if p.models.is_empty() {
@@ -133,14 +222,16 @@ async fn insert(st: &AppState, actor: &Actor, org: Uuid, mut p: NewProvider) -> 
             base_url: p.base_url.clone(),
             api_key: p.secret.clone(),
             region: p.region.clone(),
+            custom: p.plugin.as_ref().map(|g| g.api.clone().into()),
         };
         listed = list_endpoint(&probe).await;
         p.models = listed.as_deref().map(menu).unwrap_or_default();
     }
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO provider_credentials (id, org_id, name, kind, base_url, region, api_key_enc, key_hint, models, created_by, use_limits)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+        "INSERT INTO provider_credentials (id, org_id, name, kind, base_url, region, api_key_enc, key_hint, models, created_by, use_limits,
+                                           plugin_id, plugin_provider)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
     )
     .bind(id)
     .bind(org)
@@ -153,12 +244,18 @@ async fn insert(st: &AppState, actor: &Actor, org: Uuid, mut p: NewProvider) -> 
     .bind(&p.models)
     .bind(actor.user_id)
     .bind(json!(p.limits))
+    .bind(p.plugin.as_ref().map(|g| g.id))
+    .bind(p.plugin.as_ref().map(|g| &g.provider))
     .execute(&st.db)
     .await
     .map_err(|e| match e {
         sqlx::Error::Database(d) if d.is_unique_violation() => bad("a provider with this name already exists"),
         e => e.into(),
     })?;
+    // What the plugin says of its models holds until the API's own list is read.
+    if let (None, Some(g)) = (&listed, &p.plugin) {
+        crate::runtime::limits::store(st, id, &g.api.known_models()).await?;
+    }
     match listed {
         Some(models) => crate::runtime::limits::store(st, id, &models).await?,
         None if p.kind != ProviderKind::Echo => refresh_limits(st, id),
@@ -186,12 +283,20 @@ pub async fn create(
     let kind = ProviderKind::parse(b.kind.as_deref().unwrap_or(""))
         .ok_or_else(|| bad(format!("kind must be one of: {}", ProviderKind::all().collect::<Vec<_>>().join(", "))))?;
     let base_url = trimmed(b.base_url.as_deref());
+    let plugin = match (kind, b.plugin_id, trimmed(b.plugin_provider.as_deref())) {
+        (ProviderKind::Plugin, Some(id), Some(p)) => Some(from_plugin(&st, org, id, &p).await?),
+        (ProviderKind::Plugin, ..) => return Err(bad("a plugin's provider needs plugin_id and plugin_provider")),
+        _ => None,
+    };
+    if plugin.as_ref().is_some_and(|g| g.api.base_url.is_none()) && base_url.is_none() {
+        return Err(bad("this provider needs a base URL"));
+    }
     if kind.needs_base_url() && base_url.is_none() {
         return Err(bad("OpenAI-compatible providers need a base URL (e.g. http://host:11434/v1)"));
     }
     let secret = match trimmed(b.api_key.as_deref()) {
         Some(k) => Some(check_secret(kind, &k)?),
-        None if kind.needs_secret() => {
+        None if kind.needs_secret() || plugin.as_ref().is_some_and(|g| g.api.key.required) => {
             return Err(bad(match kind {
                 ProviderKind::ChatgptCodex => "sign in with ChatGPT, or paste the tokens from ~/.codex/auth.json",
                 ProviderKind::Vertex => "service-account key JSON or an API key is required",
@@ -205,7 +310,8 @@ pub async fn create(
     let models = b.models.unwrap_or_default().into_iter().filter(|m| !m.trim().is_empty()).collect();
     let limits = b.limits.unwrap_or_default();
     limits.validate().map_err(bad)?;
-    let id = insert(&st, &actor, org, NewProvider { name, kind, base_url, region, secret, models, limits }).await?;
+    let id =
+        insert(&st, &actor, org, NewProvider { name, kind, base_url, region, secret, models, limits, plugin }).await?;
     Ok(Json(json!({ "id": id })))
 }
 
@@ -288,7 +394,12 @@ pub async fn test(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>
         Err(e) => return Ok(Json(json!({ "ok": false, "error": e.to_string() }))),
     };
     let started = std::time::Instant::now();
-    match p.model_info().await {
+    let listed = if p.lists_models() {
+        p.model_info().await
+    } else {
+        Err(gx_llm::LlmError::Config("this provider has no model list; add a model to test it with".into()))
+    };
+    match listed {
         Ok(models) => {
             let latency = started.elapsed().as_millis() as u64;
             crate::runtime::limits::store(&st, id, &models).await?;
@@ -377,6 +488,7 @@ pub async fn chatgpt_device_poll(
         secret: Some(secret),
         models,
         limits: UseLimits::default(),
+        plugin: None,
     };
     let id = insert(&st, &actor, org, new).await?;
     Ok(Json(json!({ "status": "done", "id": id })))

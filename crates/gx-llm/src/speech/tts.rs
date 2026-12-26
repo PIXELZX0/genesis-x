@@ -509,7 +509,7 @@ mod tests {
     use crate::embed::tests::serve_once;
 
     fn provider(kind: ProviderKind, url: String) -> Provider {
-        Provider { kind, base_url: Some(url), api_key: Some("k-test".into()), region: None }
+        Provider { kind, base_url: Some(url), api_key: Some("k-test".into()), region: None, custom: None }
     }
 
     fn sent_json(req: &str) -> Value {

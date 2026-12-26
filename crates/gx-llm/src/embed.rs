@@ -30,6 +30,7 @@ impl ProviderKind {
                 | Self::Moonshot
                 | Self::Zai
                 | Self::Canopywave
+                | Self::Plugin
                 | Self::Coralbricks
         )
     }
@@ -327,7 +328,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn echo_provider_embeds_in_order() {
-        let p = Provider { kind: ProviderKind::Echo, base_url: None, api_key: None, region: None };
+        let p = Provider { kind: ProviderKind::Echo, base_url: None, api_key: None, region: None, custom: None };
         let v = p.embed("echo", EmbedTask::Document, &["a".into(), "b c".into()]).await.unwrap();
         assert_eq!(v, vec![echo_embedding("a"), echo_embedding("b c")]);
         let anthropic = Provider { kind: ProviderKind::Anthropic, ..p.clone() };
@@ -381,8 +382,13 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn voyage_request_and_order() {
         let (url, req) = serve_once(r#"{"object":"list","data":[{"embedding":[0.0,1.0],"index":1},{"embedding":[1.0,0.0],"index":0}],"model":"voyage-4"}"#).await;
-        let p =
-            Provider { kind: ProviderKind::Voyage, base_url: Some(url), api_key: Some("pa-test".into()), region: None };
+        let p = Provider {
+            kind: ProviderKind::Voyage,
+            base_url: Some(url),
+            api_key: Some("pa-test".into()),
+            region: None,
+            custom: None,
+        };
         let v = p.embed("voyage-4", EmbedTask::Query, &["a".into(), "b".into()]).await.unwrap();
         assert_eq!(v, vec![vec![1.0, 0.0], vec![0.0, 1.0]]);
         let req = req.await.unwrap();
@@ -407,7 +413,13 @@ pub(crate) mod tests {
     /// Where a provider kind sends a chat, and what it puts in the body.
     async fn sent(kind: ProviderKind, path: &str, model: &str, effort: Option<&str>) -> String {
         let (url, req) = serve_once(r#"{}"#).await;
-        let p = Provider { kind, base_url: Some(format!("{url}{path}")), api_key: Some("k-test".into()), region: None };
+        let p = Provider {
+            kind,
+            base_url: Some(format!("{url}{path}")),
+            api_key: Some("k-test".into()),
+            region: None,
+            custom: None,
+        };
         let _ = p.complete(chat(model, effort)).await;
         let req = req.await.unwrap();
         assert!(req.to_ascii_lowercase().contains("authorization: bearer k-test"), "{req}");
@@ -492,6 +504,7 @@ pub(crate) mod tests {
             base_url: Some(format!("{url}/api")),
             api_key: Some("vk-test".into()),
             region: None,
+            custom: None,
         };
         let r = crate::ChatRequest {
             model: "zai-org-glm-5".into(),

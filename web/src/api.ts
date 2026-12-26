@@ -320,6 +320,23 @@ export interface Provider {
   transcribes_live: boolean
   speaks: boolean
   limits: UseLimits
+  /** The plugin a provider of kind `plugin` comes from. */
+  plugin?: { id: string; name: string; enabled: boolean; provider: string; title: string; missing: boolean } | null
+}
+
+/** A provider that a plugin installed for the whole organization offers. */
+export interface PluginProvider {
+  plugin_id: string
+  plugin: string
+  provider: string
+  title: string
+  description: string | null
+  api: 'chat' | 'responses' | 'anthropic' | 'gemini'
+  /** Null when everyone has an address of their own: then it is asked for. */
+  base_url: string | null
+  key: { label: string | null; placeholder: string | null; help: string | null; required: boolean }
+  models: string[]
+  lists_models: boolean
 }
 
 /** How much a provider may be used, as an admin set it; unset fields have no limit. */
@@ -903,6 +920,8 @@ export interface CatalogPlugin {
   channels?: { name: string; title: string; transport: string }[]
   /** Command hooks it runs on the agent's computer before or after tool calls. */
   hooks?: PluginHook[]
+  /** Model providers it offers, once it is installed for the whole organization. */
+  providers?: { name: string; title: string }[]
   vars: PluginVar[]
   files?: number
   size?: number
@@ -952,6 +971,8 @@ export interface InstalledPlugin {
   /** Channels the plugin adds (people talk to the agent from them). */
   channels?: { name: string; title: string; transport: string }[]
   hooks?: PluginHook[]
+  /** Model providers it offers, once it is installed for the whole organization. */
+  providers?: { name: string; title: string }[]
   vars: (PluginVar & { set: boolean })[]
   update: { version: string | null } | null
   repo_removed: boolean

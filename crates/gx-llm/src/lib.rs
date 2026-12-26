@@ -9,6 +9,7 @@ mod anthropic;
 mod bedrock;
 mod catalog;
 pub mod codex;
+mod custom;
 mod echo;
 mod embed;
 mod gemini;
@@ -22,6 +23,7 @@ mod types;
 mod vertex;
 
 pub use catalog::{Catalog, ModelType};
+pub use custom::{CustomApi, CustomEffort, CustomKey, CustomModel, CustomWire};
 pub use embed::{echo_embedding, EmbedTask, ECHO_DIMS};
 pub use models::ModelInfo;
 pub use quota::{Balance, Quota, QuotaWindow, WindowKind};
@@ -32,7 +34,10 @@ pub use speech::{
 pub use types::*;
 
 use futures::stream::BoxStream;
-use std::sync::LazyLock;
+use std::{
+    borrow::Cow,
+    sync::{Arc, LazyLock},
+};
 
 pub type EventStream = BoxStream<'static, Result<StreamEvent, LlmError>>;
 
@@ -86,6 +91,8 @@ pub enum ProviderKind {
     Cohere,
     /// Alibaba Cloud Model Studio: Qwen's speech models only.
     Dashscope,
+    /// An API a plugin of the organization declares (see [`CustomApi`]).
+    Plugin,
     /// Offline provider for development and tests: echoes text and turns `run: <cmd>`
     /// into a `bash` tool call. Never talks to the network.
     Echo,
@@ -139,6 +146,7 @@ const KINDS: &[(ProviderKind, &str)] = &[
     (ProviderKind::Elevenlabs, "elevenlabs"),
     (ProviderKind::Cohere, "cohere"),
     (ProviderKind::Dashscope, "dashscope"),
+    (ProviderKind::Plugin, "plugin"),
     (ProviderKind::Echo, "echo"),
 ];
 
@@ -153,8 +161,9 @@ impl ProviderKind {
         KINDS.iter().map(|(_, n)| *n)
     }
     /// Whether creating the provider requires a secret (key, credentials JSON or tokens).
+    /// For a plugin's provider its declaration says.
     pub fn needs_secret(&self) -> bool {
-        !matches!(self, Self::OpenaiCompat | Self::Echo)
+        !matches!(self, Self::OpenaiCompat | Self::Plugin | Self::Echo)
     }
     /// Whether the provider has no default endpoint, so a base URL is required.
     pub fn needs_base_url(&self) -> bool {
@@ -199,21 +208,23 @@ pub struct Provider {
     pub api_key: Option<String>,
     /// Cloud region (Vertex location, AWS region).
     pub region: Option<String>,
+    /// What the plugin declares, for [`ProviderKind::Plugin`].
+    pub custom: Option<Arc<CustomApi>>,
 }
 
 /// Request target: a full URL plus headers (auth and provider-specific).
 #[derive(Debug, Clone)]
 pub(crate) struct Endpoint {
     pub url: String,
-    pub headers: Vec<(&'static str, String)>,
+    pub headers: Vec<(Cow<'static, str>, String)>,
 }
 
 impl Endpoint {
     pub(crate) fn new(url: impl Into<String>) -> Self {
         Self { url: url.into(), headers: Vec::new() }
     }
-    pub(crate) fn header(mut self, name: &'static str, value: impl Into<String>) -> Self {
-        self.headers.push((name, value.into()));
+    pub(crate) fn header(mut self, name: impl Into<Cow<'static, str>>, value: impl Into<String>) -> Self {
+        self.headers.push((name.into(), value.into()));
         self
     }
     pub(crate) fn bearer(self, key: Option<&str>) -> Self {
@@ -224,7 +235,7 @@ impl Endpoint {
     }
     pub(crate) fn apply(&self, mut b: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         for (k, v) in &self.headers {
-            b = b.header(*k, v);
+            b = b.header(k.as_ref(), v);
         }
         b
     }
@@ -365,7 +376,7 @@ impl Provider {
             "medium" | "high" => "high",
             _ => "max",
         };
-        let mut o = openai::ChatOpts { kind: self.kind.as_str(), ..Default::default() };
+        let mut o = openai::ChatOpts { kind: self.kind.as_str().into(), ..Default::default() };
         match self.kind {
             // Venice adds a system prompt of its own unless told not to; the agent has one.
             ProviderKind::Venice => o.extra = json!({ "venice_parameters": { "include_venice_system_prompt": false } }),
@@ -500,6 +511,7 @@ impl Provider {
             ProviderKind::Bedrock => bedrock::stream(&http, self, req).await,
             ProviderKind::ChatgptCodex => codex::stream(&http, self, req).await,
             ProviderKind::Echo => Ok(echo::stream(req)),
+            ProviderKind::Plugin => self.stream_custom(&http, req).await,
             ProviderKind::Voyage | ProviderKind::Elevenlabs | ProviderKind::Cohere | ProviderKind::Dashscope => {
                 Err(LlmError::Config(format!("{} cannot chat: use it for embeddings or speech", self.kind.as_str())))
             }
@@ -515,6 +527,11 @@ impl Provider {
         Ok(self.model_info().await?.into_iter().map(|m| m.id).collect())
     }
 
+    /// Whether [`Self::model_info`] asks the endpoint, so that an answer shows the key works.
+    pub fn lists_models(&self) -> bool {
+        self.custom.as_ref().is_none_or(|c| c.lists_models())
+    }
+
     /// The models the endpoint offers, with the context window and output cap where its
     /// model list reports them.
     pub async fn model_info(&self) -> Result<Vec<ModelInfo>, LlmError> {
@@ -526,6 +543,7 @@ impl Provider {
             ProviderKind::Bedrock => bedrock::list_models(&http, self).await,
             ProviderKind::ChatgptCodex => codex::list_models(&http, self).await,
             ProviderKind::Echo => Ok(vec![ModelInfo::bare("echo")]),
+            ProviderKind::Plugin => self.custom_models(&http).await,
             ProviderKind::Voyage => embed::voyage_models(&http, self).await,
             ProviderKind::Elevenlabs => speech::elevenlabs_models(&http, self).await,
             ProviderKind::Cohere | ProviderKind::Dashscope => speech::known_models(&http, self).await,

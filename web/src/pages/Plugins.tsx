@@ -22,7 +22,7 @@ export function usePluginRepos() {
 
 function matches(p: CatalogPlugin, q: string) {
   if (!q) return true
-  const hay = [p.name, p.description, p.category ?? '', p.author ?? '', ...p.skills.map((s) => s.name), ...p.mcp.map((m) => m.name), ...(p.channels ?? []).map((c) => c.title)].join(' ').toLowerCase()
+  const hay = [p.name, p.description, p.category ?? '', p.author ?? '', ...p.skills.map((s) => s.name), ...p.mcp.map((m) => m.name), ...(p.channels ?? []).map((c) => c.title), ...(p.providers ?? []).map((m) => m.title)].join(' ').toLowerCase()
   return q
     .toLowerCase()
     .split(/\s+/)
@@ -40,6 +40,8 @@ export default function Plugins() {
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ['plugin-repos', org.id] })
     qc.invalidateQueries({ queryKey: ['org-plugins', org.id] })
+    qc.invalidateQueries({ queryKey: ['plugin-providers', org.id] })
+    qc.invalidateQueries({ queryKey: ['providers', org.id] })
     qc.invalidateQueries({ queryKey: ['plugins'] })
   }
 
@@ -114,12 +116,13 @@ function RepoSection({ repo, q, onInstall }: { repo: PluginRepo; q: string; onIn
   )
 }
 
-export function offerTags(p: { skills: unknown[]; mcp: unknown[]; vars: unknown[]; channels?: { title: string }[]; hooks?: PluginHook[] }) {
+export function offerTags(p: { skills: unknown[]; mcp: unknown[]; vars: unknown[]; channels?: { title: string }[]; providers?: { title: string }[]; hooks?: PluginHook[] }) {
   const tags: string[] = []
   const n = (k: string, c: number) => tr(k, c === 1 ? 'one' : 'other', { n: c })
   if (p.skills.length) tags.push(n('plugins.skills', p.skills.length))
   if (p.mcp.length) tags.push(t('plugins.mcp', { n: p.mcp.length }))
   for (const c of p.channels ?? []) tags.push(t('plugins.channelTag', { name: c.title }))
+  for (const m of p.providers ?? []) tags.push(t('plugins.providerTag', { name: m.title }))
   for (const e of new Set((p.hooks ?? []).map((h) => h.event))) tags.push(t('plugins.hookTag', { event: e }))
   if (p.vars.length) tags.push(n('plugins.settings', p.vars.length))
   return tags

@@ -496,7 +496,7 @@ mod tests {
     use super::*;
 
     fn echo() -> Provider {
-        Provider { kind: ProviderKind::Echo, base_url: None, api_key: None, region: None }
+        Provider { kind: ProviderKind::Echo, base_url: None, api_key: None, region: None, custom: None }
     }
 
     #[test]
@@ -567,6 +567,7 @@ mod tests {
             base_url: Some(url),
             api_key: Some("xi-test".into()),
             region: None,
+            custom: None,
         };
         let t = p
             .transcribe("scribe_v2", Audio { bytes: b"RIFF....".to_vec(), media_type: "audio/wav".into() }, Some("ko"))
@@ -582,7 +583,7 @@ mod tests {
     }
 
     fn provider(kind: ProviderKind, url: String) -> Provider {
-        Provider { kind, base_url: Some(url), api_key: Some("k-test".into()), region: None }
+        Provider { kind, base_url: Some(url), api_key: Some("k-test".into()), region: None, custom: None }
     }
 
     fn webm() -> Audio {
@@ -766,6 +767,7 @@ mod tests {
             base_url: Some(url),
             api_key: Some("xi-live".into()),
             region: None,
+            custom: None,
         };
         let live = p.transcribe_live(live_options("scribe_v2_realtime")).await.unwrap();
         live.input.send(LiveInput::Audio(vec![1; 3200])).await.unwrap();
