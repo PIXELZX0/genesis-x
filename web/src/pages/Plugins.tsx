@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CircleArrowUp, ExternalLink, Lock, Package, Plus, Puzzle, RefreshCw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { api, del, patch, post, type CatalogPlugin, type InstalledPlugin, type PluginHook, type PluginRepo } from '../api'
+import { api, del, patch, post, type CatalogPlugin, type InstalledPlugin, type PluginHook, type PluginPanel, type PluginRepo } from '../api'
 import { VarRow } from '../components/AgentPlugins'
 import { InstallPluginModal } from '../components/InstallPlugin'
 import { PluginApiModal, apiNeedsSetup } from '../components/PluginApi'
@@ -44,6 +44,9 @@ export default function Plugins() {
     qc.invalidateQueries({ queryKey: ['plugin-providers', org.id] })
     qc.invalidateQueries({ queryKey: ['providers', org.id] })
     qc.invalidateQueries({ queryKey: ['plugins'] })
+    // Its themes, pages and changes of pages.
+    qc.invalidateQueries({ queryKey: ['look', org.id] })
+    qc.invalidateQueries({ queryKey: ['themes', org.id] })
   }
 
   return (
@@ -117,7 +120,7 @@ function RepoSection({ repo, q, onInstall }: { repo: PluginRepo; q: string; onIn
   )
 }
 
-export function offerTags(p: { skills: unknown[]; mcp: unknown[]; vars: unknown[]; channels?: { title: string }[]; providers?: { title: string }[]; api?: unknown; hooks?: PluginHook[] }) {
+export function offerTags(p: { skills: unknown[]; mcp: unknown[]; vars: unknown[]; channels?: { title: string }[]; providers?: { title: string }[]; api?: unknown; panel?: PluginPanel | null; hooks?: PluginHook[] }) {
   const tags: string[] = []
   const n = (k: string, c: number) => tr(k, c === 1 ? 'one' : 'other', { n: c })
   if (p.skills.length) tags.push(n('plugins.skills', p.skills.length))
@@ -125,6 +128,9 @@ export function offerTags(p: { skills: unknown[]; mcp: unknown[]; vars: unknown[
   for (const c of p.channels ?? []) tags.push(t('plugins.channelTag', { name: c.title }))
   for (const m of p.providers ?? []) tags.push(t('plugins.providerTag', { name: m.title }))
   if (p.api) tags.push(t('plugins.apiTag'))
+  for (const x of p.panel?.themes ?? []) tags.push(t('plugins.themeTag', { name: x.title }))
+  for (const x of p.panel?.pages ?? []) tags.push(t('plugins.pageTag', { name: x.title }))
+  if (p.panel?.changes.length) tags.push(t('plugins.changesTag'))
   for (const e of new Set((p.hooks ?? []).map((h) => h.event))) tags.push(t('plugins.hookTag', { event: e }))
   if (p.vars.length) tags.push(n('plugins.settings', p.vars.length))
   return tags

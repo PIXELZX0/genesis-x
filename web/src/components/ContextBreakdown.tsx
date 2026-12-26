@@ -50,7 +50,7 @@ export function ContextBreakdown({ context: c }: { context: Breakdown }) {
         {segment(
           'buffer',
           pct(c.buffer, c.window),
-          { background: 'repeating-linear-gradient(135deg, #404040 0 2px, transparent 2px 5px)' },
+          { background: 'repeating-linear-gradient(135deg, var(--color-line-strong) 0 2px, transparent 2px 5px)' },
           `${t('context.buffer')} · ${compact(c.buffer)}`,
         )}
       </div>

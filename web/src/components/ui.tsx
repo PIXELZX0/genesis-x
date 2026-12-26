@@ -13,11 +13,13 @@ type Variant = 'primary' | 'secondary' | 'ghost' | 'danger'
 export function Button({ variant = 'secondary', size = 'md', icon, className, children, ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: 'sm' | 'md'; icon?: ReactNode }) {
   return (
     <button
+      data-gx="button"
+      data-variant={variant}
       {...p}
       className={cx(
         'inline-flex items-center justify-center gap-2 rounded-ui font-medium whitespace-nowrap transition-colors disabled:opacity-50 disabled:pointer-events-none cursor-pointer',
         size === 'md' ? 'h-[34px] px-4 text-[14px] pointer-coarse:h-11' : 'h-7 px-2.5 text-[13px] pointer-coarse:h-10 pointer-coarse:px-3.5',
-        variant === 'primary' && 'bg-ink text-on-ink hover:bg-white/85',
+        variant === 'primary' && 'bg-ink text-on-ink hover:bg-ink/85',
         variant === 'secondary' && 'border border-line-strong hover:bg-surface',
         variant === 'ghost' && 'text-fg-2 hover:text-fg hover:bg-surface',
         variant === 'danger' && 'border border-err/50 text-err hover:bg-err/10',
@@ -41,7 +43,7 @@ export function IconButton({ className, children, ...p }: ButtonHTMLAttributes<H
 export const field = 'rounded-ui border border-field bg-transparent px-3 text-[14px] placeholder:text-fg-3 focus:border-fg-2'
 
 export function Input({ className, mono, ...p }: InputHTMLAttributes<HTMLInputElement> & { mono?: boolean }) {
-  return <input {...p} className={cx(field, 'h-[34px] w-full pointer-coarse:h-11', mono && 'font-mono text-[13px]', className)} />
+  return <input data-gx="input" {...p} className={cx(field, 'h-[34px] w-full pointer-coarse:h-11', mono && 'font-mono text-[13px]', className)} />
 }
 
 export function Textarea({ className, ...p }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
@@ -142,7 +144,7 @@ export function Tag({ children, tone, className }: { children: ReactNode; tone?:
 
 export function Panel({ title, action, children, className, bodyClass }: { title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string; bodyClass?: string }) {
   return (
-    <section className={cx('overflow-hidden rounded-ui border border-line bg-[#0e0e0e]', className)}>
+    <section data-gx="panel" className={cx('overflow-hidden rounded-ui border border-line bg-sunken', className)}>
       {title && (
         <header className="flex min-h-[38px] items-center justify-between gap-3 border-b border-line bg-surface/60 px-4">
           <h2 className="label-caps">{title}</h2>
@@ -184,7 +186,7 @@ export function PageHeader({ title, subtitle, crumbs, actions, status, picture }
     </div>
   )
   return (
-    <div className="flex flex-col items-stretch gap-4 md:flex-row md:items-start md:justify-between md:gap-6">
+    <div data-gx="page-header" className="flex flex-col items-stretch gap-4 md:flex-row md:items-start md:justify-between md:gap-6">
       {picture ? (
         <div className="flex min-w-0 items-center gap-4">
           {picture}
@@ -308,6 +310,7 @@ export function Sheet({ role = 'dialog', labelledBy, describedBy, width, onClose
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 pt-10 md:items-center md:p-6" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div
         ref={box}
+        data-gx="dialog"
         role={role}
         aria-modal="true"
         aria-labelledby={labelledBy}

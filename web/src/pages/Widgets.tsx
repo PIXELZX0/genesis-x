@@ -119,7 +119,7 @@ function WidgetCard({ w, onOpen }: { w: CustomWidget; onOpen: () => void }) {
   const family = mainFamily(w)
   return (
     <button onClick={onOpen} className={cx('cursor-pointer overflow-hidden rounded-ui border border-line text-left hover:border-line-strong', family === 'small' ? 'w-[190px]' : family === 'extra_large' ? 'w-[747px]' : 'w-[370px]')}>
-      <div className="flex justify-center border-b border-line bg-[#101012] p-4">
+      <div className="flex justify-center border-b border-line bg-canvas p-4">
         <WidgetView layout={w.layout} data={w.data} family={family} />
       </div>
       <div className="flex flex-col gap-1 px-4 py-3">
@@ -313,7 +313,7 @@ export function WidgetDetail({ w, onClose }: { w: CustomWidget; onClose: () => v
           <span className="flex-1" />
           <span className="font-mono text-[11.5px] text-fg-3">{t('widgets.updated', { ago: ago(w.data_updated_at) })}</span>
         </div>
-        <div className="flex justify-center overflow-x-auto rounded-ui border border-line bg-[#101012] py-6">
+        <div className="flex justify-center overflow-x-auto rounded-ui border border-line bg-canvas py-6">
           <WidgetView layout={w.layout} data={w.data} family={family} scale={family === 'extra_large' ? 0.8 : 1} />
         </div>
       </div>

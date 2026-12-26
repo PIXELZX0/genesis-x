@@ -1159,7 +1159,7 @@ function FileChip({ file }: { file: FileBlock }) {
       href={`/api/attachments/${file.id}`}
       download={file.name}
       title={where ? `${t('chat.download')} · ${where}` : t('chat.download')}
-      className="flex items-center gap-2 rounded-[6px] border border-black/15 bg-black/[0.06] px-2.5 py-1.5 whitespace-nowrap text-on-ink hover:bg-black/[0.1]"
+      className="flex items-center gap-2 rounded-[6px] border border-on-ink/15 bg-on-ink/[0.06] px-2.5 py-1.5 whitespace-nowrap text-on-ink hover:bg-on-ink/10"
     >
       {fileIcon(file.name, file.media_type)}
       <span className="min-w-0 truncate text-[12.5px] font-medium">{file.name}</span>

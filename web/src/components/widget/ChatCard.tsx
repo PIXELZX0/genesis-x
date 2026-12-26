@@ -43,7 +43,7 @@ function ComponentCard({ id }: { id: string }) {
         <span className="shrink-0 font-mono text-[11.5px] text-fg-3">{t('widgets.componentCard')}</span>
       </div>
       {preview && (
-        <div className="flex justify-center overflow-x-auto bg-[#101012] py-5">
+        <div className="flex justify-center overflow-x-auto bg-canvas py-5">
           <WidgetView layout={preview.layout} data={preview.data} family={preview.family} scale={preview.family === 'extra_large' ? 0.6 : 1} />
         </div>
       )}
@@ -74,7 +74,7 @@ function WidgetCard({ id }: { id: string }) {
         <span className="flex-1" />
         {fams.length > 1 && <Segmented options={fams.map((f) => ({ id: f, label: t(`widgets.size.${f}` as Key) }))} value={shown} onChange={setFamily} />}
       </div>
-      <div className="flex justify-center overflow-x-auto bg-[#101012] py-5">
+      <div className="flex justify-center overflow-x-auto bg-canvas py-5">
         <WidgetView layout={w.data.layout} data={w.data.data} family={shown} scale={shown === 'extra_large' ? 0.6 : 1} />
       </div>
       <div className="flex items-center gap-2 border-t border-line px-3.5 py-2">

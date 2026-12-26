@@ -11,6 +11,7 @@ use crate::{
     audit::{self, By},
     auth::Actor,
     error::{bad, ApiResult, AppError},
+    looks::{self, Panel},
     plugin_api::{self, Decl, Endpoint},
     plugins::{self, Plugin, Source, Var},
     rbac::org_access,
@@ -303,11 +304,12 @@ struct InstalledRow {
     api: Option<Value>,
     api_vm: Option<Uuid>,
     api_open: Vec<String>,
+    panel: Option<Value>,
 }
 
 const INSTALLED_COLS: &str =
     "id, repo_id, source, name, version, description, digest, skills, mcp_servers, vars, env_enc,
-     enabled, installed_at, updated_at, channels, hooks, providers, agent_id, org_id, api, api_vm, api_open";
+     enabled, installed_at, updated_at, channels, hooks, providers, agent_id, org_id, api, api_vm, api_open, panel";
 
 /// Latest digests and versions in the organization's catalogs, by (repository, plugin).
 async fn latest(st: &AppState, org: Uuid) -> ApiResult<HashMap<(Uuid, String), (Option<String>, Option<String>)>> {
@@ -367,6 +369,7 @@ fn installed_json(
         "hooks": plugins::hook_summary(&serde_json::from_value::<Vec<plugins::HookDef>>(r.hooks).unwrap_or_default()),
         "providers": plugins::provider_summary(r.providers.as_object().unwrap_or(&Map::new())),
         "api": api,
+        "panel": r.panel.and_then(|p| serde_json::from_value::<Panel>(p).ok()).map(|p| looks::summary(&p)),
         "vars": vars,
         "update": update,
         "repo_removed": r.repo_id.is_none(),
@@ -477,8 +480,9 @@ async fn insert(
     let pid = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO agent_plugins (id, agent_id, org_id, repo_id, source, name, version, description, digest, skills,
-                                    mcp_servers, vars, bundle, env_enc, installed_by, channels, hooks, providers, api)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)",
+                                    mcp_servers, vars, bundle, env_enc, installed_by, channels, hooks, providers, api,
+                                    panel)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)",
     )
     .bind(pid)
     .bind(agent)
@@ -499,6 +503,7 @@ async fn insert(
     .bind(json!(p.hooks))
     .bind(Value::Object(p.providers.clone()))
     .bind(p.api.as_ref().map(|a| json!(a)))
+    .bind(p.panel.as_ref().map(|x| json!(x)))
     .execute(&st.db)
     .await
     .map_err(|e| match AppError::from(e) {
@@ -739,7 +744,7 @@ async fn apply_upgrade(st: &AppState, actor: &Actor, pid: Uuid, o: Owned) -> Api
     sqlx::query(
         "UPDATE agent_plugins SET source = $2, version = $3, description = $4, digest = $5, skills = $6, mcp_servers = $7,
                                   vars = $8, bundle = $9, env_enc = $10, channels = $11, hooks = $12, providers = $13, api = $14,
-                                  api_open = ARRAY(SELECT r FROM unnest(api_open) r WHERE r = ANY($15)), updated_at = now()
+                                  api_open = ARRAY(SELECT r FROM unnest(api_open) r WHERE r = ANY($15)), panel = $16, updated_at = now()
          WHERE id = $1",
     )
     .bind(pid)
@@ -757,6 +762,7 @@ async fn apply_upgrade(st: &AppState, actor: &Actor, pid: Uuid, o: Owned) -> Api
     .bind(Value::Object(p.providers.clone()))
     .bind(p.api.as_ref().map(|a| json!(a)))
     .bind(&public)
+    .bind(p.panel.as_ref().map(|x| json!(x)))
     .execute(&st.db)
     .await?;
     if let Some(e) = before {

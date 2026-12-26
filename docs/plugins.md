@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin packages **skills** (instructions, with any scripts and files they use) and **MCP servers** for agents. It can also add [channels](#channels), [hooks](#hooks), [model providers](#model-providers) and an [HTTP API](#http-api). Plugins come from GitHub repositories:
+A plugin packages **skills** (instructions, with any scripts and files they use) and **MCP servers** for agents. It can also add [channels](#channels), [hooks](#hooks), [model providers](#model-providers), an [HTTP API](#http-api), and [themes, pages and page changes](#the-panel-themes-pages-and-changes) for the web panel. Plugins come from GitHub repositories:
 
 - Every organization has the official repository, [PIXELZX0/genesis-x-plugins](https://github.com/PIXELZX0/genesis-x-plugins). It cannot be removed.
 - Organization owners and admins add community repositories under **Plugins** (`owner/repo`, `owner/repo@ref`, or a github.com URL). Any public repository in the format below works, including Claude Code plugin marketplaces.
@@ -146,5 +146,61 @@ The official `model-gateway` plugin is this and nothing more: install it for the
 - `model` is `<provider>/<model>`, `rule/<name>` for a [model rule](providers.md), or a model id alone when a provider lists it. The response header `x-gx-model` names the model that answered.
 - Streaming, tools, pictures as `data:` URLs, `reasoning_effort` and token limits work. Sampling settings such as `temperature` are ignored. `n` above 1, `stop`, a forced `tool_choice` and JSON response formats are refused.
 - Calls keep to the provider's limits and count toward its usage, but not toward an agent's token budget.
+
+## The panel: themes, pages and changes
+
+A plugin can add to the web panel with `panel` in its `plugin.json` (inline, or the path of a JSON file). Install the plugin for the whole organization; a copy on single agents does not change the panel. The iOS and Android apps do not show any of this.
+
+```json
+{
+  "name": "acme-crm",
+  "version": "1.0.0",
+  "panel": {
+    "themes": {
+      "brand": {
+        "title": "Acme",
+        "description": "Our colours",
+        "css": "themes/brand.css",
+        "html": "themes/layout.html",
+        "pages": { "/agents": { "css": "themes/agents.css", "html": "themes/agents.html" } }
+      }
+    },
+    "pages": {
+      "deals": { "title": "Deals", "icon": "briefcase", "html": "pages/deals.html" },
+      "open": { "title": "Open deals", "html": "pages/open.html", "menu": false, "block": true }
+    },
+    "changes": {
+      "css": "changes/all.css",
+      "pages": { "/skills": { "html": "changes/skills.html" } }
+    }
+  }
+}
+```
+
+- **`themes`** are listed under **Themes**, where people pick one. See [Themes](themes.md) for what their CSS and HTML can do.
+- **`changes`** are CSS and HTML in the same form, on for everyone while the plugin is on. Several plugins' changes to a page go around each other in the plugins' order, and the theme's go around those.
+- **`pages`** are new pages at `/p/<plugin>/<name>`, with scripts of their own.
+
+`css` and `html` name files in the plugin. `url(…)` in CSS and pictures in HTML are relative to their file and can only be files of the plugin or `data:` URLs.
+
+| Field of a page | Meaning |
+|---|---|
+| `title`, `description`, `icon` | How the navigation and the dashboard show it. Icons are those of widgets, such as `briefcase`, `chart`, `users` |
+| `html` | The page. Scripts, styles and pictures next to it load by relative address |
+| `access` | `member` (default) or `admin`: who sees it. The files themselves are not secret; keep data behind the plugin's API |
+| `menu` | Whether the navigation lists it (default `true`) |
+| `block` | Whether people can add it to their dashboard (default `false`) |
+| `height` | Its height there in pixels; without one it is as high as its content |
+
+A page runs in a sandboxed frame with an origin of its own: it has no cookies, and cannot reach the panel or Genesis X's API. `<script src="/plugin-page.js"></script>` gives it the theme's colours as CSS variables (`var(--color-bg)`, …) and `gx`:
+
+| | |
+|---|---|
+| `await gx.ready` | The context: `{user, org, lang, path, page, scheme, vars}`; `path` is what follows the page's address |
+| `gx.api(path, {method, body})` | Calls the plugin's own [HTTP API](#http-api) as the person who is signed in. An object as `body` goes as JSON. Gives `{ok, status, headers, data, text, bytes}` |
+| `gx.navigate(path)` | Opens a page of the panel |
+| `gx.onContext(f)` | Calls back when the theme, the language or `path` changes |
+
+Load the script with a plain tag, not later from other scripts: the connection is made while the page loads, and belongs to the document the frame starts with. A page that sends the frame to another document loses `gx`, so change what is shown with scripts, or with `gx.navigate('/p/<plugin>/<name>/…')`.
 
 A marketplace entry may also point at another GitHub repository (`{"source": "github", "repo": "owner/repo"}`, or `url`/`git-subdir` with a github.com URL), which is fetched on install. A repository without a marketplace file but with a plugin at its root is one plugin. Private repositories and hosts other than GitHub are not supported. The official repository's `plugin-authoring` plugin documents the format in full.

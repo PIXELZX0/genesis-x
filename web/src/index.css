@@ -10,6 +10,10 @@
   --color-bg: #0a0a0a;
   --color-surface: #161616;
   --color-raised: #1c1c1c;
+  /* What lies a little under the page: panels, code. */
+  --color-sunken: #0e0e0e;
+  /* Behind widgets, which bring their own colours. */
+  --color-canvas: #101012;
   --color-line: #262626;
   --color-line-strong: #404040;
   --color-ink: #fafafa;
@@ -37,6 +41,11 @@
 }
 
 @layer base {
+  /* Pictures in a theme's page HTML keep their size: the column they are in would stretch them. */
+  [data-gx='page-html'] > :is(img, svg) {
+    align-self: flex-start;
+    flex: none;
+  }
 html, body { height: 100%; }
 /* The part of a phone's screen that shows, not the part behind the browser's bars. */
 #root { height: 100dvh; }
@@ -49,7 +58,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 ::selection { background: #3b82f655; }
-* { scrollbar-width: thin; scrollbar-color: #333 transparent; }
+* { scrollbar-width: thin; scrollbar-color: var(--color-line-strong) transparent; }
 input, textarea, button { font: inherit; color: inherit; }
 /* Where the keyboard is, always visible. */
 :focus-visible { outline: 2px solid var(--color-ink); outline-offset: 2px; }
@@ -168,20 +177,20 @@ input[type='number']::-webkit-inner-spin-button, input[type='number']::-webkit-o
 .rule-canvas {
   --xy-background-color: transparent;
   --xy-attribution-background-color: transparent;
-  background: radial-gradient(90rem 50rem at 50% 0%, #151517, var(--color-bg) 70%);
+  background: radial-gradient(90rem 50rem at 50% 0%, var(--color-sunken), var(--color-bg) 70%);
 }
 .rule-canvas .react-flow__attribution { color: var(--color-fg-3); }
 .rule-node {
-  background: linear-gradient(180deg, #202022, #171718);
+  background: linear-gradient(180deg, var(--color-raised), var(--color-surface));
   /* Its edge is a shadow: a border would push the ports off their wires. */
   --edge: var(--color-line-strong);
   box-shadow: 0 0 0 1px var(--edge), 0 1px 0 #ffffff0d inset, 0 8px 24px -8px #000000b3;
   transition: box-shadow 0.15s;
 }
-.react-flow__node:hover .rule-node { --edge: #5c5c5c; }
+.react-flow__node:hover .rule-node { --edge: var(--color-field); }
 .react-flow__node:focus-visible { outline: none; }
 .react-flow__node .rule-node.is-wrong { --edge: var(--color-err); }
-.react-flow__node .rule-node.is-selected, .react-flow__node:focus-visible .rule-node { box-shadow: 0 0 0 1.5px var(--color-ink), 0 0 0 5px #ffffff1f, 0 12px 32px -8px #000; }
+.react-flow__node .rule-node.is-selected, .react-flow__node:focus-visible .rule-node { box-shadow: 0 0 0 1.5px var(--color-ink), 0 0 0 5px color-mix(in srgb, var(--color-ink) 12%, transparent), 0 12px 32px -8px #0008; }
 /* Ports: a ring in the wire's colour where one leaves, a bar where one comes in. */
 .rule-canvas .react-flow__handle { z-index: 1; }
 .rule-canvas .rule-out { width: 12px; height: 12px; border: 2px solid currentColor; border-radius: 99px; background: var(--color-bg); transition: background-color 0.15s, scale 0.15s; }
@@ -253,9 +262,9 @@ input[type='number']::-webkit-inner-spin-button, input[type='number']::-webkit-o
 @media (prefers-reduced-motion: reduce) { .character-blink, .character-working, .msg-flash { animation: none; } }
 
 /* A message scrolled to from a quote of it. */
-@keyframes msg-flash { from { box-shadow: 0 0 0 3px rgb(250 250 250 / 0.35); } to { box-shadow: 0 0 0 3px rgb(250 250 250 / 0); } }
+@keyframes msg-flash { from { box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-ink) 35%, transparent); } to { box-shadow: 0 0 0 3px transparent; } }
 .msg-flash { animation: msg-flash 1.2s ease-out; }
 
 /* The sidebar's list, when it scrolls: a thin bar that shows only on the rail. */
 .nav-scroll { scrollbar-width: thin; scrollbar-color: transparent transparent; }
-.nav-scroll:hover { scrollbar-color: #404040 transparent; }
+.nav-scroll:hover { scrollbar-color: var(--color-line-strong) transparent; }

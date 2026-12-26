@@ -84,7 +84,7 @@ function Choice({ on, title, body, onClick }: { on: boolean; title: string; body
       onClick={onClick}
       className={cx(
         'flex cursor-pointer gap-3 rounded-ui border p-3 text-left',
-        on ? 'border-line-strong bg-[#111]' : 'border-line hover:border-line-strong',
+        on ? 'border-line-strong bg-sunken' : 'border-line hover:border-line-strong',
       )}
     >
       <span className={cx('mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border', on ? 'border-ink' : 'border-line-strong')}>

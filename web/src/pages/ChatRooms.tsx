@@ -551,7 +551,7 @@ export function RoomView({ id }: { id: string }) {
                       <span className="h-px flex-1 bg-line" />
                     </div>
                   )}
-                  <div id={`msg-${m.id}`} className={cx('group relative -mx-2 flex gap-3 rounded-ui px-2 py-0.5 hover:bg-[#121212]', head ? 'mt-3 first:mt-0' : 'mt-0.5')}>
+                  <div id={`msg-${m.id}`} className={cx('group relative -mx-2 flex gap-3 rounded-ui px-2 py-0.5 hover:bg-surface/60', head ? 'mt-3 first:mt-0' : 'mt-0.5')}>
                     <div className="pointer-events-none absolute -top-3 right-2 z-10 flex gap-0.5 rounded-ui border border-line-strong bg-surface p-0.5 opacity-0 shadow-xl group-hover:pointer-events-auto group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:hidden">
                       {[
                         { icon: <Reply size={14} />, label: t('chat.reply'), run: () => setReply(m) },

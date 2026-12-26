@@ -326,7 +326,7 @@ export function ExportModal({ agentId, agentName, onClose }: { agentId: string; 
       footer={
         <>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
-          <a href={`/api/agents/${agentId}/export?${params}`} download onClick={() => setTimeout(onClose, 300)} className="inline-flex h-[34px] items-center rounded-ui bg-ink px-4 text-[14px] font-medium text-on-ink hover:bg-white/85">
+          <a href={`/api/agents/${agentId}/export?${params}`} download onClick={() => setTimeout(onClose, 300)} className="inline-flex h-[34px] items-center rounded-ui bg-ink px-4 text-[14px] font-medium text-on-ink hover:bg-ink/85">
             {t('export.download')}
           </a>
         </>

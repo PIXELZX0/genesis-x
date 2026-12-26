@@ -24,10 +24,16 @@
 //! * `api` in the manifest (inline, or the path of a JSON file): an HTTP API the plugin
 //!   adds to Genesis X, answered by a server of the plugin. See `crate::plugin_api`.
 //!
+//! * `panel` in the manifest (inline, or the path of a JSON file): themes, pages and
+//!   changes of pages for the web panel. See `crate::looks`.
+//!
 //! Repositories are downloaded as one tarball from codeload.github.com, so syncing costs
 //! no GitHub API calls. Plugins a marketplace takes from another GitHub repository
 //! (`github`, `url` and `git-subdir` sources) are fetched from that repository on install.
-use crate::plugin_api::{self, Decl};
+use crate::{
+    looks::{self, Panel},
+    plugin_api::{self, Decl},
+};
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -153,7 +159,7 @@ pub struct Tree {
 }
 
 impl Tree {
-    fn text(&self, path: &str) -> Option<&str> {
+    pub fn text(&self, path: &str) -> Option<&str> {
         self.files.get(path).and_then(|f| std::str::from_utf8(&f.data).ok())
     }
 
@@ -164,7 +170,7 @@ impl Tree {
         }
     }
 
-    fn exists(&self, path: &str) -> bool {
+    pub fn exists(&self, path: &str) -> bool {
         self.files.contains_key(path)
     }
 
@@ -307,7 +313,7 @@ pub struct Marketplace {
 pub const MARKETPLACE_FILES: &[&str] = &[".genesis-x/marketplace.json", ".claude-plugin/marketplace.json"];
 const MANIFEST_FILES: &[&str] = &[".genesis-x/plugin.json", ".claude-plugin/plugin.json"];
 
-fn join(dir: &str, rel: &str) -> String {
+pub fn join(dir: &str, rel: &str) -> String {
     let rel = rel.trim().trim_start_matches("./").trim_end_matches('/');
     let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty() && *p != ".").collect();
     for p in rel.split('/') {
@@ -518,6 +524,8 @@ pub struct Plugin {
     pub providers: Map<String, Value>,
     /// An HTTP API it adds.
     pub api: Option<Decl>,
+    /// Themes, pages and page changes for the web panel.
+    pub panel: Option<Panel>,
     pub vars: Vec<Var>,
     pub files: usize,
     pub size: usize,
@@ -887,6 +895,14 @@ pub fn read_plugin(tree: &Tree, dir: &str, entry: &Value) -> Result<Plugin, Stri
         }
         Some(v) => Some(Decl::parse(v)?),
     };
+    let panel = match manifest.get("panel").or(entry.get("panel")) {
+        None | Some(Value::Null) => None,
+        Some(Value::String(p)) => {
+            let v = tree.json(&at(p))?.ok_or_else(|| format!("the panel file {p} is missing"))?;
+            Some(Panel::read(tree, dir, v.get("panel").unwrap_or(&v)).map_err(|e| format!("{p}: {e}"))?)
+        }
+        Some(v) => Some(Panel::read(tree, dir, v)?),
+    };
     // Hooks: hooks/hooks.json, and the manifest's `hooks` (inline, or files).
     let mut hooks = Vec::new();
     let declared = manifest.get("hooks").or(entry.get("hooks"));
@@ -927,6 +943,7 @@ pub fn read_plugin(tree: &Tree, dir: &str, entry: &Value) -> Result<Plugin, Stri
         hooks,
         providers,
         api,
+        panel,
         vars,
         files,
         size,
@@ -967,6 +984,21 @@ fn bundle(tree: &Tree, dir: &str) -> Result<(Vec<u8>, usize, usize, String), Str
     Ok((bytes, files, size, hex::encode(&hash.finalize()[..16])))
 }
 
+/// The files of a plugin's bundle, by path.
+pub fn unbundle(bundle: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let bad = |e: std::io::Error| format!("bad plugin bundle: {e}");
+    let mut ar = tar::Archive::new(GzDecoder::new(bundle));
+    let mut out = BTreeMap::new();
+    for entry in ar.entries().map_err(bad)? {
+        let mut entry = entry.map_err(bad)?;
+        let path = entry.path().map_err(bad)?.to_string_lossy().into_owned();
+        let mut data = Vec::new();
+        entry.read_to_end(&mut data).map_err(bad)?;
+        out.insert(path, data);
+    }
+    Ok(out)
+}
+
 /// What a plugin offers, for catalogs and installed-plugin lists.
 pub fn summary(p: &Plugin) -> Value {
     json!({
@@ -982,6 +1014,7 @@ pub fn summary(p: &Plugin) -> Value {
         "hooks": hook_summary(&p.hooks),
         "providers": provider_summary(&p.providers),
         "api": p.api.as_ref().map(plugin_api::summary),
+        "panel": p.panel.as_ref().map(looks::summary),
         "vars": p.vars,
         "files": p.files,
         "size": p.size,
@@ -1007,7 +1040,7 @@ fn listing_summary(l: &Listing) -> Value {
         "author": author(e),
         "homepage": str_field(e, "homepage"),
         "category": str_field(e, "category"),
-        "skills": [], "mcp": [], "channels": [], "hooks": [], "providers": [], "api": null, "vars": [],
+        "skills": [], "mcp": [], "channels": [], "hooks": [], "providers": [], "api": null, "panel": null, "vars": [],
     })
 }
 

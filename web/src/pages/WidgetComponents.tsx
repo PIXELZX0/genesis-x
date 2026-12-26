@@ -65,7 +65,7 @@ function ComponentCard({ c, onOpen }: { c: WidgetComponent; onOpen: () => void }
   const narrow = ['small', 'circular', 'rectangular'].includes(family)
   return (
     <button onClick={onOpen} className={cx('max-w-full cursor-pointer overflow-hidden rounded-ui border border-line text-left hover:border-line-strong', narrow ? 'w-[190px]' : family === 'extra_large' ? 'w-[747px]' : 'w-[370px]')}>
-      <div className="flex justify-center overflow-hidden border-b border-line bg-[#101012] p-4">{c.preview && <WidgetView {...c.preview} />}</div>
+      <div className="flex justify-center overflow-hidden border-b border-line bg-canvas p-4">{c.preview && <WidgetView {...c.preview} />}</div>
       <div className="flex flex-col gap-1 px-4 py-3">
         <div className="flex items-center gap-2">
           <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-medium">{c.name}</span>
@@ -117,7 +117,7 @@ function ComponentDetail({ c, onClose, onUse }: { c: WidgetComponent; onClose: (
       }
     >
       {c.preview && (
-        <div className="flex justify-center overflow-x-auto rounded-ui border border-line bg-[#101012] py-6">
+        <div className="flex justify-center overflow-x-auto rounded-ui border border-line bg-canvas py-6">
           <WidgetView {...c.preview} scale={c.preview.family === 'extra_large' ? 0.8 : 1} />
         </div>
       )}

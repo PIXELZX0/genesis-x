@@ -52,7 +52,7 @@ export default function Artifacts() {
 
 function Card({ a, org, owner }: { a: ArtifactInfo; org: string; owner: boolean }) {
   return (
-    <Link to={`/artifacts/${a.id}`} className="group flex flex-col overflow-hidden rounded-ui border border-line bg-[#111111] transition-colors hover:border-line-strong" data-testid="artifact-tile">
+    <Link to={`/artifacts/${a.id}`} className="group flex flex-col overflow-hidden rounded-ui border border-line bg-sunken transition-colors hover:border-line-strong" data-testid="artifact-tile">
       {/* A live picture of the document, a quarter of its size; clicks go to the card. */}
       <div className="pointer-events-none relative h-[128px] overflow-hidden border-b border-line bg-white">
         <div className="absolute top-0 left-0 h-[512px] w-[400%] origin-top-left scale-25">

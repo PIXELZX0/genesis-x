@@ -126,7 +126,7 @@ export function ApprovalCard({ a, level = 3 }: { a: Approval; level?: 2 | 3 }) {
   else if (human)
     // Secrets and the screen are given in the chat, where the card has the form or the screen.
     answer = (
-      <Link to={`/chat/${a.session.id}`} className="flex h-11 items-center justify-center rounded-ui bg-ink px-4 text-[14px] font-medium text-on-ink hover:bg-white/85">
+      <Link to={`/chat/${a.session.id}`} className="flex h-11 items-center justify-center rounded-ui bg-ink px-4 text-[14px] font-medium text-on-ink hover:bg-ink/85">
         {tr('human.answer', a.kind ?? '')}
       </Link>
     )

@@ -87,7 +87,7 @@ function Facts({ lines }: { lines: [string, string][] }) {
 /** Why a server could not be reached, or did not answer as an MCP server. */
 function Failed({ p }: { p: McpProbe }) {
   return (
-    <div className="flex flex-col gap-2 rounded-ui border border-line-strong bg-[#111] p-3">
+    <div className="flex flex-col gap-2 rounded-ui border border-line-strong bg-sunken p-3">
       <div className="flex items-center gap-2 text-[13px] font-semibold">
         <CircleX size={14} className="text-err" />
         {t('mcp.test.failed')}

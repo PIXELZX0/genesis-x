@@ -56,13 +56,13 @@ export function QuoteCard({ who, text, onInk, onClick, className }: { who: strin
       onClick={onClick}
       className={cx(
         'block w-full min-w-0 rounded-[4px] border-l-2 px-2.5 py-1.5 text-left',
-        onInk ? 'border-[#a3a3a3] bg-[#e9e9e9]' : 'border-line-strong bg-[#141414]',
+        onInk ? 'border-on-ink/40 bg-on-ink/[0.07]' : 'border-line-strong bg-sunken',
         onClick && 'cursor-pointer',
         className,
       )}
     >
-      <span className={cx('block truncate text-[12px] font-semibold', onInk ? 'text-[#404040]' : 'text-fg-2')}>{who}</span>
-      <span className={cx('line-clamp-2 text-[12.5px] leading-snug break-words whitespace-pre-wrap', onInk ? 'text-[#525252]' : 'text-fg-3')}>{text}</span>
+      <span className={cx('block truncate text-[12px] font-semibold', onInk ? 'text-on-ink/80' : 'text-fg-2')}>{who}</span>
+      <span className={cx('line-clamp-2 text-[12.5px] leading-snug break-words whitespace-pre-wrap', onInk ? 'text-on-ink/70' : 'text-fg-3')}>{text}</span>
     </Tag>
   )
 }
@@ -70,8 +70,8 @@ export function QuoteCard({ who, text, onInk, onClick, className }: { who: strin
 /** A forwarded message inside another: who wrote it, then all of it. */
 export function ForwardedBlock({ from, text, onInk }: { from: string; text: string; onInk?: boolean }) {
   return (
-    <div className={cx('rounded-[4px] border-l-2 px-2.5 py-1.5', onInk ? 'border-[#a3a3a3]' : 'border-line-strong')}>
-      <span className={cx('mb-1 flex items-center gap-1.5 font-mono text-[11px]', onInk ? 'text-[#525252]' : 'text-fg-3')}>
+    <div className={cx('rounded-[4px] border-l-2 px-2.5 py-1.5', onInk ? 'border-on-ink/40' : 'border-line-strong')}>
+      <span className={cx('mb-1 flex items-center gap-1.5 font-mono text-[11px]', onInk ? 'text-on-ink/70' : 'text-fg-3')}>
         <ForwardIcon size={12} /> {t('chat.forwardedFrom', { name: from })}
       </span>
       <div className={cx('text-[14px] leading-relaxed break-words whitespace-pre-wrap', onInk ? 'text-on-ink' : 'text-fg-2')}>{text}</div>

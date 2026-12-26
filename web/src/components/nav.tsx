@@ -1,12 +1,14 @@
 /** Where the panel goes: one list for the sidebar, the phone's tab bar and its More page. */
 import { useQueryClient } from '@tanstack/react-query'
-import { AtSign, BookOpen, Bot, Database, FileClock, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Lock, Mail, MessageCircle, Puzzle, Server, Settings, Shapes, ShieldCheck, Timer, Users, Wrench, type LucideIcon } from 'lucide-react'
+import { AtSign, BookOpen, Bot, Database, FileClock, HardDrive, KeyRound, LayoutDashboard, LayoutGrid, Lock, Mail, MessageCircle, Palette, Puzzle, Server, Settings, Shapes, ShieldCheck, Timer, Users, Wrench, type LucideIcon } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { post } from '../api'
 import { useOrg } from '../ctx'
 import { askText } from './dialogs'
 import { t } from '../i18n'
+import { useLook } from '../look/look'
 import { usePendingApprovals } from './Approval'
+import { ICONS } from './widget/icons'
 import { useRooms } from '../rooms'
 
 export interface NavEntry {
@@ -24,6 +26,7 @@ export interface NavEntry {
 export function useNavEntries() {
   const { me, org } = useOrg()
   const waiting = usePendingApprovals().data?.filter((a) => a.can_decide).length
+  const { pages } = useLook()
   const unread = useRooms().data?.reduce((n, r) => n + r.unread, 0)
 
   /** Where people go most, on the phone's tab bar too. */
@@ -40,6 +43,8 @@ export function useNavEntries() {
     { to: '/accounts', icon: AtSign, label: t('nav.accounts') },
     { to: '/computers', icon: Server, label: t('nav.vms') },
     { to: '/automation', icon: Timer, label: t('nav.automation') },
+    // Pages of plugins.
+    ...pages.filter((p) => p.menu).map((p) => ({ to: `/p/${p.plugin}/${p.name}`, icon: (p.icon && ICONS[p.icon]) || Puzzle, label: p.title })),
   ]
   const workspace: NavEntry[] = [
     { to: '/members', icon: Users, label: t('nav.members') },
@@ -49,6 +54,7 @@ export function useNavEntries() {
     { to: '/vault', icon: Lock, label: t('nav.vault') },
     { to: '/storage', icon: Database, label: t('nav.storage') },
     { to: '/keys', icon: KeyRound, label: t('nav.keys') },
+    { to: '/themes', icon: Palette, label: t('nav.themes') },
   ]
   const admin: NavEntry[] = [
     ...(me.is_superadmin ? [{ to: '/nodes', icon: HardDrive, label: t('nav.nodes') }] : []),

@@ -61,6 +61,7 @@ Settings and secrets are in `~/genesis-x/.env` (`/root/genesis-x/.env` when the 
 | [Passkeys, vault, buckets and email](docs/integrations.md) | Sign-in with passkeys, the vault, S3 buckets, copying between computers, SMTP and mail hosts |
 | [Model providers](docs/providers.md) | Supported providers, their secrets, and speech |
 | [Plugins](docs/plugins.md) | Skills and MCP servers from GitHub repositories |
+| [Themes](docs/themes.md) | How the web panel looks: themes in CSS and HTML, and the dashboard |
 | [External API](docs/api.md) | Running agents with an API key, webhooks, live events |
 | [Images](docs/images.md) | Container images, the browser in computers, building images |
 | [Development](docs/development.md) | Running from source, tests, current limitations |

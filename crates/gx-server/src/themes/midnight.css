@@ -1,0 +1,18 @@
+:root {
+  color-scheme: dark;
+  --color-bg: #0b1020;
+  --color-surface: #141b30;
+  --color-raised: #1c2540;
+  --color-sunken: #0e1427;
+  --color-canvas: #0e1427;
+  --color-line: #243052;
+  --color-line-strong: #3b4a76;
+  --color-ink: #e8edff;
+  --color-on-ink: #0b1020;
+  --color-fg: #e8edff;
+  --color-fg-2: #b0bbdd;
+  --color-fg-3: #8a97bf;
+  --color-field: #6c7aa8;
+  --color-idle: #8a97bf;
+  --color-run: #7cb0ff;
+}

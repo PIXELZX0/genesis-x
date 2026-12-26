@@ -10,6 +10,7 @@ pub mod chat;
 pub mod devices;
 pub mod evals;
 pub mod keys;
+pub mod looks;
 pub mod mail;
 pub mod mail_hosts;
 pub mod mcp;
@@ -261,6 +262,13 @@ pub fn router() -> Router<AppState> {
         .route("/api/skills/{id}/publish", post(skills::publish))
         .route("/api/skills/{id}/discard", post(skills::discard))
         .route("/api/skills/{id}/export", get(skills::export))
+        // How the panel looks: themes, what plugins add to it, and dashboards
+        .route("/api/orgs/{org}/look", get(looks::get).put(looks::choose))
+        .route("/api/orgs/{org}/themes", get(looks::list).post(looks::create))
+        .route("/api/orgs/{org}/themes/check", post(looks::check))
+        .route("/api/themes/{id}", get(looks::get_own).put(looks::update).delete(looks::delete))
+        .route("/api/orgs/{org}/dashboard", get(looks::get_dashboard).put(looks::put_dashboard))
+        .route("/api/plugin-files/{plugin}/{digest}/{*path}", get(looks::file))
         // Automation
         .route("/api/orgs/{org}/automation", get(automation::org_schedules))
         .route(

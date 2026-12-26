@@ -13,7 +13,7 @@ export function TabBar() {
   const known = primary.some((e) => matchPath({ path: e.to, end: !!e.end }, pathname))
   const tabs: NavEntry[] = [...primary, { to: '/more', icon: Menu, label: t('nav.more') }]
   return (
-    <nav aria-label={t('nav.main')} className="tab-bar shrink-0 px-3 pt-1.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] md:hidden">
+    <nav data-gx="tabbar" aria-label={t('nav.main')} className="tab-bar shrink-0 px-3 pt-1.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] md:hidden">
       <ul className="flex rounded-[22px] border border-line bg-surface p-1">
         {tabs.map((e) => {
           // Everything reached through More keeps More lit.

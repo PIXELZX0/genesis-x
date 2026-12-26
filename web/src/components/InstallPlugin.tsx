@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { AtSign, Download, KeyRound, Webhook } from 'lucide-react'
+import { AtSign, Download, KeyRound, Palette, Webhook } from 'lucide-react'
 import { useState } from 'react'
 import { api, post, type Agent, type CatalogPlugin, type PluginRepo } from '../api'
 import { useOrg } from '../ctx'
@@ -7,13 +7,13 @@ import { t, tr } from '../i18n'
 import { Button, Checkbox, ErrorText, Field, Input, Modal, Tag, cx } from './ui'
 
 /** Install a repository's plugin on one or more agents, or (admins) for the whole organization.
- *  Plugins with accounts, such as Matrix, model providers or an API start on the whole organization: no agent to pick. */
+ *  Plugins with accounts, such as Matrix, model providers, an API or something for the panel start on the whole organization: no agent to pick. */
 export function InstallPluginModal({ repo, plugin: p, preselect, onClose, onDone }: { repo: PluginRepo; plugin: CatalogPlugin; preselect?: string; onClose: () => void; onDone: () => void }) {
   const { org, isAdmin } = useOrg()
   const agents = useQuery({ queryKey: ['agents', org.id], queryFn: () => api<Agent[]>(`/api/orgs/${org.id}/agents`) })
   const installed = new Set(p.installed_on.map((a) => a.id))
   const [picked, setPicked] = useState<Set<string>>(() => new Set(preselect && !installed.has(preselect) ? [preselect] : []))
-  const [scope, setScope] = useState<'org' | 'agents'>(() => (isAdmin && !preselect && !p.installed_for_org && ((p.channels ?? []).length > 0 || (p.providers ?? []).length > 0 || !!p.api) ? 'org' : 'agents'))
+  const [scope, setScope] = useState<'org' | 'agents'>(() => (isAdmin && !preselect && !p.installed_for_org && ((p.channels ?? []).length > 0 || (p.providers ?? []).length > 0 || !!p.api || !!p.panel) ? 'org' : 'agents'))
   const [env, setEnv] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
@@ -95,12 +95,19 @@ export function InstallPluginModal({ repo, plugin: p, preselect, onClose, onDone
               <Tag>{t('plugins.apiTag')}</Tag>
             </span>
           )}
+          {(p.panel?.themes ?? []).map((x) => (
+            <Tag key={`theme-${x.name}`}>{t('plugins.themeTag', { name: x.title })}</Tag>
+          ))}
+          {(p.panel?.pages ?? []).map((x) => (
+            <Tag key={`page-${x.name}`}>{t('plugins.pageTag', { name: x.title })}</Tag>
+          ))}
           {(p.hooks ?? []).map((h, i) => (
             <Tag key={`hook-${i}`}>{h.matcher ? t('plugins.hookTagFor', { event: h.event, matcher: h.matcher }) : t('plugins.hookTag', { event: h.event })}</Tag>
           ))}
         </div>
         {p.external && <p className="text-[12px] text-fg-3">{t('plugins.externalHint', { source: p.external })}</p>}
         {(p.hooks ?? []).length > 0 && <p className="text-[12px] text-fg-3">{t('plugins.hooksHint')}</p>}
+        {!!p.panel?.changes.length && <p className="text-[12px] text-fg-3">{t('plugins.changesHint', { pages: p.panel.changes.map((x) => (x === '*' ? t('themes.allPages') : x)).join(', ') })}</p>}
         {(p.author || p.homepage) && (
           <p className="text-[12px] text-fg-3">
             {p.author}
@@ -155,6 +162,12 @@ export function InstallPluginModal({ repo, plugin: p, preselect, onClose, onDone
         <p className="flex items-center gap-2 text-[12px] text-fg-3">
           <Webhook size={14} className="shrink-0" />
           {t(scope !== 'org' ? 'plugins.apiNeedsOrg' : p.api.needs_computer ? 'plugins.apiNextComputer' : 'plugins.apiNext')}
+        </p>
+      )}
+      {p.panel && (
+        <p className="flex items-center gap-2 text-[12px] text-fg-3">
+          <Palette size={14} className="shrink-0" />
+          {t(scope === 'org' ? 'plugins.panelNext' : 'plugins.panelNeedsOrg')}
         </p>
       )}
       {p.vars.map((v) => (

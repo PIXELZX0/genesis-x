@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { Navigate, Outlet, Route, Routes, useParams } from 'react-router-dom'
+import { Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router-dom'
 import { ApiError } from './api'
 import { apart } from './apart'
 import { Announcer } from './components/a11y'
@@ -10,6 +10,7 @@ import { Sidebar } from './components/Sidebar'
 import { TabBar } from './components/TabBar'
 import { OrgProvider, useMe } from './ctx'
 import { t } from './i18n'
+import { isPreview, LastStyles, LookLayout, LookOff, LookPage, LookStyles } from './look/look'
 import { loadPages, page } from './page'
 import { useRoomEvents } from './rooms'
 
@@ -41,6 +42,9 @@ const SystemEmail = page('/settings/email', () => import('./pages/SystemEmail'))
 const SystemFiles = page('/settings/files', () => import('./pages/SystemFiles'))
 const SystemSignup = page('/settings/signup', () => import('./pages/SystemSignup'))
 const Updates = page('/settings/updates', () => import('./pages/Updates'))
+const Themes = page('/themes', () => import('./pages/Themes'))
+const ThemeEditor = page('/themes/:id', () => import('./pages/ThemeEditor'))
+const PluginPage = page('/p/:plugin/:name/*', () => import('./pages/PluginPage'))
 const Login = page('/login', () => import('./pages/Login'))
 const AppAuth = page('/app-auth', () => import('./pages/AppAuth'))
 /** With the canvas library, which no other page needs: loaded only when it is opened. */
@@ -48,7 +52,13 @@ const RuleEditor = apart(() => import('./pages/RuleEditor').then((m) => m.defaul
 
 function Shell() {
   const me = useMe()
-  if (me.isLoading) return <div className="flex h-full items-center justify-center text-fg-3">{t('app.loading')}</div>
+  if (me.isLoading)
+    return (
+      <div className="flex h-full items-center justify-center text-fg-3">
+        <LastStyles />
+        {t('app.loading')}
+      </div>
+    )
   if (me.error instanceof ApiError && me.error.status === 401) return <Navigate to="/login" replace />
   if (!me.data) return <div className="flex h-full items-center justify-center text-err">{t('app.unreachable')}</div>
   if (me.data.orgs.length === 0) return <div className="flex h-full items-center justify-center text-fg-2">{t('app.noOrg')}</div>
@@ -62,17 +72,27 @@ function Shell() {
 /** The page between its navigation: a sidebar beside it, or on a phone a tab bar under it. */
 function Frame() {
   useRoomEvents()
-  useEffect(loadPages, [])
+  // The first part of the address, for CSS: `[data-page='/agents']`.
+  const at = `/${useLocation().pathname.split('/')[1]}`
+  useEffect(() => (isPreview ? undefined : loadPages()), [])
   return (
     <div className="app-shell flex h-full flex-col pt-[env(safe-area-inset-top)] md:flex-row">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-ui focus:bg-ink focus:px-4 focus:py-2 focus:text-[14px] focus:font-medium focus:text-on-ink">
         {t('nav.skip')}
       </a>
-      <Sidebar />
-      <main id="main" tabIndex={-1} className="min-h-0 min-w-0 flex-1 overflow-hidden">
-        <Outlet />
-      </main>
-      <TabBar />
+      <LookStyles />
+      <LookLayout
+        sidebar={<Sidebar />}
+        page={
+          <main id="main" data-page={at} tabIndex={-1} className="min-h-0 min-w-0 flex-1 overflow-hidden">
+            <LookPage>
+              <Outlet />
+            </LookPage>
+          </main>
+        }
+        tabbar={<TabBar />}
+      />
+      <LookOff />
       <Announcer />
     </div>
   )
@@ -128,6 +148,9 @@ function Pages() {
         <Route path="vault" element={<Vault />} />
         <Route path="storage" element={<Storage />} />
         <Route path="keys" element={<ApiKeys />} />
+        <Route path="themes" element={<Themes />} />
+        <Route path="themes/:id" element={<ThemeEditor />} />
+        <Route path="p/:plugin/:name/*" element={<PluginPage />} />
         <Route path="nodes" element={<Nodes />} />
         <Route path="audit" element={<AuditLog />} />
         <Route path="settings" element={<Navigate to="/settings/email" replace />} />

@@ -115,7 +115,7 @@ export function Sidebar() {
   const menuItem = 'flex w-full cursor-pointer items-center gap-2 rounded-[4px] px-3 py-2 text-left text-[13px] hover:bg-raised focus-visible:outline-offset-[-2px]'
 
   return (
-    <aside aria-label={t('nav.sidebar')} className={cx('relative hidden shrink-0 md:block', pinned ? 'w-[240px]' : 'w-[64px]')}>
+    <aside data-gx="sidebar" aria-label={t('nav.sidebar')} className={cx('relative hidden shrink-0 md:block', pinned ? 'w-[240px]' : 'w-[64px]')}>
      {/* Collapsed to icons; opens over the page (see the `expanded` variant in index.css). */}
      <div data-open={open || undefined} data-pinned={pinned || undefined} className="rail absolute inset-y-0 left-0 z-30 flex w-[64px] flex-col overflow-hidden border-r border-line bg-bg px-3 pt-7 pb-4 transition-[width,box-shadow] duration-200 ease-out hover:delay-100 expanded:w-[240px] expanded:shadow-[12px_0_32px_-8px_rgba(0,0,0,0.6)] data-pinned:!shadow-none">
       <div className="mb-7 flex shrink-0 items-center gap-3 overflow-hidden px-2 whitespace-nowrap">

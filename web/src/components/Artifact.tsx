@@ -166,10 +166,10 @@ export function ArtifactView({ id, version, onVersion, onClose, className }: { i
 }
 
 function CodeView({ text }: { text?: string }) {
-  if (text === undefined) return <div className="h-full bg-[#0e0e0e]" />
+  if (text === undefined) return <div className="h-full bg-sunken" />
   const lines = text.split('\n')
   return (
-    <div tabIndex={0} role="group" aria-label={t('artifact.code')} className="h-full overflow-auto bg-[#0e0e0e] py-3.5 font-mono text-[12px] leading-[19px]">
+    <div tabIndex={0} role="group" aria-label={t('artifact.code')} className="h-full overflow-auto bg-sunken py-3.5 font-mono text-[12px] leading-[19px]">
       <table className="border-collapse">
         <tbody>
           {lines.map((l, i) => (

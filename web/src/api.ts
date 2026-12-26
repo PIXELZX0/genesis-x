@@ -944,6 +944,7 @@ export interface CatalogPlugin {
   providers?: { name: string; title: string }[]
   /** An HTTP API it adds, once it is installed for the whole organization. */
   api?: PluginApi | null
+  panel?: PluginPanel | null
   vars: PluginVar[]
   files?: number
   size?: number
@@ -1008,6 +1009,7 @@ export interface InstalledPlugin {
   providers?: { name: string; title: string }[]
   /** An HTTP API it adds, once it is installed for the whole organization. */
   api?: PluginApi | null
+  panel?: PluginPanel | null
   vars: (PluginVar & { set: boolean })[]
   update: { version: string | null } | null
   repo_removed: boolean
@@ -1177,4 +1179,82 @@ export interface ThreadSession {
 export interface ThreadPage {
   sessions: ThreadSession[]
   has_more: boolean
+}
+
+/** CSS and HTML for the whole panel, and for single pages by their path, as an organization's own theme stores them. */
+export interface LookFiles {
+  css?: string | null
+  html?: string | null
+  pages?: Record<string, { css?: string | null; html?: string | null }>
+}
+
+/** The same as the panel shows it (`GET /api/orgs/{org}/look`). `base` is where the HTML's pictures are. */
+export interface ServedFiles {
+  css: string | null
+  html: string | null
+  base: string | null
+}
+
+export interface ServedLook extends ServedFiles {
+  id?: string
+  /** The plugin it is from. */
+  plugin?: string | null
+  pages: (ServedFiles & { path: string })[]
+}
+
+/** A page a plugin adds. */
+export interface PanelPage {
+  plugin: string
+  name: string
+  title: string
+  description: string | null
+  icon: string | null
+  /** Listed in the navigation. */
+  menu: boolean
+  /** Can be put on the dashboard. */
+  block: boolean
+  height: number | null
+  src: string
+}
+
+export interface PanelLook {
+  /** Null for the panel's own look. */
+  theme: ServedLook | null
+  changes: ServedLook[]
+  pages: PanelPage[]
+}
+
+export interface ThemeInfo {
+  /** `builtin:light`, `own:<id>`, `plugin:<plugin>/<name>`. */
+  id: string
+  kind: 'builtin' | 'own' | 'plugin'
+  name: string
+  description?: string | null
+  plugin?: string
+  /** The colours it sets, by the name after `--color-`. */
+  colors: Record<string, string>
+  html?: boolean
+  pages?: string[]
+}
+
+export interface ThemeList {
+  themes: ThemeInfo[]
+  /** The signed-in person's choice; null for the organization's. */
+  chosen: string | null
+  org_theme: string | null
+}
+
+/** What a plugin adds to the panel, once it is installed for the whole organization. */
+export interface PluginPanel {
+  themes: { name: string; title: string }[]
+  pages: { name: string; title: string }[]
+  /** The pages it changes; `*` for all. */
+  changes: string[]
+}
+
+export interface DashboardLayout {
+  main: string[]
+  side: string[]
+  /** The box to give an agent a task from. */
+  composer: boolean
 }
