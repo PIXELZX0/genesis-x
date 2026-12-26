@@ -53,7 +53,7 @@ import java.io.File
 /** Whether the organization has a voice, so replies can be read aloud. */
 val LocalVoice = compositionLocalOf { false }
 
-/** Servers before 1.2.0 have no text to speech. */
+/** Servers before 1.1.1 have no text to speech. */
 suspend fun hasVoice(app: AppModel): Boolean = try {
     val org = app.org?.id
     val cfg = org?.let { app.api.get<JsonObject>("/api/orgs/$it/speech") }

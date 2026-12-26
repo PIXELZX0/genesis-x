@@ -385,7 +385,7 @@ final class GXKitTests: XCTestCase {
         """.utf8))
         XCTAssertTrue(cfg.live)
         XCTAssertEqual(cfg.defaults?["openai_compat"]?.live_model, nil)
-        // Servers before 1.2.0 have no voice.
+        // Servers before 1.1.1 have no voice.
         XCTAssertFalse(cfg.canSpeak)
         XCTAssertTrue(try JSONDecoder().decode(SpeechConfig.self, from: Data(#"{"enabled":false,"live":false,"voice":{"enabled":true,"model":"tts"}}"#.utf8)).canSpeak)
         XCTAssertFalse(SpeechConfig.off.enabled)

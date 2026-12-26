@@ -17,7 +17,7 @@ public struct SpeechConfig: Codable, Hashable, Sendable {
         public let live_model: String?
     }
 
-    /// The voice replies are read in, and agents speak in (servers from 1.2.0).
+    /// The voice replies are read in, and agents speak in (servers from 1.1.1).
     public struct Voice: Codable, Hashable, Sendable {
         public let enabled: Bool
     }

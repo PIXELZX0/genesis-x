@@ -501,7 +501,7 @@ export interface SpeechConfig {
   language: string | null
   provider: { id: string; name: string; kind: string } | null
   defaults: Record<string, { model: string | null; live_model: string | null }>
-  /** Text to speech; servers before 1.2.0 send none. */
+  /** Text to speech; servers before 1.1.1 send none. */
   voice?: VoiceConfig
 }
 
