@@ -41,7 +41,7 @@ impl ProviderKind {
             Self::Gemini | Self::Vertex => "gemini-embedding-001",
             Self::Bedrock => "amazon.titan-embed-text-v2:0",
             Self::Openrouter | Self::Vercel | Self::Orcarouter => "openai/text-embedding-3-small",
-            Self::OpenaiCompat | Self::Openai => "text-embedding-3-small",
+            Self::OpenaiCompat | Self::Openai | Self::Experiential => "text-embedding-3-small",
             Self::Voyage => "voyage-4",
             // Multilingual, and served by both.
             Self::OpencodeZen | Self::OpencodeGo => "qwen3-embedding-8b",

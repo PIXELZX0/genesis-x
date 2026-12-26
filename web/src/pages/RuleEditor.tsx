@@ -5,7 +5,7 @@ import { Background, Position, ReactFlow, ReactFlowProvider, useReactFlow, useVi
 import { ArrowLeft, Maximize, Minus, Network, Plus, Redo2, RotateCcw, Undo2, Workflow } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { api, chatProviders, post, put, ruleProviders, type ModelRule, type Provider, type ProviderUsage, type RuleEdge, type RuleGraph, type RuleNodeKind } from '../api'
+import { api, chatProviders, firstModel, post, put, ruleProviders, type ModelRule, type Provider, type ProviderUsage, type RuleEdge, type RuleGraph, type RuleNodeKind } from '../api'
 import { announce, PHONE, useMedia, usePageTitle } from '../components/a11y'
 import { useModelRules } from '../components/ModelPicker'
 import { Page } from '../components/Page'
@@ -47,8 +47,8 @@ export default function RuleEditor() {
 function blank(all: Provider[]): RuleGraph {
   const providers = chatProviders(all)
   const start: RuleGraph = { nodes: [{ id: 'start', type: 'start', x: 0, y: 0 }], edges: [] }
-  const p = providers.find((x) => x.models.length > 0) ?? providers[0]
-  return G.add(start, { type: 'model', credential_id: p.id, model: p.models[0] ?? '' }, null, { from: 'start', port: 'out' }).g
+  const p = providers.find((x) => firstModel(x)) ?? providers[0]
+  return G.add(start, { type: 'model', credential_id: p.id, model: firstModel(p) }, null, { from: 'start', port: 'out' }).g
 }
 
 type Doc = { name: string; graph: RuleGraph }

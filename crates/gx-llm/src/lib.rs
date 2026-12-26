@@ -558,9 +558,8 @@ impl Provider {
             ProviderKind::Typesafe => decide::typesafe_models(&http, self).await,
             kind => {
                 let g = gateway(kind).expect("remaining kinds are gateways");
-                let ep = Endpoint::new(format!("{}{}", self.root(&g)?, g.models)).bearer(self.key());
-                let ep = self.gateway_headers(ep, None);
-                let mut models = openai::list_models(&http, &ep).await?;
+                let list = catalog::chat_entries(kind, self.gateway_list(&http, &g, "").await?);
+                let mut models = models::from_list(&serde_json::Value::Array(list));
                 models.retain(|m| self.kind.chats_with(&m.id));
                 Ok(models)
             }

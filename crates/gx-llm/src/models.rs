@@ -50,6 +50,7 @@ impl ModelInfo {
     /// - Venice: `context_length`, `model_spec.availableContextTokens` / `.maxCompletionTokens`
     /// - Vercel AI Gateway: `context_window`, `max_tokens`
     /// - Canopy Wave: `context_size`, `max_output_tokens`, as numbers or `"128k"`
+    /// - Experiential: `context_window_tokens`, `maximum_output_tokens`
     /// - others: `context_window`, `max_output_tokens`, `max_completion_tokens`
     pub fn from_entry(id: impl Into<String>, m: &Value) -> Self {
         let context_window = first(
@@ -60,6 +61,7 @@ impl ModelInfo {
                 &["context_length"],
                 &["top_provider", "context_length"],
                 &["context_window"],
+                &["context_window_tokens"],
                 &["max_context_window"],
                 &["max_model_len"],
                 &["max_context_length"],
@@ -75,6 +77,7 @@ impl ModelInfo {
             &[
                 &["outputTokenLimit"],
                 &["max_output_tokens"],
+                &["maximum_output_tokens"],
                 &["max_completion_tokens"],
                 &["top_provider", "max_completion_tokens"],
                 &["limits", "output"],
@@ -154,6 +157,9 @@ mod tests {
         let canopy = json!({ "id": "zai/glm-4.6", "context_size": "200k", "max_output_tokens": "1M" });
         let c = ModelInfo::from_entry("zai/glm-4.6", &canopy);
         assert_eq!((c.context_window, c.max_output), (Some(200_000), Some(1_000_000)));
+        let exp = json!({ "id": "gpt-6-luna", "context_window_tokens": 1_050_000, "maximum_output_tokens": 128_000 });
+        let e = ModelInfo::from_entry("gpt-6-luna", &exp);
+        assert_eq!((e.context_window, e.max_output), (Some(1_050_000), Some(128_000)));
         let zen = json!({ "id": "gpt-5.5", "limit": { "context": 1_050_000, "input": 922_000, "output": 128_000 } });
         assert_eq!(ModelInfo::from_entry("gpt-5.5", &zen).context_window, Some(922_000));
     }

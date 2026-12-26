@@ -1,6 +1,6 @@
 /** The panel's own dropdowns: a list to pick from (`Select`) and a text field with suggestions (`SuggestInput`). Both can be searched by typing. */
 import { Check, ChevronDown, Search } from 'lucide-react'
-import { useId, useLayoutEffect, useMemo, useRef, useState, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { t } from '../i18n'
 import { TOUCH } from './a11y'
@@ -58,49 +58,77 @@ function step(options: Option[], at: number, key: string): number | null {
 
 const optionId = (list: string, i: number) => `${list}-${i}`
 
+/** Scrolls the list to an option. Only the list: scrollIntoView would move the page under it too. */
+function reveal(list: HTMLElement | null | undefined, id: string, at: number) {
+  const el = list?.querySelector<HTMLElement>(`#${CSS.escape(optionId(id, at))}`)
+  if (!el || !list) return
+  const top = el.offsetTop
+  if (top < list.scrollTop) list.scrollTop = at === 0 ? 0 : top - 4
+  else if (top + el.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = top + el.offsetHeight - list.clientHeight + 4
+}
+
+/** Options are drawn this many at a time, more as the list is scrolled: a provider can have a thousand models. */
+const BATCH = 100
+
+/** One option. */
+const Row = memo(function Row({ id, o, i, of, here, picked, mono, onAt, onPick }: { id: string; o: Option; i: number; of: number; here: boolean; picked: boolean; mono?: boolean; onAt: (i: number) => void; onPick: (o: Option) => void }) {
+  return (
+    <div
+      id={id}
+      role="option"
+      aria-selected={picked}
+      aria-setsize={of}
+      aria-posinset={i + 1}
+      aria-disabled={o.disabled || undefined}
+      // The search field keeps the focus.
+      onMouseDown={(e) => e.preventDefault()}
+      onMouseMove={() => !here && !o.disabled && onAt(i)}
+      onClick={() => !o.disabled && onPick(o)}
+      className={cx('flex min-h-[30px] items-center gap-2.5 px-3 py-1.5 text-[13px] pointer-coarse:min-h-11 pointer-coarse:text-[15px]', o.disabled ? 'cursor-default text-fg-3' : 'cursor-pointer', here && 'bg-line/70')}
+    >
+      {o.icon}
+      <span className={cx('min-w-0 flex-1 [overflow-wrap:anywhere]', mono && 'font-mono text-[12.5px]')}>
+        {o.label}
+        {o.hint && ' '}
+        {o.hint && <span className="ml-1.5 font-sans text-[12px] text-fg-3">{o.hint}</span>}
+      </span>
+      <Check size={14} aria-hidden className={cx('shrink-0', !picked && 'invisible')} />
+    </div>
+  )
+})
+
 /** The options themselves, in their groups; the one at `at` is where the keyboard is. */
 function List({ id, options, at, value, label, mono, onAt, onPick }: { id: string; options: Option[]; at: number; value?: string; label?: string; mono?: boolean; onAt: (i: number) => void; onPick: (o: Option) => void }) {
   const box = useRef<HTMLDivElement>(null)
-  // Only the list scrolls: scrollIntoView would move the page under it too.
+  useLayoutEffect(() => reveal(box.current, id, at), [id, at, options])
+  // The rows keep the same function, so that moving among many redraws only two of them.
+  const latest = useRef(onPick)
   useLayoutEffect(() => {
-    const el = box.current?.querySelector<HTMLElement>(`#${CSS.escape(optionId(id, at))}`)
-    const list = box.current
-    if (!el || !list) return
-    const top = el.offsetTop
-    if (top < list.scrollTop) list.scrollTop = at === 0 ? 0 : top - 4
-    else if (top + el.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = top + el.offsetHeight - list.clientHeight + 4
-  }, [id, at, options])
+    latest.current = onPick
+  })
+  const pick = useCallback((o: Option) => latest.current(o), [])
   const groups: { name?: string; items: { o: Option; i: number }[] }[] = []
-  options.forEach((o, i) => {
+  const [count, setCount] = useState(BATCH)
+  const drawn = Math.max(count, at + BATCH / 2)
+  options.slice(0, drawn).forEach((o, i) => {
     const last = groups.at(-1)
     if (last && last.name === o.group) last.items.push({ o, i })
     else groups.push({ name: o.group, items: [{ o, i }] })
   })
-  const rows = (items: { o: Option; i: number }[]) =>
-    items.map(({ o, i }) => (
-      <div
-        key={i}
-        id={optionId(id, i)}
-        role="option"
-        aria-selected={o.value === value}
-        aria-disabled={o.disabled || undefined}
-        // The search field keeps the focus.
-        onMouseDown={(e) => e.preventDefault()}
-        onMouseMove={() => i !== at && !o.disabled && onAt(i)}
-        onClick={() => !o.disabled && onPick(o)}
-        className={cx('flex min-h-[30px] items-center gap-2.5 px-3 py-1.5 text-[13px] pointer-coarse:min-h-11 pointer-coarse:text-[15px]', o.disabled ? 'cursor-default text-fg-3' : 'cursor-pointer', i === at && !o.disabled && 'bg-line/70')}
-      >
-        {o.icon}
-        <span className={cx('min-w-0 flex-1 [overflow-wrap:anywhere]', mono && 'font-mono text-[12.5px]')}>
-          {o.label}
-          {o.hint && ' '}
-          {o.hint && <span className="ml-1.5 font-sans text-[12px] text-fg-3">{o.hint}</span>}
-        </span>
-        <Check size={14} aria-hidden className={cx('shrink-0', o.value !== value && 'invisible')} />
-      </div>
-    ))
+  const rows = (items: { o: Option; i: number }[]) => items.map(({ o, i }) => <Row key={i} id={optionId(id, i)} o={o} i={i} of={options.length} here={i === at && !o.disabled} picked={o.value === value} mono={mono} onAt={onAt} onPick={pick} />)
   return (
-    <div ref={box} id={id} role="listbox" aria-label={label} tabIndex={-1} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain py-1 outline-none">
+    <div
+      ref={box}
+      onScroll={(e) => {
+        const l = e.currentTarget
+        if (drawn < options.length && l.scrollTop + 2 * l.clientHeight > l.scrollHeight) setCount(drawn + BATCH)
+      }}
+      id={id}
+      role="listbox"
+      aria-label={label}
+      tabIndex={-1}
+      className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain py-1 outline-none"
+    >
       {groups.map((g, i) =>
         g.name ? (
           <div key={i} role="group" aria-label={g.name}>
@@ -212,6 +240,9 @@ function Popup<T extends string>({ id, anchor, options, value, label, search: al
   useLayoutEffect(() => {
     const list = box.current?.querySelector<HTMLElement>('[role=listbox]')
     ;(matchMedia(TOUCH).matches ? list : input.current)?.focus({ preventScroll: true })
+    // Only now that it is placed does the list have its height.
+    reveal(list, id, at)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const pick = (o: Option) => {
     onClose()

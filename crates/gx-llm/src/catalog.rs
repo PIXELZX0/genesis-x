@@ -2,9 +2,13 @@
 //! cannot transcribe, and one that transcribes live often takes no recordings, so the
 //! panel suggests and accepts only models of the right type for each setting.
 //!
-//! The provider's own model list decides where it states a type. Where it does not
-//! (OpenAI, Groq, most OpenAI-compatible servers), the model's name does, and a name
-//! that says nothing is let through: the request made when a setting is saved settles it.
+//! The provider's own model list decides where it states a type. Two keep the types in a
+//! second list, which is read along with the first: Coral Bricks lists only what chats at
+//! `/v1/models`, and everything in its public catalog; Experiential lists everything at
+//! `/v1/models`, and says what goes in and comes out in its OpenRouter-style list. Where no
+//! list states a type (OpenAI, Groq, most OpenAI-compatible servers), the model's name
+//! does, and a name that says nothing is let through: the request made when a setting is
+//! saved settles it.
 use crate::*;
 use serde_json::Value;
 
@@ -62,8 +66,8 @@ impl ModelType {
     }
 }
 
-/// A type as model lists write it: OpenCode, Vercel, Venice, LM Studio and Canopy Wave
-/// (`type`), OpenRouter, OpenScale and Bedrock (output modalities).
+/// A type as model lists write it: OpenCode, Vercel, Venice, LM Studio, Coral Bricks and
+/// Canopy Wave (`type`), OpenRouter, OpenScale and Bedrock (output modalities).
 fn stated_word(w: &str) -> Option<ModelType> {
     Some(match w.to_ascii_lowercase().as_str() {
         "chat" | "llm" | "vlm" | "vision" | "language" | "text" | "completion" => ModelType::Chat,
@@ -75,8 +79,9 @@ fn stated_word(w: &str) -> Option<ModelType> {
         "image" | "inpaint" | "upscale" => ModelType::Image,
         "video" => ModelType::Video,
         "rerank" | "reranker" | "reranking" => ModelType::Rerank,
-        "decision" | "decisions" => ModelType::Decision,
-        "realtime" | "moderation" | "music" => ModelType::Other,
+        // Vercel's list still has the older name.
+        "decision" | "decisions" | "evaluation" => ModelType::Decision,
+        "realtime" | "moderation" | "music" | "extraction" => ModelType::Other,
         _ => return None,
     })
 }
@@ -124,6 +129,75 @@ fn stated(m: &Value) -> Vec<ModelType> {
         ],
         stated_word,
     )
+}
+
+/// What the modalities of a model on Experiential's list make it. They are plain ones
+/// (text, audio, …): text comes out of a model that chats, transcribes, embeds, ranks or
+/// decides, and `by_name` tells the last three apart. Empty when the entry has none.
+fn by_modalities(id: &str, m: &Value, by_name: &[ModelType]) -> Vec<ModelType> {
+    let list = |k: &str| -> Vec<&str> {
+        m["architecture"][k].as_array().into_iter().flatten().filter_map(Value::as_str).collect()
+    };
+    let (input, output) = (list("input_modalities"), list("output_modalities"));
+    match (input.as_slice(), output.as_slice()) {
+        (_, []) => Vec::new(),
+        (["audio"], ["text"]) if live_only(id) => vec![ModelType::LiveTranscription],
+        (["audio"], ["text"]) => vec![ModelType::Transcription],
+        (_, ["text"]) if !by_name.is_empty() => by_name.to_vec(),
+        (["text"], ["audio"]) => vec![ModelType::Speech],
+        // Conversations by voice, and music.
+        (_, ["audio"]) => vec![ModelType::Other],
+        _ => stated(m),
+    }
+}
+
+/// The entries of a gateway's list that agents may chat with: all but those known to be
+/// for something else.
+pub(crate) fn chat_entries(kind: ProviderKind, list: Vec<Value>) -> Vec<Value> {
+    let names = Catalog::by_name(kind);
+    let chats = |m: &Value| {
+        let types = names.types_of(m["id"].as_str().unwrap_or_default(), Some(m));
+        types.is_empty() || types.contains(&ModelType::Chat)
+    };
+    list.into_iter().filter(chats).collect()
+}
+
+/// A model's id without its maker and without what picks a cheaper or faster lane.
+fn plain_id(id: &str) -> &str {
+    let id = id.rsplit('/').next().unwrap_or(id);
+    id.split(':').next().unwrap_or(id)
+}
+
+/// Coral Bricks' models: the chat models as `/v1/models` spells them
+/// (`coralbricks/deepseek-v4.1-flash`), and from the public catalog
+/// (`{"models": [{"slug": "clef-2", "type": "decision"}, …]}`) those that are not there.
+fn with_coral_catalog(mut list: Vec<Value>, mut public: Value) -> Vec<Value> {
+    let Value::Array(more) = public["models"].take() else { return list };
+    for mut m in more {
+        let Some(slug) = m["slug"].as_str().map(String::from) else { continue };
+        if !list.iter().any(|l| l["id"].as_str().is_some_and(|id| plain_id(id) == slug)) {
+            m["id"] = Value::String(slug);
+            list.push(m);
+        }
+    }
+    list
+}
+
+/// Experiential's models with what goes in and comes out of each, from its
+/// OpenRouter-style list (`{"data": [{"canonical_slug", "architecture"}, …]}`).
+fn with_modalities(mut list: Vec<Value>, or_style: &Value) -> Vec<Value> {
+    let known: std::collections::HashMap<&str, &Value> = or_style["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| Some((m["canonical_slug"].as_str().or(m["id"].as_str()).map(plain_id)?, &m["architecture"])))
+        .collect();
+    for m in &mut list {
+        if let Some(a) = m["id"].as_str().and_then(|id| known.get(plain_id(id))) {
+            m["architecture"] = (*a).clone();
+        }
+    }
+    list
 }
 
 /// What a model's name says it is, for the types whose names give them away; empty
@@ -228,6 +302,12 @@ impl Catalog {
         // Whatever TypeSafe names its next models: it has no other type.
         if self.kind == ProviderKind::Typesafe {
             return vec![Decision];
+        }
+        if self.kind == ProviderKind::Experiential {
+            let types = entry.map(|m| by_modalities(id, m, &by_name)).unwrap_or_default();
+            if !types.is_empty() {
+                return types;
+            }
         }
         // Vercel calls the models that only take live audio transcription models too;
         // the other lists have the ones that take recordings.
@@ -356,14 +436,60 @@ impl Provider {
                     ProviderKind::Venice => "?type=all",
                     _ => "",
                 };
-                let ep = Endpoint::new(format!("{}{}{query}", self.root(&g)?, g.models)).bearer(self.key());
-                let ep = self.gateway_headers(ep, None);
-                let mut v = json_body(send_with_retry(ep.get(&http)).await?).await?;
-                (if v.is_array() { v } else { v["data"].take() }, "id", "")
+                let list = self.gateway_list(&http, &g, query).await;
+                let list = if kind == ProviderKind::Coralbricks {
+                    // What does not chat is only in the catalog, so that alone will do.
+                    let public = self.coral_catalog(&http).await.unwrap_or_else(|e| {
+                        tracing::debug!("could not read Coral Bricks' catalog: {e}");
+                        Value::Null
+                    });
+                    with_coral_catalog(list.unwrap_or_default(), public)
+                } else {
+                    list?
+                };
+                (Value::Array(list), "id", "")
             }
         };
         let Value::Array(list) = list else { return Ok(Vec::new()) };
         Ok(list.into_iter().filter_map(|m| Some((m[id].as_str()?.trim_start_matches(prefix).to_string(), m))).collect())
+    }
+
+    /// The entries of a gateway's model list, `query` added to its address.
+    pub(crate) async fn gateway_list(
+        &self,
+        http: &reqwest::Client,
+        g: &Gateway,
+        query: &str,
+    ) -> Result<Vec<Value>, LlmError> {
+        let root = self.root(g)?;
+        let read = |path: String| {
+            let ep = self.gateway_headers(Endpoint::new(format!("{root}{path}")).bearer(self.key()), None);
+            let http = http.clone();
+            async move { json_body(send_with_retry(ep.get(&http)).await?).await }
+        };
+        let entries = |mut v: Value| match if v.is_array() { v } else { v["data"].take() } {
+            Value::Array(l) => l,
+            _ => Vec::new(),
+        };
+        let list = read(format!("{}{query}", g.models));
+        if self.kind != ProviderKind::Experiential {
+            return Ok(entries(list.await?));
+        }
+        let (list, or_style) = tokio::join!(list, read("/api/v1/models".into()));
+        // Without it names still tell most types apart.
+        let or_style = or_style.unwrap_or_else(|e| {
+            tracing::debug!("could not read Experiential's modalities: {e}");
+            Value::Null
+        });
+        Ok(with_modalities(entries(list?), &or_style))
+    }
+
+    /// Everything Coral Bricks serves. It is public and on their website, so no key goes
+    /// there; a provider with an address of its own is asked at that address.
+    async fn coral_catalog(&self, http: &reqwest::Client) -> Result<Value, LlmError> {
+        let own = self.base_url.as_deref().map(str::trim).filter(|b| !b.is_empty());
+        let root = own.unwrap_or("https://www.coralbricks.ai").trim_end_matches('/');
+        json_body(send_with_retry(Endpoint::new(format!("{root}/api/public/models")).get(http)).await?).await
     }
 }
 
@@ -414,6 +540,13 @@ mod tests {
             ("clef:cloud", Decision),
             ("Microsoft-Decision-1", Decision),
             ("typesafe/jev-router", Chat),
+            ("typesafe-ai/jev", Decision),
+            ("clef-2", Decision),
+            ("cloudflare/clef-omni", Decision),
+            ("clef-api", Decision),
+            ("perplexity/pplx-decider-flash-v1.3", Decision),
+            ("qwen3-tts-value", Speech),
+            ("qwen3-asr-1.7b-fast", Transcription),
         ] {
             assert_eq!(named(id), vec![t], "{id}");
         }
@@ -504,6 +637,69 @@ mod tests {
         assert!(!ProviderKind::OpenaiCompat.chats_with("nimble:latest"));
         assert!(ProviderKind::Orcarouter.chats_with("typesafe/jev-router"));
         assert!(Catalog::by_name(ProviderKind::OpenaiCompat).check("d1-omni:600m", Decision).is_ok());
+    }
+
+    #[test]
+    fn coral_bricks_types_come_from_its_public_catalog() {
+        let chat = json!([{ "id": "coralbricks/deepseek-v4.1-flash", "type": "chat" }]);
+        let public = json!({ "models": [
+            { "slug": "deepseek-v4.1-flash", "type": "chat" },
+            { "slug": "qwen3-tts-value", "type": "speech" },
+            { "slug": "qwen3-tts", "type": "speech" },
+            { "slug": "whisper-large-v3-turbo", "type": "transcription" },
+            { "slug": "qwen3-asr-1.7b", "type": "transcription" },
+            { "slug": "clef-2", "type": "decision" },
+        ] });
+        let list = with_coral_catalog(chat.as_array().unwrap().clone(), public);
+        let c = catalog(ProviderKind::Coralbricks, Value::Array(list));
+        assert_eq!(c.of_type(Chat), ["coralbricks/deepseek-v4.1-flash"]);
+        assert_eq!(c.of_type(Speech), ["qwen3-tts", "qwen3-tts-value"]);
+        assert_eq!(c.of_type(Transcription), ["whisper-large-v3-turbo", "qwen3-asr-1.7b"]);
+        assert_eq!(c.of_type(Decision), ["clef-2"]);
+        assert!(c.check("qwen3-tts", Decision).unwrap_err().ends_with("such as clef-2."));
+        // Without the catalog the defaults are still offered.
+        let c = catalog(ProviderKind::Coralbricks, Value::Array(with_coral_catalog(vec![], Value::Null)));
+        assert_eq!((c.of_type(Speech), c.of_type(Decision)), (vec!["qwen3-tts".into()], vec!["clef-2".into()]));
+    }
+
+    #[test]
+    fn experiential_types_come_from_its_modalities() {
+        let m = |id: &str, input: &[&str], output: &[&str]| {
+            json!({ "id": format!("maker/{id}"), "canonical_slug": id,
+                    "architecture": { "input_modalities": input, "output_modalities": output } })
+        };
+        let or_style = json!({ "data": [
+            m("claude-opus-5.5", &["text", "image", "pdf"], &["text"]),
+            m("gpt-audio", &["text", "audio"], &["text", "audio"]),
+            m("gpt-transcribe", &["audio"], &["text"]),
+            m("gpt-live-transcribe", &["audio"], &["text"]),
+            m("deepgram-nova-3", &["audio"], &["text"]),
+            m("eleven_flash_v2_5", &["text"], &["audio"]),
+            m("gpt-realtime-2", &["text", "audio"], &["audio"]),
+            m("lyria-3-pro-preview", &["text", "image"], &["audio"]),
+            m("aoai-sora", &["text", "image"], &["video"]),
+            m("embed-v-4-0", &["text"], &["text"]),
+            m("mistral-embed", &["text"], &["embedding"]),
+            m("clef", &["text"], &["text"]),
+            m("stable-outpaint", &["text", "image"], &["image"]),
+        ] });
+        let ids = or_style["data"].as_array().unwrap().iter().map(|m| json!({ "id": m["canonical_slug"] }));
+        let ids: Vec<Value> = ids.chain([json!({ "id": "claude-opus-5.5:free" })]).collect();
+        let list = with_modalities(ids.clone(), &or_style);
+        let c = catalog(ProviderKind::Experiential, Value::Array(list.clone()));
+        assert_eq!(c.of_type(Chat), ["claude-opus-5.5", "gpt-audio", "claude-opus-5.5:free"]);
+        assert_eq!(c.of_type(Transcription), ["gpt-transcribe", "deepgram-nova-3"]);
+        assert_eq!(c.types("gpt-live-transcribe"), [LiveTranscription]);
+        assert_eq!(c.of_type(Speech), ["eleven_flash_v2_5", "gpt-audio"]);
+        assert_eq!(c.of_type(Embedding), ["embed-v-4-0", "mistral-embed"]);
+        assert_eq!(c.of_type(Decision), ["clef"]);
+        assert_eq!(c.types("aoai-sora"), [Video]);
+        // The menu of models to chat with leaves the rest out.
+        assert_eq!(chat_entries(ProviderKind::Experiential, list).len(), 3);
+        // Without the second list, names tell.
+        let c = catalog(ProviderKind::Experiential, Value::Array(with_modalities(ids, &Value::Null)));
+        assert_eq!(c.of_type(Decision), ["clef"]);
+        assert!(c.types("claude-opus-5.5").contains(&Chat) && c.types("gpt-transcribe") == [Transcription]);
     }
 
     #[test]

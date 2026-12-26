@@ -127,9 +127,10 @@ struct Offer {
 
 /// The providers with models to chat with, oldest first.
 async fn providers(st: &AppState, org: Uuid) -> sqlx::Result<Vec<Offer>> {
-    let rows: Vec<(Uuid, String, String, Vec<String>)> = sqlx::query_as(
-        "SELECT id, name, kind, models FROM provider_credentials WHERE org_id = $1 ORDER BY created_at, id",
-    )
+    let rows: Vec<(Uuid, String, String, Vec<String>)> = sqlx::query_as(&format!(
+        "SELECT id, name, kind, {} FROM provider_credentials WHERE org_id = $1 ORDER BY created_at, id",
+        crate::runtime::limits::MENU
+    ))
     .bind(org)
     .fetch_all(&st.db)
     .await?;

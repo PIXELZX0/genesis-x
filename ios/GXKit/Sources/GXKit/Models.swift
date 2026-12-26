@@ -753,6 +753,13 @@ public struct Provider: Codable, Hashable, Sendable, Identifiable {
 
     /// Whether agents can run on it (Voyage AI and ElevenLabs cannot).
     public var canChat: Bool { chats ?? true }
+
+    /// A list of models longer than this is picked from in a screen of its own, and has no
+    /// first one worth starting with: it is in the order of the alphabet.
+    public static let longList = 60
+
+    /// The model to start with; empty leaves the choice to the person.
+    public var firstModel: String { models.count <= Self.longList ? models.first ?? "" : "" }
 }
 
 public struct EmbeddingConfig: Codable, Hashable, Sendable {

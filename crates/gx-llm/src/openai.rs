@@ -301,11 +301,6 @@ pub(crate) async fn stream_with(
     Ok(main)
 }
 
-pub(crate) async fn list_models(http: &reqwest::Client, ep: &Endpoint) -> Result<Vec<crate::ModelInfo>, LlmError> {
-    let v = crate::json_body(crate::send_with_retry(ep.get(http)).await?).await?;
-    Ok(crate::models::from_list(&v))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

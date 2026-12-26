@@ -3,7 +3,7 @@ use crate::{
     auth::Actor,
     error::{bad, ApiResult, AppError},
     rbac::org_access,
-    runtime::throttle::UseLimits,
+    runtime::{limits::MENU, throttle::UseLimits},
     state::AppState,
 };
 use axum::{
@@ -67,13 +67,13 @@ impl Row {
 
 pub async fn list(State(st): State<AppState>, actor: Actor, Path(org): Path<Uuid>) -> ApiResult<Json<Value>> {
     org_access(&st.db, &actor, org).await?;
-    let rows: Vec<Row> = sqlx::query_as(
-        "SELECT p.id, p.name, p.kind, p.base_url, p.region, p.key_hint, p.models, p.created_at,
+    let rows: Vec<Row> = sqlx::query_as(&format!(
+        "SELECT p.id, p.name, p.kind, p.base_url, p.region, p.key_hint, {MENU} AS models, p.created_at,
                 (SELECT COUNT(*) FROM agents a WHERE a.credential_id = p.id) AS agents, p.use_limits,
                 p.plugin_id, g.name AS plugin, g.enabled AS plugin_enabled, p.plugin_provider,
                 g.providers -> p.plugin_provider AS declared
          FROM provider_credentials p LEFT JOIN agent_plugins g ON g.id = p.plugin_id WHERE p.org_id = $1 ORDER BY p.created_at",
-    )
+    ))
     .bind(org)
     .fetch_all(&st.db)
     .await?;
@@ -110,10 +110,6 @@ fn default_models(kind: ProviderKind) -> Vec<String> {
     }
 }
 
-/// Largest model listing kept as a provider's model menu; bigger catalogs (OpenRouter,
-/// gateways) stay empty and agents type a model id.
-const MAX_LISTED_MODELS: usize = 60;
-
 /// Ask the endpoint which models it serves, with their limits.
 async fn list_endpoint(p: &Provider) -> Option<Vec<gx_llm::ModelInfo>> {
     match tokio::time::timeout(Duration::from_secs(15), p.model_info()).await {
@@ -122,18 +118,7 @@ async fn list_endpoint(p: &Provider) -> Option<Vec<gx_llm::ModelInfo>> {
     }
 }
 
-/// The model menu from an endpoint's list: empty when the list is too long to be one.
-fn menu(models: &[gx_llm::ModelInfo]) -> Vec<String> {
-    let mut ids: Vec<String> = models.iter().map(|m| m.id.clone()).collect();
-    ids.sort();
-    ids.dedup();
-    if ids.len() > MAX_LISTED_MODELS {
-        ids.clear();
-    }
-    ids
-}
-
-/// Read the provider's model list in the background and keep the limits it reports.
+/// Read the provider's model list in the background and keep it, with the limits it reports.
 fn refresh_limits(st: &AppState, id: Uuid) {
     let st = st.clone();
     tokio::spawn(async move {
@@ -226,8 +211,8 @@ async fn insert(st: &AppState, actor: &Actor, org: Uuid, mut p: NewProvider) -> 
             region: p.region.clone(),
             custom: p.plugin.as_ref().map(|g| g.api.clone().into()),
         };
+        // Kept as the provider's list, not as typed models, so that it stays current.
         listed = list_endpoint(&probe).await;
-        p.models = listed.as_deref().map(menu).unwrap_or_default();
     }
     let id = Uuid::new_v4();
     sqlx::query(
@@ -409,10 +394,11 @@ pub async fn test(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>
             Ok(Json(json!({ "ok": true, "models": ids, "limits": models, "latency_ms": latency })))
         }
         Err(list_err) => {
-            let (models,): (Vec<String>,) = sqlx::query_as("SELECT models FROM provider_credentials WHERE id = $1")
-                .bind(id)
-                .fetch_one(&st.db)
-                .await?;
+            let models: Vec<String> =
+                sqlx::query_scalar(&format!("SELECT {MENU} FROM provider_credentials WHERE id = $1"))
+                    .bind(id)
+                    .fetch_one(&st.db)
+                    .await?;
             let Some(model) = models.first().cloned() else {
                 return Ok(Json(json!({ "ok": false, "error": format!("listing models failed: {list_err}") })));
             };

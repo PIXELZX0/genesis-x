@@ -177,6 +177,7 @@ async fn main() -> anyhow::Result<()> {
     channels::spawn(st.clone());
     runtime::review::spawn(st.clone());
     runtime::skill_review::spawn(st.clone());
+    runtime::limits::spawn(st.clone());
 
     let app = api::router()
         .fallback(web::serve)

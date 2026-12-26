@@ -1,6 +1,6 @@
 # Model providers
 
-Pick one under **Providers › Add provider**; keys and credentials are stored encrypted. If the model list is left empty, the server asks the provider for its list and stores it (when it has 60 entries or fewer). With longer lists, agents type a model id.
+Pick one under **Providers › Add provider**; keys and credentials are stored encrypted. If the model list is left empty, the server asks the provider for its list, keeps it however long it is (Venice, OpenRouter and Experiential have hundreds of models) and reads it again every day and when you test the connection; the model fields search it. Only models that chat are listed. Any other model id can be typed. With a list of more than 60 models no model is chosen for you.
 
 | Provider | `kind` | Secret | Notes |
 |---|---|---|---|
@@ -113,6 +113,11 @@ A **router** in a model rule sends each message to the model that suits it: hard
 |---|---|
 | TypeSafe | `jev-latest` (default), `jev-preview`, or a version such as `jev-1.16` |
 | OpenRouter, OrcaRouter | `typesafe/jev-1.13` (default), or another decision model |
+| Coral Bricks | `clef-2` (default): Cloudflare's Clef 2, up to 16,384 tokens a request |
+| Venice | `jev-latest` (default), or another decision model, such as `clef-api` |
+| Vercel AI Gateway | `typesafe-ai/jev` (default), or another decision model, through its TypeSafe-compatible API |
+| OpenCode Zen and Go | `jev-1.16` (default), or another decision model, such as `gemini-decision-2` |
+| Experiential | `jev-latest` (default), or another decision model, such as `clef` |
 | OpenAI-compatible | what the server offers at `/systemone` under the base URL: Ollama 0.35 or later (`http://…:11434/v1`) with `nimble` or `clef` |
 | Echo | `echo`, for tests: it takes the first route whose name is in the message |
 
@@ -142,7 +147,7 @@ Its outputs are `0`, `1`, … and `else`. It has 2 to 10 routes with names of th
 
 ### Embeddings and speech
 
-**Embeddings** (agent memory) use one provider and model per organization. Supported: Voyage AI (default `voyage-4`; also `voyage-4-large`, `voyage-4-lite`, `voyage-code-4`, `voyage-3.5`, …, sent with `input_type` query or document), Gemini and Vertex AI (default `gemini-embedding-001`), Bedrock (`amazon.titan-embed-text-v2:0`, or `cohere.*`), OpenCode Zen and Go (default `qwen3-embedding-8b`; the panel lists the embedding models your plan offers, such as `text-embedding-3-small` and `gemini-embedding-2`), and the OpenAI-compatible `/embeddings` endpoint of other gateways and `openai_compat` (OpenRouter, Vercel and OrcaRouter default `openai/text-embedding-3-small`, OpenAI `text-embedding-3-small`, Venice `text-embedding-bge-m3`). Anthropic, ChatGPT (Codex), ElevenLabs, Cohere, DashScope, SubQ, Groq, Cerebras, DeepSeek, Moonshot, Z.ai, Canopy Wave, Coral Bricks and TypeSafe have no embeddings API. Changing the model re-embeds memories as agents next use them.
+**Embeddings** (agent memory) use one provider and model per organization. Supported: Voyage AI (default `voyage-4`; also `voyage-4-large`, `voyage-4-lite`, `voyage-code-4`, `voyage-3.5`, …, sent with `input_type` query or document), Gemini and Vertex AI (default `gemini-embedding-001`), Bedrock (`amazon.titan-embed-text-v2:0`, or `cohere.*`), OpenCode Zen and Go (default `qwen3-embedding-8b`; the panel lists the embedding models your plan offers, such as `text-embedding-3-small` and `gemini-embedding-2`), and the OpenAI-compatible `/embeddings` endpoint of other gateways and `openai_compat` (OpenRouter, Vercel and OrcaRouter default `openai/text-embedding-3-small`, OpenAI and Experiential `text-embedding-3-small`, Venice `text-embedding-bge-m3`). Anthropic, ChatGPT (Codex), ElevenLabs, Cohere, DashScope, SubQ, Groq, Cerebras, DeepSeek, Moonshot, Z.ai, Canopy Wave, Coral Bricks and TypeSafe have no embeddings API. Changing the model re-embeds memories as agents next use them.
 
 **Speech to text** also uses one provider and model per organization (**Providers › Speech to text**), with an optional language (an ISO-639 code such as `ko`; empty detects it). It need not be the provider agents chat with. People dictate with the microphone button in the panel's chats, the iPhone, iPad and Mac app, and the Apple Watch app, and voice notes sent to agents on Telegram reach them as `(voice message) …` text.
 
@@ -157,6 +162,8 @@ Its outputs are `0`, `1`, … and `else`. It has 2 to 10 routes with names of th
 | Vercel AI Gateway | `openai/gpt-transcribe` (default), or another transcription model that takes recordings | none |
 | Venice | `openai/whisper-large-v3` (default); its Parakeet hears European languages only | none |
 | OpenCode Zen | `gpt-transcribe` (default), or another transcription model | none |
+| Coral Bricks | `whisper-large-v3-turbo` (default), `qwen3-asr-1.7b`, `cohere-transcribe-2.0`, and their `-value` and `-fast` tiers | none |
+| Experiential | `gpt-transcribe` (default), or another transcription model | none |
 | OpenAI-compatible | `whisper-1` (default), or what the server offers at `/audio/transcriptions` | none |
 | Cohere | `cohere-transcribe-2.0` (default), `cohere-transcribe-2.0-nano`, `cohere-transcribe-03-2026`; WebM and MP4 recordings are converted by the server, which may not then pass 25 MB | none |
 | DashScope | `qwen3-asr-flash` (default); up to 7 MB a recording | none |
@@ -164,7 +171,7 @@ Its outputs are `0`, `1`, … and `else`. It has 2 to 10 routes with names of th
 
 Z.ai's transcription takes only WAV and MP3 of up to 30 seconds, which is not what browsers and phones record, so it is not offered.
 
-**Model types.** A model that chats cannot embed or route, and many that transcribe live take no recordings. The fields suggest only models of the type they need (`GET /api/providers/{id}/suggested-models?for=embedding`, `?for=decision`, or `?for=speech`, which answers with `models` and `live_models`), and saving refuses a model known to be of another type, saying what it is. The type comes from the provider's model list where it states one (OpenRouter, Vercel, Venice, OpenCode Zen and Go, OrcaRouter, Bedrock, Gemini), otherwise from the model's name (`whisper-…`, `…-embedding-…`, `jev-…`). When neither tells, as with a model of your own behind an OpenAI-compatible endpoint, the trial decides: saving embeds a sentence, transcribes half a second of silence and opens a live session. If a live model you left empty (the default) does not open, the setting is saved without live dictation and people record instead; one you typed in has to work.
+**Model types.** A model that chats cannot embed or route, and many that transcribe live take no recordings. The fields suggest only models of the type they need (`GET /api/providers/{id}/suggested-models?for=embedding`, `?for=decision`, or `?for=speech`, which answers with `models` and `live_models`), and saving refuses a model known to be of another type, saying what it is. The type comes from the provider's model list where it states one (OpenRouter, Vercel, Venice, OpenCode Zen and Go, OrcaRouter, Bedrock, Gemini). Two providers keep it in a second list, which is read too: Coral Bricks' `/v1/models` has only the models that chat, and its public catalog (`coralbricks.ai/api/public/models`) all of them with their types; Experiential says in its OpenRouter-style list (`/api/v1/models`) what goes in and comes out of each model. Otherwise it comes from the model's name (`whisper-…`, `…-embedding-…`, `jev-…`). When neither tells, as with a model of your own behind an OpenAI-compatible endpoint, the trial decides: saving embeds a sentence, transcribes half a second of silence and opens a live session. If a live model you left empty (the default) does not open, the setting is saved without live dictation and people record instead; one you typed in has to work.
 
 Live dictation goes through the control plane, so the provider's key never reaches a browser or device: the client opens `GET /api/orgs/{org}/speech/live?sample_rate=16000` (WebSocket), sends 16-bit little-endian mono PCM as binary messages and `{"type":"commit"}` or `{"type":"stop"}`, and gets `ready`, `partial` and `final` messages. Recordings go to `POST /api/orgs/{org}/speech/transcribe` as the request body (up to 25 MB), and the answer is `{"text": …}`. One live dictation runs for at most 15 minutes.
 
@@ -181,6 +188,9 @@ Live dictation goes through the control plane, so the provider's key never reach
 | OpenRouter | `qwen/qwen3-tts-1.7b` (default), or another speech model | MP3, or WAV for models that only answer PCM |
 | Groq | `canopylabs/orpheus-v1-english` (default), `canopylabs/orpheus-arabic-saudi` | WAV |
 | Venice | `tts-qwen3-1-7b` (default), or another speech model | MP3 |
+| OpenCode Zen | `gemini-3.8-flash-tts` (default), or another speech model | MP3, or WAV for Google's |
+| Coral Bricks | `qwen3-tts` (default), `qwen3-tts-value`, `qwen3-tts-fast` | MP3 |
+| Experiential | `eleven_flash_v2_5` (default), or another speech model | MP3, or WAV for Google's |
 | OpenAI-compatible | what the server offers at `/audio/speech`, such as `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` (default) | MP3 |
 
 OpenAI itself is not offered: its `/audio/speech` models stop on 2027-01-06. An empty voice means the model's default. Markdown is taken out before a reply is read aloud, long text is spoken in pieces and joined, and one request takes at most 10,000 characters. The API is `PUT /api/orgs/{org}/speech/voice` with `{"credential_id": …, "model": …, "voice": …}` (admins; `"credential_id": null` turns it off) and `POST /api/orgs/{org}/speech/synthesize` with `{"text": …}`, which answers with the audio.

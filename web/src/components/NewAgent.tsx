@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { api, post, type Agent, type Provider, type Vm, chatProviders } from '../api'
+import { api, post, type Agent, type Provider, type Vm, chatProviders, firstModel } from '../api'
 import { useOrg } from '../ctx'
 import { Choice, shortImage } from './Choice'
 import { ModelPicker, type PickedModel } from './ModelPicker'
@@ -15,7 +15,9 @@ const CUSTOM = '__custom'
 /** A provider's models, searched by typing; any other id can be typed too. */
 export function ModelSelect({ provider, value, onChange }: { provider?: Provider; value: string; onChange: (v: string) => void }) {
   const models = provider?.models ?? []
-  const custom = !!value && !models.includes(value)
+  // "Other model…" was picked for this provider, and nothing is typed yet.
+  const [typing, setTyping] = useState<string | null>(null)
+  const custom = value ? !models.includes(value) : !!provider && typing === provider.id
   return (
     <div className="flex gap-2">
       <Select
@@ -23,7 +25,10 @@ export function ModelSelect({ provider, value, onChange }: { provider?: Provider
         search
         label={t('col.model')}
         value={custom ? CUSTOM : value}
-        onChange={(v) => onChange(v === CUSTOM ? '' : v)}
+        onChange={(v) => {
+          setTyping(v === CUSTOM ? (provider?.id ?? null) : null)
+          onChange(v === CUSTOM ? '' : v)
+        }}
         own={(id) => t('rules.useId', { id })}
         options={[...models.map((m) => ({ value: m, label: m })), { value: CUSTOM, label: t('model.other') }]}
       />
@@ -46,7 +51,7 @@ export function NewAgentModal({ onClose }: { onClose: () => void }) {
   const [picked, setPicked] = useState<string[]>([])
 
   const first = providers.data?.[0]
-  const model = chosen ?? { credential_id: first?.id ?? null, model: first?.models[0] ?? '', model_rule_id: null }
+  const model = chosen ?? { credential_id: first?.id ?? null, model: firstModel(first), model_rule_id: null }
   const teamVms = (vms.data ?? []).filter((v) => !v.team_id || v.team_id === (team || null))
 
   const create = useMutation({

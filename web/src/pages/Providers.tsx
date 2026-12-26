@@ -35,6 +35,8 @@ export default function Providers() {
     try {
       const r = await post<{ ok: boolean; error?: string; latency_ms?: number; models?: string[] }>(`/api/providers/${id}/test`)
       setTests((s) => ({ ...s, [id]: r.ok ? { ok: true, text: t('providers.ok', { ms: r.latency_ms ?? 0 }) + (r.models?.length ? t('providers.okModels', { n: r.models.length }) : '') } : { ok: false, text: t('providers.failed', { error: r.error ?? '' }) } }))
+      // The test read the provider's models anew.
+      if (r.ok) qc.invalidateQueries({ queryKey: ['providers', org.id] })
     } catch (e) {
       setTests((s) => ({ ...s, [id]: { ok: false, text: t('providers.failed', { error: (e as Error).message }) } }))
     }
@@ -90,10 +92,10 @@ export default function Providers() {
                     {p.region && <div className="truncate font-mono text-[11.5px] text-fg-3">{p.region}</div>}
                   </Td>
                   <Td>
-                    <span className="flex min-w-0 flex-wrap gap-1">
+                    <span className="flex min-w-0 flex-wrap gap-1 py-2">
                       {p.models.slice(0, 2).map((m) => (
-                        <Tag key={m} className="max-w-full truncate">
-                          {m}
+                        <Tag key={m} className="max-w-full">
+                          <span className="truncate">{m}</span>
                         </Tag>
                       ))}
                       {p.models.length > 2 && <Tag>+{p.models.length - 2}</Tag>}

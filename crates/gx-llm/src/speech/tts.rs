@@ -1,6 +1,6 @@
 //! Text to speech: DashScope (Qwen-TTS), ElevenLabs, Gemini (AI Studio and Vertex AI),
-//! Vercel's gateway and OpenAI-style `/audio/speech` (OpenRouter, Groq, Venice and
-//! self-hosted servers such as vLLM-Omni). Long text is spoken in pieces no longer than
+//! Vercel's gateway and OpenAI-style `/audio/speech` (OpenRouter, Groq, Venice, OpenCode
+//! Zen, Coral Bricks, Experiential and self-hosted servers such as vLLM-Omni). Long text is spoken in pieces no longer than
 //! the provider takes, and the pieces are joined into one file.
 //!
 //! OpenAI's own API is not here: it shut down every model of its speech endpoint on
@@ -74,6 +74,12 @@ const QWEN_VOICES: &[&str] = &[
     "Kiki",
 ];
 
+/// The voices of the open Qwen3-TTS (CustomVoice), as Coral Bricks and Venice serve it.
+const QWEN3_VOICES: &[&str] = &["Vivian", "Serena", "Sohee", "Ono_Anna", "Ryan", "Aiden", "Dylan", "Eric", "Uncle_Fu"];
+
+/// The names Experiential takes for OpenAI's and ElevenLabs' models alike.
+const OPENAI_VOICES: &[&str] = &["alloy", "echo", "fable", "onyx", "nova", "shimmer"];
+
 const GEMINI_VOICES: &[&str] = &[
     "Kore",
     "Zephyr",
@@ -126,6 +132,9 @@ impl ProviderKind {
             Self::Openrouter => "qwen/qwen3-tts-1.7b",
             Self::Groq => "canopylabs/orpheus-v1-english",
             Self::Venice => "tts-qwen3-1-7b",
+            Self::OpencodeZen => "gemini-3.8-flash-tts",
+            Self::Coralbricks => "qwen3-tts",
+            Self::Experiential => "eleven_flash_v2_5",
             Self::OpenaiCompat => "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
             Self::Echo => "echo",
             _ => return None,
@@ -141,7 +150,9 @@ impl ProviderKind {
             Self::Vercel | Self::Openrouter if m.starts_with("google/") => GEMINI_VOICES,
             Self::Groq if m.contains("arabic") => ORPHEUS_ARABIC_VOICES,
             Self::Groq => ORPHEUS_VOICES,
-            Self::Venice if m.contains("qwen3") => &["Vivian", "Serena", "Dylan"],
+            Self::Venice | Self::Coralbricks if m.contains("qwen3") => QWEN3_VOICES,
+            Self::OpencodeZen | Self::Experiential if m.contains("gemini") => GEMINI_VOICES,
+            Self::Experiential if ["gpt-", "tts-", "eleven_"].iter().any(|w| m.starts_with(w)) => OPENAI_VOICES,
             Self::Echo => &["echo"],
             _ => &[],
         }
@@ -150,11 +161,22 @@ impl ProviderKind {
     /// The most characters the provider takes in one request.
     fn speech_piece(&self) -> usize {
         match self {
-            // Qwen3-TTS takes 600, Orpheus 200, Inworld (behind Vercel) 2,000.
-            Self::Dashscope => 600,
+            // Qwen3-TTS takes 600 (Coral Bricks' ends a clip after 2,048 tokens, less than
+            // three minutes), Orpheus 200, Inworld (behind Vercel) 2,000.
+            Self::Dashscope | Self::Coralbricks => 600,
             Self::Groq => 200,
             Self::Vercel => 2000,
             _ => 4000,
+        }
+    }
+
+    /// The audio to ask an OpenAI-style endpoint for: MP3, but WAV of the models that
+    /// make no MP3 (Orpheus on Groq, and Google's).
+    fn speech_format(&self, model: &str) -> &'static str {
+        match self {
+            Self::Groq => "wav",
+            Self::OpencodeZen | Self::Experiential if model.contains("gemini") => "wav",
+            _ => "mp3",
         }
     }
 }
@@ -274,17 +296,18 @@ impl Provider {
                 let g = gateway(kind).expect("remaining speaking kinds are gateways");
                 let ep = Endpoint::new(format!("{}{}/audio/speech", self.root(&g)?, g.chat)).bearer(self.key());
                 let ep = self.gateway_headers(ep, None);
-                // Orpheus on Groq answers in WAV only.
-                let format = if kind == ProviderKind::Groq { "wav" } else { "mp3" };
-                let mut body = json!({ "model": model, "input": text, "response_format": format });
+                let mut body = json!({ "model": model, "input": text, "response_format": kind.speech_format(model) });
                 if let Some(v) = voice {
                     body["voice"] = json!(v);
                 }
                 match send_with_retry(ep.post(&http).timeout(WAIT).json(&body)).await {
                     Ok(r) => bytes(r).await,
-                    // Some models behind OpenRouter give raw 24 kHz PCM only.
+                    // Some models behind these gateways give raw 24 kHz PCM only.
                     Err(LlmError::Api { status: 400, message })
-                        if kind == ProviderKind::Openrouter && message.contains("format") =>
+                        if matches!(
+                            kind,
+                            ProviderKind::Openrouter | ProviderKind::OpencodeZen | ProviderKind::Experiential
+                        ) && message.contains("format") =>
                     {
                         body["response_format"] = json!("pcm");
                         let pcm = bytes(send_with_retry(ep.post(&http).timeout(WAIT).json(&body)).await?).await?;
@@ -564,6 +587,10 @@ mod tests {
         for (kind, model, path, format, voice) in [
             (ProviderKind::Groq, "canopylabs/orpheus-v1-english", "/v1", "wav", Some("hannah")),
             (ProviderKind::Venice, "tts-qwen3-1-7b", "/v1", "mp3", Some("Vivian")),
+            (ProviderKind::Coralbricks, "qwen3-tts", "/v1", "mp3", Some("Vivian")),
+            (ProviderKind::Experiential, "eleven_flash_v2_5", "/v1", "mp3", Some("alloy")),
+            (ProviderKind::OpencodeZen, "gemini-3.8-flash-tts", "/openai/v1", "wav", Some("Kore")),
+            (ProviderKind::OpencodeZen, "sonic-3", "/openai/v1", "mp3", None),
             (ProviderKind::OpenaiCompat, "kokoro", "", "mp3", None),
         ] {
             let (url, req) = serve_once("ID3sound").await;

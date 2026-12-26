@@ -2,7 +2,7 @@
 import { useMutation } from '@tanstack/react-query'
 import { CopyPlus, Plus, Search, Signpost, Split, Trash2, X } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { chatProviders, DEFAULT_MAX_WAIT_SECS, post, type Provider, type ProviderUsage, type RuleGraph, type RuleNode, type RuleNodeKind } from '../api'
+import { chatProviders, firstModel, DEFAULT_MAX_WAIT_SECS, post, type Provider, type ProviderUsage, type RuleGraph, type RuleNode, type RuleNodeKind } from '../api'
 import { TOUCH } from '../components/a11y'
 import { ModelSelect } from '../components/NewAgent'
 import { shortLimits } from '../components/ProviderLimits'
@@ -70,6 +70,9 @@ export interface PaletteProps {
   onClose: () => void
 }
 
+/** The most models listed at once of each provider; the search finds the rest. */
+const SHOWN = 40
+
 /** Everything that can go on the canvas, by provider, with a search. */
 export function Palette({ g, providers, title, from, onAdd, onLink, onClose }: PaletteProps) {
   const [q, setQ] = useState('')
@@ -86,7 +89,7 @@ export function Palette({ g, providers, title, from, onAdd, onLink, onClose }: P
     : chat
         .map((p) => {
           const models = p.models.filter((m) => has(m) || has(p.name))
-          return { p, models }
+          return { p, models: models.slice(0, SHOWN), more: Math.max(0, models.length - SHOWN) }
         })
         .filter((x) => x.models.length > 0 || !words)
   // Any model id works, also one the provider does not list.
@@ -125,12 +128,13 @@ export function Palette({ g, providers, title, from, onAdd, onLink, onClose }: P
             )}
           </Group>
         )}
-        {groups.map(({ p, models }) => (
+        {groups.map(({ p, models, more }) => (
           <Group key={p.id} title={p.name} note={p.name === providerLabel(p) ? undefined : providerLabel(p)}>
             {models.map((m) => (
               <Item key={m} mono icon={<Tile small n={{ type: 'model', credential_id: p.id, model: m }} providers={providers} />} title={m} onClick={() => onAdd({ type: 'model', credential_id: p.id, model: m })} />
             ))}
             {models.length === 0 && <p className="px-2 py-1.5 text-[12.5px] text-fg-3">{t('rules.typeId')}</p>}
+            {more > 0 && <p className="px-2 py-1.5 text-[12.5px] text-fg-3">{t('rules.moreModels', { n: more })}</p>}
           </Group>
         ))}
         {own.length > 0 && (
@@ -282,7 +286,7 @@ function ModelForm(p: InspectorProps & { n: Extract<RuleNode, { type: 'model' }>
           search
           value={provider ? n.credential_id : ''}
           placeholder={t('rules.noProvider')}
-          onChange={(id) => onChange({ type: 'model', credential_id: id, model: providers.find((x) => x.id === id)?.models[0] ?? '' }, null)}
+          onChange={(id) => onChange({ type: 'model', credential_id: id, model: firstModel(providers.find((x) => x.id === id)) }, null)}
           options={providers.map((x) => ({ value: x.id, label: x.name }))}
         />
       </Field>

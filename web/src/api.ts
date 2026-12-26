@@ -421,6 +421,12 @@ export interface ProviderUsage {
 /** The providers agents can run on (react-query `select`). */
 export const chatProviders = (ps: Provider[]) => ps.filter((p) => p.chats !== false)
 
+/** A list of models longer than this has no first one worth starting with: it is in the order of the alphabet, and holds every kind of model. */
+const LONG_LIST = 60
+
+/** The model to start with on a provider; '' leaves the choice to the person. */
+export const firstModel = (p?: Provider) => (p && p.models.length <= LONG_LIST ? (p.models[0] ?? '') : '')
+
 /** Those the nodes of a model rule can use: to run agents on or to route with. */
 export const ruleProviders = (ps: Provider[]) => ps.filter((p) => p.chats !== false || p.decides)
 

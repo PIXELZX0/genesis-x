@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, Lock, Plus, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { api, patch, type Agent, type Fallback, type Harness, type PolicyAction, type PolicyRule, type Provider, chatProviders } from '../api'
+import { api, patch, type Agent, type Fallback, type Harness, type PolicyAction, type PolicyRule, type Provider, chatProviders, firstModel } from '../api'
 import { AgentCharacter, AgentSelect } from '../components/Character'
 import { ModelSelect } from '../components/NewAgent'
 import { HooksPanel } from './AgentHooks'
@@ -261,7 +261,7 @@ function FallbacksPanel({ agent, h, set }: PanelProps) {
                 search
                 label={`${t('common.provider')} ${i + 1}`}
                 value={f.credential_id}
-                onChange={(id) => edit(i, { credential_id: id, model: providers.data?.find((p) => p.id === id)?.models[0] ?? '' })}
+                onChange={(id) => edit(i, { credential_id: id, model: firstModel(providers.data?.find((p) => p.id === id)) })}
                 options={(providers.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
               />
             </div>
@@ -276,7 +276,7 @@ function FallbacksPanel({ agent, h, set }: PanelProps) {
       })}
       <div className="flex items-center justify-between px-4 py-2.5">
         {list.length < 5 && first ? (
-          <button type="button" onClick={() => setList([...list, { credential_id: first.id, model: first.models[0] ?? '' }])} className="flex cursor-pointer items-center gap-2 text-[13px] hover:text-fg">
+          <button type="button" onClick={() => setList([...list, { credential_id: first.id, model: firstModel(first) }])} className="flex cursor-pointer items-center gap-2 text-[13px] hover:text-fg">
             <Plus size={14} /> {t('harness.addFallback')}
           </button>
         ) : (

@@ -1,7 +1,9 @@
 //! Decision models over the System One protocol (`POST /v1/systemone`): they read a state
 //! and answer typed questions about it with probabilities, and write no text. It is
-//! TypeSafe's protocol (Jev); OpenRouter and OrcaRouter pass it on, and Ollama and other
-//! servers behind an OpenAI-compatible base URL speak it for models of their own.
+//! TypeSafe's protocol (Jev); gateways pass it on, for Jev and for models of other makers
+//! (Cloudflare's Clef on Coral Bricks and Venice, Google's and OpenAI's decision models on
+//! OpenCode Zen), and Ollama and other servers behind an OpenAI-compatible base URL speak
+//! it for models of their own.
 //!
 //! Of the question types only `choice` is asked: a model rule's routers need no other.
 use crate::*;
@@ -36,14 +38,17 @@ fn key(i: usize) -> String {
 }
 
 /// Whether a model's name is that of a System One model: TypeSafe's Jev (its Jev Router
-/// chats), Ollama's Nimble and Clef, and those called decision models.
+/// chats), Nimble, Cloudflare's Clef (`clef`, `clef-2`, `clef-flash`, …), and those called
+/// decision models or deciders.
 pub(crate) fn named(id: &str) -> bool {
     let id = id.to_ascii_lowercase();
     let name = id.rsplit('/').next().unwrap_or(&id);
-    let family = name.split(':').next().unwrap_or(name);
-    (name.starts_with("jev-") && !name.starts_with("jev-router"))
-        || matches!(family, "nimble" | "clef" | "clef-flash")
+    let family = name.split([':', '-']).next().unwrap_or(name);
+    (family == "jev" && !name.starts_with("jev-router"))
+        || family == "clef"
+        || name.split(':').next() == Some("nimble")
         || name.contains("decision")
+        || name.contains("decider")
 }
 
 /// How likely each option of a question is, in the question's order.
@@ -100,17 +105,30 @@ fn echo(model: &str, state: &Value, q: &Question) -> Result<Vec<f64>, LlmError> 
 impl ProviderKind {
     /// Whether the provider serves System One models.
     pub fn decides(&self) -> bool {
-        matches!(self, Self::Typesafe | Self::Openrouter | Self::Orcarouter | Self::OpenaiCompat | Self::Echo)
+        matches!(self, Self::OpenaiCompat) || self.default_decision_model().is_some()
     }
     /// A sensible System One model, shown as the default. A server of your own has the
     /// ones you put there.
     pub fn default_decision_model(&self) -> Option<&'static str> {
         Some(match self {
-            Self::Typesafe => "jev-latest",
+            Self::Typesafe | Self::Venice | Self::Experiential => "jev-latest",
             Self::Openrouter | Self::Orcarouter => "typesafe/jev-1.13",
+            Self::Vercel => "typesafe-ai/jev",
+            Self::OpencodeZen | Self::OpencodeGo => "jev-1.16",
+            Self::Coralbricks => "clef-2",
             Self::Echo => "echo",
             _ => return None,
         })
+    }
+}
+
+/// Where a gateway answers the protocol, under its root.
+fn path(kind: ProviderKind, g: &Gateway) -> String {
+    match kind {
+        ProviderKind::OpencodeZen | ProviderKind::OpencodeGo => "/systemone/v1/systemone".into(),
+        // Its own decisions API has questions of another shape.
+        ProviderKind::Vercel => "/typesafe/v1/systemone".into(),
+        _ => format!("{}/systemone", g.chat),
     }
 }
 
@@ -132,7 +150,7 @@ impl Provider {
             return Ok((answers, Usage { input_tokens: read, ..Default::default() }));
         }
         let g = gateway(self.kind).expect("remaining kinds are gateways");
-        let ep = Endpoint::new(format!("{}{}/systemone", self.root(&g)?, g.chat)).bearer(self.key());
+        let ep = Endpoint::new(format!("{}{}", self.root(&g)?, path(self.kind, &g))).bearer(self.key());
         let ep = self.gateway_headers(ep, None);
         let body =
             Request { model, state, questions: questions.iter().enumerate().map(|(i, q)| (key(i), q)).collect() };
@@ -172,6 +190,12 @@ mod tests {
             (ProviderKind::Openrouter, "/api", "POST /api/v1/systemone "),
             (ProviderKind::Orcarouter, "", "POST /v1/systemone "),
             (ProviderKind::OpenaiCompat, "/v1", "POST /v1/systemone "),
+            (ProviderKind::Coralbricks, "", "POST /v1/systemone "),
+            (ProviderKind::Experiential, "", "POST /v1/systemone "),
+            (ProviderKind::Venice, "/api", "POST /api/v1/systemone "),
+            (ProviderKind::Vercel, "", "POST /typesafe/v1/systemone "),
+            (ProviderKind::OpencodeZen, "/inference", "POST /inference/systemone/v1/systemone "),
+            (ProviderKind::OpencodeGo, "/inference/go", "POST /inference/go/systemone/v1/systemone "),
         ] {
             let (url, req) = serve_once(
                 r#"{"model":"jev-1.14.0","answers":{"q0":{"type":"choice","choice":"zebra","confidence":0.7,"probabilities":{"apple":0.2,"zebra":0.8}}},"usage":{"input_tokens":120,"output_tokens":3}}"#,

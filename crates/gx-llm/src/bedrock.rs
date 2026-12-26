@@ -524,7 +524,13 @@ pub(crate) async fn list_models(http: &reqwest::Client, p: &Provider) -> Result<
     let v = model_list(http, p, "byOutputModality=TEXT").await?;
     Ok(v["modelSummaries"]
         .as_array()
-        .map(|a| a.iter().filter_map(|m| m["modelId"].as_str().map(crate::ModelInfo::bare)).collect())
+        .map(|a| {
+            // The rest are called through an inference profile, whose id is another
+            // (`us.anthropic.…`): those are typed in.
+            let direct =
+                |m: &&Value| m["inferenceTypesSupported"].as_array().is_none_or(|t| t.iter().any(|t| t == "ON_DEMAND"));
+            a.iter().filter(direct).filter_map(|m| m["modelId"].as_str().map(crate::ModelInfo::bare)).collect()
+        })
         .unwrap_or_default())
 }
 

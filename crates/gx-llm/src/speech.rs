@@ -2,7 +2,7 @@
 //!
 //! Speech to text. Recordings go to ElevenLabs Scribe, Gemini Transcribe (AI Studio and
 //! Vertex AI), Vercel's gateway or an OpenAI-style `/audio/transcriptions` (OpenAI, Groq,
-//! OpenRouter, Venice, OpenCode Zen and Whisper servers); live audio goes to ElevenLabs,
+//! OpenRouter, Venice, OpenCode Zen, Coral Bricks, Experiential and Whisper servers); live audio goes to ElevenLabs,
 //! OpenAI or Gemini. The echo provider does both offline.
 //!
 //! Live transcription streams 16-bit little-endian mono PCM in and gets partial
@@ -74,6 +74,8 @@ impl ProviderKind {
                 | Self::Vercel
                 | Self::Venice
                 | Self::OpencodeZen
+                | Self::Coralbricks
+                | Self::Experiential
                 | Self::OpenaiCompat
                 | Self::Cohere
                 | Self::Dashscope
@@ -88,10 +90,10 @@ impl ProviderKind {
     pub fn default_transcription_model(&self) -> Option<&'static str> {
         Some(match self {
             Self::Elevenlabs => "scribe_v2",
-            Self::Openai | Self::OpencodeZen => "gpt-transcribe",
+            Self::Openai | Self::OpencodeZen | Self::Experiential => "gpt-transcribe",
             Self::Openrouter | Self::Vercel => "openai/gpt-transcribe",
             Self::Gemini | Self::Vertex => "gemini-transcribe-1",
-            Self::Groq => "whisper-large-v3-turbo",
+            Self::Groq | Self::Coralbricks => "whisper-large-v3-turbo",
             // Its own default, Parakeet, hears European languages only.
             Self::Venice => "openai/whisper-large-v3",
             Self::OpenaiCompat => "whisper-1",
@@ -604,6 +606,8 @@ mod tests {
             (ProviderKind::Openrouter, "openai/gpt-transcribe", "/v1", "language"),
             (ProviderKind::Venice, "openai/whisper-large-v3", "/v1", "language"),
             (ProviderKind::OpencodeZen, "gpt-transcribe", "/openai/v1", "language"),
+            (ProviderKind::Coralbricks, "whisper-large-v3-turbo", "/v1", "language"),
+            (ProviderKind::Experiential, "gpt-transcribe", "/v1", "language"),
             (ProviderKind::OpenaiCompat, "whisper-1", "", "language"),
         ] {
             let (url, req) = crate::embed::tests::serve_once(r#"{"text":" hi ","languages":[{"code":"en"}]}"#).await;

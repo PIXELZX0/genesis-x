@@ -93,7 +93,7 @@ struct NewAgentView: View {
             EmptyState(title: t("newAgent.needProvider"), message: app.isAdmin ? t("ios.newAgent.addProvider") : t("newAgent.askAdmin"), systemImage: "key.horizontal")
         } else {
             let provider = providers.first { $0.id == providerId } ?? providers[0]
-            let effectiveModel = model.isEmpty ? (provider.models.first ?? "") : model
+            let effectiveModel = model.isEmpty ? provider.firstModel : model
             let teamVms = vms.filter { $0.team_id == nil || $0.team_id == (team.isEmpty ? nil : team) }
             let ready = !name.trimmingCharacters(in: .whitespaces).isEmpty && !effectiveModel.isEmpty && (newComputer || !picked.isEmpty)
             Form {
@@ -183,6 +183,20 @@ struct ModelPicker: View {
     @State private var custom = false
 
     var body: some View {
+        if models.count > Provider.longList {
+            NavigationLink {
+                ModelList(models: models, value: $value)
+            } label: {
+                LabeledContent(t("common.model")) {
+                    Text(value.isEmpty ? t("common.choose") : value).font(.mono(13)).lineLimit(1)
+                }
+            }
+        } else {
+            menu
+        }
+    }
+
+    @ViewBuilder private var menu: some View {
         let isCustom = custom || models.isEmpty || (!value.isEmpty && !models.contains(value))
         Picker(t("common.model"), selection: Binding(get: { isCustom ? "__custom" : value }, set: { v in
             if v == "__custom" { custom = true; value = "" } else { custom = false; value = v }
@@ -193,6 +207,43 @@ struct ModelPicker: View {
         if isCustom {
             TextField(t("model.idPlaceholder"), text: $value).font(.mono(14)).noCapitalization().autocorrectionDisabled()
         }
+    }
+}
+
+/// A long list of models, searched by typing; any other id can be typed too.
+struct ModelList: View {
+    let models: [String]
+    @Binding var value: String
+    @State private var query = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let typed = query.trimmingCharacters(in: .whitespaces)
+        let words = typed.lowercased().split(separator: " ")
+        let found = models.filter { m in words.allSatisfy { m.lowercased().contains($0) } }
+        List {
+            ForEach(found, id: \.self) { m in
+                Button { pick(m) } label: {
+                    HStack {
+                        Text(m).font(.mono(14)).foregroundStyle(GX.text1)
+                        Spacer()
+                        if m == value { Image(systemName: "checkmark").foregroundStyle(GX.text1) }
+                    }
+                }
+            }
+            if !typed.isEmpty, !models.contains(typed) {
+                Button { pick(typed) } label: { Text(t("rules.useId", ["id": typed])).foregroundStyle(GX.text1) }
+            }
+        }
+        .navigationTitle(t("common.model"))
+        .searchBar(text: $query, prompt: t("rules.search"))
+        .noCapitalization()
+        .autocorrectionDisabled()
+    }
+
+    private func pick(_ m: String) {
+        value = m
+        dismiss()
     }
 }
 

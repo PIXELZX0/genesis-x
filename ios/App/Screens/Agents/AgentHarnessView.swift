@@ -162,7 +162,7 @@ struct AgentHarnessView: View {
                 let fb = Binding(get: { (hb.wrappedValue.fallbacks ?? [])[safe: i] ?? f },
                                  set: { var l = hb.wrappedValue.fallbacks ?? []; if i < l.count { l[i] = $0 }; hb.wrappedValue.fallbacks = l })
                 Picker("\(i + 1). " + t("common.provider"), selection: Binding(get: { fb.wrappedValue.credential_id }, set: { id in
-                    fb.wrappedValue = Fallback(credential_id: id, model: providers.first { $0.id == id }?.models.first ?? "")
+                    fb.wrappedValue = Fallback(credential_id: id, model: providers.first { $0.id == id }?.firstModel ?? "")
                 })) {
                     ForEach(providers) { Text($0.name).tag($0.id) }
                 }
@@ -171,7 +171,7 @@ struct AgentHarnessView: View {
             }
             .onDelete { idx in hb.wrappedValue.fallbacks = list.enumerated().filter { !idx.contains($0.offset) }.map(\.element) }
             if list.count < 5, let first = providers.first {
-                Button { hb.wrappedValue.fallbacks = list + [Fallback(credential_id: first.id, model: first.models.first ?? "")] } label: {
+                Button { hb.wrappedValue.fallbacks = list + [Fallback(credential_id: first.id, model: first.firstModel)] } label: {
                     Label(t("harness.addFallback"), systemImage: "plus")
                 }
             }

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { api, chatProviders, type ModelRule, type Provider } from '../api'
+import { api, chatProviders, firstModel, type ModelRule, type Provider } from '../api'
 import { useOrg } from '../ctx'
 import { t } from '../i18n'
 import { ModelSelect } from './NewAgent'
@@ -37,7 +37,7 @@ export function ModelPicker({ value, onChange }: { value: PickedModel; onChange:
       const p = providers.data!.find((x) => x.id === v)!
       // Off a rule, or to a provider with other models: start from its first one.
       const keep = !value.model_rule_id && (p.models.length === 0 || p.models.includes(value.model))
-      onChange({ model_rule_id: null, credential_id: p.id, model: keep ? value.model : (p.models[0] ?? '') })
+      onChange({ model_rule_id: null, credential_id: p.id, model: keep ? value.model : firstModel(p) })
     }
   }
   const group = usable.length ? t('nav.providers') : undefined

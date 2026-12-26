@@ -1,6 +1,9 @@
 //! Model limits: the context window a run plans compaction around, and the most output
 //! tokens it asks for. The agent's harness setting comes first, then what the provider's
 //! model list reports (kept per provider), then a guess from the model id.
+//!
+//! The ids of that list are kept too (`provider_credentials.listed_models`): they are the
+//! provider's model menu, unless an admin typed one.
 use super::harness::{guess_window, Harness};
 use crate::state::AppState;
 use chrono::{DateTime, Duration, Utc};
@@ -39,18 +42,67 @@ pub struct Limits {
     pub max_output: Option<u64>,
 }
 
-/// Keep what a provider's model list says about its models.
+/// The model menu of a provider in a query on `provider_credentials`: the models an admin
+/// typed, or else those the provider lists.
+pub const MENU: &str = "CASE WHEN cardinality(models) > 0 THEN models ELSE listed_models END";
+
+/// How often to look for lists to read again.
+const LOOK: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// Read the model lists that menus come from again when they are a day old, or an hour
+/// after one could not be read.
+pub fn spawn(st: AppState) {
+    tokio::spawn(async move {
+        loop {
+            loop {
+                // Taken by one server at a time, and not asked again at once if it fails.
+                let next: sqlx::Result<Option<Uuid>> = sqlx::query_scalar(
+                    "UPDATE provider_credentials SET model_limits_at = now() WHERE id = (
+                        SELECT id FROM provider_credentials
+                        WHERE models = '{}' AND (model_limits_at IS NULL
+                            OR model_limits_at < now() - interval '1 day'
+                            OR (listed_models = '{}' AND model_limits_at < now() - interval '1 hour'))
+                        ORDER BY model_limits_at NULLS FIRST LIMIT 1 FOR UPDATE SKIP LOCKED)
+                     RETURNING id",
+                )
+                .fetch_optional(&st.db)
+                .await;
+                match next {
+                    Ok(Some(id)) => {
+                        if let Err(e) = refresh(&st, id).await {
+                            tracing::debug!(%id, "could not read the model list: {e}");
+                        }
+                    }
+                    Ok(None) => break,
+                    Err(e) => {
+                        tracing::warn!("could not look for model lists to read: {e}");
+                        break;
+                    }
+                }
+            }
+            tokio::time::sleep(LOOK).await;
+        }
+    });
+}
+
+/// Keep what a provider's model list says: its models, and their limits.
 pub async fn store(st: &AppState, credential: Uuid, models: &[ModelInfo]) -> anyhow::Result<()> {
     let map: Map<String, Value> = models
         .iter()
         .filter(|m| m.context_window.is_some() || m.max_output.is_some())
         .map(|m| (m.id.clone(), json!({ "context_window": m.context_window, "max_output": m.max_output })))
         .collect();
-    sqlx::query("UPDATE provider_credentials SET model_limits = $2, model_limits_at = now() WHERE id = $1")
-        .bind(credential)
-        .bind(Value::Object(map))
-        .execute(&st.db)
-        .await?;
+    let mut ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    sqlx::query(
+        "UPDATE provider_credentials SET model_limits = $2, listed_models = $3, model_limits_at = now() WHERE id = $1",
+    )
+    .bind(credential)
+    .bind(Value::Object(map))
+    .bind(ids)
+    .execute(&st.db)
+    .await?;
     Ok(())
 }
 
