@@ -7,13 +7,17 @@ use crate::{
     auth::Actor,
     error::{bad, ApiResult, AppError},
     rbac::org_access,
-    runtime::rule_graph::Graph,
+    runtime::{
+        route,
+        rule_graph::{Graph, Kind},
+    },
     state::AppState,
 };
 use axum::{
     extract::{Path, State},
     Json,
 };
+use gx_llm::{Catalog, ModelType, ProviderKind};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -70,7 +74,26 @@ async fn check(st: &AppState, org: Uuid, b: &mut Body) -> ApiResult<()> {
     for c in b.graph.credentials() {
         check_credential(st, org, c).await?;
     }
+    for (c, model) in b.graph.deciders() {
+        check_decider(st, org, c, model).await?;
+    }
     Ok(())
+}
+
+/// Refuse a router's model that is not a System One model, as far as its provider and its
+/// name tell: asked in a run it would only fail, and every request would go the `else` way.
+async fn check_decider(st: &AppState, org: Uuid, credential: Uuid, model: &str) -> ApiResult<()> {
+    let (name, kind): (String, String) =
+        sqlx::query_as("SELECT name, kind FROM provider_credentials WHERE id = $1 AND org_id = $2")
+            .bind(credential)
+            .bind(org)
+            .fetch_optional(&st.db)
+            .await?
+            .ok_or_else(|| bad("unknown provider"))?;
+    let kind = ProviderKind::parse(&kind)
+        .filter(ProviderKind::decides)
+        .ok_or_else(|| bad(format!("{name} has no System One models to route with")))?;
+    Catalog::by_name(kind).check(model, ModelType::Decision).map_err(bad)
 }
 
 fn taken(e: sqlx::Error) -> AppError {
@@ -181,4 +204,37 @@ pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uui
     sqlx::query("DELETE FROM model_rules WHERE id = $1").bind(id).execute(&st.db).await?;
     audit::record(&st.db, Some(org), By::User(&actor), "model_rule.delete", &name).await;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct TryRouter {
+    /// The router as it is in a graph, `type` included.
+    router: Kind,
+    /// A message to route.
+    text: String,
+}
+
+/// Ask a router where it would send a message, before or without saving it. Like testing a
+/// provider this does not count toward the provider's limits.
+pub async fn try_router(
+    State(st): State<AppState>,
+    actor: Actor,
+    Path(org): Path<Uuid>,
+    Json(mut b): Json<TryRouter>,
+) -> ApiResult<Json<Value>> {
+    org_access(&st.db, &actor, org).await?.require_admin()?;
+    b.router.check().map_err(bad)?;
+    let (Some(question), Kind::Router { credential_id, model, .. }) = (route::question(&b.router), &b.router) else {
+        return Err(bad("router must be a router node"));
+    };
+    check_decider(&st, org, *credential_id, model).await?;
+    let provider = crate::runtime::provider_for(&st, Some(*credential_id)).await.map_err(|e| bad(e.to_string()))?;
+    let state = route::request(&b.text);
+    let started = std::time::Instant::now();
+    let (answers, _) =
+        tokio::time::timeout(route::LONGEST, provider.decide(model, &state, std::slice::from_ref(&question)))
+            .await
+            .map_err(|_| bad(format!("{model} did not answer within {} seconds", route::LONGEST.as_secs())))?
+            .map_err(|e| bad(format!("{model}: {e}")))?;
+    Ok(Json(json!({ "probabilities": answers[0], "latency_ms": started.elapsed().as_millis() as u64 })))
 }

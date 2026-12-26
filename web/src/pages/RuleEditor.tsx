@@ -5,7 +5,7 @@ import { Background, Position, ReactFlow, ReactFlowProvider, useReactFlow, useVi
 import { ArrowLeft, Maximize, Minus, Network, Plus, Redo2, RotateCcw, Undo2, Workflow } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { api, chatProviders, post, put, type ModelRule, type Provider, type ProviderUsage, type RuleEdge, type RuleGraph, type RuleNodeKind } from '../api'
+import { api, chatProviders, post, put, ruleProviders, type ModelRule, type Provider, type ProviderUsage, type RuleEdge, type RuleGraph, type RuleNodeKind } from '../api'
 import { announce, PHONE, useMedia, usePageTitle } from '../components/a11y'
 import { useModelRules } from '../components/ModelPicker'
 import { Page } from '../components/Page'
@@ -22,10 +22,10 @@ export default function RuleEditor() {
   const { org, isAdmin } = useOrg()
   const { state } = useLocation() as { state: { editor?: string } | null }
   const rules = useModelRules()
-  const providers = useQuery({ queryKey: ['providers', org.id], queryFn: () => api<Provider[]>(`/api/orgs/${org.id}/providers`), select: chatProviders })
+  const providers = useQuery({ queryKey: ['providers', org.id], queryFn: () => api<Provider[]>(`/api/orgs/${org.id}/providers`), select: ruleProviders })
   const rule = rules.data?.find((r) => r.id === id)
   if (!rules.data || !providers.data) return <Page>{(rules.error ?? providers.error) ? <ErrorText error={rules.error ?? providers.error} /> : null}</Page>
-  if (id === 'new' ? !isAdmin || providers.data.length === 0 : !rule)
+  if (id === 'new' ? !isAdmin || chatProviders(providers.data).length === 0 : !rule)
     return (
       <Page>
         <Empty icon={<Workflow size={26} />} title={t('rules.missing')}>
@@ -44,7 +44,8 @@ export default function RuleEditor() {
 }
 
 /** A new rule: the first model there is, to start from. */
-function blank(providers: Provider[]): RuleGraph {
+function blank(all: Provider[]): RuleGraph {
+  const providers = chatProviders(all)
   const start: RuleGraph = { nodes: [{ id: 'start', type: 'start', x: 0, y: 0 }], edges: [] }
   const p = providers.find((x) => x.models.length > 0) ?? providers[0]
   return G.add(start, { type: 'model', credential_id: p.id, model: p.models[0] ?? '' }, null, { from: 'start', port: 'out' }).g
@@ -544,7 +545,7 @@ function Editor({ id, rule, providers, readOnly }: { id: string; rule?: ModelRul
               g={g}
               n={one}
               providers={providers}
-              load={one.type === 'model' ? loads.get(one.credential_id) : undefined}
+              load={'credential_id' in one ? loads.get(one.credential_id) : undefined}
               readOnly={readOnly}
               onChange={(kind, key, kept) => edit((g) => G.change(g, one.id, kind, kept), key)}
               onLink={(port, to) => link(one.id, port, to)}

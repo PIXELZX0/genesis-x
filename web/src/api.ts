@@ -314,11 +314,14 @@ export interface Provider {
   created_at: string
   agent_count: number
   embeds: boolean
-  /** Whether agents can run on it; Voyage AI and ElevenLabs only embed or transcribe. */
+  /** Whether agents can run on it; Voyage AI and ElevenLabs only embed or transcribe, TypeSafe only decides. */
   chats: boolean
   transcribes: boolean
   transcribes_live: boolean
   speaks: boolean
+  /** Whether it serves System One models, for the routers of model rules, and the one to start with (null: your own). */
+  decides: boolean
+  decision_model: string | null
   limits: UseLimits
 }
 
@@ -335,12 +338,20 @@ export interface UseLimits {
 
 export const DEFAULT_MAX_WAIT_SECS = 300
 
-/** What a node of a model rule does. Its wires leave from: start `out`, model `fail` and `limit`, split `0`, `1`, … */
+/** A way out of a router, with which requests go there. */
+export interface RuleRoute {
+  name: string
+  description: string
+}
+
+/** What a node of a model rule does. Its wires leave from: start `out`, model `fail` and `limit`, split `0`, `1`, …, router `0`, `1`, … and `else` */
 export type RuleNodeKind =
   | { type: 'start' }
   | ({ type: 'model' } & Fallback)
   /** Each conversation gets one branch by weight. At a limit: use another branch, or wait for this one. */
   | { type: 'split'; weights: number[]; on_limit: 'next' | 'wait' }
+  /** A System One model picks a route for each run; `else` when none is likely enough (0 to 1) or it did not decide. */
+  | ({ type: 'router'; instructions: string; routes: RuleRoute[]; min_probability: number; on_limit: 'next' | 'wait' } & Fallback)
 export type RuleNode = { id: string; x: number; y: number } & RuleNodeKind
 export interface RuleEdge {
   from: string
@@ -392,6 +403,9 @@ export interface ProviderUsage {
 
 /** The providers agents can run on (react-query `select`). */
 export const chatProviders = (ps: Provider[]) => ps.filter((p) => p.chats !== false)
+
+/** Those the nodes of a model rule can use: to run agents on or to route with. */
+export const ruleProviders = (ps: Provider[]) => ps.filter((p) => p.chats !== false || p.decides)
 
 export type SmtpSecurity = 'starttls' | 'tls' | 'none'
 

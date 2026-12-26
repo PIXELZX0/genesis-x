@@ -2,7 +2,7 @@
 export function portColor(port: string) {
   if (port === 'fail') return 'var(--color-err)'
   if (port === 'limit') return 'var(--color-warn)'
-  if (port === 'out') return 'var(--color-fg-3)'
+  if (port === 'out' || port === 'else') return 'var(--color-fg-3)'
   return 'var(--color-run)'
 }
 

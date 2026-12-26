@@ -28,6 +28,7 @@ pub mod policy;
 pub mod prompt;
 pub mod review;
 pub mod rooms;
+pub mod route;
 pub mod rule_graph;
 pub mod schedules;
 pub mod script;
@@ -1021,14 +1022,6 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
     let limits: Option<delegate::Limits> = sess.limits.and_then(|v| serde_json::from_value(v).ok());
     let ctx = tools::AgentCtx::load(st, sess.agent_id, session, &sess.kind, limits.as_ref()).await?;
     let harness = ctx.agent.harness();
-    // The agent's model rule or its own model, then its fallbacks. Once a run moves on to
-    // another model it stays there; the next run starts from the first again.
-    let mut lineup = models::Lineup::load(st, &ctx.agent, session).await?;
-    let mut provider = lineup.open(st).await?;
-    // The model `provider` and `lim` are for.
-    let mut opened = lineup.active();
-    let mut lim = limits::for_run(st, lineup.current().credential, &lineup.current().model, &harness).await;
-
     let mut compaction = compact::latest(st, session).await.map_err(re)?;
     let from = compaction.as_ref().map_or(i64::MIN, |c| c.through);
     let (mut history, mut recall) = load_from(st, session, from).await.map_err(re)?;
@@ -1079,6 +1072,18 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
     } else if history.last().is_some_and(|(_, m)| m.role == Role::Assistant) && !steer::has_pending(st, session).await {
         return Ok(Outcome::Done);
     }
+    // The agent's model rule or its own model, then its fallbacks. Once a run moves on to
+    // another model it stays there; the next run starts from the first again.
+    let asked = route::conversation(&history, compaction.as_ref().map(|c| c.summary.as_str()));
+    let mut lineup = tokio::select! {
+        l = models::Lineup::load(st, &ctx.agent, session, asked) => l?,
+        _ = cancel.cancelled() => return Ok(Outcome::Cancelled),
+        _ = st.runtime.cut.cancelled() => return Ok(Outcome::Parked),
+    };
+    let mut provider = lineup.open(st).await?;
+    // The model `provider` and `lim` are for.
+    let mut opened = lineup.active();
+    let mut lim = limits::for_run(st, lineup.current().credential, &lineup.current().model, &harness).await;
     let specs = ctx.specs().await;
     let system_parts = ctx.system_parts().await;
     let system: String = system_parts.iter().map(|(_, s)| s.as_str()).collect();

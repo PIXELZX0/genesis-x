@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
-import { chatProviders, del, type Provider } from '../api'
+import { chatProviders, del, ruleProviders, type Provider } from '../api'
 import { t } from '../i18n'
 import { RulePreview } from '../rules/Preview'
 import { useModelRules } from './ModelPicker'
@@ -59,7 +59,7 @@ export function ModelRules({ providers, isAdmin }: { providers: Provider[]; isAd
                 </Td>
                 <Td>
                   <div className="py-2">
-                    <RulePreview graph={r.graph} providers={usable} />
+                    <RulePreview graph={r.graph} providers={ruleProviders(providers)} />
                   </div>
                 </Td>
                 <Td>

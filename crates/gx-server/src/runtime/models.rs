@@ -4,6 +4,7 @@
 //! provider has no room (see [`throttle`]).
 use super::{
     provider_for,
+    route::{self, Decisions},
     rule_graph::{Graph, Kind, OnLimit},
     throttle::{self, Busy, Permit},
     tools::AgentRow,
@@ -29,7 +30,7 @@ enum Step {
         fail: Option<usize>,
         limit: Option<usize>,
     },
-    /// The branches in the order this conversation takes them.
+    /// The branches of a split, or the routes of a router, in the order this run takes them.
     Split { branches: Vec<usize>, on_limit: OnLimit },
 }
 
@@ -59,6 +60,23 @@ fn order(key: Uuid, split: &str, branches: Vec<(usize, &str, u32)>) -> Vec<usize
     scored.into_iter().map(|(_, to)| to).collect()
 }
 
+/// Where a router's wires lead, in the order this run takes them: the likeliest route
+/// first, and what its `else` wire leads to last. When no route is likely enough, the
+/// likeliest leads nowhere or nothing was `decided`, `else` comes first.
+fn ranked(g: &Graph, router: &str, routes: usize, min_probability: f64, decided: Option<&Vec<f64>>) -> Vec<usize> {
+    let likely = |i: usize| decided.and_then(|d| d.get(i)).copied().unwrap_or(0.0);
+    let mut by_chance: Vec<usize> = (0..routes).collect();
+    by_chance.sort_by(|a, b| likely(*b).total_cmp(&likely(*a)));
+    let to = |i: &usize| g.target(router, &i.to_string());
+    let sure = decided.is_some()
+        && by_chance.first().is_some_and(|first| likely(*first) >= min_probability && to(first).is_some());
+    let mut list: Vec<usize> = by_chance.iter().filter_map(to).collect();
+    if let Some(other) = g.target(router, "else") {
+        list.insert(if sure { list.len() } else { 0 }, other);
+    }
+    list
+}
+
 /// The models of one run and the one in use.
 #[derive(Debug)]
 pub struct Lineup {
@@ -68,14 +86,14 @@ pub struct Lineup {
     failed: Vec<bool>,
     /// Models passed over only because they were full.
     passed: Vec<usize>,
-    /// The splits on the way to the model in use, the latest last.
+    /// The splits and routers on the way to the model in use, the latest last.
     splits: Vec<usize>,
     active: usize,
 }
 
 impl Lineup {
     /// None when the rule leads to no model.
-    fn new(rule: Option<&Graph>, own: Choice, fallbacks: Vec<Choice>, key: Uuid) -> Option<Self> {
+    fn new(rule: Option<&Graph>, decided: &Decisions, own: Choice, fallbacks: Vec<Choice>, key: Uuid) -> Option<Self> {
         let mut steps: Vec<Step> = Vec::new();
         let start = match rule {
             Some(g) => {
@@ -99,6 +117,10 @@ impl Lineup {
                                 .collect();
                             Step::Split { branches: order(key, &n.id, branches), on_limit: *on_limit }
                         }
+                        Kind::Router { routes, min_probability, on_limit, .. } => Step::Split {
+                            branches: ranked(g, &n.id, routes.len(), *min_probability, decided.get(&n.id)),
+                            on_limit: *on_limit,
+                        },
                     });
                 }
                 g.start()?
@@ -119,8 +141,9 @@ impl Lineup {
         Some(l)
     }
 
-    /// The models of an agent for the session (or other piece of work) `key`.
-    pub async fn load(st: &AppState, agent: &AgentRow, key: Uuid) -> Result<Self, RunError> {
+    /// The models of an agent for the session (or other piece of work) `key`. `state` is
+    /// what the routers of its rule read to decide (see [`route`]).
+    pub async fn load(st: &AppState, agent: &AgentRow, key: Uuid, state: serde_json::Value) -> Result<Self, RunError> {
         let rule: Option<serde_json::Value> = match agent.model_rule_id {
             Some(id) => sqlx::query_scalar("SELECT graph FROM model_rules WHERE id = $1")
                 .bind(id)
@@ -137,8 +160,12 @@ impl Lineup {
             .into_iter()
             .map(|f| Choice { credential: Some(f.credential_id), model: f.model })
             .collect();
-        Ok(Self::new(rule.as_ref(), own.clone(), fallbacks.clone(), key)
-            .or_else(|| Self::new(None, own, fallbacks, key))
+        let decided = match &rule {
+            Some(g) => route::decide(st, agent.id, g, &state).await,
+            None => Decisions::new(),
+        };
+        Ok(Self::new(rule.as_ref(), &decided, own.clone(), fallbacks.clone(), key)
+            .or_else(|| Self::new(None, &decided, own, fallbacks, key))
             .expect("an agent has a model"))
     }
 
@@ -347,7 +374,9 @@ pub async fn ask(
     prompt: String,
     max_tokens: u32,
 ) -> Result<String, String> {
-    let mut lineup = Lineup::load(st, agent, key).await.map_err(|e| e.0)?;
+    let mut state = route::request(&prompt);
+    state["task"] = system.into();
+    let mut lineup = Lineup::load(st, agent, key, state).await.map_err(|e| e.0)?;
     let tokens = super::compact::request_tokens(system, &[], &[Message::user_text(&prompt)]);
     loop {
         let permit = lineup.enter(st, tokens, |_| {}).await.map_err(|e| e.0)?;
@@ -385,7 +414,7 @@ pub async fn ask(
 
 #[cfg(test)]
 mod tests {
-    use super::super::rule_graph::tests::graph;
+    use super::super::rule_graph::tests::{graph, routed, router};
     use super::*;
 
     fn c(model: &str) -> Choice {
@@ -394,7 +423,13 @@ mod tests {
 
     fn lineup(g: &Graph, fallbacks: &[&str], key: u128) -> Lineup {
         let fallbacks = fallbacks.iter().map(|m| c(m)).collect();
-        Lineup::new(Some(g), c("own"), fallbacks, Uuid::from_u128(key)).unwrap()
+        Lineup::new(Some(g), &Decisions::new(), c("own"), fallbacks, Uuid::from_u128(key)).unwrap()
+    }
+
+    /// The models of a run whose router `r` said this.
+    fn decided(g: &Graph, probabilities: Option<&[f64]>) -> Lineup {
+        let d = probabilities.map(|p| ("r".to_string(), p.to_vec())).into_iter().collect();
+        Lineup::new(Some(g), &d, c("own"), vec![c("f")], Uuid::nil()).unwrap()
     }
 
     /// The models tried when each one fails.
@@ -418,7 +453,8 @@ mod tests {
         let g = graph(&["a", "b"], &[], &["start.out>a", "a.fail>b", "b.fail>a"]);
         assert_eq!(failing(lineup(&g, &[], 0)), ["a", "b"]);
         // Without a rule.
-        assert_eq!(failing(Lineup::new(None, c("own"), vec![c("f")], Uuid::nil()).unwrap()), ["own", "f"]);
+        let own = Lineup::new(None, &Decisions::new(), c("own"), vec![c("f")], Uuid::nil()).unwrap();
+        assert_eq!(failing(own), ["own", "f"]);
     }
 
     #[test]
@@ -491,7 +527,39 @@ mod tests {
         // Splits that lead only to each other lead nowhere.
         let one: &[u32] = &[1];
         let g = graph(&[], &[("s", one, OnLimit::Next), ("t", one, OnLimit::Next)], &["start.out>s", "s.0>t", "t.0>s"]);
-        assert!(Lineup::new(Some(&g), c("own"), Vec::new(), Uuid::nil()).is_none());
+        assert!(Lineup::new(Some(&g), &Decisions::new(), c("own"), Vec::new(), Uuid::nil()).is_none());
+    }
+
+    #[test]
+    fn a_router_takes_the_likeliest_route() {
+        let wires = ["start.out>r", "r.0>a", "r.1>b", "r.2>c", "r.else>x"];
+        let g = routed(&["a", "b", "c", "x"], router(&["1", "2", "3"], 0.5, OnLimit::Next), &wires);
+        // The others take over by how likely they are, then `else`, then the fallbacks.
+        assert_eq!(failing(decided(&g, Some(&[0.1, 0.7, 0.2]))), ["b", "c", "a", "x", "f"]);
+        // Not likely enough, or no answer: `else` first.
+        assert_eq!(failing(decided(&g, Some(&[0.3, 0.45, 0.25]))), ["x", "b", "a", "c", "f"]);
+        assert_eq!(failing(decided(&g, None)), ["x", "a", "b", "c", "f"]);
+    }
+
+    #[test]
+    fn a_router_does_without_the_wires_that_are_missing() {
+        let none = |min| router(&["1", "2"], min, OnLimit::Next);
+        // No `else`: the likeliest route after all.
+        let g = routed(&["a", "b"], none(0.9), &["start.out>r", "r.0>a", "r.1>b"]);
+        assert_eq!(failing(decided(&g, Some(&[0.4, 0.6]))), ["b", "a", "f"]);
+        assert_eq!(failing(decided(&g, None)), ["a", "b", "f"]);
+        // The likeliest route leads nowhere: `else`, not the next best.
+        let g = routed(&["a", "x"], none(0.0), &["start.out>r", "r.0>a", "r.else>x"]);
+        assert_eq!(failing(decided(&g, Some(&[0.2, 0.8]))), ["x", "a", "f"]);
+        assert_eq!(failing(decided(&g, Some(&[0.8, 0.2]))), ["a", "x", "f"]);
+    }
+
+    #[test]
+    fn a_route_at_its_limit_gives_way_or_waits() {
+        for (on_limit, tried) in [(OnLimit::Next, &["b", "a"][..]), (OnLimit::Wait, &["b"][..])] {
+            let g = routed(&["a", "b"], router(&["1", "2"], 0.0, on_limit), &["start.out>r", "r.0>a", "r.1>b"]);
+            assert_eq!(full(&decided(&g, Some(&[0.1, 0.9]))), tried);
+        }
     }
 
     #[test]

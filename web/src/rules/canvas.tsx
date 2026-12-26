@@ -1,13 +1,13 @@
 /** What is drawn on the canvas of a model rule: its nodes, their outputs, and the wires between them. */
 import { BaseEdge, EdgeToolbar, getBezierPath, Handle, Position, type ConnectionLineComponentProps, type Edge, type EdgeProps, type Node, type NodeProps } from '@xyflow/react'
-import { MessageSquare, Plus, Split, Trash2 } from 'lucide-react'
+import { MessageSquare, Plus, Signpost, Split, Trash2 } from 'lucide-react'
 import { createContext, useContext, type ReactNode } from 'react'
 import type { Provider, ProviderUsage, RuleEdge, RuleGraph, RuleNode, RuleNodeKind } from '../api'
 import { shortLimits } from '../components/ProviderLimits'
 import { cx } from '../components/ui'
 import { t } from '../i18n'
 import { portColor, tintOf } from './colors'
-import { LEAD, ports, route, share, size, wireOf, type Problem } from './graph'
+import { leadOf, nodeOf, ports, route, share, size, wireOf, type Problem } from './graph'
 
 export type FlowNode = Node<{ n: RuleNode }, 'rule'>
 export type FlowEdge = Edge<{ wire: RuleEdge; lane: number; width: number; dim: boolean }, 'wire'>
@@ -32,26 +32,26 @@ export interface Canvas {
 export const CanvasContext = createContext<Canvas | null>(null)
 const useCanvas = () => useContext(CanvasContext)!
 
-const lead = (port: string) => (port === 'out' ? 24 : port === 'fail' || port === 'limit' ? LEAD : 58)
-
 const percent = (part: number) => `${Math.round(part * 100)}%`
 
 /** What an output is called on the canvas. */
 export function portLabel(n: RuleNodeKind, port: string) {
   if (n.type === 'split') return percent(share(n.weights, Number(port)))
+  if (n.type === 'router') return port === 'else' ? t('rules.else') : n.routes[Number(port)]?.name.trim() || t('rules.route', { n: Number(port) + 1 })
   return port === 'fail' ? t('rules.fail') : port === 'limit' ? t('rules.limit') : ''
 }
 
 export function nodeLabel(n: RuleNodeKind, providers: { id: string; name: string }[]) {
   if (n.type === 'start') return t('rules.start')
   if (n.type === 'split') return t('rules.split')
+  if (n.type === 'router') return [t('rules.router'), n.model].filter(Boolean).join(' · ')
   return [n.model || t('rules.noModel'), providers.find((p) => p.id === n.credential_id)?.name].filter(Boolean).join(' · ')
 }
 
 /** The square at the start of a node: a provider's first letter in its colour, or what the node does. */
 export function Tile({ n, providers, small }: { n: RuleNodeKind; providers: Provider[]; small?: boolean }) {
   const provider = n.type === 'model' ? providers.find((p) => p.id === n.credential_id) : undefined
-  const tint = n.type === 'model' ? tintOf(providers, n.credential_id) : n.type === 'split' ? 'var(--color-run)' : 'var(--color-ink)'
+  const tint = n.type === 'model' ? tintOf(providers, n.credential_id) : n.type === 'start' ? 'var(--color-ink)' : 'var(--color-run)'
   const icon = small ? 14 : 18
   return (
     <span
@@ -59,7 +59,7 @@ export function Tile({ n, providers, small }: { n: RuleNodeKind; providers: Prov
       className={cx('flex shrink-0 items-center justify-center font-semibold', small ? 'size-7 rounded-[7px] text-[12px]' : 'size-10 rounded-[10px] text-[16px]', n.type === 'start' && 'rounded-full bg-ink text-on-ink')}
       style={n.type === 'start' ? undefined : { color: tint, background: `color-mix(in srgb, ${tint} 16%, transparent)`, boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${tint} 34%, transparent)` }}
     >
-      {n.type === 'start' ? <MessageSquare size={icon} /> : n.type === 'split' ? <Split size={icon} className="rotate-90" /> : (provider ? [...provider.name.trim()][0]?.toUpperCase() : '?')}
+      {n.type === 'start' ? <MessageSquare size={icon} /> : n.type === 'split' ? <Split size={icon} className="rotate-90" /> : n.type === 'router' ? <Signpost size={icon} /> : (provider ? [...provider.name.trim()][0]?.toUpperCase() : '?')}
     </span>
   )
 }
@@ -81,8 +81,8 @@ function Card({ n }: { n: RuleNode }) {
   if (n.type !== 'model')
     return (
       <span className="min-w-0">
-        <span className="block truncate text-[14px] font-medium">{t(n.type === 'start' ? 'rules.start' : 'rules.split')}</span>
-        <span className="block truncate text-[11.5px] text-fg-3">{t(n.type === 'start' ? 'rules.startSub' : 'rules.splitSub')}</span>
+        <span className="block truncate text-[14px] font-medium">{t(`rules.${n.type}`)}</span>
+        <span className={cx('block truncate text-[11.5px] text-fg-3', n.type === 'router' && 'font-mono')}>{n.type === 'router' ? n.model || t('rules.noModel') : t(n.type === 'start' ? 'rules.startSub' : 'rules.splitSub')}</span>
       </span>
     )
   const provider = c.providers.find((p) => p.id === n.credential_id)
@@ -131,7 +131,11 @@ function Output({ n, port, y, right }: { n: RuleNode; port: string; y: number; r
     <>
       <div className="rule-stub pointer-events-none absolute flex -translate-y-1/2 items-center" style={{ left: right, top: y, color }}>
         {!wired && <span className="rule-lead absolute inset-x-0 h-px bg-current opacity-60" />}
-        {label && <Label className="ml-4">{label}</Label>}
+        {label && (
+          <Label className={cx('ml-4', n.type === 'router' && 'max-w-24 truncate')} title={n.type === 'router' ? label : undefined}>
+            {label}
+          </Label>
+        )}
         {!wired && !c.readOnly && (
           <button
             type="button"
@@ -152,14 +156,14 @@ function Output({ n, port, y, right }: { n: RuleNode; port: string; y: number; r
   )
 }
 
-function Label({ children, className }: { children: ReactNode; className?: string }) {
-  return <span className={cx('relative rounded-full border border-current/35 bg-bg px-[7px] text-[11px] leading-[18px] font-medium whitespace-nowrap', className)}>{children}</span>
+function Label({ children, className, title }: { children: ReactNode; className?: string; title?: string }) {
+  return <span title={title} className={cx('relative rounded-full border border-current/35 bg-bg px-[7px] text-[11px] leading-[18px] font-medium whitespace-nowrap', className)}>{children}</span>
 }
 
 function Wire({ id, data, sourceX, sourceY, targetX, targetY, selected }: EdgeProps<FlowEdge>) {
   const c = useCanvas()
   const { wire, lane, width, dim } = data!
-  const { d, x, y } = route(sourceX, sourceY, targetX, targetY, lane, lead(wire.port))
+  const { d, x, y } = route(sourceX, sourceY, targetX, targetY, lane, leadOf(nodeOf(c.g, wire.from) ?? { type: 'start' }))
   const color = portColor(wire.port)
   const lit = selected || c.hot === id
   return (
@@ -168,7 +172,8 @@ function Wire({ id, data, sourceX, sourceY, targetX, targetY, selected }: EdgePr
       <BaseEdge id={id} path={d} interactionWidth={24} style={{ stroke: color, strokeWidth: width, opacity: lit ? 1 : dim ? 0.3 : 0.75 }} className={cx('transition-opacity', selected && 'rule-flow')} />
       {/* Above the wire: a click meant to pick it must not land on a button that has just come up. */}
       <EdgeToolbar edgeId={id} x={x} y={y} alignY="bottom" isVisible={lit && !c.readOnly}>
-        <div className="nodrag nopan pb-3" onMouseEnter={() => c.setHot(id)} onMouseLeave={() => c.setHot(null)}>
+        {/* The wire must not be picked by these clicks too: that closes what they have just opened. */}
+        <div className="nodrag nopan pb-3" onClick={(e) => e.stopPropagation()} onMouseEnter={() => c.setHot(id)} onMouseLeave={() => c.setHot(null)}>
           <div className="flex overflow-hidden rounded-[8px] border border-line-strong bg-raised shadow-lg">
             <button type="button" title={t('rules.insert')} aria-label={t('rules.insert')} onClick={() => c.open(wire)} className="flex size-7 cursor-pointer items-center justify-center text-fg-2 hover:bg-line hover:text-fg pointer-coarse:size-10">
               <Plus size={14} />

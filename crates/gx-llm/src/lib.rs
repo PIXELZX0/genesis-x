@@ -9,6 +9,7 @@ mod anthropic;
 mod bedrock;
 mod catalog;
 pub mod codex;
+mod decide;
 mod echo;
 mod embed;
 mod gemini;
@@ -22,6 +23,7 @@ mod types;
 mod vertex;
 
 pub use catalog::{Catalog, ModelType};
+pub use decide::Question;
 pub use embed::{echo_embedding, EmbedTask, ECHO_DIMS};
 pub use models::ModelInfo;
 pub use quota::{Balance, Quota, QuotaWindow, WindowKind};
@@ -86,6 +88,8 @@ pub enum ProviderKind {
     Cohere,
     /// Alibaba Cloud Model Studio: Qwen's speech models only.
     Dashscope,
+    /// TypeSafe: System One models (Jev), which decide and write no text.
+    Typesafe,
     /// Offline provider for development and tests: echoes text and turns `run: <cmd>`
     /// into a `bash` tool call. Never talks to the network.
     Echo,
@@ -139,6 +143,7 @@ const KINDS: &[(ProviderKind, &str)] = &[
     (ProviderKind::Elevenlabs, "elevenlabs"),
     (ProviderKind::Cohere, "cohere"),
     (ProviderKind::Dashscope, "dashscope"),
+    (ProviderKind::Typesafe, "typesafe"),
     (ProviderKind::Echo, "echo"),
 ];
 
@@ -160,20 +165,20 @@ impl ProviderKind {
     pub fn needs_base_url(&self) -> bool {
         matches!(self, Self::OpenaiCompat)
     }
-    /// Whether agents can chat with the provider's models. Voyage AI only embeds, and
-    /// ElevenLabs, Cohere and DashScope are used for speech only.
+    /// Whether agents can chat with the provider's models. Voyage AI only embeds,
+    /// ElevenLabs, Cohere and DashScope are used for speech only, and TypeSafe decides.
     pub fn chats(&self) -> bool {
-        !matches!(self, Self::Voyage | Self::Elevenlabs | Self::Cohere | Self::Dashscope)
+        !matches!(self, Self::Voyage | Self::Elevenlabs | Self::Cohere | Self::Dashscope | Self::Typesafe)
     }
     /// Whether an id from the provider's model list is one agents can chat with. OpenAI
     /// and Groq list speech, image and safety models without marking them; SubQ's Snap
-    /// serves only its Decisions API.
+    /// serves only its Decisions API, and System One models have names that tell.
     pub fn chats_with(&self, model: &str) -> bool {
         let m = model.to_ascii_lowercase();
         match self {
             Self::Openai | Self::Groq => !NOT_CHAT.iter().any(|w| m.contains(w)),
             Self::Subq => !m.starts_with("subq-snap"),
-            _ => true,
+            _ => !decide::named(&m),
         }
     }
     /// The effort an agent's turn is sent with when the agent sets none, for models that
@@ -286,6 +291,8 @@ fn gateway(kind: ProviderKind) -> Option<Gateway> {
         // `max_tokens` on reasoning models).
         ProviderKind::Openai => Gateway { responses: Some("/v1"), ..chat_only("https://api.openai.com") },
         ProviderKind::Vercel => chat_only("https://ai-gateway.vercel.sh"),
+        // Nothing to chat with: only its System One endpoint and model list are used.
+        ProviderKind::Typesafe => chat_only("https://api.typesafe.ai"),
         ProviderKind::Subq => chat_only("https://api.subq.ai"),
         ProviderKind::Groq => chat_only("https://api.groq.com/openai"),
         ProviderKind::Cerebras => chat_only("https://api.cerebras.ai"),
@@ -500,9 +507,10 @@ impl Provider {
             ProviderKind::Bedrock => bedrock::stream(&http, self, req).await,
             ProviderKind::ChatgptCodex => codex::stream(&http, self, req).await,
             ProviderKind::Echo => Ok(echo::stream(req)),
-            ProviderKind::Voyage | ProviderKind::Elevenlabs | ProviderKind::Cohere | ProviderKind::Dashscope => {
-                Err(LlmError::Config(format!("{} cannot chat: use it for embeddings or speech", self.kind.as_str())))
-            }
+            kind if !kind.chats() => Err(LlmError::Config(format!(
+                "{} cannot chat: use it for embeddings, speech or routing",
+                kind.as_str()
+            ))),
             kind => {
                 let g = gateway(kind).expect("remaining kinds are gateways");
                 self.stream_gateway(&http, g, req).await
@@ -529,6 +537,7 @@ impl Provider {
             ProviderKind::Voyage => embed::voyage_models(&http, self).await,
             ProviderKind::Elevenlabs => speech::elevenlabs_models(&http, self).await,
             ProviderKind::Cohere | ProviderKind::Dashscope => speech::known_models(&http, self).await,
+            ProviderKind::Typesafe => decide::typesafe_models(&http, self).await,
             kind => {
                 let g = gateway(kind).expect("remaining kinds are gateways");
                 let ep = Endpoint::new(format!("{}{}", self.root(&g)?, g.models)).bearer(self.key());
@@ -636,6 +645,7 @@ fn api_error_message(body: &str) -> String {
             .or_else(|| v["message"].as_str())
             .or_else(|| v["Message"].as_str())
             .or_else(|| v["detail"].as_str())
+            .or_else(|| v["detail"][0]["msg"].as_str())
             .or_else(|| v["error"].as_str())
             .map(str::to_owned)
     })
@@ -678,6 +688,7 @@ mod tests {
         assert_eq!(api_error_message(r#"{"error":{"message":"bad key"}}"#), "bad key");
         assert_eq!(api_error_message(r#"{"message":"denied"}"#), "denied");
         assert_eq!(api_error_message(r#"[{"error":{"message":"quota"}}]"#), "quota");
+        assert_eq!(api_error_message(r#"{"detail":[{"loc":["body"],"msg":"state is missing"}]}"#), "state is missing");
         assert_eq!(api_error_message("plain"), "plain");
     }
 }

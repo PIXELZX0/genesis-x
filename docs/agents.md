@@ -146,7 +146,7 @@ People who manage the agent answer these requests; while a takeover waits, they 
 
 ### Model fallbacks and budgets
 
-To run an agent on several models at once, or to share one list of models between agents, make a [model rule](providers.md#model-rules) and pick it in the agent's Settings.
+To run an agent on several models at once, to have a [router](providers.md#routers) pick the model for each message, or to share one list of models between agents, make a [model rule](providers.md#model-rules) and pick it in the agent's Settings.
 
 **Model fallbacks** list other providers and models (up to five) to try when the agent's own fails with a rate limit (429), a server error or overload (5xx), an authentication or billing error (401–403), an unknown model (404) or a network error, or once its provider's [limit](providers.md#limits-per-provider) left it waiting too long. For an agent on a model rule they follow the rule's models. A request the provider rejected as malformed or too long is not retried elsewhere. The run tries each fallback in order and stays on the one that worked; the next run starts with the agent's own model again. Text already streamed from the failed attempt is withdrawn in the chat.
 

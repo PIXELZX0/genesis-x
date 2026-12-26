@@ -30,6 +30,7 @@ export type ProviderKind =
   | 'elevenlabs'
   | 'cohere'
   | 'dashscope'
+  | 'typesafe'
   | 'echo'
 
 export interface KindInfo {
@@ -47,7 +48,7 @@ export interface KindInfo {
   effort: 'all' | 'some' | 'none'
   effortHint?: string
   /** Set for providers agents cannot chat with: what they are for instead. */
-  only?: 'embeddings' | 'speech'
+  only?: 'embeddings' | 'speech' | 'decisions'
   /** Not offered under Add provider; still shown for ones that exist (tests). */
   hidden?: boolean
 }
@@ -237,6 +238,12 @@ export const kinds = (): KindInfo[] => [
     secret: { label: t('prov.apiKey'), placeholder: 'sk-…', hint: t('prov.dashscope.secretHint') },
     models: { placeholder: '', hint: '' },
     effort: 'none', only: 'speech',
+  },
+  {
+    id: 'typesafe', label: 'TypeSafe', sub: t('prov.sub.typesafe'), name: 'TypeSafe', base: 'https://api.typesafe.ai',
+    secret: { label: t('prov.apiKey'), placeholder: '', hint: t('prov.typesafe.secretHint') },
+    models: { placeholder: '', hint: '' },
+    effort: 'none', only: 'decisions',
   },
   {
     id: 'echo', label: 'Echo', sub: t('prov.sub.echo'), name: 'Echo', base: null, secret: null,

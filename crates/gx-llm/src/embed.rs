@@ -31,6 +31,7 @@ impl ProviderKind {
                 | Self::Zai
                 | Self::Canopywave
                 | Self::Coralbricks
+                | Self::Typesafe
         )
     }
     /// A sensible embedding model for the provider, shown as the default.
