@@ -25,7 +25,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::{
     collections::{HashMap, HashSet},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 use uuid::Uuid;
 
@@ -120,6 +120,11 @@ async fn sync_inner(st: &AppState, id: Uuid) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let src = plugins::parse_source(&source)?;
     let tree = plugins::download(&src, true).await?;
+    store_catalog(st, id, src, tree).await
+}
+
+/// Store the catalog of a downloaded repository.
+async fn store_catalog(st: &AppState, id: Uuid, src: Source, tree: Arc<plugins::Tree>) -> Result<(), String> {
     let (name, description, catalog) = tokio::task::spawn_blocking(move || {
         let m = plugins::marketplace(&tree, &src)?;
         let catalog = plugins::catalog(&tree, &m);
@@ -328,6 +333,18 @@ async fn latest(st: &AppState, org: Uuid) -> ApiResult<HashMap<(Uuid, String), (
         .collect())
 }
 
+/// Whether version `a` comes before `b`. Versions that are not dotted numbers have no order.
+fn older(a: &str, b: &str) -> bool {
+    fn parts(v: &str) -> Option<Vec<u64>> {
+        let mut p: Vec<u64> = v.trim_start_matches('v').split('.').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+        while p.last() == Some(&0) {
+            p.pop();
+        }
+        Some(p)
+    }
+    matches!((parts(a), parts(b)), (Some(a), Some(b)) if a < b)
+}
+
 /// An installed plugin as the panel shows it. `scope` is `org` for one installed for the
 /// whole organization, `agent` for an agent's own.
 fn installed_json(
@@ -346,11 +363,13 @@ fn installed_json(
     // marketplace version is compared instead.
     let update = new.and_then(|(d, v)| {
         let newer = match (d, v, &r.version) {
+            (Some(d), Some(v), Some(iv)) => *d != r.digest && !older(v, iv),
             (Some(d), _, _) => *d != r.digest,
-            (None, Some(v), Some(iv)) => v != iv,
+            (None, Some(v), Some(iv)) => v != iv && !older(v, iv),
             _ => false,
         };
-        newer.then(|| json!({ "version": v }))
+        // Changed files under the same version: an update, but the number says nothing.
+        newer.then(|| json!({ "version": v.as_ref().filter(|v| r.version.as_ref() != Some(*v)) }))
     });
     // Only the organization's copy serves the plugin's API.
     let api = r.api.and_then(|a| serde_json::from_value::<Decl>(a).ok()).map(|d| match r.agent_id {
@@ -443,6 +462,11 @@ async fn fetch(st: &AppState, org: Uuid, repo: Uuid, name: &str) -> ApiResult<(P
     let tree = plugins::download(&src, false).await.map_err(AppError::Unavailable)?;
     let m = plugins::marketplace(&tree, &src).map_err(bad)?;
     let p = plugins::fetch_plugin(&tree, &m, name).await.map_err(bad)?;
+    // The list was read earlier, perhaps before this version came out. Without this it
+    // would go on showing the old one beside the plugin just installed.
+    if let Err(e) = store_catalog(st, repo, src, tree).await {
+        tracing::warn!("catalog of {source}: {e}");
+    }
     Ok((p, source))
 }
 
@@ -848,6 +872,14 @@ pub async fn org_remove(State(st): State<AppState>, actor: Actor, Path(pid): Pat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn older_versions_are_no_update() {
+        assert!(older("1.0.0", "1.1.0") && older("1.9", "1.10.0") && older("v1.0.0", "1.0.1"));
+        assert!(!older("1.1.0", "1.0.0") && !older("1.0", "1.0.0") && !older("1.0.0", "1.0.0"));
+        // No order to go by: any change counts as an update.
+        assert!(!older("1.0.0-beta", "1.0.0") && !older("main", "1.0.0"));
+    }
 
     #[test]
     fn merges_values() {
