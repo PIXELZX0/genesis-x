@@ -22,7 +22,7 @@ struct SkillsView: View {
     }
 
     var body: some View {
-        let org = app.org!
+        let org = app.screenOrg
         Remote(id: "\(org.id)-\(tick)", load: { try await app.api.get("/api/orgs/\(org.id)/skills") as SkillLibrary }) { lib, reload in
             let review = { (s: Skill) in s.status == "draft" || s.pending != nil }
             let rows = lib.skills.filter { tab == .drafts ? review($0) : tab == .unused ? Self.stale($0) : true }
@@ -87,7 +87,7 @@ struct SkillsView: View {
                     let ok = url.startAccessingSecurityScopedResource()
                     defer { if ok { url.stopAccessingSecurityScopedResource() } }
                     let md = try String(contentsOf: url, encoding: .utf8)
-                    let r: Created = try await app.api.post("/api/orgs/\(app.org!.id)/skills", ["skill_md": .string(md)] as JSONValue)
+                    let r: Created = try await app.api.post("/api/orgs/\(app.screenOrg.id)/skills", ["skill_md": .string(md)] as JSONValue)
                     tick += 1
                     opened = r.id
                 } catch {
@@ -131,7 +131,7 @@ private struct NewSkillView: View {
                 ToolbarItem(placement: .cancellationAction) { Button(t("common.cancel")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     ActionButton(action: {
-                        let r: Created = try await app.api.post("/api/orgs/\(app.org!.id)/skills", ["name": .string(name), "description": .string(description), "body": .string(text)] as JSONValue)
+                        let r: Created = try await app.api.post("/api/orgs/\(app.screenOrg.id)/skills", ["name": .string(name), "description": .string(description), "body": .string(text)] as JSONValue)
                         dismiss()
                         created(r.id)
                     }) { Text(t("skills.create")).bold() }
@@ -282,7 +282,7 @@ struct AutomationView: View {
     @State private var opened: String?
 
     var body: some View {
-        let org = app.org!
+        let org = app.screenOrg
         Remote(id: org.id, every: .seconds(10), load: { try await app.api.get("/api/orgs/\(org.id)/automation") as Automation }) { d, reload in
             List {
                 Section(t("automation.schedules")) {

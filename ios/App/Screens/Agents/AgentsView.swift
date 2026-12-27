@@ -8,7 +8,7 @@ struct AgentsView: View {
     @State private var creating = false
 
     var body: some View {
-        let org = app.org!
+        let org = app.screenOrg
         Remote(id: org.id, every: .seconds(10), load: { try await app.api.get("/api/orgs/\(org.id)/agents") as [Agent] }) { agents, reload in
             let items = agents.filter { query.isEmpty || ($0.name + $0.description + $0.model).localizedCaseInsensitiveContains(query) }
             List {
@@ -73,8 +73,8 @@ struct NewAgentView: View {
     var body: some View {
         SheetStack {
             Remote(load: { () async throws -> ([Provider], [Vm]) in
-                async let p: [Provider] = app.api.chatProviders(org: app.org!.id)
-                async let v: [Vm] = app.api.get("/api/orgs/\(app.org!.id)/vms")
+                async let p: [Provider] = app.api.chatProviders(org: app.screenOrg.id)
+                async let v: [Vm] = app.api.get("/api/orgs/\(app.screenOrg.id)/vms")
                 return try await (p, v)
             }) { data, _ in
                 form(providers: data.0, vms: data.1)
@@ -148,7 +148,7 @@ struct NewAgentView: View {
                         } else {
                             body["vm_ids"] = .array(picked.map { .string($0) })
                         }
-                        let a: Agent = try await app.api.post("/api/orgs/\(app.org!.id)/agents", JSONValue.object(body))
+                        let a: Agent = try await app.api.post("/api/orgs/\(app.screenOrg.id)/agents", JSONValue.object(body))
                         created = a.id
                     }) { Text(t("newAgent.create")).frame(maxWidth: .infinity) }
                     .buttonStyle(PrimaryButtonStyle(full: true))

@@ -28,7 +28,7 @@ struct TerminalPane: View {
             .frame(height: 30)
             .background(GX.surface.opacity(0.6))
             .overlay(alignment: .bottom) { Rectangle().fill(GX.border).frame(height: 1) }
-            TerminalHost(client: app.client!, vmId: vmId, state: $state, size: $size)
+            TerminalHost(client: app.api, vmId: vmId, state: $state, size: $size)
                 .id(nonce)
                 .background(GX.terminal)
         }

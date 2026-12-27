@@ -22,7 +22,7 @@ struct OverviewView: View {
     }
 
     var body: some View {
-        let org = app.org!
+        let org = app.screenOrg
         Remote(id: org.id, every: .seconds(5), load: { try await load(org.id) }) { b, reload in
             let unread = app.rooms.filter { $0.unread > 0 }
             let working = b.overview.runs.filter { $0.status == "running" || $0.status == "queued" }

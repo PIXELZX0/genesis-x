@@ -289,8 +289,8 @@ struct AgentSettingsView: View {
         let a = store.agent!
         let ro = a.can_manage == false
         Remote(load: { () async throws -> ([Provider], [MailServer]) in
-            async let p: [Provider] = app.api.chatProviders(org: app.org!.id)
-            let m: [MailServer] = (try? await app.api.get("/api/orgs/\(app.org!.id)/mail-servers")) ?? []
+            async let p: [Provider] = app.api.chatProviders(org: app.screenOrg.id)
+            let m: [MailServer] = (try? await app.api.get("/api/orgs/\(app.screenOrg.id)/mail-servers")) ?? []
             return (try await p, m)
         }) { data, _ in
             let (providers, mail) = data
@@ -418,7 +418,7 @@ struct AgentComputersView: View {
         let a = store.agent!
         let ids = a.vms.map(\.id)
         let def = a.vms.first(where: \.is_default)?.id
-        Remote(id: ids, load: { try await app.api.get("/api/orgs/\(app.org!.id)/vms") as [Vm] }) { vms, reload in
+        Remote(id: ids, load: { try await app.api.get("/api/orgs/\(app.screenOrg.id)/vms") as [Vm] }) { vms, reload in
             List {
                 Section {
                     if a.vms.isEmpty { Text(t("agent.noVmAttached")).foregroundStyle(GX.warn) }

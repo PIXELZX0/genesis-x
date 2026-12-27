@@ -16,8 +16,8 @@ struct AgentHarnessView: View {
         let a = store.agent!
         let ro = a.can_manage == false
         Remote(load: { () async throws -> ([Provider], [Agent]) in
-            async let p: [Provider] = app.api.chatProviders(org: app.org!.id)
-            async let g: [Agent] = app.api.get("/api/orgs/\(app.org!.id)/agents")
+            async let p: [Provider] = app.api.chatProviders(org: app.screenOrg.id)
+            async let g: [Agent] = app.api.get("/api/orgs/\(app.screenOrg.id)/agents")
             return try await (p, g)
         }) { data, _ in
             Form {

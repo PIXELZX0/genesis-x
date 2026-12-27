@@ -8,7 +8,7 @@ struct WidgetsView: View {
     @State private var making = false
 
     var body: some View {
-        let org = app.org!
+        let org = app.screenOrg
         Remote(id: org.id, every: .seconds(60), load: { try await app.api.widgets(org: org.id) }) { list, reload in
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
@@ -263,7 +263,7 @@ struct MakeWidgetSheet: View {
 
     var body: some View {
         NavigationStack {
-            Remote(load: { try await app.api.get("/api/orgs/\(app.org!.id)/agents") as [Agent] }) { agents, _ in
+            Remote(load: { try await app.api.get("/api/orgs/\(app.screenOrg.id)/agents") as [Agent] }) { agents, _ in
                 let picked = agent ?? agents.first?.id
                 List {
                     Section {

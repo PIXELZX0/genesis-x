@@ -18,7 +18,7 @@ struct ChatListView: View {
     @State private var opened: ChatTarget?
 
     var body: some View {
-        let org = app.org!
+        let org = app.screenOrg
         Remote(id: org.id, every: .seconds(5), load: { try await Self.agentRows(app.api, org: org.id) }) { sessions, reload in
             let q = query
             let agents = sessions.filter { q.isEmpty || ($0.agent + " " + $0.title).localizedCaseInsensitiveContains(q) }
@@ -283,7 +283,7 @@ struct NewChatView: View {
     }
 
     var agents: some View {
-        Remote(load: { try await app.api.get("/api/orgs/\(app.org!.id)/agents") as [Agent] }) { agents, _ in
+        Remote(load: { try await app.api.get("/api/orgs/\(app.screenOrg.id)/agents") as [Agent] }) { agents, _ in
             List {
                 if agents.isEmpty { Text(t("chat.noAgents")).font(.gx(14)).foregroundStyle(GX.text2).gxRow() }
                 ForEach(agents) { a in
@@ -319,7 +319,7 @@ struct NewChatView: View {
 
     func startRoom() async throws {
         struct Body: Encodable { let user_ids: [ID]; let name: String }
-        let r: Created = try await app.api.post("/api/orgs/\(app.org!.id)/rooms", Body(user_ids: Array(picked), name: name.trimmingCharacters(in: .whitespaces)))
+        let r: Created = try await app.api.post("/api/orgs/\(app.screenOrg.id)/rooms", Body(user_ids: Array(picked), name: name.trimmingCharacters(in: .whitespaces)))
         dismiss()
         started(.room(r.id))
     }
@@ -333,7 +333,7 @@ struct PeoplePicker: View {
     @State private var query = ""
 
     var body: some View {
-        Remote(load: { try await app.api.get("/api/orgs/\(app.org!.id)/members") as [Member] }) { members, _ in
+        Remote(load: { try await app.api.get("/api/orgs/\(app.screenOrg.id)/members") as [Member] }) { members, _ in
             let people = members.filter {
                 $0.user_id != app.me?.id && !excluding.contains($0.user_id)
                     && (query.isEmpty || ($0.name + " " + $0.email).localizedCaseInsensitiveContains(query))

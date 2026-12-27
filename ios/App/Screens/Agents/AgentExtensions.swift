@@ -21,7 +21,7 @@ struct AgentSkillsView: View {
     var body: some View {
         let a = store.agent!
         let ro = a.can_manage == false
-        Remote(load: { try await app.api.get("/api/orgs/\(app.org!.id)/skills") as SkillLibrary }) { lib, _ in
+        Remote(load: { try await app.api.get("/api/orgs/\(app.screenOrg.id)/skills") as SkillLibrary }) { lib, _ in
             let published = lib.skills.filter { $0.status == "active" }
             Form {
                 Section {

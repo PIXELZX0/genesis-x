@@ -764,7 +764,7 @@ struct AgentSchedulesView: View {
     @State private var opened: String?
 
     var body: some View {
-        Remote(id: tick, load: { try await app.api.get("/api/orgs/\(app.org!.id)/automation") as Automation }) { auto, reload in
+        Remote(id: tick, load: { try await app.api.get("/api/orgs/\(app.screenOrg.id)/automation") as Automation }) { auto, reload in
             let mine = auto.schedules.filter { $0.agent_id == agent.id }
             List {
                 if mine.isEmpty { EmptyState(title: t("automation.noSchedules"), message: t("sched.noneBody"), systemImage: "timer").gxRow() }
@@ -894,7 +894,7 @@ struct AgentWebhooksView: View {
     @State private var tick = 0
 
     var body: some View {
-        Remote(id: tick, load: { try await app.api.get("/api/orgs/\(app.org!.id)/automation") as Automation }) { auto, reload in
+        Remote(id: tick, load: { try await app.api.get("/api/orgs/\(app.screenOrg.id)/automation") as Automation }) { auto, reload in
             let mine = auto.webhooks.filter { $0.agent_id == agent.id }
             List {
                 if mine.isEmpty { EmptyState(title: t("automation.noWebhooks"), message: t("hook.noneBody"), systemImage: "link").gxRow() }

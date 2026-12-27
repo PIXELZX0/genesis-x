@@ -62,8 +62,12 @@ final class AppModel {
     private(set) var phase: Phase = .launching
     private(set) var servers: [SavedServer] = []
     private(set) var current: SavedServer?
-    private(set) var client: GXClient?
-    private(set) var me: Me?
+    private(set) var client: GXClient? { didSet { if let client { lastClient = client } } }
+    private(set) var me: Me? { didSet { if let me { lastMe = me } } }
+    /// Who was signed in last. Signing out or an expired session clears `client` and `me`
+    /// while screens (and sheets over them) may still draw or load once more.
+    @ObservationIgnored private var lastClient: GXClient?
+    @ObservationIgnored private var lastMe: Me?
     private(set) var orgId: String?
     /// Approvals waiting for the signed-in person, for badges.
     var pendingApprovals = 0
@@ -103,10 +107,16 @@ final class AppModel {
         }
     }
 
-    /// The signed-in client. Only screens shown in the `.ready` phase use it.
-    var api: GXClient { client! }
+    /// The signed-in client, for screens shown in the `.ready` phase. On their way out they
+    /// get the one they had.
+    var api: GXClient { client ?? lastClient! }
 
-    var org: Me.Org? { me?.orgs.first { $0.id == orgId } ?? me?.orgs.first }
+    var org: Me.Org? { org(in: me) }
+    /// The organization for screens shown in the `.ready` phase: on their way out the one
+    /// they had, and one without an id for a person who is in none.
+    var screenOrg: Me.Org { org ?? org(in: lastMe) ?? Me.Org(id: "", name: "", role: .member, teams: []) }
+
+    private func org(in m: Me?) -> Me.Org? { m?.orgs.first { $0.id == orgId } ?? m?.orgs.first }
     var isAdmin: Bool { org?.isAdmin ?? false }
     var isSuperadmin: Bool { me?.is_superadmin ?? false }
     var usesAPIKey: Bool { client?.auth?.isAPIKey ?? false }
@@ -310,6 +320,8 @@ final class AppModel {
         DeviceBridge.shared.stop()
         #endif
         let url = current?.url
+        // The main screens go at once, not when the server has answered.
+        phase = .launching
         if SharedAccount.load()?.url == url {
             SharedAccount.clear()
             reloadWidgets()
@@ -353,6 +365,8 @@ final class AppModel {
         DeviceBridge.shared.stop()
         #endif
         let url = s.url
+        // The main screens go at once, not when the server has answered.
+        phase = .launching
         client = nil
         me = nil
         current = nil
@@ -423,7 +437,7 @@ final class AppModel {
     /// chat you started is reopened, or a new one made.
     func openChat(agent: ID) async throws -> ID {
         if let s: Created = try? await api.post("/api/agents/\(agent)/chat") { return s.id }
-        let past: [SessionListItem] = (try? await api.get("/api/orgs/\(org!.id)/sessions", query: ["agent": agent, "limit": "30"])) ?? []
+        let past: [SessionListItem] = (try? await api.get("/api/orgs/\(screenOrg.id)/sessions", query: ["agent": agent, "limit": "30"])) ?? []
         if let mine = past.first(where: { $0.kind == "chat" && $0.mine == true && $0.agent_id == agent }) { return mine.id }
         let s: Created = try await api.post("/api/agents/\(agent)/sessions")
         return s.id

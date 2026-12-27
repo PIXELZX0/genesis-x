@@ -17,6 +17,13 @@ public struct Me: Codable, Hashable, Sendable {
         public let role: OrgRole
         public let teams: [Team]
         public var isAdmin: Bool { role == .owner || role == .admin }
+
+        public init(id: ID, name: String, role: OrgRole, teams: [Team]) {
+            self.id = id
+            self.name = name
+            self.role = role
+            self.teams = teams
+        }
     }
 
     public struct Team: Codable, Hashable, Sendable, Identifiable {

@@ -9,7 +9,7 @@ struct ApprovalsView: View {
     @State private var tab: Tab = .pending
 
     var body: some View {
-        let org = app.org!
+        let org = app.screenOrg
         VStack(spacing: 0) {
             Picker("", selection: $tab) {
                 Text(app.pendingApprovals > 0 ? "\(t("approvals.pending")) · \(app.pendingApprovals)" : t("approvals.pending")).tag(Tab.pending)

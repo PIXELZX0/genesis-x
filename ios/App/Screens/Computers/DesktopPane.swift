@@ -20,7 +20,7 @@ struct DesktopPane: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                VNCHost(client: app.client!, vmId: vmId, state: $state, bridge: $bridge).id(nonce)
+                VNCHost(client: app.api, vmId: vmId, state: $state, bridge: $bridge).id(nonce)
                 if state != .open {
                     VStack(spacing: 8) {
                         Image(systemName: "display").font(.system(size: 20)).foregroundStyle(GX.text3)

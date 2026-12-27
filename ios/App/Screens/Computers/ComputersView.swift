@@ -9,7 +9,7 @@ struct ComputersView: View {
     @State private var creating = false
 
     var body: some View {
-        let org = app.org!
+        let org = app.screenOrg
         Remote(id: org.id, every: .seconds(5), load: { try await app.api.get("/api/orgs/\(org.id)/vms") as [Vm] }) { vms, reload in
             let rows = vms.filter { (filter == "all" || $0.status == filter) && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) }
             List {
@@ -92,7 +92,7 @@ struct NewComputerView: View {
     var body: some View {
         SheetStack {
             Remote(load: { () async throws -> ([Agent], [NodeInfo]) in
-                async let a: [Agent] = app.api.get("/api/orgs/\(app.org!.id)/agents")
+                async let a: [Agent] = app.api.get("/api/orgs/\(app.screenOrg.id)/agents")
                 let n: [NodeInfo] = app.isSuperadmin ? ((try? await app.api.get("/api/nodes")) ?? []) : []
                 return (try await a, n)
             }) { data, _ in form(agents: data.0, nodes: data.1) }
@@ -197,7 +197,7 @@ struct NewComputerView: View {
             "kind": .string(kind), "image": kind == "container" && desktop ? (app.me?.desktop_image).map { .string($0) } ?? .null : .null,
             "cpus": .number(s.cpus), "memory_mb": .number(Double(s.memory)), "node_id": n.isEmpty ? .null : .string(n),
         ]
-        let vm: Vm = try await app.api.post("/api/orgs/\(app.org!.id)/vms", body)
+        let vm: Vm = try await app.api.post("/api/orgs/\(app.screenOrg.id)/vms", body)
         if let a = agents.first(where: { $0.id == agent }) {
             let ids = a.vms.map(\.id) + [vm.id]
             let def = a.vms.first(where: \.is_default)?.id

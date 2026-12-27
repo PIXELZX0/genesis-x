@@ -216,7 +216,7 @@ struct ForwardSheet: View {
                 }
             }
             .task {
-                agents = (try? await app.api.get("/api/orgs/\(app.org!.id)/agents") as [Agent]) ?? []
+                agents = (try? await app.api.get("/api/orgs/\(app.screenOrg.id)/agents") as [Agent]) ?? []
                 await app.reloadRooms()
             }
         }

@@ -10,7 +10,7 @@ struct VaultView: View {
     @State private var tick = 0
 
     var body: some View {
-        let org = app.org!
+        let org = app.screenOrg
         VaultGate {
             list(org)
         }
@@ -390,7 +390,7 @@ struct VaultEditView: View {
 
     var body: some View {
         SheetStack {
-            Remote(load: { try await app.api.get("/api/orgs/\(app.org!.id)/agents") as [Agent] }) { all, _ in
+            Remote(load: { try await app.api.get("/api/orgs/\(app.screenOrg.id)/agents") as [Agent] }) { all, _ in
                 let mine = all.filter { $0.can_manage != false }
                 form(mine)
             }
@@ -543,7 +543,7 @@ struct VaultEditView: View {
         } else {
             input.kind = kind
             input.agents = Array(agents)
-            _ = try await app.api.createVaultItem(org: app.org!.id, input)
+            _ = try await app.api.createVaultItem(org: app.screenOrg.id, input)
         }
         dismiss()
     }
@@ -559,7 +559,7 @@ private struct VaultGrantView: View {
 
     var body: some View {
         SheetStack {
-            Remote(load: { try await app.api.get("/api/orgs/\(app.org!.id)/agents") as [Agent] }) { all, _ in
+            Remote(load: { try await app.api.get("/api/orgs/\(app.screenOrg.id)/agents") as [Agent] }) { all, _ in
                 let mine = all.filter { $0.can_manage != false }
                 Form {
                     Section {
@@ -654,7 +654,7 @@ private struct AgentVaultPick: View {
 
     var body: some View {
         SheetStack {
-            Remote(load: { try await app.api.vault(org: app.org!.id) }) { all, _ in
+            Remote(load: { try await app.api.vault(org: app.screenOrg.id) }) { all, _ in
                 let mine = all.filter(\.can_manage)
                 Form {
                     if mine.isEmpty { EmptyState(title: t("vault.none"), message: t("vault.noneBody"), systemImage: "lock") }
