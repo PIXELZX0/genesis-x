@@ -6,6 +6,7 @@ import { api, del, patch, post, type CatalogPlugin, type InstalledPlugin, type P
 import { VarRow } from '../components/AgentPlugins'
 import { InstallPluginModal } from '../components/InstallPlugin'
 import { PluginApiModal, apiNeedsSetup } from '../components/PluginApi'
+import { PluginSettingsModal } from '../components/PluginSettings'
 import { Page } from '../components/Page'
 import { askConfirm } from '../components/dialogs'
 import { Button, Dot, Empty, ErrorText, Input, PageHeader, Panel, SearchBox, Tag, Toggle, cx } from '../components/ui'
@@ -38,6 +39,10 @@ export default function Plugins() {
   const repos = usePluginRepos()
   const [q, setQ] = useState('')
   const [installing, setInstalling] = useState<{ repo: PluginRepo; plugin: CatalogPlugin } | null>(null)
+  const [settings, setSettings] = useState<{ repo: string; plugin: string } | null>(null)
+  // Read from the list, so the window follows changes and closes with the last copy.
+  const setRepo = repos.data?.find((r) => r.id === settings?.repo)
+  const setPlugin = setRepo?.plugins.find((p) => p.name === settings?.plugin && isInstalled(p))
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ['plugin-repos', org.id] })
     qc.invalidateQueries({ queryKey: ['org-plugins', org.id] })
@@ -63,13 +68,25 @@ export default function Plugins() {
               </Empty>
             </Panel>
           )}
-          {repos.data?.map((r) => <RepoSection key={r.id} repo={r} q={q} onInstall={(plugin) => setInstalling({ repo: r, plugin })} />)}
+          {repos.data?.map((r) => <RepoSection key={r.id} repo={r} q={q} forAgent={forAgent} onInstall={(plugin) => setInstalling({ repo: r, plugin })} onSettings={(plugin) => setSettings({ repo: r.id, plugin: plugin.name })} />)}
         </div>
         <div className="sticky top-0 flex flex-col gap-4">
           <OrgPlugins isAdmin={isAdmin} onChange={refresh} />
           <Repositories repos={repos.data ?? []} isAdmin={isAdmin} onChange={refresh} />
         </div>
       </div>
+      {setRepo && setPlugin && !installing && (
+        <PluginSettingsModal
+          repo={setRepo}
+          plugin={setPlugin}
+          onInstall={() => {
+            setSettings(null)
+            setInstalling({ repo: setRepo, plugin: setPlugin })
+          }}
+          onChange={refresh}
+          onClose={() => setSettings(null)}
+        />
+      )}
       {installing && (
         <InstallPluginModal
           repo={installing.repo}
@@ -87,7 +104,9 @@ export default function Plugins() {
   )
 }
 
-function RepoSection({ repo, q, onInstall }: { repo: PluginRepo; q: string; onInstall: (p: CatalogPlugin) => void }) {
+const isInstalled = (p: CatalogPlugin) => !!p.installed_for_org || p.installed_on.length > 0
+
+function RepoSection({ repo, q, forAgent, onInstall, onSettings }: { repo: PluginRepo; q: string; forAgent?: string; onInstall: (p: CatalogPlugin) => void; onSettings: (p: CatalogPlugin) => void }) {
   const [all, setAll] = useState(false)
   const found = repo.plugins.filter((p) => matches(p, q))
   if (q && found.length === 0) return null
@@ -108,7 +127,8 @@ function RepoSection({ repo, q, onInstall }: { repo: PluginRepo; q: string; onIn
       {repo.plugins.length === 0 && !repo.error && <p className="text-[13px] text-fg-3">{t('plugins.emptyRepo')}</p>}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {shown.map((p) => (
-          <PluginCard key={p.name} plugin={p} onInstall={() => onInstall(p)} />
+          // Someone who comes from an agent's page still installs what that agent does not have.
+          <PluginCard key={p.name} plugin={p} installed={isInstalled(p) && (!forAgent || !!p.installed_for_org || p.installed_on.some((a) => a.id === forAgent))} onInstall={() => onInstall(p)} onSettings={() => onSettings(p)} />
         ))}
       </div>
       {!q && !all && found.length > FOLD && (
@@ -136,7 +156,7 @@ export function offerTags(p: { skills: unknown[]; mcp: unknown[]; vars: unknown[
   return tags
 }
 
-function PluginCard({ plugin: p, onInstall }: { plugin: CatalogPlugin; onInstall: () => void }) {
+function PluginCard({ plugin: p, installed, onInstall, onSettings }: { plugin: CatalogPlugin; installed: boolean; onInstall: () => void; onSettings: () => void }) {
   const on = p.installed_on
   return (
     <div className="flex min-w-0 flex-col gap-3 rounded-ui border border-line p-4">
@@ -166,9 +186,15 @@ function PluginCard({ plugin: p, onInstall }: { plugin: CatalogPlugin; onInstall
             </span>
           )}
         </div>
-        <Button size="sm" variant="primary" icon={<Plus size={13} />} disabled={!!p.error} onClick={onInstall}>
-          {t('plugins.install')}
-        </Button>
+        {installed ? (
+          <Button size="sm" onClick={onSettings}>
+            {t('plugins.settingsButton')}
+          </Button>
+        ) : (
+          <Button size="sm" variant="primary" icon={<Plus size={13} />} disabled={!!p.error} onClick={onInstall}>
+            {t('plugins.install')}
+          </Button>
+        )}
       </div>
     </div>
   )

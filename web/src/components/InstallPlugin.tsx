@@ -6,6 +6,14 @@ import { useOrg } from '../ctx'
 import { t, tr } from '../i18n'
 import { Button, Checkbox, ErrorText, Field, Input, Modal, Tag, cx } from './ui'
 
+/** Whether a plugin works only from the organization's copy, and whether installing it here goes to the whole organization.
+ *  A channel also works from an agent's own copy, which is all someone who is no admin can install. */
+export function installsForOrg(p: CatalogPlugin, isAdmin: boolean) {
+  const orgOnly = (p.providers ?? []).length > 0 || !!p.api || !!p.panel
+  const global = orgOnly || (p.channels ?? []).length > 0
+  return { orgOnly, global, forOrg: global && (isAdmin || orgOnly) }
+}
+
 /** Install a repository's plugin on one or more agents, or (admins) for the whole organization.
  *  Plugins with accounts, such as Matrix, model providers, an API or something for the panel
  *  are the organization's: they go to all of it without asking where. */
@@ -14,11 +22,9 @@ export function InstallPluginModal({ repo, plugin: p, preselect, onClose, onDone
   const agents = useQuery({ queryKey: ['agents', org.id], queryFn: () => api<Agent[]>(`/api/orgs/${org.id}/agents`) })
   const installed = new Set(p.installed_on.map((a) => a.id))
   const [picked, setPicked] = useState<Set<string>>(() => new Set(preselect && !installed.has(preselect) ? [preselect] : []))
-  // Works only from the organization's copy; a channel also from an agent's own, which is all someone who is no admin can install.
-  const orgOnly = (p.providers ?? []).length > 0 || !!p.api || !!p.panel
-  const global = orgOnly || (p.channels ?? []).length > 0
+  const { global, forOrg } = installsForOrg(p, isAdmin)
   const [chosen, setScope] = useState<'org' | 'agents'>('agents')
-  const scope = global && (isAdmin || orgOnly) ? 'org' : chosen
+  const scope = forOrg ? 'org' : chosen
   const blocked = scope === 'org' && (!isAdmin || !!p.installed_for_org)
   const [env, setEnv] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
