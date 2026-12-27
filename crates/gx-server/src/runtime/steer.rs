@@ -30,6 +30,8 @@ pub async fn queue(
     if interrupt {
         st.runtime.interrupt(session);
     }
+    // The run may be waiting for its subagents.
+    st.runtime.reports.notify_waiters();
     Ok(id)
 }
 

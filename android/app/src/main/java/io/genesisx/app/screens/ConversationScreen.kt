@@ -359,7 +359,7 @@ private fun TranscriptRow(model: ConversationModel, s: ConversationState, item: 
         }
         is TranscriptItem.Delegate -> {
             val run = model.children[item.id]
-            ToolCard(item.id, "delegate_task", item.input, results[item.id], s.live[item.id], null, null)
+            ToolCard(item.id, "delegate_task", item.input, results[item.id], s.live[item.id]?.takeUnless { ConversationState.isStillWorking(it.result?.text) }, null, null)
             run?.let { r -> Banner(t("chat.planSubagent", "agent" to r.agent) + " · " + io.genesisx.app.core.L.tr("status", r.status), t("chat.openSession")) { nav.push(Route.Conversation(r.id)) } }
         }
         is TranscriptItem.SentFiles -> {

@@ -1230,9 +1230,12 @@ function SentFiles({ tool, input, result, live }: { tool: string; input: Record<
 }
 
 /** A delegate_task call: the subagent's task, its progress and its answer. */
-function DelegateCard({ input, result, child }: { input: Record<string, unknown>; result?: Extract<Block, { type: 'tool_result' }>; child?: SubagentRun }) {
+function DelegateCard({ input, result: given, child }: { input: Record<string, unknown>; result?: Extract<Block, { type: 'tool_result' }>; child?: SubagentRun }) {
   const [open, setOpen] = useState(false)
-  const text = result?.content.filter((p) => p.type === 'text').map((p) => (p as { text: string }).text).join('\n') ?? ''
+  const said = given?.content.filter((p) => p.type === 'text').map((p) => (p as { text: string }).text).join('\n') ?? ''
+  // The call was answered while the subagent goes on; its result takes this one's place.
+  const going = said.startsWith('This subagent is still working.')
+  const [result, text] = going ? [undefined, ''] : [given, said]
   const answer = result?.is_error ? text : text.replace(/^.*?\n\n/s, '')
   const status = result ? (result.is_error ? 'error' : 'done') : child ? (child.status === 'running' ? 'running' : child.status) : 'running'
   const tone = status === 'running' ? 'text-run' : status === 'error' ? 'text-err' : 'text-ok'

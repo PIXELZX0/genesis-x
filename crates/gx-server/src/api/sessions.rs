@@ -358,6 +358,7 @@ pub async fn delete(State(st): State<AppState>, actor: Actor, Path(id): Path<Uui
         return Err(crate::error::forbidden());
     }
     st.runtime.cancel(id);
+    runtime::delegate::stop_all(&st, id).await;
     sqlx::query("DELETE FROM sessions WHERE id = $1").bind(id).execute(&st.db).await?;
     Ok(Json(json!({ "ok": true })))
 }

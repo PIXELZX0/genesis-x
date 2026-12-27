@@ -196,9 +196,11 @@ Every agent has `update_plan`. For work with three or more steps, the agent sets
 
 ### Subagents
 
-Turn on **Delegate tasks** on the Harness tab and the agent gets a `delegate_task` tool: it hands a self-contained task to a subagent with a fresh context and waits for the answer, which becomes the tool's result. Several calls in one turn run in parallel (up to 4 per session). A subagent is a copy of the agent, or one of the **other agents it may delegate to**, running on that agent's computers.
+Turn on **Delegate tasks** on the Harness tab and the agent gets a `delegate_task` tool: it hands a self-contained task to a subagent with a fresh context and gets the answer as the tool's result. Several calls in one turn run in parallel (up to 4 per session). A subagent is a copy of the agent, or one of the **other agents it may delegate to**, running on that agent's computers.
 
 A subagent gets only the tool groups the call asks for (never more than its agent has), cannot create or destroy computers, write skills or delegate again, and refuses calls its policy would hold for approval, so the parent can make them instead. It stops at **Turns per subagent** (default 30; -1 for no limit) or **Tokens per subagent**; the agent may give a single task fewer turns, but not when there is no limit; its tokens count toward its agent's daily budget. Stopping the parent stops its subagents.
+
+The agent does not wait for all of them. When the first subagent of a turn ends (and the turn's other tool calls are done), the agent goes on with that result. The others keep working, and each result reaches the agent at its next step after it is there. If the agent has nothing to do meanwhile, its run stays open and waits for the next result, or for a message from you. **Interrupt now** does not stop subagents either; **Stop** stops the agent and all of them, and an agent that runs into its turn or token limit stops them too. While the agent waits for an approval, its subagents go on.
 
 In the chat a delegated task shows its progress and answer, with a link to the subagent's own session (read-only; subagent sessions are not listed under Conversations).
 

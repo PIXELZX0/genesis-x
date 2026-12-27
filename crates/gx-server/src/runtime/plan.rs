@@ -186,6 +186,12 @@ pub async fn check_step(st: &AppState, session: Uuid, step: i64) -> Result<(), S
     Ok(())
 }
 
+/// The step (1-based) the `delegate_task` call `call` works on.
+pub async fn step_of(st: &AppState, session: Uuid, call: &str) -> Option<i64> {
+    let plan = get(st, session).await?;
+    plan.steps.iter().position(|s| s.call.as_deref() == Some(call)).map(|i| i as i64 + 1)
+}
+
 /// Set one step's status (and the subagent call working on it), in one statement so
 /// subagents finishing together do not overwrite each other.
 pub async fn mark(st: &AppState, session: Uuid, step: i64, status: Status, call: &str, note: Option<&str>) {

@@ -111,6 +111,10 @@ pub struct Runtime {
     /// Delegate calls (session, call id) whose subagent stopped for the restart: they
     /// get no result now, so the call is made again (and goes on) afterwards.
     parked: Mutex<HashSet<(Uuid, String)>>,
+    /// The delegate calls of each session's turn, while they run.
+    turns: Mutex<HashMap<Uuid, std::sync::Arc<delegate::Turn>>>,
+    /// Wakes the runs that wait for a subagent: a result or a message is there.
+    reports: Notify,
 }
 
 impl Runtime {
@@ -235,6 +239,7 @@ pub async fn stop(st: &AppState, session: Uuid, by: Option<Uuid>) -> ApiResult<(
         .bind(session)
         .execute(&st.db)
         .await?;
+    delegate::stop_all(st, session).await;
     let denied = approvals::deny_pending(st, session, by, "Cancelled.").await?;
     if !running {
         sqlx::query(
@@ -350,10 +355,25 @@ pub async fn recover(st: &AppState) -> anyhow::Result<()> {
     .bind(INTERRUPTED)
     .execute(&st.db)
     .await?;
+    // Subagents that go on by themselves: those of a run that waits for a person go on
+    // now, those of a queued run with it, and those of a run that is over stop.
+    let parents: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT DISTINCT p.id, p.status FROM sessions c JOIN sessions p ON p.id = c.parent_session_id
+         WHERE c.report_due AND c.report IS NULL AND p.status NOT IN ('running', 'queued')",
+    )
+    .fetch_all(&st.db)
+    .await?;
+    for (parent, status) in parents {
+        if status == "waiting" {
+            delegate::resume(st, parent).await;
+        } else {
+            delegate::stop_all(st, parent).await;
+        }
+    }
     // Subagents of runs that are over, which no call will go on with.
     sqlx::query(
         "UPDATE sessions c SET status = 'idle' FROM sessions p
-         WHERE c.parent_session_id = p.id AND c.kind = 'delegate' AND c.status IN ('running', 'queued')
+         WHERE c.parent_session_id = p.id AND c.kind = 'delegate' AND c.status IN ('running', 'queued') AND NOT c.report_due
            AND p.status NOT IN ('running', 'queued')",
     )
     .execute(&st.db)
@@ -463,6 +483,10 @@ async fn run_task(st: &AppState, task: Uuid, session: Uuid) {
     .execute(&st.db)
     .await;
     st.runtime.steps.lock().expect("lock").remove(&session);
+    if matches!(outcome, Ok(Outcome::Cancelled) | Err(_)) {
+        // Nobody would read what they find. (A run that waits for a person goes on.)
+        delegate::stop_all(st, session).await;
+    }
     if matches!(outcome, Ok(Outcome::Parked)) {
         park(st, session).await;
     } else if finish(st, session, &outcome).await == "waiting" {
@@ -773,6 +797,7 @@ fn request_messages(
         }
         out.push(m);
     }
+    delegate::late_results(&mut out);
     normalize(out)
 }
 
@@ -1057,6 +1082,7 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
 
     let limits: Option<delegate::Limits> = sess.limits.and_then(|v| serde_json::from_value(v).ok());
     let ctx = tools::AgentCtx::load(st, sess.agent_id, session, &sess.kind, limits.as_ref()).await?;
+    delegate::resume(st, session).await;
     let harness = ctx.agent.harness();
     let mut compaction = compact::latest(st, session).await.map_err(re)?;
     let from = compaction.as_ref().map_or(i64::MIN, |c| c.through);
@@ -1106,7 +1132,15 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
             history.push((id, m));
         }
     } else if history.last().is_some_and(|(_, m)| m.role == Role::Assistant) && !steer::has_pending(st, session).await {
-        return Ok(Outcome::Done);
+        // Unless the restart came while the run waited for its subagents.
+        if !delegate::pending(st, session).await {
+            return Ok(Outcome::Done);
+        }
+        match delegate::wait(st, session, cancel).await {
+            delegate::Waited::News => {}
+            delegate::Waited::Cancelled => return Ok(Outcome::Cancelled),
+            delegate::Waited::Parked => return Ok(Outcome::Parked),
+        }
     }
     // The agent's model rule or its own model, then its fallbacks. Once a run moves on to
     // another model it stays there; the next run starts from the first again.
@@ -1144,7 +1178,9 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
             return Ok(Outcome::Parked);
         }
         check_budget(st, session, sess.agent_id, &harness).await?;
-        // Messages sent while the run was going reach the model now.
+        // Results of subagents that ended since, then messages sent while the run was
+        // going, reach the model now.
+        history.extend(delegate::deliver(st, session).await.map_err(re)?);
         let steering = steer::take(st, session).await.map_err(re)?;
         if !steering.is_empty() {
             let m = Message { role: Role::User, content: steering };
@@ -1303,6 +1339,13 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
                 if steer::has_pending(st, session).await {
                     continue;
                 }
+                if delegate::pending(st, session).await {
+                    match delegate::wait(st, session, cancel).await {
+                        delegate::Waited::News => continue,
+                        delegate::Waited::Cancelled => return Ok(Outcome::Cancelled),
+                        delegate::Waited::Parked => return Ok(Outcome::Parked),
+                    }
+                }
                 return Ok(Outcome::Done);
             }
             _ => {}
@@ -1373,6 +1416,8 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
 /// call with a refusal does not run and gets it as an error result. None when the run
 /// was cancelled (the cancellation is stored as the calls' results). An interrupted
 /// step (`step`) ends the calls still running with an error result and keeps the rest.
+/// The first subagent to end answers the turn's other delegate calls too, as does an
+/// interrupt: those subagents go on and report later (see [`delegate`]).
 /// When the server stops, a delegate call that did not finish has no result in the
 /// message: the run makes it again afterwards, and the subagent goes on.
 async fn run_calls(
@@ -1385,15 +1430,20 @@ async fn run_calls(
     step: Option<&CancellationToken>,
 ) -> Result<Option<Message>, RunError> {
     let ids: Vec<String> = calls.iter().map(|c| c.0.clone()).collect();
+    let others = calls.iter().filter(|c| c.1 != delegate::TOOL).count();
+    let release = step.map(|s| s.child_token()).unwrap_or_default();
+    let turn = std::sync::Arc::new(delegate::Turn::new(others, release));
+    st.runtime.turns.lock().expect("lock").insert(session, turn.clone());
+    let turn = &turn;
     let exec = futures::future::join_all(calls.into_iter().zip(refusals).map(|((id, name, input), refuse)| async move {
-        let interrupted = async {
-            match step {
-                Some(t) => t.cancelled().await,
-                None => std::future::pending().await,
-            }
-        };
         let tid = id.clone();
         let delegated = name == delegate::TOOL;
+        let interrupted = async {
+            match step {
+                Some(t) if !delegated => t.cancelled().await,
+                _ => std::future::pending().await,
+            }
+        };
         let ended = |text: &str| {
             st.runtime.emit(session, json!({ "type": "tool_result", "id": tid, "text": text, "images": [], "is_error": true, "duration_ms": 0 }));
             ContentBlock::ToolResult { tool_use_id: tid.clone(), content: vec![gx_llm::ToolResultPart::Text { text: text.into() }], is_error: true }
@@ -1404,16 +1454,20 @@ async fn run_calls(
             _ = st.runtime.cut.cancelled() => (!delegated).then(|| ended("The server restarted before this call finished (it may still be running on the computer); check before doing it again.")),
         };
         let parked = st.runtime.parked.lock().expect("lock").remove(&(session, tid));
+        if !delegated {
+            turn.other_ended();
+        }
         r.filter(|_| !parked)
     }));
-    tokio::select! {
+    let r = tokio::select! {
         r = exec => Ok(Some(Message { role: Role::User, content: r.into_iter().flatten().collect() })),
         _ = cancel.cancelled() => {
             let m = error_results(&ids, "Cancelled by the user.");
-            save_message(st, session, &m).await.map_err(re)?;
-            Ok(None)
+            save_message(st, session, &m).await.map(|_| None).map_err(re)
         }
-    }
+    };
+    st.runtime.turns.lock().expect("lock").remove(&session);
+    r
 }
 
 type Turn = (Vec<ContentBlock>, StopReason, gx_llm::Usage);

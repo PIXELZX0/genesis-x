@@ -37,6 +37,13 @@ class ConversationTest {
         assertEquals(false, st.results["t1"]?.second)
     }
 
+    @Test fun subagentResultTakesThePlaceOfStillWorking() {
+        fun result(id: Int, text: String) = """{"type":"message","message":{"id":$id,"role":"user","content":[{"type":"tool_result","tool_use_id":"d","content":[{"type":"text","text":"$text"}],"is_error":false}]}}"""
+        val st = ConversationState().load(detail).feed(result(5, "This subagent is still working. Its result comes later."))
+        assertEquals(null, st.results["d"])
+        assertEquals("Yuna finished", st.feed(result(6, "Yuna finished")).results["d"]?.first?.first()?.text)
+    }
+
     @Test fun voiceMessageIsASentFile() {
         val st = ConversationState().load(detail).feed(
             """{"type":"message","message":{"id":5,"role":"assistant","content":[{"type":"tool_use","id":"v","name":"speak","input":{"text":"Done."}}]}}""",

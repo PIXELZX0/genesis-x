@@ -169,7 +169,7 @@ data class ConversationState(
     /** Results of tool calls, by call id, from the stored messages. */
     val results: Map<String, Pair<List<ToolResultPart>, Boolean>>
         get() = buildMap {
-            for (m in messages) for (b in m.blocks) if (b is Block.ToolResult) put(b.toolUseId, b.content to b.isError)
+            for (m in messages) for (b in m.blocks) if (b is Block.ToolResult && !isStillWorking(b.content.firstOrNull()?.text)) put(b.toolUseId, b.content to b.isError)
         }
 
     /** Calls the stream reported that no stored message has yet, oldest first. */
@@ -285,6 +285,12 @@ data class ConversationState(
     }
 
     companion object {
+        /**
+         * Whether a `delegate_task` call was answered while its subagent goes on. The
+         * subagent's result later takes this one's place.
+         */
+        fun isStillWorking(text: String?) = text?.startsWith("This subagent is still working.") == true
+
         /** An artifact call that makes a version (not one that only reads it). */
         fun isArtifactCall(name: String, input: JsonObject?) = name == "artifact" && input?.str("action") != "view"
 

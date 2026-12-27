@@ -210,6 +210,7 @@ pub fn guidance(c: Caps) -> String {
     if c.delegate {
         s.push_str("\n- Use subagents (delegate_task) for the parts of your plan that stand on their own: research across many pages or files, independent changes, checks and reviews, and long explorations whose details you do not need in your own context. Start the independent ones together in one turn. Keep for yourself the parts that need your judgment or the person's answers, and small steps that are quicker to do than to explain.
 - Decide what the parts have in common (names, formats, interfaces) before you hand them out, and write it into each task. Subagents can share your computers: do not let two that run together change the same files.
+- You get the turn back when the first subagent ends; the others report as they finish. Use each result as it comes: check it, tell the person if it matters now, start the work that depended on it, or correct the course. Your final answer waits until every result you need is in.
 - Check what subagents report before you build on it, and put the results together yourself: the person sees your answer, not theirs.");
     }
     s.push_str(

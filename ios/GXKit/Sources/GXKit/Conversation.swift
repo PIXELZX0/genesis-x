@@ -162,7 +162,7 @@ public struct ConversationState: Sendable {
         var m: [String: (content: [ToolResultPart], isError: Bool)] = [:]
         for msg in messages {
             for b in msg.content {
-                if case .toolResult(let id, let content, let err) = b { m[id] = (content, err) }
+                if case .toolResult(let id, let content, let err) = b, !Self.isStillWorking(content) { m[id] = (content, err) }
             }
         }
         return m
@@ -227,6 +227,12 @@ public struct ConversationState: Sendable {
         guard input["to"]?.string == nil, input["action"]?.string != "list", input["text"]?.string != nil else { return false }
         guard let isError = results[id]?.isError ?? live[id]?.result?.isError else { return false }
         return !isError
+    }
+
+    /// Whether a `delegate_task` call was answered while its subagent goes on. The subagent's
+    /// result later takes this one's place.
+    public static func isStillWorking(_ content: [ToolResultPart]) -> Bool {
+        content.first?.text?.hasPrefix("This subagent is still working.") ?? false
     }
 
     /// `after`: leave out messages up to this id (what a fork copied, shown where it was first said).

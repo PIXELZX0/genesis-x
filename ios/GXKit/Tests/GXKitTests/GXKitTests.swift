@@ -264,6 +264,13 @@ final class GXKitTests: XCTestCase {
         XCTAssertNil(c.fallback)
     }
 
+    func testSubagentResultComesAfterItsCallWasAnswered() throws {
+        func part(_ s: String) -> ToolResultPart { .init(type: "text", text: s, media_type: nil, data: nil) }
+        XCTAssertTrue(ConversationState.isStillWorking([part("This subagent is still working. Its result comes later.")]))
+        XCTAssertFalse(ConversationState.isStillWorking([part("Yuna finished in 1 turn (5 tokens).\n\nDone.")]))
+        XCTAssertFalse(ConversationState.isStillWorking([]))
+    }
+
     func testRetryDropsUnfinishedTools() {
         var c = ConversationState()
         c.apply(["type": "text_delta", "text": "x"])
