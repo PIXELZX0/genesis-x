@@ -6,7 +6,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import { api, fileSize, post, uploadAttachment, type Agent, type AgentMessageCall, type ArtifactInfo, type Block, type Approval, type ChatMessage, type Compaction, type ContextBreakdown as ContextBreakdownData, type SessionDetail, type SessionListItem, type Plan, type PlanStatus, type ScriptCall, type SteerItem, type SubagentRun, type ThreadPage, type ToolResultPart } from '../api'
 import { PHONE, announce, useMedia, usePageTitle } from '../components/a11y'
 import { ArtifactCard, ArtifactView } from '../components/Artifact'
-import { BackToChats } from '../components/BackToChats'
+import { BackToChats, BackToParent } from '../components/BackToChats'
 import { FullScreen } from '../components/FullScreen'
 import { AgentCharacter } from '../components/Character'
 import { ContextBreakdown } from '../components/ContextBreakdown'
@@ -493,7 +493,7 @@ function Conversation({ id }: { id: string }) {
     <>
       <div className="flex min-w-0 flex-1 flex-col border-line md:border-r">
         <div className="flex h-[60px] shrink-0 items-center gap-1 border-b border-line px-2 md:gap-3 md:px-6">
-          <BackToChats />
+          {d?.parent ? <BackToParent parent={d.parent} /> : <BackToChats />}
           <div className="flex min-w-0 flex-1 items-center gap-3">
             {d && <AgentCharacter id={d.agent.id} size={34} working={busy} />}
             <div className="min-w-0">

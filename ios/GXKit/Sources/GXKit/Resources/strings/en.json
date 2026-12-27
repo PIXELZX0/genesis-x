@@ -343,6 +343,7 @@
  "chat.attach": "Attach files",
  "chat.attachImage": "Attach image",
  "chat.back": "Back to chats",
+ "chat.backToParent": "Back to {agent}'s chat",
  "chat.cache": "Cache",
  "chat.cacheRead": "{pct}% read",
  "chat.channelNoReply": "This conversation happens in {kind} ({name}): reply there.",

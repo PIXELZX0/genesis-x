@@ -2246,6 +2246,7 @@ export const ko: Record<Key, string> = {
   "approval.field.name": "이름",
   "approval.field.text": "글",
   "chat.back": "채팅 목록으로",
+  "chat.backToParent": "{agent}의 대화로 돌아가기",
   "chat.conversation": "{name} 대화",
   "chat.messageActions": "메시지 작업",
   "chat.picture": "첨부한 사진",

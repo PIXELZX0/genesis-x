@@ -343,6 +343,7 @@
  "chat.attach": "파일 첨부",
  "chat.attachImage": "이미지 첨부",
  "chat.back": "채팅 목록으로",
+ "chat.backToParent": "{agent}의 대화로 돌아가기",
  "chat.cache": "캐시",
  "chat.cacheRead": "{pct}% 읽음",
  "chat.channelNoReply": "이 대화는 {kind}({name})에서 이뤄져요. 거기서 답하세요.",

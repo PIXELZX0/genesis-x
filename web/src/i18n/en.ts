@@ -2244,6 +2244,7 @@ export const en = {
   "approval.field.name": "Name",
   "approval.field.text": "Text",
   "chat.back": "Back to chats",
+  "chat.backToParent": "Back to {agent}'s chat",
   "chat.conversation": "Conversation with {name}",
   "chat.messageActions": "Message actions",
   "chat.picture": "Attached picture",
