@@ -33,6 +33,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* \
     && docker --version
 COPY --from=build /src/target/release/gx-server /src/target/release/gx-node /usr/local/bin/
+COPY LICENSE NOTICE.md /usr/share/doc/genesis-x/
 
 # A node whose computers are QEMU virtual machines. Only this machine's emulator.
 FROM runtime AS node-qemu
@@ -42,12 +43,14 @@ RUN case "$(dpkg --print-architecture)" in arm64) q=qemu-system-arm ;; *) q=qemu
     && qemu-img --version
 ENV GX_NODE_PROVIDER=qemu
 LABEL org.opencontainers.image.source="https://github.com/PIXELZX0/genesis-x" \
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
       org.opencontainers.image.description="Genesis X node daemon (gx-node) with QEMU"
 CMD ["gx-node"]
 
 FROM runtime
 ENV GX_BIND=0.0.0.0:8080 GX_DATA_DIR=/data
 LABEL org.opencontainers.image.source="https://github.com/PIXELZX0/genesis-x" \
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
       org.opencontainers.image.description="Genesis X control plane (gx-server) and node daemon (gx-node)"
 VOLUME /data
 EXPOSE 8080

@@ -2,6 +2,9 @@
 name = "gx-llm"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
 description = "Provider-neutral streaming chat client (Anthropic, OpenAI, Gemini, Vertex AI, Bedrock, gateways)"
 
 [dependencies]

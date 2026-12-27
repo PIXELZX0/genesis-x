@@ -69,3 +69,11 @@ Settings and secrets are in `~/genesis-x/.env` (`/root/genesis-x/.env` when the 
 | [iOS, iPadOS, macOS and watchOS app](ios/README.md) | Building and installing the Apple apps |
 | [Android app](android/README.md) | Building the Android app and its signed release APK |
 | [Firefox and Chrome extension](web/extension/README.md) | Chat beside any page, and agents in your own browser |
+
+## License
+
+Copyright (C) 2026 PIXELZX Inc. Genesis X is under the [GNU Affero General Public License, version 3](LICENSE) (`AGPL-3.0-only`): you may use, change and share it, and whoever offers a changed version over a network offers its source too.
+
+Plugins, themes and other works that use only the documented interfaces may have any license. The Genesis X name and logo are not included. [NOTICE.md](NOTICE.md) has both in full.
+
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Pull requests need the [Contributor License Agreement](CLA.md).

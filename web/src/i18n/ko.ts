@@ -103,6 +103,7 @@ export const ko: Record<Key, string> = {
   'menu.signOut': '로그아웃',
   'menu.language': '언어',
   'menu.passkeys': '패스키',
+  'menu.source': '소스 코드',
   'passkey.title': '패스키',
   'passkey.subtitle': '비밀번호 대신 지문, 얼굴 인식 또는 기기 PIN으로 로그인하세요.',
   'passkey.add': '패스키 추가',

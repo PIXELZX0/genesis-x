@@ -11,6 +11,9 @@ import { usePendingApprovals } from './Approval'
 import { ICONS } from './widget/icons'
 import { useRooms } from '../rooms'
 
+/** Where the source of this version is. The license (AGPL, section 13) has a changed version offer its own here. */
+export const SOURCE_URL = 'https://github.com/PIXELZX0/genesis-x'
+
 export interface NavEntry {
   to: string
   icon: LucideIcon

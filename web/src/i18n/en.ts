@@ -101,6 +101,7 @@ export const en = {
   'menu.signOut': 'Sign out',
   'menu.language': 'Language',
   'menu.passkeys': 'Passkeys',
+  'menu.source': 'Source code',
   'passkey.title': 'Passkeys',
   'passkey.subtitle': 'Sign in with your fingerprint, face or device PIN instead of a password.',
   'passkey.add': 'Add passkey',

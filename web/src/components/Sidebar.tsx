@@ -1,11 +1,11 @@
-import { Check, ChevronDown, ChevronRight, ChevronsUpDown, KeyRound, Languages, LogOut, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, ChevronsUpDown, Code, KeyRound, Languages, LogOut, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { NavLink, matchPath, useLocation } from 'react-router-dom'
 import { useOrg } from '../ctx'
 import { cx, Segmented } from './ui'
 import { LANGS, t, tr, useLang } from '../i18n'
 import { LogoMark } from './Logo'
-import { useAccountActions, useNavEntries, type NavEntry } from './nav'
+import { SOURCE_URL, useAccountActions, useNavEntries, type NavEntry } from './nav'
 import { Passkeys } from './Passkeys'
 
 function Item({ entry: { to, icon: Icon, label, end, badge, badgeLabel, tone } }: { entry: NavEntry }) {
@@ -158,6 +158,9 @@ export function Sidebar() {
             <button type="button" onClick={() => (setPasskeys(true), setOpen(false))} className={cx(menuItem, 'text-fg-2')}>
               <KeyRound size={14} /> {t('menu.passkeys')}
             </button>
+            <a href={SOURCE_URL} target="_blank" rel="noreferrer" onClick={() => setOpen(false)} className={cx(menuItem, 'text-fg-2')}>
+              <Code size={14} /> {t('menu.source')}
+            </a>
             <button type="button" onClick={logout} className={cx(menuItem, 'text-fg-2')}>
               <LogOut size={14} /> {t('menu.signOut')}
             </button>

@@ -59,6 +59,7 @@ RUN apt-get update \
 RUN if [ -e /usr/lib/nmap/nmap ]; then setcap cap_net_raw,cap_net_bind_service+eip /usr/lib/nmap/nmap; fi
 RUN useradd -m -s /bin/bash agent && echo 'agent ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/agent
 COPY --from=build /src/target/release/gx-vm /usr/local/bin/gx-vm
+COPY LICENSE NOTICE.md /usr/share/doc/genesis-x/
 COPY --chmod=755 images/vm/gx-init /usr/local/bin/gx-init
 COPY images/vm/gx-vm.service /etc/systemd/system/gx-vm.service
 # A container has no consoles or udev, and cannot mount kernel filesystems or tmpfs.

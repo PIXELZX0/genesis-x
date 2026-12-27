@@ -1,8 +1,8 @@
-import { Check, ChevronRight, KeyRound, LogOut, Plus } from 'lucide-react'
+import { Check, ChevronRight, Code, KeyRound, LogOut, Plus } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { PHONE, useMedia } from '../components/a11y'
-import { useAccountActions, useNavEntries, type NavEntry } from '../components/nav'
+import { SOURCE_URL, useAccountActions, useNavEntries, type NavEntry } from '../components/nav'
 import { Page } from '../components/Page'
 import { Passkeys } from '../components/Passkeys'
 import { PageHeader, Segmented, cx } from '../components/ui'
@@ -72,6 +72,9 @@ export default function More() {
         <button type="button" onClick={() => setPasskeys(true)} className={row}>
           <KeyRound size={18} aria-hidden className="text-fg-2" /> {t('menu.passkeys')}
         </button>
+        <a href={SOURCE_URL} target="_blank" rel="noreferrer" className={row}>
+          <Code size={18} aria-hidden className="text-fg-2" /> {t('menu.source')}
+        </a>
         <button type="button" onClick={logout} className={row}>
           <LogOut size={18} aria-hidden className="text-fg-2" /> {t('menu.signOut')}
         </button>

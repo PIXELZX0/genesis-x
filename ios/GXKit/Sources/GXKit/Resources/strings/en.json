@@ -1343,6 +1343,7 @@
  "menu.organizations": "Organizations",
  "menu.passkeys": "Passkeys",
  "menu.signOut": "Sign out",
+ "menu.source": "Source code",
  "model.idPlaceholder": "model id",
  "model.other": "Other model…",
  "model.providerOrRule": "Provider or model rule",

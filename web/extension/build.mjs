@@ -64,6 +64,7 @@ for (const [browser, manifest] of Object.entries(manifests)) {
   const out = join(dist, browser)
   mkdirSync(out)
   for (const from of ['dist/pages', 'dist/background', 'static']) cpSync(join(root, from), out, { recursive: true })
+  for (const file of ['LICENSE', 'NOTICE.md']) cpSync(join(root, '../..', file), join(out, file))
   writeFileSync(join(out, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
   if (process.argv.includes('--zip')) execFileSync('zip', ['-qr', '-X', join(dist, `genesis-x-${browser}-${version}.zip`), '.'], { cwd: out })
 }

@@ -1343,6 +1343,7 @@
  "menu.organizations": "조직",
  "menu.passkeys": "패스키",
  "menu.signOut": "로그아웃",
+ "menu.source": "소스 코드",
  "model.idPlaceholder": "모델 ID",
  "model.other": "다른 모델…",
  "model.providerOrRule": "제공자 또는 모델 규칙",

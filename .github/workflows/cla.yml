@@ -1,0 +1,27 @@
+# A pull request passes once its author has ticked the agreement (CLA.md) in the description.
+#
+# pull_request_target takes this file from main, so a pull request cannot change its own
+# check. It gets no permissions and never checks out or runs the pull request's code.
+name: cla
+
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  cla:
+    runs-on: ubuntu-24.04
+    if: github.event.pull_request.user.type != 'Bot' && github.event.pull_request.user.login != github.repository_owner
+    steps:
+      - name: Check that the agreement is ticked
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if grep -qiE '^[[:space:]]*[-*] \[x\] I have read the \[?Contributor License Agreement.*version 1\.0.* and agree to it for this pull request' <<<"$BODY"; then
+            echo "Agreed to CLA.md, version 1.0."
+          else
+            echo "::error::Tick the Contributor License Agreement in the pull request's description. If the line is gone, copy it from .github/pull_request_template.md."
+            exit 1
+          fi

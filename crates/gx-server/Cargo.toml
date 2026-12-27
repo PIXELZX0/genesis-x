@@ -2,6 +2,9 @@
 name = "gx-server"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
 description = "Genesis X control plane: API, web panel, agent runtime and VM scheduler"
 
 [dependencies]
