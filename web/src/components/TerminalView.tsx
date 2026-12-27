@@ -2,7 +2,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { useEffect, useRef, useState } from 'react'
-import { wsUrl } from '../api'
+import { openSocket } from '../server'
 import { t } from '../i18n'
 
 const OWN = '"Geist Mono Variable"'
@@ -29,7 +29,7 @@ export function TerminalView({ vmId, onSize }: { vmId: string; onSize?: (s: stri
     term.loadAddon(fit)
     term.open(el.current)
     fit.fit()
-    const ws = new WebSocket(wsUrl(`/api/vms/${vmId}/terminal?cols=${term.cols}&rows=${term.rows}`))
+    const ws = openSocket(`/api/vms/${vmId}/terminal?cols=${term.cols}&rows=${term.rows}`)
     ws.binaryType = 'arraybuffer'
     const enc = new TextEncoder()
     const tellSize = () => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }))

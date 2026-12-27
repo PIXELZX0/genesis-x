@@ -114,7 +114,7 @@ pub fn subjects(tool: &str, input: &Value) -> Vec<String> {
         "glob" | "grep" => vec![s("path")],
         // Both ends: the path copied, and where it goes (`to_computer:to_path`).
         "transfer_file" => vec![s("path"), format!("{}:{}", s("to_computer"), s("to_path"))],
-        "browser" => vec![if s("action") == "navigate" { s("url") } else { s("action") }],
+        "browser" | "user_browser" => vec![if matches!(s("action").as_str(), "navigate" | "open") { s("url") } else { s("action") }],
         "computer" | "memory" | "long_term_memory" | "session_history" => vec![s("action")],
         // The phone's data: the action, e.g. `delete_event`, `current`, `log`.
         "calendar" | "reminders" | "location" | "contacts" | "apple_music" | "health" => vec![s("action")],

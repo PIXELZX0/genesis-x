@@ -1,8 +1,8 @@
 import RFB from '@novnc/novnc'
 import { Monitor } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { wsUrl } from '../api'
 import { t } from '../i18n'
+import { socketAddress, socketProtocols } from '../server'
 
 /** Live desktop of a VM (x11vnc inside the VM) via noVNC. `path` overrides the socket,
  * e.g. a takeover's `/api/approvals/{id}/vnc`. */
@@ -14,7 +14,7 @@ export function VncView({ vmId, viewOnly = false, label, path }: { vmId: string;
   useEffect(() => {
     if (!el.current) return
     setState('connecting')
-    const rfb = new RFB(el.current, wsUrl(path ?? `/api/vms/${vmId}/vnc`), { shared: true, wsProtocols: ['binary'] })
+    const rfb = new RFB(el.current, socketAddress(path ?? `/api/vms/${vmId}/vnc`), { shared: true, wsProtocols: socketProtocols(['binary']) })
     rfb.scaleViewport = true
     rfb.viewOnly = viewOnly
     rfb.background = '#050505'

@@ -359,6 +359,11 @@ pub(crate) async fn password_user(st: &AppState, email: &str, password: &str) ->
 }
 
 pub async fn logout(State(st): State<AppState>, headers: HeaderMap) -> ApiResult<impl IntoResponse> {
+    // The extension signs out only itself: the panel's cookie, if it came along, stays.
+    if let Some(tok) = crate::auth::sent_session(&headers) {
+        sqlx::query("DELETE FROM user_sessions WHERE token_hash = $1").bind(sha256_hex(tok)).execute(&st.db).await?;
+        return Ok((HeaderMap::new(), Json(json!({ "ok": true }))));
+    }
     if let Some(tok) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()).and_then(|c| {
         c.split(';').find_map(|kv| kv.trim().strip_prefix(&format!("{SESSION_COOKIE}=")).map(String::from))
     }) {

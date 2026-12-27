@@ -1,0 +1,9 @@
+@import '../../src/index.css';
+/* The classes of the panel's components: Tailwind looks only in this folder by itself. */
+@source '../../src';
+
+/* Chrome gives extension pages a style of its own, which wins over rules in layers. */
+body {
+  font-family: var(--font-sans);
+  font-size: 14px;
+}

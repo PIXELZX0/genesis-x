@@ -1,0 +1,5 @@
+{
+  "description": { "message": "어느 페이지에서든 옆에서 Genesis X 에이전트와 대화하고, 허용하면 에이전트가 이 브라우저를 사용할 수 있습니다." },
+  "menuSelection": { "message": "선택한 부분을 Genesis X에 물어보기" },
+  "menuPage": { "message": "이 페이지를 Genesis X로 보내기" }
+}

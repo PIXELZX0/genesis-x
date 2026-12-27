@@ -418,7 +418,7 @@ pub async fn live(
         return Err(bad(format!("sample_rate must be one of {:?}", gx_llm::LIVE_SAMPLE_RATES)));
     }
     let opts = LiveOptions { model, sample_rate, language: trimmed(q.language.as_deref()).or(cfg.language) };
-    Ok(ws.on_upgrade(move |socket| relay(socket, p, opts)))
+    Ok(ws.protocols([crate::auth::WS_PROTOCOL]).on_upgrade(move |socket| relay(socket, p, opts)))
 }
 
 /// Longest one live dictation may run.

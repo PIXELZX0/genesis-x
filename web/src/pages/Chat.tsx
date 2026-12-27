@@ -3,7 +3,7 @@ import { ArrowUpRight, Brain, CornerDownRight, Send, Circle, CircleAlert, Circle
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { api, fileSize, post, uploadAttachment, wsUrl, type Agent, type AgentMessageCall, type ArtifactInfo, type Block, type Approval, type ChatMessage, type Compaction, type ContextBreakdown as ContextBreakdownData, type SessionDetail, type SessionListItem, type Plan, type PlanStatus, type ScriptCall, type SteerItem, type SubagentRun, type ThreadPage, type ToolResultPart } from '../api'
+import { api, fileSize, post, uploadAttachment, type Agent, type AgentMessageCall, type ArtifactInfo, type Block, type Approval, type ChatMessage, type Compaction, type ContextBreakdown as ContextBreakdownData, type SessionDetail, type SessionListItem, type Plan, type PlanStatus, type ScriptCall, type SteerItem, type SubagentRun, type ThreadPage, type ToolResultPart } from '../api'
 import { PHONE, announce, useMedia, usePageTitle } from '../components/a11y'
 import { ArtifactCard, ArtifactView } from '../components/Artifact'
 import { BackToChats } from '../components/BackToChats'
@@ -29,6 +29,7 @@ import { useRooms, type Room } from '../rooms'
 import { useFileLimits } from './SystemFiles'
 import { locale, t, tr } from '../i18n'
 import { widgetCard } from '../components/widget/ChatCard'
+import { getRemote, openSocket, setChatBox, useServerPicture } from '../server'
 import { Writing, useWritten } from '../writing'
 
 export default function Chat() {
@@ -268,7 +269,12 @@ function Conversation({ id }: { id: string }) {
     )
   const show = useRef(showArtifact)
   show.current = showArtifact
-  const onArtifact = useCallback<Ctx['onArtifact']>((aid, v) => show.current(aid, v), [])
+  const onArtifact = useCallback<Ctx['onArtifact']>((aid, v) => {
+    const remote = getRemote()
+    // Its document only shows in the panel.
+    if (remote && aid) remote.open(`/artifacts/${aid}`)
+    else show.current(aid, v)
+  }, [])
 
   useEffect(() => {
     if (!s.data) return
@@ -290,7 +296,7 @@ function Conversation({ id }: { id: string }) {
     let closed = false
     let retry: ReturnType<typeof setTimeout>
     const connect = () => {
-      ws = new WebSocket(wsUrl(`/api/sessions/${id}/events`))
+      ws = openSocket(`/api/sessions/${id}/events`)
       ws.onmessage = (e) => {
         const ev = JSON.parse(e.data)
         // Anything the run does after waiting at a provider's limit means it got room.
@@ -334,7 +340,7 @@ function Conversation({ id }: { id: string }) {
             qc.invalidateQueries({ queryKey: ['artifact', ev.artifact.id] })
             qc.invalidateQueries({ queryKey: ['artifacts'] })
             // Only where there is room beside the chat: it would cover all of a phone's screen.
-            if (matchMedia(BESIDE).matches) show.current(ev.artifact.id)
+            if (!getRemote() && matchMedia(BESIDE).matches) show.current(ev.artifact.id)
             break
           case 'steer':
             setInbox((q) => (q.some((x) => x.id === ev.item.id) ? q : [...q, ev.item]))
@@ -1170,6 +1176,10 @@ function FileChip({ file }: { file: FileBlock }) {
   )
 }
 
+function ServerPicture({ path, alt }: { path: string; alt: string }) {
+  return <img src={useServerPicture(path)} alt={alt} className="mx-auto max-h-[280px] object-contain" />
+}
+
 type SentPart = Extract<ToolResultPart, { type: 'file' }>
 
 /** A send_file or speak call: the file the agent sent, to download (pictures show a preview, audio plays). */
@@ -1193,7 +1203,7 @@ function SentFiles({ tool, input, result, live }: { tool: string; input: Record<
           <div key={f.id} className="w-full max-w-[440px] overflow-hidden rounded-ui border border-line-strong">
             {f.media_type.startsWith('image/') && (
               <a href={href} download={f.name} className="block border-b border-line bg-surface">
-                <img src={href} alt={f.name} className="mx-auto max-h-[280px] object-contain" />
+                <ServerPicture path={href} alt={f.name} />
               </a>
             )}
             <div className="flex items-center gap-2.5 px-3 py-2.5">
@@ -1660,6 +1670,17 @@ function Composer({ sessionId, agentId, agentName, busy, queued, onStop, stoppin
   const add = useRef(addFiles)
   add.current = addFiles
   useEffect(() => {
+    setChatBox({
+      addFiles: (f) => void add.current(f),
+      addText: (more) => {
+        setText((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${more}` : more))
+        ta.current?.focus()
+      },
+    })
+    return () => setChatBox(null)
+  }, [])
+  const Above = getRemote()?.AboveComposer
+  useEffect(() => {
     let depth = 0
     const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files')
     const enter = (e: DragEvent) => {
@@ -1707,6 +1728,7 @@ function Composer({ sessionId, agentId, agentName, busy, queued, onStop, stoppin
           <p className="px-2.5 pt-1 pb-1.5 font-mono text-[10.5px] text-fg-3">{t('chat.cmdHint')}</p>
         </div>
       )}
+      {Above && <Above />}
       <div className={cx('mx-auto max-w-[760px]', messageBox, dragging && 'border-dashed !border-fg-2')}>
         {reply && (
           <div className="mx-3 mt-3 flex items-center gap-2.5 rounded-[4px] border-l-2 border-line-strong bg-raised px-2.5 py-1.5">

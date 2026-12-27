@@ -759,7 +759,7 @@ pub async fn events(
 ) -> ApiResult<Response> {
     org_access(&st.db, &actor, org).await?;
     let me = actor.user_id;
-    Ok(ws.on_upgrade(move |socket| pump(st, socket, org, me)))
+    Ok(ws.protocols([crate::auth::WS_PROTOCOL]).on_upgrade(move |socket| pump(st, socket, org, me)))
 }
 
 async fn pump(st: AppState, mut ws: WebSocket, org: Uuid, me: Uuid) {

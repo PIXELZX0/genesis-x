@@ -1,0 +1,70 @@
+# The browser extension (web/extension): a zip each for Chrome and Firefox, kept as a
+# workflow artifact and attached to published releases.
+#
+# With the secrets GX_AMO_ISSUER and GX_AMO_SECRET (addons.mozilla.org › Tools › Manage API
+# Keys), a release also gets an .xpi signed by Mozilla, which every Firefox installs.
+name: extension
+
+on:
+  push:
+    branches: [main]
+    paths: ['web/**', '.github/workflows/extension.yml']
+  pull_request:
+    paths: ['web/**', '.github/workflows/extension.yml']
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: extension-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc -b
+      - run: node extension/build.mjs --zip
+      - name: Check the Firefox add-on
+        run: npx --yes web-ext@8 lint --source-dir extension/dist/firefox
+      - uses: actions/upload-artifact@v4
+        with:
+          name: genesis-x-extension
+          path: web/extension/dist/*.zip
+          if-no-files-found: error
+      - name: Sign for Firefox
+        id: sign
+        if: github.event_name == 'release'
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.GX_AMO_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.GX_AMO_SECRET }}
+        run: |
+          if [ -z "$WEB_EXT_API_KEY" ]; then
+            echo "::warning::No GX_AMO_ISSUER secret: the Firefox add-on is not signed."
+            exit 0
+          fi
+          npx --yes web-ext@8 sign --channel unlisted --source-dir extension/dist/firefox --artifacts-dir signed
+          version=$(node -p "require('./package.json').version")
+          mv signed/*.xpi "extension/dist/genesis-x-firefox-$version.xpi"
+      - name: Attach to the release
+        if: always() && github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          gh release upload "${{ github.event.release.tag_name }}" extension/dist/*.zip extension/dist/*.xpi --clobber

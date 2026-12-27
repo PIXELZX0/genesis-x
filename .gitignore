@@ -7,3 +7,4 @@
 /deploy/update
 /site/node_modules
 /site/dist
+/web/extension/dist

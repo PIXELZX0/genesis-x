@@ -40,6 +40,7 @@ pub mod storage;
 pub mod throttle;
 pub mod tools;
 pub mod vault;
+pub mod user_browser;
 pub mod widgets;
 
 use crate::{error::ApiResult, state::AppState};

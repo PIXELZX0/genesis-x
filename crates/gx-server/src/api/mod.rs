@@ -9,6 +9,7 @@ pub mod channels;
 pub mod chat;
 pub mod devices;
 pub mod evals;
+pub mod extension;
 pub mod keys;
 pub mod looks;
 pub mod mail;
@@ -58,6 +59,9 @@ pub fn router() -> Router<AppState> {
         .route("/api/auth/device-session", post(auth::device_session))
         .route("/api/auth/app-code", post(unlock::app_code))
         .route("/api/auth/app-code/session", post(unlock::app_session))
+        // The browser extension's sign-in (/connect-browser)
+        .route("/api/auth/extension-code", post(extension::code))
+        .route("/api/auth/extension-code/session", post(extension::session))
         .route("/.well-known/apple-app-site-association", get(unlock::apple_app_site_association))
         // Organizations, members, teams
         .route("/api/orgs", get(orgs::list).post(orgs::create))
@@ -78,7 +82,7 @@ pub fn router() -> Router<AppState> {
         // Chat between people
         .route("/api/orgs/{org}/rooms", get(rooms::list).post(rooms::create))
         .route("/api/orgs/{org}/rooms/events", get(rooms::events))
-        // The app on people's iPhones and iPads: what agents may use on them
+        // The app on people's iPhones and iPads, and the browser extension: what agents may use there
         .route("/api/orgs/{org}/devices", get(devices::list))
         .route("/api/orgs/{org}/devices/connect", get(devices::connect))
         .route("/api/rooms/{id}", get(rooms::get).patch(rooms::update))

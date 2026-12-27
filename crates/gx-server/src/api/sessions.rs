@@ -371,7 +371,7 @@ pub async fn events(
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
     let (s, _, _) = load(&st, &actor, id).await?;
-    Ok(ws.on_upgrade(move |socket| pump(st, socket, id, s.status)))
+    Ok(ws.protocols([crate::auth::WS_PROTOCOL]).on_upgrade(move |socket| pump(st, socket, id, s.status)))
 }
 
 async fn pump(st: AppState, mut ws: WebSocket, id: Uuid, status: String) {

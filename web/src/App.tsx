@@ -47,6 +47,7 @@ const ThemeEditor = page('/themes/:id', () => import('./pages/ThemeEditor'))
 const PluginPage = page('/p/:plugin/:name/*', () => import('./pages/PluginPage'))
 const Login = page('/login', () => import('./pages/Login'))
 const AppAuth = page('/app-auth', () => import('./pages/AppAuth'))
+const ConnectBrowser = page('/connect-browser', () => import('./pages/ConnectBrowser'))
 /** With the canvas library, which no other page needs: loaded only when it is opened. */
 const RuleEditor = apart(() => import('./pages/RuleEditor').then((m) => m.default))
 
@@ -119,6 +120,7 @@ function Pages() {
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/app-auth" element={<AppAuth />} />
+      <Route path="/connect-browser" element={<ConnectBrowser />} />
       <Route element={<Shell />}>
         <Route index element={<Overview />} />
         <Route path="agents" element={<Agents />} />

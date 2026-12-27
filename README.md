@@ -68,3 +68,4 @@ Settings and secrets are in `~/genesis-x/.env` (`/root/genesis-x/.env` when the 
 | [Public page](site/README.md) | The Genesis X page on GitHub Pages: its text, build and publishing |
 | [iOS, iPadOS, macOS and watchOS app](ios/README.md) | Building and installing the Apple apps |
 | [Android app](android/README.md) | Building the Android app and its signed release APK |
+| [Firefox and Chrome extension](web/extension/README.md) | Chat beside any page, and agents in your own browser |

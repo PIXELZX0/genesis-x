@@ -8,8 +8,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { LoaderCircle, Mic } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { ApiError, wsUrl, type SpeechConfig } from '../api'
+import { ApiError, type SpeechConfig } from '../api'
 import { t } from '../i18n'
+import { getRemote, openSocket, request } from '../server'
 import { stopAudio } from './Audio'
 import { roundTool } from './MessageBox'
 import { cx } from './ui'
@@ -81,7 +82,7 @@ export function useSpeechConfig(orgId: string) {
   return useQuery({
     queryKey: ['speech', orgId],
     queryFn: async () => {
-      const res = await fetch(`/api/orgs/${orgId}/speech`, { credentials: 'same-origin' })
+      const res = await request(`/api/orgs/${orgId}/speech`)
       // Servers before 0.7.5 have no speech to text.
       if (!res.ok) return { enabled: false, live: false } as SpeechConfig
       return (await res.json()) as SpeechConfig
@@ -132,7 +133,7 @@ export function useDictation(orgId: string, onText: (text: string) => void) {
     URL.revokeObjectURL(url)
     const source = ctx.createMediaStreamSource(stream)
     const node = new AudioWorkletNode(ctx, 'gx-pcm')
-    const ws = new WebSocket(wsUrl(`/api/orgs/${orgId}/speech/live?sample_rate=${ctx.sampleRate}`))
+    const ws = openSocket(`/api/orgs/${orgId}/speech/live?sample_rate=${ctx.sampleRate}`)
     ws.binaryType = 'arraybuffer'
     let mic = true
     const stopMic = () => {
@@ -187,7 +188,7 @@ export function useDictation(orgId: string, onText: (text: string) => void) {
       if (!blob.size) return setState('idle')
       setState('transcribing')
       try {
-        const res = await fetch(`/api/orgs/${orgId}/speech/transcribe`, { method: 'POST', body: blob, headers: { 'content-type': blob.type }, credentials: 'same-origin' })
+        const res = await request(`/api/orgs/${orgId}/speech/transcribe`, { method: 'POST', body: blob, headers: { 'content-type': blob.type } })
         const data = await res.json().catch(() => ({}))
         if (!res.ok) throw new ApiError(res.status, data?.error ?? res.statusText)
         if (data.text) emit.current(data.text)
@@ -233,7 +234,8 @@ export function useDictation(orgId: string, onText: (text: string) => void) {
 
 /** The microphone button of a message box. */
 export function MicButton({ d }: { d: ReturnType<typeof useDictation> }) {
-  if (!d.available) return null
+  // Browsers do not ask for the microphone in an extension's side panel.
+  if (!d.available || getRemote()) return null
   const on = d.state === 'listening'
   const busy = d.state === 'starting' || d.state === 'transcribing'
   const label = on ? t('chat.dictateStop') : t('chat.dictate')

@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
-import { api, wsUrl } from './api'
+import { api } from './api'
+import { openSocket } from './server'
 import { useOrg } from './ctx'
 
 /** Chat between people: a direct chat, a group chat or a team's chat. */
@@ -72,7 +73,7 @@ export function useRoomEvents() {
     let closed = false
     let retry: ReturnType<typeof setTimeout>
     const connect = () => {
-      ws = new WebSocket(wsUrl(`/api/orgs/${org.id}/rooms/events`))
+      ws = openSocket(`/api/orgs/${org.id}/rooms/events`)
       ws.onmessage = (e) => {
         const ev = JSON.parse(e.data)
         if (ev.type === 'message') {

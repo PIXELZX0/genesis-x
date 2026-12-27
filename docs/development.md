@@ -20,6 +20,8 @@ An iPhone, iPad and Mac app lives in `ios/`: a native SwiftUI client for the sam
 
 An Android app lives in `android/`: a Jetpack Compose client for the same API, with home-screen widgets, agent access and vault autofill. See [android/README.md](../android/README.md) to build it; CI builds a signed APK for each release.
 
+A Firefox and Chrome extension lives in `web/extension/`: the panel's chat in the browser's side panel, and the agents' `user_browser` tool. See [web/extension/README.md](../web/extension/README.md).
+
 The panel is available in English and Korean. It follows the browser language, and the account menu at the bottom of the sidebar switches it. Strings live in `web/src/i18n/`.
 
 The panel draws its own controls, so they look and work the same in every browser. Use these instead of the browser's:

@@ -1,5 +1,6 @@
 // Thin client for the Genesis X REST API. Types mirror the server's JSON.
 import type { ProviderKind } from './providers'
+import { getRemote, request } from './server'
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -8,11 +9,10 @@ export class ApiError extends Error {
 }
 
 export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-  const res = await fetch(path, {
+  const res = await request(path, {
     method: init.method ?? (init.body === undefined ? 'GET' : 'POST'),
     headers: init.body === undefined ? undefined : { 'content-type': 'application/json' },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
-    credentials: 'same-origin',
   })
   const text = await res.text()
   const data = text ? JSON.parse(text) : null
@@ -40,8 +40,10 @@ export interface Uploaded {
 export function uploadAttachment(sessionId: string, file: File, onProgress: (p: number) => void): { done: Promise<Uploaded>; abort: () => void } {
   const xhr = new XMLHttpRequest()
   const done = new Promise<Uploaded>((resolve, reject) => {
-    xhr.open('POST', `/api/sessions/${sessionId}/attachments?name=${encodeURIComponent(file.name)}`)
-    xhr.withCredentials = true
+    const remote = getRemote()
+    xhr.open('POST', `${remote?.base ?? ''}/api/sessions/${sessionId}/attachments?name=${encodeURIComponent(file.name)}`)
+    if (remote) xhr.setRequestHeader('authorization', `Bearer ${remote.token}`)
+    else xhr.withCredentials = true
     xhr.setRequestHeader('content-type', file.type || 'application/octet-stream')
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total)
     xhr.onload = () => {
@@ -93,11 +95,6 @@ export function fileSize(n: number) {
     u++
   }
   return `${v.toFixed(1)} ${units[u]}`
-}
-
-export function wsUrl(path: string) {
-  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
-  return `${proto}//${location.host}${path}`
 }
 
 export type OrgRole = 'owner' | 'admin' | 'member'

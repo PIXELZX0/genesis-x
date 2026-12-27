@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 /// Tool groups an agent can enable.
 pub const TOOL_GROUPS: &[&str] =
-    &["shell", "files", "browser", "desktop", "mcp", "memory", "email", "vault", "storage", "device", "artifacts"];
+    &["shell", "files", "browser", "desktop", "mcp", "memory", "email", "vault", "storage", "device", "user_browser", "artifacts"];
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 pub struct AgentRow {
@@ -147,6 +147,8 @@ pub struct AgentCtx {
     /// With the `device` group, whose iPhone its device tools reach: the person who
     /// started the session, when they did (see `device::owner`).
     device_owner: Option<(Uuid, String)>,
+    /// With the `user_browser` group, whose browser that tool reaches, likewise.
+    browser_owner: Option<(Uuid, String)>,
     /// Who the widgets it makes are for: the person who started the session, when they
     /// did (as for `device_owner`, without the tool group).
     widget_owner: Option<(Uuid, String)>,
@@ -240,9 +242,11 @@ impl AgentCtx {
         let speaks = chat && crate::api::speech::has_voice(st, agent.org_id).await;
         let owner = super::device::owner(st, session).await?;
         let device_owner = owner.clone().filter(|_| agent.has("device"));
+        let browser_owner = owner.clone().filter(|_| agent.has("user_browser"));
         Ok(Self {
             buckets,
             device_owner,
+            browser_owner,
             widget_owner: owner,
             peers,
             chat,
@@ -450,6 +454,9 @@ impl AgentCtx {
         if self.device_owner.is_some() {
             v.extend(super::device::specs());
         }
+        if self.browser_owner.is_some() {
+            v.push(super::user_browser::spec());
+        }
         if self.widget_owner.is_some() {
             v.push(super::widgets::spec());
         }
@@ -520,11 +527,15 @@ impl AgentCtx {
         s.push_str(&super::prompt::guidance(caps));
         parts.push(("system", std::mem::take(&mut s)));
         parts.push(("instructions", super::prompt::instructions(&self.agent.name, &self.agent.system_prompt)));
-        s.push_str(if self.device_owner.is_some() {
-            "\n\n# Environment\nYour tools run on Linux computers, not on the user's own device, except the iPhone tools described below. Attached computers:\n"
-        } else {
-            "\n\n# Environment\nYour tools run on Linux computers, not on the user's own device. Attached computers:\n"
-        });
+        let except = match (self.device_owner.is_some(), self.browser_owner.is_some()) {
+            (true, true) => ", except the iPhone tools and user_browser described below",
+            (true, false) => ", except the iPhone tools described below",
+            (false, true) => ", except user_browser described below",
+            (false, false) => "",
+        };
+        s.push_str(&format!(
+            "\n\n# Environment\nYour tools run on Linux computers, not on the user's own device{except}. Attached computers:\n"
+        ));
         for a in vms.iter() {
             s.push_str(&format!(
                 "- {}{} · {} vCPU · {} MB · {}\n",
@@ -555,6 +566,9 @@ impl AgentCtx {
         }
         if let Some((_, who)) = &self.device_owner {
             s.push_str(&super::device::prompt(who));
+        }
+        if let Some((_, who)) = &self.browser_owner {
+            s.push_str(&super::user_browser::prompt(who));
         }
         if let Some(m) = &self.mail {
             s.push_str(&super::email::prompt(m));
@@ -798,6 +812,7 @@ impl AgentCtx {
             super::artifacts::TOOL,
             super::human::SECRET,
             super::widgets::TOOL,
+            super::user_browser::TOOL,
         ]
         .contains(&name.as_str())
             && !plugin_skill
@@ -1164,6 +1179,10 @@ impl AgentCtx {
             }
             _ if super::device::service(name).is_some() && self.agent.has("device") => {
                 return super::device::run(&self.st, &self.agent, self.device_owner.as_ref(), name, &args).await;
+            }
+            super::user_browser::TOOL if self.agent.has("user_browser") => {
+                return super::user_browser::run(&self.st, &self.agent, self.session, self.browser_owner.as_ref(), &args)
+                    .await;
             }
             super::human::SECRET if self.agent.has("vault") => {
                 return super::human::answer(&self.st, self.session, id, None).await;

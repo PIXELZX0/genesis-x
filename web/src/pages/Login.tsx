@@ -42,7 +42,9 @@ export default function Login() {
 
   async function signedIn() {
     await qc.invalidateQueries({ queryKey: ['me'] })
-    nav('/')
+    // The browser extension's sign-in goes on after this one.
+    const next = params.get('next')
+    nav(next?.startsWith('/connect-browser?') ? next : '/')
   }
 
   function setMode(m: Mode) {

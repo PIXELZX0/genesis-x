@@ -1,0 +1,5 @@
+{
+  "description": { "message": "Chat with your Genesis X agents beside any page, and let them use this browser when you allow it." },
+  "menuSelection": { "message": "Ask Genesis X about this selection" },
+  "menuPage": { "message": "Send this page to Genesis X" }
+}

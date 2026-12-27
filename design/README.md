@@ -11,7 +11,7 @@ Open a document to view or edit it. Agents reach the same documents through the 
 
 The PNG exports of each frame stay here, for docs and review:
 
-- `screens/` — web panel frames
+- `screens/` — web panel frames, and the browser extension's (135–139)
 - `screens-ios/` — iPhone, iPad, Mac and Apple Watch frames
 - `screens-android/` — Android phone frames (412 × 915 dp, exported at 2×)
 - `logo/` — the logo

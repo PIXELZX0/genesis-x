@@ -135,15 +135,26 @@ pub async fn app_code(State(st): State<AppState>, Json(b): Json<AppCodeBody>) ->
     if b.purpose != "signin" && b.purpose != "unlock" {
         return Err(bad("purpose must be signin or unlock"));
     }
-    let challenge = b.challenge.trim();
-    if challenge.len() != 43 || base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(challenge).is_err() {
-        return Err(bad("challenge must be a base64url SHA-256 hash"));
-    }
+    check_challenge(&b.challenge)?;
     let user = match (&b.credential, &b.email, &b.password) {
         (Some(c), _, _) => passkeys::check_assertion(&st, "login", c).await?,
         (None, Some(e), Some(p)) => password_user(&st, e, p).await?,
         _ => return Err(bad("send an email and password, or a passkey")),
     };
+    Ok(Json(json!({ "code": put_code(&st, user, &b.purpose, &b.challenge).await? })))
+}
+
+fn check_challenge(challenge: &str) -> ApiResult<()> {
+    let challenge = challenge.trim();
+    if challenge.len() != 43 || base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(challenge).is_err() {
+        return Err(bad("challenge must be a base64url SHA-256 hash"));
+    }
+    Ok(())
+}
+
+/// A one-time code for `purpose` that only the holder of the challenge's verifier can use.
+pub(crate) async fn put_code(st: &AppState, user: Uuid, purpose: &str, challenge: &str) -> ApiResult<String> {
+    check_challenge(challenge)?;
     sqlx::query("DELETE FROM app_auth_codes WHERE expires_at < now()").execute(&st.db).await?;
     let code = token("gxc_");
     sqlx::query(
@@ -152,12 +163,12 @@ pub async fn app_code(State(st): State<AppState>, Json(b): Json<AppCodeBody>) ->
     )
     .bind(sha256_hex(&code))
     .bind(user)
-    .bind(&b.purpose)
-    .bind(challenge)
+    .bind(purpose)
+    .bind(challenge.trim())
     .bind(CODE_MINUTES)
     .execute(&st.db)
     .await?;
-    Ok(Json(json!({ "code": code })))
+    Ok(code)
 }
 
 #[derive(Deserialize)]
@@ -167,7 +178,7 @@ pub struct ExchangeBody {
 }
 
 /// Uses up a code for `purpose` whose challenge the verifier answers; returns its user.
-async fn take_code(st: &AppState, purpose: &str, b: &ExchangeBody) -> ApiResult<Uuid> {
+pub(crate) async fn take_code(st: &AppState, purpose: &str, b: &ExchangeBody) -> ApiResult<Uuid> {
     let row: Option<(Uuid, String)> = sqlx::query_as(
         "DELETE FROM app_auth_codes WHERE code_hash = $1 AND purpose = $2 AND expires_at > now() RETURNING user_id, challenge",
     )

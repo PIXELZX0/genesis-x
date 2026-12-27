@@ -17,8 +17,8 @@ use std::{
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
-/// What the phone's app may share, as it names them.
-pub const SERVICES: &[&str] = &["calendar", "reminders", "location", "contacts", "music", "health"];
+/// What the phone's app may share, as it names them; `browser` is the browser extension's.
+pub const SERVICES: &[&str] = &["calendar", "reminders", "location", "contacts", "music", "health", "browser"];
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DeviceInfo {
@@ -140,12 +140,33 @@ impl DeviceHub {
         args: Value,
         timeout: Duration,
     ) -> Result<(String, Value), CallError> {
+        self.call_on(user, org, None, service, action, args, timeout).await
+    }
+
+    /// As `call`, on the device named `on` when given.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn call_on(
+        &self,
+        user: Uuid,
+        org: Uuid,
+        on: Option<&str>,
+        service: &str,
+        action: &str,
+        args: Value,
+        timeout: Duration,
+    ) -> Result<(String, Value), CallError> {
         let call = self.id();
         let (tx, rx) = oneshot::channel();
         let name = {
             let mut g = self.inner.lock().expect("device lock");
-            let mine: Vec<&Conn> = g.conns.values().filter(|c| c.info.user == user && c.info.org == org).collect();
-            let Some(c) = mine.iter().filter(|c| c.info.services.iter().any(|s| s == service)).max_by_key(|c| c.info.id)
+            let mine: Vec<&Conn> = g
+                .conns
+                .values()
+                .filter(|c| c.info.user == user && c.info.org == org)
+                .filter(|c| on.is_none_or(|n| c.info.name.eq_ignore_ascii_case(n)))
+                .collect();
+            let Some(c) =
+                mine.iter().filter(|c| c.info.services.iter().any(|s| s == service)).max_by_key(|c| c.info.id)
             else {
                 return Err(match mine.iter().max_by_key(|c| c.info.id) {
                     Some(c) => CallError::Off(c.info.name.clone()),
@@ -196,6 +217,7 @@ mod tests {
 
         // Contacts are on nowhere: the newest device is named.
         assert_eq!(hub.call(user, org, "contacts", "search", json!({}), t).await, Err(CallError::Off("iPhone".into())));
+        assert_eq!(hub.call_on(user, org, Some("Mac"), "health", "x", json!({}), t).await, Err(CallError::Offline));
         // Another organization's agents see none of them.
         assert_eq!(hub.call(user, other, "calendar", "x", json!({}), t).await, Err(CallError::Offline));
 

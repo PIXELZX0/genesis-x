@@ -2,6 +2,8 @@
 //! that person can use the calendar, reminders, location, contacts, Apple Music and
 //! health data the person shares (see `devices` and `runtime::device`).
 //!
+//! The browser extension connects the same way and shares its tabs (`runtime::user_browser`).
+//!
 //! The app opens `GET /api/orgs/{org}/devices/connect` and sends
 //! `{"type":"hello","name":…,"model":…,"services":[…]}` first, and again whenever the
 //! person changes what it shares. The server sends
@@ -40,7 +42,7 @@ pub async fn connect(
 ) -> ApiResult<Response> {
     org_access(&st.db, &actor, org).await?;
     let user = actor.user_id;
-    Ok(ws.max_message_size(8 << 20).on_upgrade(move |socket| serve(st, socket, user, org)))
+    Ok(ws.protocols([crate::auth::WS_PROTOCOL]).max_message_size(8 << 20).on_upgrade(move |socket| serve(st, socket, user, org)))
 }
 
 /// Keeps the connection open; the app answers WebSocket pings on its own.

@@ -31,6 +31,7 @@ export function toolSummary(name: string, input: Record<string, unknown>): strin
   if (name === 'artifact') return [s('action'), s('title') || s('id')].filter(Boolean).join(' ')
   if (name === 'message') return s('action') === 'list' ? 'list' : [s('to'), s('text')].filter(Boolean).join(' · ')
   if (name === 'message_agent') return [s('agent'), s('message')].filter(Boolean).join(' · ')
+  if (name === 'user_browser') return [s('action'), s('url') || s('text') || s('value') || s('key') || (typeof input.ref === 'number' ? `[${input.ref}]` : '')].filter(Boolean).join(' ')
   if (name === 'browser' || name === 'computer') return [s('action'), s('url') || s('selector') || s('text') || s('keys') || (input.x != null ? `${input.x},${input.y}` : '')].filter(Boolean).join(' ')
   return ''
 }

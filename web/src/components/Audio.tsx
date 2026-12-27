@@ -5,6 +5,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { LoaderCircle, Pause, Play } from 'lucide-react'
 import { t } from '../i18n'
+import { request } from '../server'
 import { cx } from './ui'
 
 interface Playing {
@@ -102,9 +103,8 @@ export function useAudio(key: string): Playing | null {
 
 /** Reads a reply in the organization's voice. */
 export async function readAloud(orgId: string, text: string): Promise<Blob> {
-  const res = await fetch(`/api/orgs/${orgId}/speech/synthesize`, {
+  const res = await request(`/api/orgs/${orgId}/speech/synthesize`, {
     method: 'POST',
-    credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ text }),
   })
@@ -116,7 +116,7 @@ export async function readAloud(orgId: string, text: string): Promise<Blob> {
 }
 
 async function download(href: string): Promise<Blob> {
-  const res = await fetch(href, { credentials: 'same-origin' })
+  const res = await request(href)
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return res.blob()
 }

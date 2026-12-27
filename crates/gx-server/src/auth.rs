@@ -5,6 +5,10 @@ use uuid::Uuid;
 
 pub const SESSION_COOKIE: &str = "gx_session";
 pub const SESSION_DAYS: i64 = 14;
+/// The WebSocket subprotocol the browser extension speaks. A browser cannot set headers on
+/// a WebSocket, so the extension offers its token as another one, `gx-token.<token>`.
+pub const WS_PROTOCOL: &str = "genesis-x";
+const WS_TOKEN: &str = "gx-token.";
 
 #[derive(Debug, Clone)]
 pub struct ApiKeyCtx {
@@ -32,6 +36,24 @@ impl Actor {
             "panel"
         }
     }
+}
+
+/// A person's sign-in sent in the request itself, not as a cookie: the browser extension's.
+/// Other sites cannot make a browser send one, so it needs no Origin check.
+pub fn sent_session(headers: &axum::http::HeaderMap) -> Option<&str> {
+    let bearer = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "));
+    let socket = || {
+        headers
+            .get_all(axum::http::header::SEC_WEBSOCKET_PROTOCOL)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(','))
+            .find_map(|p| p.trim().strip_prefix(WS_TOKEN))
+    };
+    bearer.or_else(socket).map(str::trim).filter(|t| t.starts_with("gxs_"))
 }
 
 #[derive(sqlx::FromRow)]
@@ -105,7 +127,8 @@ impl FromRequestParts<AppState> for Actor {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
             .map(str::trim);
-        let actor = if let Some(tok) = bearer {
+        let sent = sent_session(&parts.headers).map(String::from);
+        let actor = if let Some(tok) = bearer.filter(|_| sent.is_none()) {
             let row: Option<(Uuid, Uuid, Vec<String>, Uuid, String, String, bool)> = sqlx::query_as(
                 "UPDATE api_keys k SET last_used_at = now() FROM users u
                  WHERE k.key_hash = $1 AND u.id = k.user_id AND (k.expires_at IS NULL OR k.expires_at > now())
@@ -127,7 +150,10 @@ impl FromRequestParts<AppState> for Actor {
                 credential: format!("k:{kid}"),
             }
         } else {
-            let tok = cookie_value(parts, SESSION_COOKIE).ok_or(AppError::Unauthorized)?;
+            let tok = match &sent {
+                Some(t) => t,
+                None => cookie_value(parts, SESSION_COOKIE).ok_or(AppError::Unauthorized)?,
+            };
             let token_hash = sha256_hex(tok);
             let u: UserRow = sqlx::query_as(
                 "SELECT u.id, u.name, u.email, u.is_superadmin FROM user_sessions s JOIN users u ON u.id = s.user_id
@@ -144,7 +170,7 @@ impl FromRequestParts<AppState> for Actor {
                 .headers
                 .get(axum::http::header::UPGRADE)
                 .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket"));
-            if parts.method != axum::http::Method::GET || is_ws {
+            if sent.is_none() && (parts.method != axum::http::Method::GET || is_ws) {
                 own_origin(st, &parts.headers)?;
             }
             Actor {
@@ -165,6 +191,16 @@ impl FromRequestParts<AppState> for Actor {
 mod tests {
     use super::*;
     use axum::http::Method;
+
+    #[test]
+    fn sessions_sent_by_the_extension() {
+        let h = |k: axum::http::HeaderName, v: &str| axum::http::HeaderMap::from_iter([(k, v.parse().unwrap())]);
+        use axum::http::header::{AUTHORIZATION, SEC_WEBSOCKET_PROTOCOL};
+        assert_eq!(sent_session(&h(AUTHORIZATION, "Bearer gxs_a")), Some("gxs_a"));
+        assert_eq!(sent_session(&h(AUTHORIZATION, "Bearer gx_live_a")), None);
+        assert_eq!(sent_session(&h(SEC_WEBSOCKET_PROTOCOL, "genesis-x, gx-token.gxs_b")), Some("gxs_b"));
+        assert_eq!(sent_session(&h(SEC_WEBSOCKET_PROTOCOL, "binary")), None);
+    }
 
     #[test]
     fn api_key_scopes() {
