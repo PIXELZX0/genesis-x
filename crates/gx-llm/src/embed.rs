@@ -408,6 +408,7 @@ pub(crate) mod tests {
             effort: effort.map(String::from),
             session_id: None,
             long_cache: false,
+            options: Default::default(),
         }
     }
 
@@ -516,6 +517,7 @@ pub(crate) mod tests {
             effort: None,
             session_id: None,
             long_cache: false,
+            options: Default::default(),
         };
         let _ = p.complete(r).await;
         let req = req.await.unwrap();

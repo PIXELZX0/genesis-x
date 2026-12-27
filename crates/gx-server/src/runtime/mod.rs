@@ -1220,6 +1220,7 @@ async fn run_session(st: &AppState, session: Uuid, cancel: &CancellationToken) -
                     .or_else(|| provider.kind.default_effort(&lineup.current().model).map(String::from)),
                 session_id: Some(session.to_string()),
                 long_cache: harness.long_cache(),
+                options: Default::default(),
             };
             let turn = tokio::select! {
                 t = model_turn(st, session, &provider, req, &step) => t,

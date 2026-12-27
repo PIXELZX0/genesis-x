@@ -154,7 +154,23 @@ pub(crate) fn request_body(req: &ChatRequest, opts: &ChatOpts) -> Value {
             .iter()
             .map(|t| json!({ "type": "function", "function": { "name": t.name, "description": t.description, "parameters": t.input_schema } }))
             .collect::<Vec<_>>());
+        match &req.options.tool_choice {
+            ToolChoice::Auto => {}
+            ToolChoice::Required => body["tool_choice"] = json!("required"),
+            ToolChoice::Named(n) => body["tool_choice"] = json!({ "type": "function", "function": { "name": n } }),
+        }
+        put(&mut body, "parallel_tool_calls", &req.options.parallel_tool_calls);
     }
+    let s = &req.options.sampling;
+    put(&mut body, "temperature", &s.temperature);
+    put(&mut body, "top_p", &s.top_p);
+    put(&mut body, "frequency_penalty", &s.frequency_penalty);
+    put(&mut body, "presence_penalty", &s.presence_penalty);
+    put(&mut body, "seed", &s.seed);
+    if !req.options.stop.is_empty() {
+        body["stop"] = json!(req.options.stop);
+    }
+    put(&mut body, "response_format", &req.options.format.as_ref().map(|f| f.openai(true)));
     body
 }
 
@@ -342,6 +358,7 @@ mod tests {
             effort: None,
             session_id: None,
             long_cache: false,
+            options: Default::default(),
         }
     }
 
@@ -439,6 +456,7 @@ mod tests {
             effort: None,
             session_id: None,
             long_cache: false,
+            options: Default::default(),
         };
         let b = request_body(&req, &ChatOpts::default());
         let m = b["messages"].as_array().unwrap();

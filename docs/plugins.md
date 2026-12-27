@@ -5,7 +5,7 @@ A plugin packages **skills** (instructions, with any scripts and files they use)
 - Every organization has the official repository, [PIXELZX0/genesis-x-plugins](https://github.com/PIXELZX0/genesis-x-plugins). It cannot be removed.
 - Organization owners and admins add community repositories under **Plugins** (`owner/repo`, `owner/repo@ref`, or a github.com URL). Any public repository in the format below works, including Claude Code plugin marketplaces.
 - Whoever can manage an agent installs plugins on it from **Plugins** or the agent's **Plugins** tab. An installed plugin is a snapshot (kept in the database), so runs never depend on GitHub. Repositories are re-read every 6 hours or with **Sync**; the agent's tab then offers **Update**.
-- Owners and admins can install a plugin for **the whole organization** instead (**Install for** in the install dialog; `POST /api/orgs/{org}/plugins`). Every agent then has it, agents made later too, and no agent needs picking. Plugins with accounts, such as `matrix`, start this way: install it once, then add an account on **Accounts** and pick the agent that answers it. These plugins are listed under **For the organization** on the Plugins page, where admins turn them off, update or remove them; an agent's tab shows them as *organization*. An agent's own install of the same plugin takes the organization's place for that agent, and its accounts move to it (and back when it is removed). Removing the organization's copy removes the accounts that run through it.
+- Owners and admins can install a plugin for **the whole organization** instead (**Install for** in the install dialog; `POST /api/orgs/{org}/plugins`). Every agent then has it, agents made later too, and no agent needs picking. Plugins with accounts (`matrix`), model providers, an API (`model-gateway`) or parts for the panel belong to the organization: they always install this way, and the dialog does not ask where. For an account, install the plugin once, then add the account on **Accounts** and pick the agent that answers it. Someone who is no admin can still put a plugin with accounts on agents they manage. These plugins are listed under **For the organization** on the Plugins page, where admins turn them off, update or remove them; an agent's tab shows them as *organization*. An agent's own install of the same plugin takes the organization's place for that agent, and its accounts move to it (and back when it is removed). Removing the organization's copy removes the accounts that run through it.
 
 At run time:
 
@@ -139,12 +139,25 @@ The server has one tool, `request`. It gets `method`, `path`, `route` (`"GET /co
 
 ### The organization's models
 
-A route with `"use": "openai.models"` (`GET`) or `"use": "openai.chat_completions"` (`POST`) is answered by Genesis X with the organization's providers, in OpenAI's format. An API of only such routes needs no server and no computer, answers stream, and provider keys do not leave Genesis X. These routes cannot be `public`.
+A route with `use` is answered by Genesis X with the organization's providers, in OpenAI's format. An API of only such routes needs no server and no computer, answers stream, and provider keys do not leave Genesis X. These routes cannot be `public`.
 
-The official `model-gateway` plugin is this and nothing more: install it for the organization, make a key with the scope **Plugin APIs**, and point an OpenAI client at `<address>/v1`.
+| `use` | Method | Answers as OpenAI's |
+|---|---|---|
+| `openai.models` | `GET` | `/v1/models` |
+| `openai.model` | `GET` | `/v1/models/{model}`. The path needs a parameter; `{*model}`, because names have slashes |
+| `openai.chat_completions` | `POST` | `/v1/chat/completions` |
+| `openai.responses` | `POST` | `/v1/responses` |
+| `openai.embeddings` | `POST` | `/v1/embeddings` |
 
-- `model` is `<provider>/<model>`, `rule/<name>` for a [model rule](providers.md), or a model id alone when a provider lists it. The response header `x-gx-model` names the model that answered.
-- Streaming, tools, pictures as `data:` URLs, `reasoning_effort` and token limits work. Sampling settings such as `temperature` are ignored. `n` above 1, `stop`, a forced `tool_choice` and JSON response formats are refused.
+The official `model-gateway` plugin is this and nothing more: install it, make a key with the scope **Plugin APIs**, and point an OpenAI client at `<address>/v1`.
+
+- `model` is `<provider>/<model>`, `rule/<name>` for a [model rule](providers.md) (chat only), or a model id alone when a provider lists it. The response header `x-gx-model` names the model that answered.
+- Streaming, tools, `tool_choice`, `parallel_tool_calls`, `stop`, JSON formats (`json_object`, `json_schema`), `reasoning_effort` and token limits work with every provider.
+- `temperature`, `top_p`, the penalties and `seed` go to providers that have them. When a model refuses one, it is asked again without them. A model that takes no JSON format is asked for it in words, and then the answer is not guaranteed to match.
+- Pictures are `data:` URLs or public web addresses, which Genesis X fetches (PNG, JPEG, GIF or WebP, 20 MB each, 20 per request).
+- The Responses API stores nothing: send the whole conversation in `input`. `previous_response_id`, `background` and OpenAI's own tools (web search and so on) are refused. With `"include": ["reasoning.encrypted_content"]` a model's reasoning can be sent back with the conversation.
+- Embeddings take texts, not lists of tokens, and `dimensions` only when it is what the model gives anyway. Their token counts are estimates.
+- `n` above 1, sound and files are refused.
 - Calls keep to the provider's limits and count toward its usage, but not toward an agent's token budget.
 
 ## The panel: themes, pages and changes

@@ -357,6 +357,7 @@ mod tests {
             effort: effort.map(String::from),
             session_id: None,
             long_cache: false,
+            options: Default::default(),
         }
     }
 

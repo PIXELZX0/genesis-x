@@ -607,24 +607,72 @@ fn public_ip(ip: std::net::IpAddr) -> bool {
 
 /// Refuse a URL unless it is http(s) and every address its host resolves to is public.
 pub async fn public_url(url: &str) -> Result<(), String> {
+    public_addrs(url).await.map(drop).map_err(|e| {
+        if e.ends_with(NOT_PUBLIC) {
+            format!("{e}; servers you add must be on the internet")
+        } else {
+            e
+        }
+    })
+}
+
+const NOT_PUBLIC: &str = "is not a public address";
+
+/// Get a file from the public internet: its media type and content. Each address on the
+/// way is checked and then connected to as checked, so that no name can lead inside.
+pub async fn fetch_public(url: &str, max: usize) -> Result<(String, Vec<u8>), String> {
+    use futures::StreamExt;
+    let mut url = url.to_string();
+    for _ in 0..4 {
+        let (at, host, addrs) = public_addrs(&url).await?;
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .resolve_to_addrs(&host, &addrs)
+            .build()
+            .map_err(|e| e.to_string())?;
+        let r = http.get(at.clone()).send().await.map_err(|e| e.without_url().to_string())?;
+        if r.status().is_redirection() {
+            let to = r.headers().get("location").and_then(|l| l.to_str().ok()).ok_or("it redirects to nowhere")?;
+            url = at.join(to).map_err(|e| format!("it redirects to an invalid URL: {e}"))?.into();
+            continue;
+        }
+        if !r.status().is_success() {
+            return Err(format!("the server answered {}", r.status()));
+        }
+        let kind = r.headers().get("content-type").and_then(|t| t.to_str().ok()).unwrap_or("");
+        let kind = kind.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+        let (mut body, mut parts) = (Vec::new(), r.bytes_stream());
+        while let Some(p) = parts.next().await {
+            body.extend_from_slice(&p.map_err(|e| e.without_url().to_string())?);
+            if body.len() > max {
+                return Err(format!("it is larger than {} MB", max >> 20));
+            }
+        }
+        return Ok((kind, body));
+    }
+    Err("it redirects too often".into())
+}
+
+/// The addresses of an http(s) URL's host, when all of them are public.
+async fn public_addrs(url: &str) -> Result<(reqwest::Url, String, Vec<std::net::SocketAddr>), String> {
     let u = reqwest::Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
     if !matches!(u.scheme(), "http" | "https") {
         return Err("the URL must be http or https".into());
     }
     let host = u.host_str().ok_or("the URL has no host")?.trim_matches(['[', ']']).to_string();
     let port = u.port_or_known_default().unwrap_or(443);
-    let addrs: Vec<std::net::IpAddr> = match host.parse::<std::net::IpAddr>() {
-        Ok(ip) => vec![ip],
+    let addrs: Vec<std::net::SocketAddr> = match host.parse::<std::net::IpAddr>() {
+        Ok(ip) => vec![(ip, port).into()],
         Err(_) => tokio::net::lookup_host((host.as_str(), port))
             .await
             .map_err(|e| format!("cannot resolve {host}: {e}"))?
-            .map(|a| a.ip())
             .collect(),
     };
-    if addrs.is_empty() || !addrs.into_iter().all(public_ip) {
-        return Err(format!("{host} is not a public address; servers you add must be on the internet"));
+    if addrs.is_empty() || !addrs.iter().all(|a| public_ip(a.ip())) {
+        return Err(format!("{host} {NOT_PUBLIC}"));
     }
-    Ok(())
+    Ok((u, host, addrs))
 }
 
 /// MCP servers one agent may have added at a time.

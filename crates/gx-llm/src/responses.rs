@@ -120,14 +120,23 @@ pub(crate) fn request_body(req: &ChatRequest, flavor: Flavor) -> Value {
             .iter()
             .map(|t| json!({ "type": "function", "name": t.name, "description": t.description, "parameters": t.input_schema, "strict": false }))
             .collect::<Vec<_>>());
-        body["tool_choice"] = json!("auto");
-        body["parallel_tool_calls"] = json!(true);
+        body["tool_choice"] = match &req.options.tool_choice {
+            ToolChoice::Auto => json!("auto"),
+            ToolChoice::Required => json!("required"),
+            ToolChoice::Named(n) => json!({ "type": "function", "name": n }),
+        };
+        body["parallel_tool_calls"] = json!(req.options.parallel_tool_calls.unwrap_or(true));
     }
     if let Some(e) = &req.effort {
         body["reasoning"] = json!({ "effort": effort(e), "summary": "auto" });
     }
     if flavor == Flavor::Api {
         body["max_output_tokens"] = json!(req.max_tokens);
+        put(&mut body, "temperature", &req.options.sampling.temperature);
+        put(&mut body, "top_p", &req.options.sampling.top_p);
+    }
+    if let Some(f) = &req.options.format {
+        body["text"] = json!({ "format": f.openai(false) });
     }
     // Requests with the same key go to the same cache: one key per conversation.
     if let Some(s) = &req.session_id {
@@ -342,6 +351,7 @@ mod tests {
             effort: Some("max".into()),
             session_id: Some("s1".into()),
             long_cache: false,
+            options: Default::default(),
         };
         let b = request_body(&req, Flavor::Codex);
         let input = b["input"].as_array().unwrap();

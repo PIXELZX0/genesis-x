@@ -687,6 +687,68 @@ mod tests {
     }
 
     #[test]
+    fn options_reach_every_format() {
+        use serde_json::json;
+        let schema = json!({ "type": "object", "additionalProperties": false });
+        let mut r = ChatRequest {
+            model: "m".into(),
+            system: "sys".into(),
+            messages: vec![Message::user_text("hi")],
+            tools: vec![ToolSpec { name: "f".into(), description: String::new(), input_schema: json!({}) }],
+            max_tokens: 9,
+            effort: None,
+            session_id: None,
+            long_cache: false,
+            options: ChatOptions {
+                sampling: Sampling { temperature: Some(0.5), top_p: Some(0.9), seed: Some(7), ..Default::default() },
+                stop: vec!["END".into()],
+                tool_choice: ToolChoice::Named("f".into()),
+                parallel_tool_calls: Some(false),
+                format: Some(AnswerFormat::Schema {
+                    name: "a".into(),
+                    description: None,
+                    schema: schema.clone(),
+                    strict: Some(true),
+                }),
+            },
+        };
+        let b = openai::request_body(&r, &Default::default());
+        assert_eq!((&b["temperature"], &b["seed"], &b["stop"]), (&json!(0.5), &json!(7), &json!(["END"])));
+        assert_eq!(b["tool_choice"], json!({ "type": "function", "function": { "name": "f" } }));
+        assert_eq!(b["parallel_tool_calls"], false);
+        assert_eq!(
+            b["response_format"],
+            json!({ "type": "json_schema", "json_schema": { "name": "a", "schema": schema, "strict": true } })
+        );
+        let b = responses::request_body(&r, responses::Flavor::Api);
+        assert_eq!((&b["temperature"], &b["top_p"]), (&json!(0.5), &json!(0.9)));
+        assert_eq!(b["tool_choice"], json!({ "type": "function", "name": "f" }));
+        assert_eq!((&b["text"]["format"]["name"], &b["text"]["format"]["schema"]), (&json!("a"), &schema));
+        assert!(responses::request_body(&r, responses::Flavor::Codex).get("temperature").is_none());
+        let b = anthropic::request_body(&r);
+        assert_eq!(b["tool_choice"], json!({ "type": "tool", "name": "f", "disable_parallel_tool_use": true }));
+        assert_eq!(b["output_config"]["format"], json!({ "type": "json_schema", "schema": schema }));
+        assert_eq!((&b["stop_sequences"], &b["system"][0]["text"]), (&json!(["END"]), &json!("sys")));
+        let b = gemini::request_body(&r);
+        assert_eq!(b["generationConfig"]["responseJsonSchema"], schema);
+        assert_eq!(b["generationConfig"]["stopSequences"], json!(["END"]));
+        assert_eq!(b["toolConfig"]["functionCallingConfig"]["allowedFunctionNames"], json!(["f"]));
+        let b = bedrock::request_body(&r);
+        assert_eq!(b["toolConfig"]["toolChoice"], json!({ "tool": { "name": "f" } }));
+        assert!(b["system"][0]["text"].as_str().unwrap().contains("additionalProperties"));
+
+        // An agent's request has none of it.
+        r.options = ChatOptions::default();
+        let b = openai::request_body(&r, &Default::default());
+        for k in ["temperature", "stop", "tool_choice", "parallel_tool_calls", "response_format"] {
+            assert!(b.get(k).is_none(), "{k}");
+        }
+        let b = anthropic::request_body(&r);
+        assert!(b.get("tool_choice").is_none() && b.get("output_config").is_none());
+        assert!(gemini::request_body(&r).get("toolConfig").is_none());
+    }
+
+    #[test]
     fn gateways_route_by_model_family() {
         let zen = gateway(ProviderKind::OpencodeZen).unwrap();
         assert_eq!(zen.wire_for("claude-sonnet-5-5"), Wire::Anthropic);

@@ -192,6 +192,7 @@ pub async fn summarize(
         effort: None,
         session_id: None,
         long_cache: false,
+        options: Default::default(),
     };
     let (content, _, usage) = provider.complete(req).await.map_err(|e| e.to_string())?;
     let summary = Message { role: Role::Assistant, content }.text();

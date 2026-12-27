@@ -191,6 +191,100 @@ pub struct ChatRequest {
     /// Keep prompt cache entries for an hour instead of five minutes (providers whose
     /// cache markers take a lifetime). Writes cost more; worth it when turns are minutes apart.
     pub long_cache: bool,
+    /// What only callers of the model gateway ask for; agents leave it empty.
+    pub options: ChatOptions,
+}
+
+/// Settings of OpenAI's API that go to each format as far as it has them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ChatOptions {
+    pub sampling: Sampling,
+    /// Texts that end the answer. OpenAI's Responses API has no such setting, so whoever
+    /// sets this also cuts the answer.
+    pub stop: Vec<String>,
+    pub tool_choice: ToolChoice,
+    pub parallel_tool_calls: Option<bool>,
+    pub format: Option<AnswerFormat>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Sampling {
+    pub temperature: Option<f64>,
+    pub top_p: Option<f64>,
+    pub frequency_penalty: Option<f64>,
+    pub presence_penalty: Option<f64>,
+    pub seed: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum ToolChoice {
+    #[default]
+    Auto,
+    /// Some tool must be called.
+    Required,
+    /// This tool must be called.
+    Named(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum AnswerFormat {
+    /// Any JSON object.
+    Json,
+    Schema {
+        name: String,
+        description: Option<String>,
+        schema: Value,
+        strict: Option<bool>,
+    },
+}
+
+impl AnswerFormat {
+    /// Asks for the format in words, where an API has no setting for it.
+    pub fn instruction(&self) -> String {
+        let only = "Answer with one JSON value only: no other text and no code fence.";
+        match self {
+            Self::Json => format!("{only} It must be an object."),
+            Self::Schema { schema, .. } => format!("{only} It must match this JSON schema:\n{schema}"),
+        }
+    }
+
+    /// `response_format` of Chat Completions; the Responses API has the same without the
+    /// nesting (`text.format`).
+    pub(crate) fn openai(&self, nested: bool) -> Value {
+        let Self::Schema { name, description, schema, strict } = self else {
+            return serde_json::json!({ "type": "json_object" });
+        };
+        let mut v = serde_json::json!({ "name": name, "schema": schema });
+        if let Some(d) = description {
+            v["description"] = d.as_str().into();
+        }
+        if let Some(s) = strict {
+            v["strict"] = (*s).into();
+        }
+        if nested {
+            return serde_json::json!({ "type": "json_schema", "json_schema": v });
+        }
+        v["type"] = "json_schema".into();
+        v
+    }
+}
+
+impl ChatRequest {
+    /// The system prompt with the answer's format asked for in words.
+    pub(crate) fn system_with_format(&self) -> String {
+        match &self.options.format {
+            None => self.system.clone(),
+            Some(f) if self.system.is_empty() => f.instruction(),
+            Some(f) => format!("{}\n\n{}", self.system, f.instruction()),
+        }
+    }
+}
+
+/// Set `key` of a request body when there is a value.
+pub(crate) fn put<T: Serialize>(body: &mut Value, key: &str, v: &Option<T>) {
+    if let Some(v) = v {
+        body[key] = serde_json::json!(v);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

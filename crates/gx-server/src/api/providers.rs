@@ -411,6 +411,7 @@ pub async fn test(State(st): State<AppState>, actor: Actor, Path(id): Path<Uuid>
                 effort: None,
                 session_id: Some(format!("test-{id}")),
                 long_cache: false,
+                options: Default::default(),
             };
             match p.complete(req).await {
                 Ok(_) => {

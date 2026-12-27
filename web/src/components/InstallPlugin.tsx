@@ -7,13 +7,19 @@ import { t, tr } from '../i18n'
 import { Button, Checkbox, ErrorText, Field, Input, Modal, Tag, cx } from './ui'
 
 /** Install a repository's plugin on one or more agents, or (admins) for the whole organization.
- *  Plugins with accounts, such as Matrix, model providers, an API or something for the panel start on the whole organization: no agent to pick. */
+ *  Plugins with accounts, such as Matrix, model providers, an API or something for the panel
+ *  are the organization's: they go to all of it without asking where. */
 export function InstallPluginModal({ repo, plugin: p, preselect, onClose, onDone }: { repo: PluginRepo; plugin: CatalogPlugin; preselect?: string; onClose: () => void; onDone: () => void }) {
   const { org, isAdmin } = useOrg()
   const agents = useQuery({ queryKey: ['agents', org.id], queryFn: () => api<Agent[]>(`/api/orgs/${org.id}/agents`) })
   const installed = new Set(p.installed_on.map((a) => a.id))
   const [picked, setPicked] = useState<Set<string>>(() => new Set(preselect && !installed.has(preselect) ? [preselect] : []))
-  const [scope, setScope] = useState<'org' | 'agents'>(() => (isAdmin && !preselect && !p.installed_for_org && ((p.channels ?? []).length > 0 || (p.providers ?? []).length > 0 || !!p.api || !!p.panel) ? 'org' : 'agents'))
+  // Works only from the organization's copy; a channel also from an agent's own, which is all someone who is no admin can install.
+  const orgOnly = (p.providers ?? []).length > 0 || !!p.api || !!p.panel
+  const global = orgOnly || (p.channels ?? []).length > 0
+  const [chosen, setScope] = useState<'org' | 'agents'>('agents')
+  const scope = global && (isAdmin || orgOnly) ? 'org' : chosen
+  const blocked = scope === 'org' && (!isAdmin || !!p.installed_for_org)
   const [env, setEnv] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
@@ -67,7 +73,7 @@ export function InstallPluginModal({ repo, plugin: p, preselect, onClose, onDone
       footer={
         <>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
-          <Button variant="primary" icon={<Download size={14} />} disabled={(scope === 'agents' && picked.size === 0) || busy} onClick={install}>
+          <Button variant="primary" icon={<Download size={14} />} disabled={blocked || (scope === 'agents' && picked.size === 0) || busy} onClick={install}>
             {busy ? t('plugins.installing') : scope === 'org' ? t('plugins.installForOrg', { org: org.name }) : tr('plugins.installOn', picked.size === 1 ? 'one' : 'other', { n: picked.size })}
           </Button>
         </>
@@ -120,7 +126,7 @@ export function InstallPluginModal({ repo, plugin: p, preselect, onClose, onDone
           </p>
         )}
       </div>
-      {isAdmin && (
+      {isAdmin && !global && (
         <Field group label={t('plugins.installFor')}>
           <div className="flex flex-col gap-1.5">
             <Choice on={scope === 'org'} disabled={p.installed_for_org} title={t('plugins.forOrg')} sub={p.installed_for_org ? t('plugins.forOrgDone') : t('plugins.forOrgSub', { org: org.name })} onPick={() => setScope('org')} />
@@ -146,6 +152,7 @@ export function InstallPluginModal({ repo, plugin: p, preselect, onClose, onDone
           </div>
         </Field>
       )}
+      {global && blocked && <p className="text-[13px] text-fg-2">{t(p.installed_for_org ? 'plugins.forOrgDone' : 'plugins.orgAdmins')}</p>}
       {(p.channels ?? []).slice(0, 1).map((c) => (
         <p key={c.name} className="flex items-center gap-2 text-[12px] text-fg-3">
           <AtSign size={14} className="shrink-0" />
@@ -155,19 +162,19 @@ export function InstallPluginModal({ repo, plugin: p, preselect, onClose, onDone
       {(p.providers ?? []).length > 0 && (
         <p className="flex items-center gap-2 text-[12px] text-fg-3">
           <KeyRound size={14} className="shrink-0" />
-          {t(scope === 'org' ? 'plugins.providerNext' : 'plugins.providerNeedsOrg', { name: p.providers!.map((m) => m.title).join(', ') })}
+          {t('plugins.providerNext', { name: p.providers!.map((m) => m.title).join(', ') })}
         </p>
       )}
       {p.api && (
         <p className="flex items-center gap-2 text-[12px] text-fg-3">
           <Webhook size={14} className="shrink-0" />
-          {t(scope !== 'org' ? 'plugins.apiNeedsOrg' : p.api.needs_computer ? 'plugins.apiNextComputer' : 'plugins.apiNext')}
+          {t(p.api.needs_computer ? 'plugins.apiNextComputer' : 'plugins.apiNext')}
         </p>
       )}
       {p.panel && (
         <p className="flex items-center gap-2 text-[12px] text-fg-3">
           <Palette size={14} className="shrink-0" />
-          {t(scope === 'org' ? 'plugins.panelNext' : 'plugins.panelNeedsOrg')}
+          {t('plugins.panelNext')}
         </p>
       )}
       {p.vars.map((v) => (

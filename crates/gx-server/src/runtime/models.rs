@@ -413,6 +413,7 @@ pub async fn ask(
             effort: None,
             session_id: None,
             long_cache: false,
+            options: Default::default(),
         };
         match provider.complete(req).await {
             Ok((content, _, usage)) => {

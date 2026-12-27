@@ -85,14 +85,36 @@ pub(crate) fn request_body(req: &ChatRequest) -> Value {
     let marker =
         if req.long_cache { json!({ "type": "ephemeral", "ttl": "1h" }) } else { json!({ "type": "ephemeral" }) };
     body["cache_control"] = marker.clone();
-    if !req.system.is_empty() {
-        body["system"] = json!([{ "type": "text", "text": req.system, "cache_control": marker }]);
+    // It takes schemas, but has no setting for just any JSON.
+    let system =
+        if req.options.format == Some(AnswerFormat::Json) { req.system_with_format() } else { req.system.clone() };
+    if !system.is_empty() {
+        body["system"] = json!([{ "type": "text", "text": system, "cache_control": marker }]);
     }
     if !tools.is_empty() {
         body["tools"] = json!(tools);
+        let mut choice = match &req.options.tool_choice {
+            ToolChoice::Auto => json!({ "type": "auto" }),
+            ToolChoice::Required => json!({ "type": "any" }),
+            ToolChoice::Named(n) => json!({ "type": "tool", "name": n }),
+        };
+        if req.options.parallel_tool_calls == Some(false) {
+            choice["disable_parallel_tool_use"] = json!(true);
+        }
+        if choice != json!({ "type": "auto" }) {
+            body["tool_choice"] = choice;
+        }
     }
     if let Some(e) = &req.effort {
         body["output_config"] = json!({ "effort": e });
+    }
+    if let Some(AnswerFormat::Schema { schema, .. }) = &req.options.format {
+        body["output_config"]["format"] = json!({ "type": "json_schema", "schema": schema });
+    }
+    put(&mut body, "temperature", &req.options.sampling.temperature);
+    put(&mut body, "top_p", &req.options.sampling.top_p);
+    if !req.options.stop.is_empty() {
+        body["stop_sequences"] = json!(req.options.stop);
     }
     if supports_fallbacks(&req.model) {
         body["fallbacks"] = json!("default");
@@ -414,6 +436,7 @@ mod tests {
             effort: None,
             session_id: None,
             long_cache: false,
+            options: Default::default(),
         };
         let first = body_for(&req, Flavor::FirstParty);
         assert!(first.get("cache_control").is_some() && first.get("fallbacks").is_some());
@@ -461,6 +484,7 @@ mod tests {
             effort: Some("high".into()),
             session_id: None,
             long_cache: false,
+            options: Default::default(),
         };
         let b = request_body(&req);
         assert_eq!(b["messages"][1]["content"].as_array().unwrap().len(), 2, "foreign opaque block dropped");

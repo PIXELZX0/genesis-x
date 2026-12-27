@@ -199,7 +199,7 @@ impl Decl {
                     None | Some(Value::Null) => None,
                     Some(u) => Some(
                         serde_json::from_value(u.clone())
-                            .map_err(|_| format!("use is openai.models or openai.chat_completions, not {u}"))?,
+                            .map_err(|_| format!("use is {}, not {u}", gateway::Use::NAMES))?,
                     ),
                 },
             };
@@ -254,6 +254,9 @@ fn check_route(r: &Route) -> Result<(), String> {
     if let Some(u) = r.host {
         if r.method != u.method() {
             return bad(&format!("must be {} for what it uses", u.method()));
+        }
+        if u.needs_param() && !pattern(&r.path).iter().any(|s| !matches!(segment(s), Segment::Literal(_))) {
+            return bad("needs a parameter for the model, such as /v1/models/{*model}");
         }
         if r.access == Access::Public {
             return bad("uses the organization's models, so it cannot be public");
@@ -694,7 +697,8 @@ pub async fn serve(
             Ok(b) => b,
             Err(r) => return Ok(r),
         };
-        let mut r = gateway::answer(&st, org, user, what, &body).await;
+        let param = params.values().next().and_then(Value::as_str).unwrap_or("");
+        let mut r = gateway::answer(&st, org, user, what, param, &body).await;
         if parts.method == Method::HEAD {
             *r.body_mut() = Body::empty();
         }
@@ -804,6 +808,11 @@ mod tests {
         assert!(host(json!({ "path": "/v1/models", "use": "openai.models", "access": "public" })).is_err());
         assert!(host(json!({ "path": "/x", "use": "openai.chat_completions" })).is_err());
         assert!(host(json!({ "path": "/x", "use": "shell" })).is_err());
+        assert!(host(json!({ "path": "/v1/models/{*model}", "use": "openai.model" })).is_ok());
+        assert!(host(json!({ "path": "/v1/model", "use": "openai.model" })).is_err());
+        for (path, u) in [("/v1/responses", "openai.responses"), ("/v1/embeddings", "openai.embeddings")] {
+            assert!(host(json!({ "method": "POST", "path": path, "use": u })).is_ok());
+        }
     }
 
     #[test]

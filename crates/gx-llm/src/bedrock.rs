@@ -215,11 +215,18 @@ pub(crate) fn request_body(req: &ChatRequest) -> Value {
         }
     }
     let mut body = json!({ "messages": messages, "inferenceConfig": { "maxTokens": req.max_tokens } });
-    if !req.system.is_empty() {
+    put(&mut body["inferenceConfig"], "temperature", &req.options.sampling.temperature);
+    put(&mut body["inferenceConfig"], "topP", &req.options.sampling.top_p);
+    if !req.options.stop.is_empty() {
+        body["inferenceConfig"]["stopSequences"] = json!(req.options.stop);
+    }
+    // Not every model there takes a schema: ask in words.
+    let system = req.system_with_format();
+    if !system.is_empty() {
         body["system"] = if cache {
-            json!([{ "text": req.system }, { "cachePoint": { "type": "default" } }])
+            json!([{ "text": system }, { "cachePoint": { "type": "default" } }])
         } else {
-            json!([{ "text": req.system }])
+            json!([{ "text": system }])
         };
     }
     if !req.tools.is_empty() {
@@ -228,6 +235,11 @@ pub(crate) fn request_body(req: &ChatRequest) -> Value {
             .iter()
             .map(|t| json!({ "toolSpec": { "name": t.name, "description": t.description, "inputSchema": { "json": t.input_schema } } }))
             .collect::<Vec<_>>() });
+        match &req.options.tool_choice {
+            ToolChoice::Auto => {}
+            ToolChoice::Required => body["toolConfig"]["toolChoice"] = json!({ "any": {} }),
+            ToolChoice::Named(n) => body["toolConfig"]["toolChoice"] = json!({ "tool": { "name": n } }),
+        }
     }
     body
 }
@@ -549,6 +561,7 @@ mod tests {
             effort: None,
             session_id: None,
             long_cache: false,
+            options: Default::default(),
         };
         let b = request_body(&req("us.anthropic.claude-opus-5-5"));
         assert_eq!(b["system"][1]["cachePoint"]["type"], "default");

@@ -1052,7 +1052,6 @@ export const en = {
   "plugins.varHintPlain": "Used by the plugin. Stored encrypted and never shown again.",
   "plugins.apiNext": "It adds an API: its address is behind the API button, under For the organization.",
   "plugins.apiNextComputer": "Next, pick the computer its API runs on: the API button under For the organization.",
-  "plugins.apiNeedsOrg": "Its API works only when the plugin is installed for the whole organization.",
   "pluginApi.title": "{name} API",
   "pluginApi.address": "Address",
   "pluginApi.addressHint": "Send an API key as Authorization: Bearer. A key with the scope Plugin APIs can call these and nothing else.",
@@ -1072,12 +1071,12 @@ export const en = {
   "plugins.forOrg": "The whole organization",
   "plugins.forOrgSub": "Every agent of {org} has it, agents made later too. Only admins change it.",
   "plugins.forOrgDone": "Already installed for the whole organization.",
+  "plugins.orgAdmins": "Organization owners and admins install this plugin: it is for the whole organization.",
   "plugins.forAgents": "Chosen agents",
   "plugins.forAgentsSub": "Only the agents you pick get it.",
   "plugins.installForOrg": "Install for {org}",
   "plugins.accountNext": "Next, add a {name} account on the Accounts page and pick the agent that answers it.",
   "plugins.providerNext": "Next, add {name} on the Providers page with an API key.",
-  "plugins.providerNeedsOrg": "{name} can be added on the Providers page only when the plugin is installed for the whole organization.",
   "plugins.onOrg": "organization",
   "plugins.forOrganization": "For the organization",
   "plugins.orgNote": "Every agent has these. An agent's own install of the same plugin takes its place for that agent.",
@@ -2345,7 +2344,6 @@ export const en = {
   "plugins.changesTag": "changes pages",
   "plugins.changesHint": "Changes these pages for everyone in the organization: {pages}",
   "plugins.panelNext": "Its pages, themes and changes show in the panel once it is installed.",
-  "plugins.panelNeedsOrg": "Its pages, themes and changes need an install for the whole organization.",
 }
 
 export type Key = keyof typeof en

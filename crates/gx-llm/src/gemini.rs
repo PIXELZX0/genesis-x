@@ -136,6 +136,21 @@ pub(crate) fn request_body(req: &ChatRequest) -> Value {
             config["thinkingConfig"] = json!({ "thinkingLevel": thinking_level(e) });
         }
     }
+    let s = &req.options.sampling;
+    put(&mut config, "temperature", &s.temperature);
+    put(&mut config, "topP", &s.top_p);
+    put(&mut config, "frequencyPenalty", &s.frequency_penalty);
+    put(&mut config, "presencePenalty", &s.presence_penalty);
+    put(&mut config, "seed", &s.seed);
+    if !req.options.stop.is_empty() {
+        config["stopSequences"] = json!(req.options.stop);
+    }
+    if let Some(f) = &req.options.format {
+        config["responseMimeType"] = json!("application/json");
+        if let AnswerFormat::Schema { schema, .. } = f {
+            config["responseJsonSchema"] = schema.clone();
+        }
+    }
     let mut body = json!({ "contents": contents, "generationConfig": config });
     if !req.system.is_empty() {
         body["systemInstruction"] = json!({ "parts": [{ "text": req.system }] });
@@ -146,6 +161,13 @@ pub(crate) fn request_body(req: &ChatRequest) -> Value {
             .iter()
             .map(|t| json!({ "name": t.name, "description": t.description, "parametersJsonSchema": t.input_schema }))
             .collect::<Vec<_>>() }]);
+        match &req.options.tool_choice {
+            ToolChoice::Auto => {}
+            ToolChoice::Required => body["toolConfig"] = json!({ "functionCallingConfig": { "mode": "ANY" } }),
+            ToolChoice::Named(n) => {
+                body["toolConfig"] = json!({ "functionCallingConfig": { "mode": "ANY", "allowedFunctionNames": [n] } })
+            }
+        }
     }
     body
 }
@@ -356,6 +378,7 @@ mod tests {
             effort: Some("xhigh".into()),
             session_id: None,
             long_cache: false,
+            options: Default::default(),
         };
         let b = request_body(&req);
         let c = b["contents"].as_array().unwrap();

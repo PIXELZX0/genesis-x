@@ -5,6 +5,8 @@
 //! * user text `tool: <name> {json}` -> a call of any offered tool with that input (in a
 //!   message from another agent, after its `<agent_message …>` header)
 //! * user text `system?` -> the system prompt
+//! * user text `options?` -> the request's options (a temperature of 9 is refused, as
+//!   models that take none do)
 //! * user text holding a `<conversation>…</conversation>` block (a compaction request)
 //!   -> a summary listing the `[user]` lines of that block
 //! * an `<eval-judge>` request -> PASS when the answer contains the criterion, else FAIL
@@ -50,6 +52,10 @@ fn cache(session: &str, prompt: &str) -> usize {
 pub(crate) fn stream(req: ChatRequest) -> EventStream {
     if req.model == "unavailable" {
         let e = LlmError::Api { status: 503, message: "echo model 'unavailable' is down".into() };
+        return Box::pin(futures::stream::iter([Err(e)]));
+    }
+    if req.options.sampling.temperature == Some(9.0) {
+        let e = LlmError::Api { status: 400, message: "`temperature` is not supported with this model".into() };
         return Box::pin(futures::stream::iter([Err(e)]));
     }
     let last = req.messages.last().cloned();
@@ -154,6 +160,8 @@ pub(crate) fn stream(req: ChatRequest) -> EventStream {
                 )
             } else if text.trim() == "system?" {
                 (vec![ContentBlock::Text { text: req.system.clone() }], StopReason::EndTurn)
+            } else if text.trim() == "options?" {
+                (vec![ContentBlock::Text { text: format!("{:?}", req.options) }], StopReason::EndTurn)
             } else if let Some(rest) = text.trim().strip_prefix("tool:") {
                 let (name, args) = rest.trim().split_once(char::is_whitespace).unwrap_or((rest.trim(), "{}"));
                 match (req.tools.iter().any(|t| t.name == name), serde_json::from_str::<serde_json::Value>(args)) {
